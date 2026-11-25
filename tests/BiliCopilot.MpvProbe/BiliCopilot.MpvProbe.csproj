@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    真机探针：把生产的 MpvCacheOptions / MpvCacheOptionApplier / MpvPropertyBridge 直接编进来，
+    连真实的 libmpv-2.dll，验证「参数真的被 mpv 接受并读回」。
+
+    为什么要它：MpvCacheOptions.Tests 刻意不编 MpvPropertyBridge（单测不该启动 mpv 实例），
+    所以那 15 项只证明「计划与记录」，证明不了 mpv 是否接受 0MiB / demuxer-donate-buffer 这些值。
+    这个探针把最后一段补上，且可重复运行。
+
+    运行：
+      D:\dotnet\dotnet.exe run -c Debug [libmpv 所在目录]
+    例：
+      D:\dotnet\dotnet.exe run -c Debug "src\Desktop\BiliCopilot.UI\Assets\libmpv\x64"
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>preview</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>BiliCopilot.MpvProbe</AssemblyName>
+    <RootNamespace>BiliCopilot.MpvProbe</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- 探针要读 mpv 日志与属性名，和主工程保持同一套分析器反而添麻烦 -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;SA1600;CA1031</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\MpvCacheOptions.cs" Link="Product\MpvCacheOptions.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\IMpvPropertyBridge.cs" Link="Product\IMpvPropertyBridge.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\MpvPropertyBridge.cs" Link="Product\MpvPropertyBridge.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\MpvCacheOptionApplier.cs" Link="Product\MpvCacheOptionApplier.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Richasy.MpvKernel" Version="0.0.2-preview2" />
+    <PackageReference Include="Richasy.MpvKernel.Core" Version="0.0.2-preview2" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="9.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="9.0.0" />
+  </ItemGroup>
+
+</Project>
