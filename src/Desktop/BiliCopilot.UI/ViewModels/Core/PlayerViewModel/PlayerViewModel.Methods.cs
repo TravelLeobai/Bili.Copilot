@@ -127,6 +127,9 @@ public sealed partial class PlayerViewModel
             // 属性桥里存的是旧 handle，必须作废重建，否则后面拿失效句柄去读属性.
             _cacheBridge = null;
 
+            // 新 mpv 实例的滤镜链是空的，之前记录的超分「已生效」状态作废.
+            _vsrFilterLive = false;
+
             SetSubtitleDelaySecondsCommand.Execute(SubtitleDelaySeconds);
 
             if (decodeType == PreferDecodeType.Auto)
@@ -407,6 +410,12 @@ public sealed partial class PlayerViewModel
     /// 这里在每次媒体加载完之后补一遍；开关关掉时什么都不做.
     /// </summary>
     /// <returns>任务.</returns>
+    /// <summary>当前已生效的超分档位（None 表示没开）.</summary>
+    private VsrScale _appliedVsrScale = VsrScale.None;
+
+    /// <summary>mpv 里是否已经挂着 NVvsr 滤镜（新实例或换视频后可能丢失）.</summary>
+    private bool _vsrFilterLive;
+
     internal async Task ReapplyRememberedEnhancementsAsync()
     {
         if (Client is null || IsLive || Player is null || Player.IsWebEngine)
@@ -437,7 +446,17 @@ public sealed partial class PlayerViewModel
 
             if (VsrScale != VsrScale.None)
             {
-                await ApplyVsrAsync(VsrScale);
+                // 超分已经在生效就别再动一遍滤镜链：每次 vf 增删都要重建输出链，
+                // 而 d3d11vpp 在重建窗口期最容易把 D3D11 设备搞成 DEVICE_REMOVED/RESET，
+                // 一旦 lp/驱动报 device lost，mpv 会直接把 NVvsr 标记失败并摘掉，用户看到的就是「不生效」.
+                if (_vsrFilterLive && _appliedVsrScale == VsrScale)
+                {
+                    logger.LogInformation("载入后重放：超分已在生效（{Vsr}），跳过滤镜增删", VsrScale);
+                }
+                else
+                {
+                    await ApplyVsrAsync(VsrScale);
+                }
             }
 
             logger.LogInformation(

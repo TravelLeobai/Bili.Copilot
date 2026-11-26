@@ -824,6 +824,18 @@ public sealed partial class PlayerViewModel
 
             // 只切换滤镜和超分，不在播放期间重建 GPU 上下文，否则播放窗口会白屏.
             await Client.SetNvidiaVsrAsync(scale != VsrScale.None, scaleNumber);
+            _appliedVsrScale = scale;
+            _vsrFilterLive = scale != VsrScale.None;
+
+            // 超分要吃得下 D3D11 硬件帧才工作：gpu-api 必须是 d3d11、hwdec 必须是 d3d11va
+            // （copy-back 与 nvdec 的帧它不吃）。这里显式钉住，避免「auto」挑到 copy 解码后滤镜直接失败.
+            if (scale != VsrScale.None)
+            {
+                await Client.SetGpuApiAsync(GpuApiType.D3D11);
+                await Client.SetHardwareDecodeAsync(HardwareDecodeType.D3D11va);
+                logger.LogInformation("超分：已把 gpu-api 钉到 d3d11、hwdec 钉到 d3d11va（超分只吃 D3D11 硬件帧）");
+            }
+
             if (scale == VsrScale.None)
             {
                 await RestoreDecodeSettingsAsync();
