@@ -28,6 +28,7 @@ internal sealed class MomentPrefetchSentinel : IDisposable
 {
     private readonly string _ownerKey;
     private readonly FrameworkElement _root;
+    private readonly FrameworkElement _cardRoot;
     private readonly Func<ScrollView?> _scrollHostProvider;
     private readonly MediaPrefetchScheduler? _scheduler;
     private readonly ILogger? _logger;
@@ -43,12 +44,14 @@ internal sealed class MomentPrefetchSentinel : IDisposable
     private MomentPrefetchSentinel(
         string ownerKey,
         FrameworkElement root,
+        FrameworkElement cardRoot,
         Func<ScrollView?> scrollHostProvider,
         MediaPrefetchScheduler? scheduler,
         ILogger? logger)
     {
         _ownerKey = ownerKey;
         _root = root;
+        _cardRoot = cardRoot;
         _scrollHostProvider = scrollHostProvider;
         _scheduler = scheduler;
         _logger = logger;
@@ -58,7 +61,9 @@ internal sealed class MomentPrefetchSentinel : IDisposable
     /// 挂上一个页面的视口哨兵.
     /// </summary>
     /// <param name="ownerKey">页面级归属键（每张页面一个，别共用）.</param>
-    /// <param name="root">卡片所在的根元素（从这里递归找 <c>MomentCardControl</c>）.</param>
+    /// <param name="root">页面锚点（取 DispatcherQueue、判断 IsLoaded 用）.</param>
+    /// <param name="cardRoot">卡片所在的容器——只在这个子树里找 <c>MomentCardControl</c>；
+    /// 传页面主列表而不是整页，就能把「已看过」这类侧栏排除在预取之外.</param>
     /// <param name="scrollHostProvider">滚动宿主；渲染时取，避免构造早于 XAML 初始化.</param>
     /// <param name="scheduler">预取调度器（DI 拿不到时传 null，哨兵空转）.</param>
     /// <param name="logger">日志.</param>
@@ -66,11 +71,12 @@ internal sealed class MomentPrefetchSentinel : IDisposable
     public static MomentPrefetchSentinel Attach(
         string ownerKey,
         FrameworkElement root,
+        FrameworkElement cardRoot,
         Func<ScrollView?> scrollHostProvider,
         MediaPrefetchScheduler? scheduler,
         ILogger? logger)
     {
-        var sentinel = new MomentPrefetchSentinel(ownerKey, root, scrollHostProvider, scheduler, logger);
+        var sentinel = new MomentPrefetchSentinel(ownerKey, root, cardRoot, scrollHostProvider, scheduler, logger);
         if (scrollHostProvider() is { } host)
         {
             host.ViewChanged += sentinel.OnViewportChanged;
@@ -165,7 +171,7 @@ internal sealed class MomentPrefetchSentinel : IDisposable
             }
 
             var cards = new List<MomentCardControl>();
-            CollectCards(_root, cards);
+            CollectCards(_cardRoot, cards);
             var viewportWidth = host.ViewportWidth;
             var viewportHeight = host.ViewportHeight;
             if (viewportHeight <= 0 || viewportWidth <= 0)

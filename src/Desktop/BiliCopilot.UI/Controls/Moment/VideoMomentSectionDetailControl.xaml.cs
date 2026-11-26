@@ -197,9 +197,11 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
             return;
         }
 
+        // cardRoot 传主列表（View），不传整页：右栏「已看过」里的卡片不该被预取。
         _prefetchSentinel = MomentPrefetchSentinel.Attach(
             "moment-video-" + Guid.NewGuid().ToString("N"),
             this,
+            View,
             () => View.ScrollHost,
             this.Get<Services.Media.MediaPrefetchScheduler>(),
             this.Get<Microsoft.Extensions.Logging.ILogger<VideoMomentSectionDetailControl>>());
