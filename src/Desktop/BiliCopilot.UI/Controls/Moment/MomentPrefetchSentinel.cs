@@ -26,6 +26,11 @@ namespace BiliCopilot.UI.Controls.Moment;
 /// </summary>
 internal sealed class MomentPrefetchSentinel : IDisposable
 {
+    /// <summary>
+    /// 认为是「在窗口里」的最小可见比例（低于它又没悬停/焦点就不预取）.
+    /// </summary>
+    private const double MinVisibleRatio = 0.02d;
+
     private readonly string _ownerKey;
     private readonly FrameworkElement _root;
     private readonly FrameworkElement _cardRoot;
@@ -38,7 +43,7 @@ internal sealed class MomentPrefetchSentinel : IDisposable
 
     private bool _queued;
     private bool _skippedLogged;
-    private bool _submittedLogged;
+    private string _lastVisibilitySignature = string.Empty;
     private bool _disposed;
 
     private MomentPrefetchSentinel(
@@ -213,6 +218,13 @@ internal sealed class MomentPrefetchSentinel : IDisposable
                     _visibleSince.Remove(videoId);
                 }
 
+                // 只预取「当前窗口里真能看见」的卡片：下一屏和滚出去的都不主动拉。
+                // 悬停/键盘焦点算例外——用户明显在盯它，即使露得很少也预取。
+                if (ratio < MinVisibleRatio && !interaction.IsHovered && !interaction.IsFocused)
+                {
+                    continue;
+                }
+
                 var dwell = ratio > 0 && _visibleSince.TryGetValue(videoId, out var since)
                     ? TimeSpan.FromMilliseconds(now - since)
                     : TimeSpan.Zero;
@@ -241,11 +253,16 @@ internal sealed class MomentPrefetchSentinel : IDisposable
             RebuildCardIndex(cards);
             scheduler.UpdateCandidates(_ownerKey, candidates);
 
-            if (!_submittedLogged)
+            // 只在「可见候选集合发生变化」时记一行，避免滚动时刷屏；
+            // 这样日志里能直接看出「当前窗口里到底有几张卡在预取」.
+            var visibilitySignature = string.Join(
+                ',',
+                candidates.Select(p => p.VideoId).OrderBy(p => p, StringComparer.Ordinal));
+            if (!string.Equals(visibilitySignature, _lastVisibilitySignature, StringComparison.Ordinal))
             {
-                _submittedLogged = true;
+                _lastVisibilitySignature = visibilitySignature;
                 _logger?.LogInformation(
-                    "预取：视口哨兵首次提交 {Count} 个候选（可见 {Visible} 个）",
+                    "预取：窗口内候选 {Count} 张（可见 {Visible}，窗口外不预取）",
                     candidates.Count,
                     candidates.Count(p => p.VisibleRatio > 0));
             }

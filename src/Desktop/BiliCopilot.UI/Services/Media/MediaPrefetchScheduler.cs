@@ -491,7 +491,10 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             var retention = TimeSpan.FromSeconds(Math.Clamp(ReadInt(SettingNames.PrefetchRetentionSeconds, 30), 5, 600));
             var wanted = candidates.Take(MaxCandidatesPerRun).ToList();
 
-            foreach (var candidate in wanted)
+            // 并发上限按设置来（默认 2）：分批跑，每批最多 2 张卡，跑完一批再下一批。
+            // 这样既不会一大片同时开拉，也比一张一张排队快一倍.
+            var parallel = Math.Clamp(service.Options.MaxConcurrent, 1, 4);
+            for (var index = 0; index < wanted.Count; index += parallel)
             {
                 if (generation != owner.Generation)
                 {
@@ -499,65 +502,13 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                 }
 
                 token.ThrowIfCancellationRequested();
-                var entry = GetOrCreateEntry(owner, candidate);
-
-                if (entry.VideoTarget is null)
+                var batch = wanted.Skip(index).Take(parallel).ToList();
+                var results = await Task
+                    .WhenAll(batch.Select(candidate => PrefetchCandidateAsync(candidate, owner, ownerKey, service, maxSeconds, token, generation)))
+                    .ConfigureAwait(false);
+                if (results.Any(cancelled => cancelled))
                 {
-                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Waiting, 0);
-                    await ResolveAndAttachAsync(entry, ownerKey, service, token).ConfigureAwait(false);
-                }
-
-                if (entry.VideoTarget is null)
-                {
-                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
-                    continue;
-                }
-
-                long fetchedBytes = 0;
-                long plannedBytes = 0;
-                foreach (var (stage, seconds) in BuildStages(maxSeconds))
-                {
-                    if (entry.CompletedSeconds >= seconds)
-                    {
-                        continue;
-                    }
-
-                    token.ThrowIfCancellationRequested();
-
-                    // 角标进度：按「这一阶段已拿到的字节 / 目标字节」算，和设置里的目标秒数对齐.
-                    var progress = new BadgeProgress(percent => UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Running, percent));
-                    var outcome = await service
-                        .PrefetchAsync(entry.VideoTarget, stage, maxSeconds, token, progress)
-                        .ConfigureAwait(false);
-                    if (outcome.Cancelled)
-                    {
-                        return;
-                    }
-
-                    fetchedBytes += outcome.ReceivedBytes + outcome.AlreadyCachedBytes;
-                    plannedBytes += outcome.TargetBytes;
-
-                    if (entry.AudioTarget is not null)
-                    {
-                        await service.PrefetchAsync(entry.AudioTarget, stage, maxSeconds, token).ConfigureAwait(false);
-                    }
-
-                    entry.CompletedSeconds = Math.Max(entry.CompletedSeconds, seconds);
-                }
-
-                // 一个字节都没落进缓存（常见原因：上游 403 / 长度探测失败）就别报「已预取」，
-                // 否则角标会骗人。部分成功仍然算完成，但把实得字节写进日志备查.
-                if (fetchedBytes <= 0)
-                {
-                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
-                    _logger.LogWarning(
-                        "预取：{VideoId} 阶段跑完但没拿到字节（目标 {Planned}MiB），角标标记为失败",
-                        candidate.VideoId,
-                        plannedBytes / 1024 / 1024);
-                }
-                else
-                {
-                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+                    return;
                 }
             }
 
@@ -570,6 +521,86 @@ internal sealed class MediaPrefetchScheduler : IDisposable
         {
             _logger.LogWarning(ex, "预取：调度异常（不影响播放）");
         }
+    }
+
+    private async Task<bool> PrefetchCandidateAsync(
+        MediaPrefetchCandidate candidate,
+        OwnerState owner,
+        string ownerKey,
+        MediaPrefetchService service,
+        int maxSeconds,
+        CancellationToken token,
+        long generation)
+    {
+        var entry = GetOrCreateEntry(owner, candidate);
+
+        if (entry.VideoTarget is null)
+        {
+            UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Waiting, 0);
+            await ResolveAndAttachAsync(entry, ownerKey, service, token).ConfigureAwait(false);
+        }
+
+        if (entry.VideoTarget is null)
+        {
+            UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
+            _logger.LogWarning("预取：{VideoId} 解析不出播放地址，跳过", candidate.VideoId);
+            return false;
+        }
+
+        long fetchedBytes = 0;
+        long plannedBytes = 0;
+        foreach (var (stage, seconds) in BuildStages(maxSeconds))
+        {
+            if (entry.CompletedSeconds >= seconds)
+            {
+                continue;
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            // 角标进度：按「这一阶段已拿到的字节 / 目标字节」算，和设置里的目标秒数对齐.
+            var progress = new BadgeProgress(percent => UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Running, percent));
+            var outcome = await service
+                .PrefetchAsync(entry.VideoTarget, stage, maxSeconds, token, progress)
+                .ConfigureAwait(false);
+            if (outcome.Cancelled)
+            {
+                return true;
+            }
+
+            fetchedBytes += outcome.ReceivedBytes + outcome.AlreadyCachedBytes;
+            plannedBytes += outcome.TargetBytes;
+
+            if (entry.AudioTarget is not null)
+            {
+                await service.PrefetchAsync(entry.AudioTarget, stage, maxSeconds, token).ConfigureAwait(false);
+            }
+
+            entry.CompletedSeconds = Math.Max(entry.CompletedSeconds, seconds);
+        }
+
+        // 一个字节都没落进缓存（常见原因：上游 403 / 长度探测失败）就别报「已预取」，
+        // 否则角标会骗人。部分成功仍然算完成，但把实得字节写进日志备查.
+        if (fetchedBytes <= 0)
+        {
+            UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
+            _logger.LogWarning(
+                "预取：{VideoId} 阶段跑完但没拿到字节（目标 {Planned}MiB），角标标记为失败",
+                candidate.VideoId,
+                plannedBytes / 1024 / 1024);
+        }
+        else
+        {
+            UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+            _logger.LogInformation(
+                "预取：{VideoId} 完成，实得 {Fetched}KiB / 目标 {Planned}KiB（阶段上限 {Seconds}s）",
+                candidate.VideoId,
+                fetchedBytes / 1024,
+                plannedBytes / 1024,
+                maxSeconds);
+        }
+
+        return false;
     }
 
     private Entry GetOrCreateEntry(OwnerState owner, MediaPrefetchCandidate candidate)

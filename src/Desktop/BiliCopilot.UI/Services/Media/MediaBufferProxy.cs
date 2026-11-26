@@ -1483,7 +1483,7 @@ public sealed class MediaBufferProxy : IDisposable
 
                 LogMessage(
                     MediaProxyLogLevel.Information,
-                    string.Create(CultureInfo.InvariantCulture, $"探测换头重试：{host} 仍返回 {status}"));
+                    string.Create(CultureInfo.InvariantCulture, $"探测换头重试：{host} 仍返回 {status}（{MediaUrlFingerprint.Describe(registration.Source.Url)}）"));
             }
             catch (Exception ex)
             {
@@ -1545,7 +1545,7 @@ public sealed class MediaBufferProxy : IDisposable
             if (IsRetryable(response.StatusCode))
             {
                 var status = (int)response.StatusCode;
-                LogMessage(MediaProxyLogLevel.Warning, string.Create(CultureInfo.InvariantCulture, $"探测遇到上游 {status}，将退避重试"));
+                LogMessage(MediaProxyLogLevel.Warning, string.Create(CultureInfo.InvariantCulture, $"探测遇到上游 {status}，将退避重试（{MediaUrlFingerprint.Describe(registration.Source.Url)}）"));
 
                 // B 站 CDN 对请求头挑食：常见的是「带 Cookie 被拒」或「要 www 域名的 Referer」。
                 // 与其空转重试，不如换一次请求头试出来，并把结论记到登记上（后续块下载沿用）.
