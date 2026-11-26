@@ -31,6 +31,11 @@ internal sealed class MomentPrefetchSentinel : IDisposable
     /// </summary>
     private const double MinVisibleRatio = 0.02d;
 
+    /// <summary>
+    /// 角标要等卡片在窗口里停这么久才允许出现（毫秒）：滚动过程中不闪.
+    /// </summary>
+    private const int BadgeSettleDelayMs = 400;
+
     private readonly string _ownerKey;
     private readonly FrameworkElement _root;
     private readonly FrameworkElement _cardRoot;
@@ -44,6 +49,8 @@ internal sealed class MomentPrefetchSentinel : IDisposable
     private bool _queued;
     private bool _skippedLogged;
     private string _lastVisibilitySignature = string.Empty;
+    private readonly Dictionary<string, MediaPrefetchScheduler.MediaPrefetchBadge> _pendingBadges = new(StringComparer.Ordinal);
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _badgeTimer;
     private bool _disposed;
 
     private MomentPrefetchSentinel(
@@ -111,6 +118,8 @@ internal sealed class MomentPrefetchSentinel : IDisposable
         }
 
         _disposed = true;
+        StopBadgeTimer();
+        _badgeTimer = null;
         _scheduler?.BadgeChanged -= OnBadgeChanged;
         if (_scrollHostProvider() is { } host)
         {
@@ -260,6 +269,12 @@ internal sealed class MomentPrefetchSentinel : IDisposable
                 }
             }
 
+            // 候选里已经没有的卡片：待放队列也清掉，否则下次进来会先闪一下旧状态.
+            foreach (var staleId in _pendingBadges.Keys.Where(id => !currentIds.Contains(id)).ToList())
+            {
+                _pendingBadges.Remove(staleId);
+            }
+
             RebuildCardIndex(cards);
             scheduler.UpdateCandidates(_ownerKey, candidates);
 
@@ -320,17 +335,92 @@ internal sealed class MomentPrefetchSentinel : IDisposable
 
         _root.DispatcherQueue.TryEnqueue(() =>
         {
-            if (_disposed || !_cardsByVideo.TryGetValue(badge.VideoId, out var cards))
+            if (_disposed || !_cardsByVideo.ContainsKey(badge.VideoId))
             {
                 return;
             }
 
-            foreach (var card in cards)
+            // 收起的信号立刻生效（不能留半截状态）；要「出现」的先压住，
+            // 等这张卡在窗口里停够 BadgeSettleDelayMs 再放出来，避免滚动时一路闪现.
+            if (badge.State == MediaPrefetchScheduler.MediaPrefetchBadgeState.None)
             {
-                ApplyBadge(card, badge);
+                _pendingBadges.Remove(badge.VideoId);
+                ApplyToCards(badge.VideoId, null);
+                return;
             }
+
+            _pendingBadges[badge.VideoId] = badge;
+            FlushPendingBadges();
         });
     }
+
+    private void ApplyToCards(string videoId, MediaPrefetchScheduler.MediaPrefetchBadge? badge)
+    {
+        if (!_cardsByVideo.TryGetValue(videoId, out var cards))
+        {
+            return;
+        }
+
+        foreach (var card in cards)
+        {
+            ApplyBadge(card, badge);
+        }
+    }
+
+    /// <summary>
+    /// 把「已经停稳」的角标放出来；还在滚动中的继续压着，由定时器下一拍再试.
+    /// </summary>
+    private void FlushPendingBadges()
+    {
+        if (_disposed || _pendingBadges.Count == 0)
+        {
+            StopBadgeTimer();
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        foreach (var pair in _pendingBadges.ToList())
+        {
+            if (!_visibleSince.TryGetValue(pair.Key, out var since)
+                || now - since < BadgeSettleDelayMs)
+            {
+                continue;
+            }
+
+            _pendingBadges.Remove(pair.Key);
+            ApplyToCards(pair.Key, pair.Value);
+        }
+
+        if (_pendingBadges.Count == 0)
+        {
+            StopBadgeTimer();
+        }
+        else
+        {
+            EnsureBadgeTimer();
+        }
+    }
+
+    private void EnsureBadgeTimer()
+    {
+        if (_badgeTimer is not null)
+        {
+            if (!_badgeTimer.IsRunning)
+            {
+                _badgeTimer.Start();
+            }
+
+            return;
+        }
+
+        _badgeTimer = _root.DispatcherQueue.CreateTimer();
+        _badgeTimer.Interval = TimeSpan.FromMilliseconds(120);
+        _badgeTimer.IsRepeating = true;
+        _badgeTimer.Tick += (_, _) => FlushPendingBadges();
+        _badgeTimer.Start();
+    }
+
+    private void StopBadgeTimer() => _badgeTimer?.Stop();
 
     private static void ApplyBadge(MomentCardControl card, MediaPrefetchScheduler.MediaPrefetchBadge? badge)
     {

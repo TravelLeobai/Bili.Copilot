@@ -1,7 +1,10 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 
 namespace BiliCopilot.UI.Controls.Components;
@@ -160,8 +163,73 @@ public sealed class MomentPrefetchBadgeHandle
             _checkIcon.Visibility = Visibility.Collapsed;
         }
 
-        _root.Visibility = _pendingVisible && !string.IsNullOrEmpty(_pendingText)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        var shouldShow = _pendingVisible && !string.IsNullOrEmpty(_pendingText);
+        var wasVisible = _root.Visibility == Visibility.Visible;
+        _root.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
+
+        if (shouldShow && !wasVisible)
+        {
+            PlayAppearAnimation();
+        }
+    }
+
+    /// <summary>
+    /// 出现动画：淡入 + 轻微放大（0.86 → 1）。
+    /// 用合成层动画而不是 Storyboard，省得每次显示都动一棵可视化树节点.
+    /// </summary>
+    private void PlayAppearAnimation()
+    {
+        if (_root is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(_root);
+            var compositor = visual.Compositor;
+
+            // 缩放中心取元素中心；首帧 ActualWidth 可能还是 0，那就等布局好再补.
+            if (_root.ActualWidth > 0 && _root.ActualHeight > 0)
+            {
+                visual.CenterPoint = new Vector3((float)(_root.ActualWidth / 2), (float)(_root.ActualHeight / 2), 0f);
+            }
+            else
+            {
+                _root.SizeChanged += OnFirstSizeChanged;
+            }
+
+            var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1f));
+
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, 0f);
+            fade.InsertKeyFrame(1f, 1f, easing);
+            fade.Duration = TimeSpan.FromMilliseconds(180);
+
+            var scale = compositor.CreateVector3KeyFrameAnimation();
+            scale.InsertKeyFrame(0f, new Vector3(0.86f, 0.86f, 1f));
+            scale.InsertKeyFrame(1f, Vector3.One, easing);
+            scale.Duration = TimeSpan.FromMilliseconds(180);
+
+            visual.StartAnimation("Opacity", fade);
+            visual.StartAnimation("Scale", scale);
+        }
+        catch (Exception)
+        {
+            // 动画失败不影响角标可用性.
+            _root.Opacity = 1;
+        }
+    }
+
+    private void OnFirstSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_root is null || _root.ActualWidth <= 0 || _root.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        _root.SizeChanged -= OnFirstSizeChanged;
+        var visual = ElementCompositionPreview.GetElementVisual(_root);
+        visual.CenterPoint = new Vector3((float)(_root.ActualWidth / 2), (float)(_root.ActualHeight / 2), 0f);
     }
 }
