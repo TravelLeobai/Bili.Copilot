@@ -549,6 +549,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
 
         long fetchedBytes = 0;
         long plannedBytes = 0;
+        var stagesRun = 0;
         foreach (var (stage, seconds) in BuildStages(maxSeconds))
         {
             if (entry.CompletedSeconds >= seconds)
@@ -557,6 +558,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             }
 
             token.ThrowIfCancellationRequested();
+            stagesRun++;
 
             // 角标进度：按「这一阶段已拿到的字节 / 目标字节」算，和设置里的目标秒数对齐.
             var progress = new BadgeProgress(percent => UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Running, percent));
@@ -583,9 +585,19 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             entry.CompletedSeconds = Math.Max(entry.CompletedSeconds, seconds);
         }
 
+        // 这一轮一个阶段都没跑 = 之前已经拉满了（卡片仍可见，评估又跑了一次）。
+        // 这种情况什么都不用干、也不能判失败，保持「已预取」.
+        if (stagesRun == 0)
+        {
+            UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+            return false;
+        }
+
+        entry.TotalFetchedBytes += fetchedBytes;
+
         // 一个字节都没落进缓存（常见原因：上游 403 / 长度探测失败）就别报「已预取」，
-        // 否则角标会骗人。部分成功仍然算完成，但把实得字节写进日志备查.
-        if (fetchedBytes <= 0)
+        // 否则角标会骗人。判定用「跨评估累计」的字节数，避免第二轮把已成功的改成失败.
+        if (fetchedBytes <= 0 && entry.TotalFetchedBytes <= 0)
         {
             UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
             _logger.LogWarning(
@@ -597,9 +609,10 @@ internal sealed class MediaPrefetchScheduler : IDisposable
         {
             UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
             _logger.LogInformation(
-                "预取：{VideoId} 完成，实得 {Fetched}KiB / 目标 {Planned}KiB（阶段上限 {Seconds}s）",
+                "预取：{VideoId} 完成，本轮实得 {Fetched}KiB / 累计 {Total}KiB / 目标 {Planned}KiB（阶段上限 {Seconds}s）",
                 candidate.VideoId,
                 fetchedBytes / 1024,
+                entry.TotalFetchedBytes / 1024,
                 plannedBytes / 1024,
                 maxSeconds);
         }
@@ -819,6 +832,13 @@ internal sealed class MediaPrefetchScheduler : IDisposable
         public long LastVisibleTicks { get; set; }
 
         public int CompletedSeconds { get; set; }
+
+        /// <summary>
+        /// 这条目累计真正拿到的字节（跨多次评估累加）。判「有没有白拉」要看它，
+        /// 不能只看单次循环——第二轮评估时各阶段早就完成了，循环一次都不跑，
+        /// 单次统计必然是 0，会把「已预取」误判成失败.
+        /// </summary>
+        public long TotalFetchedBytes { get; set; }
 
         public bool Resolving { get; set; }
     }
