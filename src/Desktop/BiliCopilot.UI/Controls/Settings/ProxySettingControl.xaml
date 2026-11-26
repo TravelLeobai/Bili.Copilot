@@ -156,6 +156,13 @@
                     <ToggleSwitch IsOn="{x:Bind ViewModel.PrefetchPauseDuringPlayback, Mode=TwoWay}" />
                 </base:SettingsCard>
 
+                <base:SettingsCard Description="画质解锁走第三方服务器，返回档位可能与本地解析不同，导致预取的缓存对不上、那段字节白拉；打开这里就接受这个代价" Header="画质解锁时也预取">
+                    <base:SettingsCard.HeaderIcon>
+                        <ic:SymbolIcon Symbol="ArrowSwap" />
+                    </base:SettingsCard.HeaderIcon>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.PrefetchWhenQualityUnlocked, Mode=TwoWay}" />
+                </base:SettingsCard>
+
                 <base:SettingsCard Description="{x:Bind ViewModel.PrefetchStatusText, Mode=OneWay}" Header="预取统计">
                     <base:SettingsCard.HeaderIcon>
                         <ic:SymbolIcon Symbol="Poll" />

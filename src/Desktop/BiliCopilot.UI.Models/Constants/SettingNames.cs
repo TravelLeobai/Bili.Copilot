@@ -274,6 +274,15 @@ public enum SettingNames
     /// 正在播放时是否暂停其它卡片的预取（默认 true）.
     /// </summary>
     PrefetchPauseDuringPlayback,
+
+    /// <summary>
+    /// 画质解锁开着时是否也做预取.
+    /// <para>
+    /// 默认关闭：解锁走第三方服务器，返回的档位与本地 playurl 可能不一致，
+    /// 预取算出的缓存键对不上，那段字节就白拉了。打开后接受这个代价换取「解锁时也有角标/预取」。
+    /// </para>
+    /// </summary>
+    PrefetchWhenQualityUnlocked,
 }
 
 

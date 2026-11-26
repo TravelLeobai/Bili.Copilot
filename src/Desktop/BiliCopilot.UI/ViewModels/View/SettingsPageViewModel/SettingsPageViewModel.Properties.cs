@@ -211,6 +211,12 @@ public sealed partial class SettingsPageViewModel
     private bool _prefetchPauseDuringPlayback = true;
 
     /// <summary>
+    /// 画质解锁开着时是否也做预取（默认关：解锁档位可能与本地不一致，预取会白拉）.
+    /// </summary>
+    [ObservableProperty]
+    private bool _prefetchWhenQualityUnlocked;
+
+    /// <summary>
     /// 预取统计摘要（诊断用）.
     /// </summary>
     [ObservableProperty]

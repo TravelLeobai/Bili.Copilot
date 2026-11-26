@@ -115,6 +115,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         PrefetchRetentionSeconds = SettingsToolkit.ReadLocalSetting(SettingNames.PrefetchRetentionSeconds, 30);
         PrefetchOnMeteredNetwork = SettingsToolkit.ReadLocalSetting(SettingNames.PrefetchOnMeteredNetwork, false);
         PrefetchPauseDuringPlayback = SettingsToolkit.ReadLocalSetting(SettingNames.PrefetchPauseDuringPlayback, true);
+        PrefetchWhenQualityUnlocked = SettingsToolkit.ReadLocalSetting(SettingNames.PrefetchWhenQualityUnlocked, false);
         ReplaceCdnEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.ReplaceCdnEnabled, true);
         CdnReplaceMode = SettingsToolkit.ReadLocalSetting(SettingNames.CdnReplaceMode, CdnReplaceMode.PcdnOnly);
         CdnReplaceModeIndex = (int)CdnReplaceMode;
@@ -668,6 +669,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnPrefetchOnMeteredNetworkChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.PrefetchOnMeteredNetwork, value);
+
+    partial void OnPrefetchWhenQualityUnlockedChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.PrefetchWhenQualityUnlocked, value);
 
     partial void OnPrefetchPauseDuringPlaybackChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.PrefetchPauseDuringPlayback, value);

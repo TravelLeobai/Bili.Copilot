@@ -292,9 +292,9 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             return "未启用：「主动预取」没开";
         }
 
-        if (QualityUnlockService.IsEnabled)
+        if (QualityUnlockService.IsEnabled && !ReadBool(SettingNames.PrefetchWhenQualityUnlocked, false))
         {
-            return "已启用但不会预取：画质解锁开着（两次解析档位可能不同，缓存对不上，故跳过）";
+            return "已启用但不会预取：画质解锁开着（档位可能与本地解析不一致，缓存对不上）；要强制请在「主动预取」里打开「画质解锁时也预取」";
         }
 
         return "已启用，尚未触发：打开「动态 → 视频」页并滚动一下，视口哨兵会在停稳后开始预取";
@@ -431,12 +431,13 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             return;
         }
 
-        if (QualityUnlockService.IsEnabled)
+            if (QualityUnlockService.IsEnabled && !ReadBool(SettingNames.PrefetchWhenQualityUnlocked, false))
             {
                 if (!_unlockSkipLogged)
                 {
                     _unlockSkipLogged = true;
-                    _logger.LogInformation("预取：画质解锁开启时不做预取（两次解析可能落在不同档位，缓存对不上）");
+                    _logger.LogInformation(
+                        "预取：画质解锁开启时不做预取（两次解析可能落在不同档位，缓存对不上）；要强制预取请打开「画质解锁时也预取」");
                 }
 
                 return;
@@ -512,6 +513,8 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                     continue;
                 }
 
+                long fetchedBytes = 0;
+                long plannedBytes = 0;
                 foreach (var (stage, seconds) in BuildStages(maxSeconds))
                 {
                     if (entry.CompletedSeconds >= seconds)
@@ -531,6 +534,9 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                         return;
                     }
 
+                    fetchedBytes += outcome.ReceivedBytes + outcome.AlreadyCachedBytes;
+                    plannedBytes += outcome.TargetBytes;
+
                     if (entry.AudioTarget is not null)
                     {
                         await service.PrefetchAsync(entry.AudioTarget, stage, maxSeconds, token).ConfigureAwait(false);
@@ -539,7 +545,20 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                     entry.CompletedSeconds = Math.Max(entry.CompletedSeconds, seconds);
                 }
 
-                UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+                // 一个字节都没落进缓存（常见原因：上游 403 / 长度探测失败）就别报「已预取」，
+                // 否则角标会骗人。部分成功仍然算完成，但把实得字节写进日志备查.
+                if (fetchedBytes <= 0)
+                {
+                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
+                    _logger.LogWarning(
+                        "预取：{VideoId} 阶段跑完但没拿到字节（目标 {Planned}MiB），角标标记为失败",
+                        candidate.VideoId,
+                        plannedBytes / 1024 / 1024);
+                }
+                else
+                {
+                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+                }
             }
 
             SweepStaleEntries(owner, wanted, retention, service);
