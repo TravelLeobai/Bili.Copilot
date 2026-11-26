@@ -42,6 +42,12 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
     public static readonly DependencyProperty PrefetchBadgeIsBusyProperty = DependencyProperty.Register(
         nameof(PrefetchBadgeIsBusy), typeof(bool), typeof(MomentCardControl), new PropertyMetadata(false));
 
+    /// <summary>
+    /// 预取角标末尾的图标：check / cross / 空字符串.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeIconProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeIcon), typeof(string), typeof(MomentCardControl), new PropertyMetadata(string.Empty));
+
     private CardControl _rootCard;
 
     /// <summary>
@@ -78,6 +84,15 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
     {
         get => (bool)GetValue(PrefetchBadgeIsBusyProperty);
         set => SetValue(PrefetchBadgeIsBusyProperty, value);
+    }
+
+    /// <summary>
+    /// 预取角标末尾的图标（check / cross / 空）.
+    /// </summary>
+    public string PrefetchBadgeIcon
+    {
+        get => (string)GetValue(PrefetchBadgeIconProperty);
+        set => SetValue(PrefetchBadgeIconProperty, value);
     }
 
     /// <summary>

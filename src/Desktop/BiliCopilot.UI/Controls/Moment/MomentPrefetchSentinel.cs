@@ -306,6 +306,7 @@ internal sealed class MomentPrefetchSentinel : IDisposable
             card.PrefetchBadgeVisibility = Visibility.Collapsed;
             card.PrefetchBadgeText = string.Empty;
             card.PrefetchBadgeIsBusy = false;
+            card.PrefetchBadgeIcon = string.Empty;
             return;
         }
 
@@ -314,18 +315,22 @@ internal sealed class MomentPrefetchSentinel : IDisposable
             case MediaPrefetchScheduler.MediaPrefetchBadgeState.Waiting:
                 card.PrefetchBadgeText = "预取排队";
                 card.PrefetchBadgeIsBusy = true;
+                card.PrefetchBadgeIcon = string.Empty;
                 break;
             case MediaPrefetchScheduler.MediaPrefetchBadgeState.Running:
                 card.PrefetchBadgeText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"预取 {value.Percent}%");
                 card.PrefetchBadgeIsBusy = true;
+                card.PrefetchBadgeIcon = string.Empty;
                 break;
             case MediaPrefetchScheduler.MediaPrefetchBadgeState.Done:
                 card.PrefetchBadgeText = "已预取";
                 card.PrefetchBadgeIsBusy = false;
+                card.PrefetchBadgeIcon = "check";
                 break;
             default:
                 card.PrefetchBadgeText = "预取失败";
                 card.PrefetchBadgeIsBusy = false;
+                card.PrefetchBadgeIcon = "cross";
                 break;
         }
 

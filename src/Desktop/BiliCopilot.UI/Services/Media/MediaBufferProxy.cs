@@ -187,6 +187,21 @@ public sealed class MediaProxyRegistration : IDisposable
     public MediaStreamSourceDescriptor Source { get; }
 
     /// <summary>
+    /// 访问上游时不带 Cookie（探测发现带 Cookie 会 403 时自动置位）.
+    /// </summary>
+    internal bool SuppressCookie { get; set; }
+
+    /// <summary>
+    /// 访问上游时不带 Referer（探测发现带 Referer 反而被拒时自动置位）.
+    /// </summary>
+    internal bool SuppressReferer { get; set; }
+
+    /// <summary>
+    /// 已经做过一次「换请求头」诊断，避免每次 403 都重来.
+    /// </summary>
+    internal bool HeaderDiagnosed { get; set; }
+
+    /// <summary>
     /// 媒体身份.
     /// </summary>
     public MediaStreamIdentity Identity => Source.Identity;
@@ -1324,12 +1339,12 @@ public sealed class MediaBufferProxy : IDisposable
             request.Headers.TryAddWithoutValidation("User-Agent", source.UserAgent);
         }
 
-        if (!string.IsNullOrEmpty(source.Referer))
+        if (!string.IsNullOrEmpty(source.Referer) && !registration.SuppressReferer)
         {
             request.Headers.TryAddWithoutValidation("Referer", source.Referer);
         }
 
-        if (!string.IsNullOrEmpty(source.Cookie))
+        if (!string.IsNullOrEmpty(source.Cookie) && !registration.SuppressCookie)
         {
             request.Headers.TryAddWithoutValidation("Cookie", source.Cookie);
         }
@@ -1415,8 +1430,110 @@ public sealed class MediaBufferProxy : IDisposable
     }
 
     /// <summary>
-    /// 探测一次；返回 null 表示「可重试的失败」.
+    /// 上游 403 时换请求头试一次：先去掉 Cookie，再连 Referer 一起去掉。
+    /// 找到能用的组合就记到登记上，后续块下载沿用同一套头，避免每块都撞 403。
     /// </summary>
+    /// <param name="registration">登记.</param>
+    /// <param name="firstStatus">第一次失败的状态码.</param>
+    /// <returns>探测结果；都不通返回 <see langword="null"/>（交给外层重试）.</returns>
+    private async Task<bool?> DiagnoseHeaderVariantAsync(MediaProxyRegistration registration, int firstStatus)
+    {
+        var host = TryGetHost(registration.Source.Url);
+
+        for (var variant = 0; variant < 4; variant++)
+        {
+            if (variant == 0)
+            {
+                registration.SuppressCookie = true;
+            }
+            else if (variant == 1)
+            {
+                registration.SuppressReferer = true;
+            }
+
+            // 第 3、4 轮换 Range 形状：有的 CDN 边沿对 bytes=0-0（1 字节）判异常，对 1KiB 探测放行.
+            var range = variant switch
+            {
+                2 => "bytes=0-1023",
+                3 => null,
+                _ => "bytes=0-0",
+            };
+
+            try
+            {
+                using var request = CreateUpstreamRequest(registration, range);
+                using var timeout = CreateUpstreamTimeout(ProxyToken);
+                Interlocked.Increment(ref _upstreamRequests);
+                using var response = await _upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                var status = (int)response.StatusCode;
+                if (status is 200 or 206 or 416)
+                {
+                    var label = variant switch
+                    {
+                        0 => "去掉 Cookie",
+                        1 => "去掉 Cookie 与 Referer",
+                        2 => "改用 bytes=0-1023 探测",
+                        _ => "不带 Range 探测",
+                    };
+                    LogMessage(
+                        MediaProxyLogLevel.Information,
+                        string.Create(CultureInfo.InvariantCulture, $"探测 {firstStatus} 后改为{label}即可用（{host}），后续沿用这套请求头"));
+                    return await ApplyProbeResponseAsync(registration, response, status);
+                }
+
+                LogMessage(
+                    MediaProxyLogLevel.Information,
+                    string.Create(CultureInfo.InvariantCulture, $"探测换头重试：{host} 仍返回 {status}"));
+            }
+            catch (Exception ex)
+            {
+                LogMessage(MediaProxyLogLevel.Warning, "探测换头重试异常：" + ex.GetType().Name);
+            }
+        }
+
+        return null;
+    }
+
+    private static string TryGetHost(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "?";
+
+    private async Task<bool?> ApplyProbeResponseAsync(MediaProxyRegistration registration, HttpResponseMessage response, int status)
+    {
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+        {
+            var rangeHeader = response.Content.Headers.ContentRange;
+            if (rangeHeader is { Length: { } total })
+            {
+                registration.Lease.Length = total;
+                registration.SupportsRange = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        if (response.StatusCode == (HttpStatusCode)416)
+        {
+            registration.Lease.Length = 0;
+            registration.SupportsRange = true;
+            return true;
+        }
+
+        if (response.StatusCode == HttpStatusCode.OK)
+        {
+            if (response.Content.Headers.ContentLength is { } value && value >= 0)
+            {
+                registration.Lease.Length = value;
+                registration.SupportsRange = false;
+                LogMessage(MediaProxyLogLevel.Information, "上游不支持 Range，降级为整段透传");
+                return true;
+            }
+        }
+
+        LogMessage(MediaProxyLogLevel.Warning, string.Create(CultureInfo.InvariantCulture, $"长度探测失败，上游状态：{status}"));
+        return false;
+    }
+
     private async Task<bool?> ProbeOnceAsync(MediaProxyRegistration registration)
     {
         try
@@ -1427,7 +1544,17 @@ public sealed class MediaBufferProxy : IDisposable
             using var response = await _upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (IsRetryable(response.StatusCode))
             {
-                LogMessage(MediaProxyLogLevel.Warning, string.Create(CultureInfo.InvariantCulture, $"探测遇到上游 {(int)response.StatusCode}，将退避重试"));
+                var status = (int)response.StatusCode;
+                LogMessage(MediaProxyLogLevel.Warning, string.Create(CultureInfo.InvariantCulture, $"探测遇到上游 {status}，将退避重试"));
+
+                // B 站 CDN 对请求头挑食：常见的是「带 Cookie 被拒」或「要 www 域名的 Referer」。
+                // 与其空转重试，不如换一次请求头试出来，并把结论记到登记上（后续块下载沿用）.
+                if (!registration.HeaderDiagnosed)
+                {
+                    registration.HeaderDiagnosed = true;
+                    return await DiagnoseHeaderVariantAsync(registration, status);
+                }
+
                 return null;
             }
 

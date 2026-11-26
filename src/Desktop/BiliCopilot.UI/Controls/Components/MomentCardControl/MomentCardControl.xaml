@@ -15,6 +15,7 @@
                     <Grid Opacity="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.OpenedCardOpacity}">
                         <base:CardControl x:Name="RootCard">
                             <local:VideoMomentPresenter
+                                PrefetchBadgeIcon="{TemplateBinding PrefetchBadgeIcon}"
                                 PrefetchBadgeIsBusy="{TemplateBinding PrefetchBadgeIsBusy}"
                                 PrefetchBadgeText="{TemplateBinding PrefetchBadgeText}"
                                 PrefetchBadgeVisibility="{TemplateBinding PrefetchBadgeVisibility}"

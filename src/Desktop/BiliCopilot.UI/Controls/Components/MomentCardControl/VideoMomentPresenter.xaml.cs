@@ -41,6 +41,13 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
         nameof(PrefetchBadgeIsBusy), typeof(bool), typeof(VideoMomentPresenter),
         new PropertyMetadata(false, OnPrefetchBadgeChanged));
 
+    /// <summary>
+    /// 预取角标末尾的图标：check / cross / 空.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeIconProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeIcon), typeof(string), typeof(VideoMomentPresenter),
+        new PropertyMetadata(string.Empty, OnPrefetchBadgeChanged));
+
     private readonly MomentPrefetchBadgeHandle _prefetchBadge = new();
 
     private ReactorHostControl? _host;
@@ -82,6 +89,15 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
     }
 
     /// <summary>
+    /// 预取角标末尾的图标（check / cross / 空）.
+    /// </summary>
+    public string PrefetchBadgeIcon
+    {
+        get => (string)GetValue(PrefetchBadgeIconProperty);
+        set => SetValue(PrefetchBadgeIconProperty, value);
+    }
+
+    /// <summary>
     /// 预取是否进行中.
     /// </summary>
     public bool PrefetchBadgeIsBusy
@@ -104,7 +120,8 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
         => _prefetchBadge.Apply(
             PrefetchBadgeText,
             PrefetchBadgeIsBusy,
-            PrefetchBadgeVisibility == Visibility.Visible);
+            PrefetchBadgeVisibility == Visibility.Visible,
+            PrefetchBadgeIcon);
 
     private void OnLoaded(object sender, RoutedEventArgs e) => Mount();
 
