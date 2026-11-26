@@ -59,6 +59,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         PlayerSpeedEnhancement = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedEnhancement, false);
         GlobalPlayerSpeed = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedShare, true);
         DanmakuJumpEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpEnabled, true);
+        // 这行之前漏了：值只在 OnBlockLowLevelUsersChanged 里写回，启动时从不读，
+        // 于是每次重启都回落到 false —— 用户看到的就是「开关留不住」.
+        BlockLowLevelUsers = SettingsToolkit.ReadLocalSetting(SettingNames.BlockLowLevelUsers, false);
         HideWhenCloseWindow = SettingsToolkit.ReadLocalSetting(SettingNames.HideWhenCloseWindow, false);
         IsNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsNotificationEnabled, true);
         IsVideoMomentNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsVideoMomentNotificationEnabled, true);

@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.Input;
@@ -96,6 +97,28 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
                 SortType == CommentSortType.Hot ? 2 : 0);
             _preventLoadMore = view.IsEnd;
 
+            // 「屏蔽低等级用户」开着时才额外拉一次等级：内核的 UserProfile 没有等级字段，
+            // 只能按同一页、同一排序取原始 JSON 拿 rpid → current_level。关着时零开销.
+            var hiddenRpids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var hiddenCount = 0;
+            if (UserLevelFilter.IsEnabled && !string.IsNullOrEmpty(Id))
+            {
+                var levels = await Services.CommentLevelEnricher.FetchAsync(
+                    Id,
+                    (int)_targetType,
+                    _page,
+                    cookie,
+                    _logger,
+                    SortType == CommentSortType.Hot ? 2 : 0);
+                foreach (var pair in levels)
+                {
+                    if (UserLevelFilter.ShouldHide(pair.Value))
+                    {
+                        hiddenRpids.Add(pair.Key);
+                    }
+                }
+            }
+
             // 视频自己的投票（不在任何一条评论里）：只在第一页查一次，之后再翻页不再请求.
             if (!_videoVoteChecked)
             {
@@ -110,10 +133,21 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
 
             foreach (var item in view.Comments)
             {
+                if (hiddenRpids.Contains(item.Id))
+                {
+                    hiddenCount++;
+                    continue;
+                }
+
                 if (!Comments.Any(p => p.Data.Data.Equals(item)))
                 {
                     Comments.Add(new CommentDetailViewModel(new CommentItemViewModel(item, _service, SetReplyTarget, cookie), ShowMore, _service));
                 }
+            }
+
+            if (hiddenCount > 0)
+            {
+                _logger.LogInformation("评论：按「屏蔽低等级用户」隐藏 {Count} 条（等级 < {Min}）", hiddenCount, UserLevelFilter.MinLevel);
             }
 
             _offset = view.NextOffset;
