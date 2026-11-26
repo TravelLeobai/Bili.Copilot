@@ -54,6 +54,78 @@ internal sealed class MediaPrefetchScheduler : IDisposable
     /// <summary>
     /// 预取是否真的会工作：设置里的「预取」开关 + 「媒体字节缓存代理」开关都得开.
     /// </summary>
+    /// <summary>
+    /// 卡片角标状态（动态页视频卡片右上角那个胶囊）.
+    /// </summary>
+    public enum MediaPrefetchBadgeState
+    {
+        /// <summary>没有状态（不在预取计划里）.</summary>
+        None = 0,
+
+        /// <summary>已排进队列，还没开始拉.</summary>
+        Waiting = 1,
+
+        /// <summary>正在拉字节.</summary>
+        Running = 2,
+
+        /// <summary>计划内的阶段都拉完了.</summary>
+        Done = 3,
+
+        /// <summary>失败（解析不到、上游报错等）.</summary>
+        Failed = 4,
+    }
+
+    /// <summary>
+    /// 一张卡片的预取角标快照.
+    /// </summary>
+    /// <param name="VideoId">视频 id.</param>
+    /// <param name="State">状态.</param>
+    /// <param name="Percent">进度百分比（0~100；只有 Running 有意义）.</param>
+    public readonly record struct MediaPrefetchBadge(string VideoId, MediaPrefetchBadgeState State, int Percent);
+
+    /// <summary>
+    /// 卡片角标发生变化（可能在后台线程触发，订阅方自己切回 UI 线程）.
+    /// </summary>
+    public event Action<MediaPrefetchBadge>? BadgeChanged;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, MediaPrefetchBadge> _badges = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 取某个视频当前的预取角标状态.
+    /// </summary>
+    /// <param name="videoId">视频 id.</param>
+    /// <returns>状态；没有记录时返回 <see langword="null"/>.</returns>
+    public MediaPrefetchBadge? GetBadge(string videoId)
+        => !string.IsNullOrEmpty(videoId) && _badges.TryGetValue(videoId, out var badge) ? badge : null;
+
+    private void UpdateBadge(string videoId, MediaPrefetchBadgeState state, int percent)
+    {
+        if (string.IsNullOrEmpty(videoId))
+        {
+            return;
+        }
+
+        var clamped = Math.Clamp(percent, 0, 100);
+        var badge = new MediaPrefetchBadge(videoId, state, clamped);
+        if (_badges.TryGetValue(videoId, out var existing) && existing.Equals(badge))
+        {
+            return;
+        }
+
+        _badges[videoId] = badge;
+        try
+        {
+            BadgeChanged?.Invoke(badge);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "预取：角标更新回调抛异常（忽略）");
+        }
+    }
+
+    /// <summary>
+    /// 预取是否真的会工作：设置里的「预取」开关 + 「媒体字节缓存代理」开关都得开.
+    /// </summary>
     public bool IsEnabled
     {
         get
@@ -430,11 +502,13 @@ internal sealed class MediaPrefetchScheduler : IDisposable
 
                 if (entry.VideoTarget is null)
                 {
+                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Waiting, 0);
                     await ResolveAndAttachAsync(entry, ownerKey, service, token).ConfigureAwait(false);
                 }
 
                 if (entry.VideoTarget is null)
                 {
+                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
                     continue;
                 }
 
@@ -446,8 +520,11 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                     }
 
                     token.ThrowIfCancellationRequested();
+
+                    // 角标进度：按「这一阶段已拿到的字节 / 目标字节」算，和设置里的目标秒数对齐.
+                    var progress = new BadgeProgress(percent => UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Running, percent));
                     var outcome = await service
-                        .PrefetchAsync(entry.VideoTarget, stage, maxSeconds, token)
+                        .PrefetchAsync(entry.VideoTarget, stage, maxSeconds, token, progress)
                         .ConfigureAwait(false);
                     if (outcome.Cancelled)
                     {
@@ -461,6 +538,8 @@ internal sealed class MediaPrefetchScheduler : IDisposable
 
                     entry.CompletedSeconds = Math.Max(entry.CompletedSeconds, seconds);
                 }
+
+                UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
             }
 
             SweepStaleEntries(owner, wanted, retention, service);
@@ -688,5 +767,25 @@ internal sealed class MediaPrefetchScheduler : IDisposable
         public int CompletedSeconds { get; set; }
 
         public bool Resolving { get; set; }
+    }
+
+    /// <summary>
+    /// 把 <see cref="MediaPrefetchService"/> 的进度回调换算成角标百分比.
+    /// 直接实现 <see cref="IProgress{T}"/>（不用 <c>Progress&lt;T&gt;</c>）：后者会 Post 到构造时的
+    /// 同步上下文，而这里是在线程池回调里，没必要绕一圈.
+    /// </summary>
+    private sealed class BadgeProgress : IProgress<MediaPrefetchProgress>
+    {
+        private readonly Action<int> _report;
+
+        public BadgeProgress(Action<int> report) => _report = report;
+
+        public void Report(MediaPrefetchProgress value)
+        {
+            var percent = value.TargetBytes <= 0
+                ? 0
+                : (int)Math.Clamp(value.CompletedBytes * 100L / value.TargetBytes, 0, 100);
+            _report(percent);
+        }
     }
 }

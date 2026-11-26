@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -24,6 +24,24 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
     public static readonly DependencyProperty PreserveCoverAspectRatioProperty = DependencyProperty.Register(
         nameof(PreserveCoverAspectRatio), typeof(bool), typeof(MomentCardControl), new PropertyMetadata(false));
 
+    /// <summary>
+    /// 预取角标的文字（空字符串时角标不显示）.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeTextProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeText), typeof(string), typeof(MomentCardControl), new PropertyMetadata(string.Empty));
+
+    /// <summary>
+    /// 预取角标是否显示.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeVisibilityProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeVisibility), typeof(Visibility), typeof(MomentCardControl), new PropertyMetadata(Visibility.Collapsed));
+
+    /// <summary>
+    /// 预取是否还在进行（决定转圈是否转）.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeIsBusyProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeIsBusy), typeof(bool), typeof(MomentCardControl), new PropertyMetadata(false));
+
     private CardControl _rootCard;
 
     /// <summary>
@@ -33,6 +51,33 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
     {
         get => (bool)GetValue(PreserveCoverAspectRatioProperty);
         set => SetValue(PreserveCoverAspectRatioProperty, value);
+    }
+
+    /// <summary>
+    /// 预取角标文字（「预取 42%」/「已预取」/「预取失败」）.
+    /// </summary>
+    public string PrefetchBadgeText
+    {
+        get => (string)GetValue(PrefetchBadgeTextProperty);
+        set => SetValue(PrefetchBadgeTextProperty, value);
+    }
+
+    /// <summary>
+    /// 预取角标的显示状态.
+    /// </summary>
+    public Visibility PrefetchBadgeVisibility
+    {
+        get => (Visibility)GetValue(PrefetchBadgeVisibilityProperty);
+        set => SetValue(PrefetchBadgeVisibilityProperty, value);
+    }
+
+    /// <summary>
+    /// 预取是否仍在进行.
+    /// </summary>
+    public bool PrefetchBadgeIsBusy
+    {
+        get => (bool)GetValue(PrefetchBadgeIsBusyProperty);
+        set => SetValue(PrefetchBadgeIsBusyProperty, value);
     }
 
     /// <summary>

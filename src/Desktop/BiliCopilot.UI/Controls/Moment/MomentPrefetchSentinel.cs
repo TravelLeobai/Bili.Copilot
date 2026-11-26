@@ -33,6 +33,7 @@ internal sealed class MomentPrefetchSentinel : IDisposable
     private readonly ILogger? _logger;
     private readonly Dictionary<MomentCardControl, CardInteraction> _interactions = new();
     private readonly Dictionary<string, long> _visibleSince = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<MomentCardControl>> _cardsByVideo = new(StringComparer.Ordinal);
 
     private bool _queued;
     private bool _skippedLogged;
@@ -76,6 +77,11 @@ internal sealed class MomentPrefetchSentinel : IDisposable
             host.SizeChanged += sentinel.OnViewportSizeChanged;
         }
 
+        if (scheduler is not null)
+        {
+            scheduler.BadgeChanged += sentinel.OnBadgeChanged;
+        }
+
         sentinel.QueueEvaluation();
         return sentinel;
     }
@@ -94,6 +100,7 @@ internal sealed class MomentPrefetchSentinel : IDisposable
         }
 
         _disposed = true;
+        _scheduler?.BadgeChanged -= OnBadgeChanged;
         if (_scrollHostProvider() is { } host)
         {
             host.ViewChanged -= OnViewportChanged;
@@ -225,6 +232,7 @@ internal sealed class MomentPrefetchSentinel : IDisposable
                 _interactions.Remove(card);
             }
 
+            RebuildCardIndex(cards);
             scheduler.UpdateCandidates(_ownerKey, candidates);
 
             if (!_submittedLogged)
@@ -240,6 +248,88 @@ internal sealed class MomentPrefetchSentinel : IDisposable
         {
             _logger?.LogDebug(ex, "预取：视口哨兵计算候选失败");
         }
+    }
+
+    /// <summary>
+    /// 重建「视频 id → 卡片」索引，并把调度器里现有的角标状态推给卡片.
+    /// </summary>
+    private void RebuildCardIndex(List<MomentCardControl> cards)
+    {
+        _cardsByVideo.Clear();
+        foreach (var card in cards)
+        {
+            if (card.ViewModel is not { } viewModel || !TryGetMedia(viewModel, out var videoId, out _, out _))
+            {
+                ApplyBadge(card, null);
+                continue;
+            }
+
+            if (!_cardsByVideo.TryGetValue(videoId, out var list))
+            {
+                list = [];
+                _cardsByVideo[videoId] = list;
+            }
+
+            list.Add(card);
+            ApplyBadge(card, _scheduler?.GetBadge(videoId));
+        }
+    }
+
+    /// <summary>
+    /// 调度器的角标事件（后台线程）→ UI 线程刷卡片.
+    /// </summary>
+    private void OnBadgeChanged(MediaPrefetchScheduler.MediaPrefetchBadge badge)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _root.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed || !_cardsByVideo.TryGetValue(badge.VideoId, out var cards))
+            {
+                return;
+            }
+
+            foreach (var card in cards)
+            {
+                ApplyBadge(card, badge);
+            }
+        });
+    }
+
+    private static void ApplyBadge(MomentCardControl card, MediaPrefetchScheduler.MediaPrefetchBadge? badge)
+    {
+        if (badge is not { } value || value.State == MediaPrefetchScheduler.MediaPrefetchBadgeState.None)
+        {
+            card.PrefetchBadgeVisibility = Visibility.Collapsed;
+            card.PrefetchBadgeText = string.Empty;
+            card.PrefetchBadgeIsBusy = false;
+            return;
+        }
+
+        switch (value.State)
+        {
+            case MediaPrefetchScheduler.MediaPrefetchBadgeState.Waiting:
+                card.PrefetchBadgeText = "预取排队";
+                card.PrefetchBadgeIsBusy = true;
+                break;
+            case MediaPrefetchScheduler.MediaPrefetchBadgeState.Running:
+                card.PrefetchBadgeText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"预取 {value.Percent}%");
+                card.PrefetchBadgeIsBusy = true;
+                break;
+            case MediaPrefetchScheduler.MediaPrefetchBadgeState.Done:
+                card.PrefetchBadgeText = "已预取";
+                card.PrefetchBadgeIsBusy = false;
+                break;
+            default:
+                card.PrefetchBadgeText = "预取失败";
+                card.PrefetchBadgeIsBusy = false;
+                break;
+        }
+
+        card.PrefetchBadgeVisibility = Visibility.Visible;
     }
 
     private static void CollectCards(DependencyObject root, List<MomentCardControl> cards)

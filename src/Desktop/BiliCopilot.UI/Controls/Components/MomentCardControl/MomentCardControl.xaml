@@ -29,6 +29,36 @@
                             BorderThickness="2"
                             CornerRadius="{StaticResource ControlCornerRadius}"
                             Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsOpenedRainbowBorderVisible}" />
+
+                        <!--
+                            预取角标（胶囊）：右上角，系统强调色着色。
+                            只在「主动预取」把这张卡排进计划后出现，拉完变成「已预取」。
+                            纯展示，不接收点击，避免挡住卡片本身的激活命令。
+                        -->
+                        <Border
+                            Margin="8"
+                            Padding="8,3"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                            CornerRadius="11"
+                            IsHitTestVisible="False"
+                            Visibility="{TemplateBinding PrefetchBadgeVisibility}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <ProgressRing
+                                    Width="10"
+                                    Height="10"
+                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                    IsActive="{TemplateBinding PrefetchBadgeIsBusy}"
+                                    Visibility="{TemplateBinding PrefetchBadgeIsBusy}" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    FontSize="11"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                    Text="{TemplateBinding PrefetchBadgeText}" />
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
