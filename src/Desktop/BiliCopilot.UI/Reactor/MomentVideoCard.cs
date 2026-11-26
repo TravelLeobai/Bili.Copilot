@@ -21,14 +21,19 @@ public sealed class MomentVideoCard : Component
 {
     private readonly MomentItemViewModel _viewModel;
     private readonly bool _preserveCoverAspectRatio;
+    private readonly MomentPrefetchBadgeHandle? _prefetchBadge;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MomentVideoCard"/> class.
     /// </summary>
-    public MomentVideoCard(MomentItemViewModel viewModel, bool preserveCoverAspectRatio)
+    public MomentVideoCard(
+        MomentItemViewModel viewModel,
+        bool preserveCoverAspectRatio,
+        MomentPrefetchBadgeHandle? prefetchBadge = null)
     {
         _viewModel = viewModel;
         _preserveCoverAspectRatio = preserveCoverAspectRatio;
+        _prefetchBadge = prefetchBadge;
     }
 
     /// <inheritdoc/>
@@ -119,11 +124,30 @@ public sealed class MomentVideoCard : Component
                 .VAlign(VerticalAlignment.Top)
             : TextBlock(string.Empty);
 
-        var coverRow = Grid(
-            new[] { GridSize.Star() },
-            new[] { GridSize.Star() },
-            cover,
-            badge);
+        // 预取角标：挂在封面右上角（和「最近打开」同一个格子，叠在封面上）.
+        Element? prefetchBadge = _prefetchBadge is null
+            ? null
+            : new XamlHostElement(
+                () => _prefetchBadge.Build(),
+                _ => { })
+            {
+                TypeKey = "moment-video-prefetch-" + typeKeySuffix,
+            }
+                .HAlign(HorizontalAlignment.Right)
+                .VAlign(VerticalAlignment.Top);
+
+        var coverRow = prefetchBadge is null
+            ? Grid(
+                new[] { GridSize.Star() },
+                new[] { GridSize.Star() },
+                cover,
+                badge)
+            : Grid(
+                new[] { GridSize.Star() },
+                new[] { GridSize.Star() },
+                cover,
+                badge,
+                prefetchBadge);
 
         Element footer = Grid(
             new[] { GridSize.Star(), GridSize.Auto },

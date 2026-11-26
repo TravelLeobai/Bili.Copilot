@@ -20,6 +20,29 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
         nameof(PreserveCoverAspectRatio), typeof(bool), typeof(VideoMomentPresenter),
         new PropertyMetadata(false, OnCoverAspectRatioChanged));
 
+    /// <summary>
+    /// 预取角标文字.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeTextProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeText), typeof(string), typeof(VideoMomentPresenter),
+        new PropertyMetadata(string.Empty, OnPrefetchBadgeChanged));
+
+    /// <summary>
+    /// 预取角标可见性.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeVisibilityProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeVisibility), typeof(Visibility), typeof(VideoMomentPresenter),
+        new PropertyMetadata(Visibility.Collapsed, OnPrefetchBadgeChanged));
+
+    /// <summary>
+    /// 预取是否进行中.
+    /// </summary>
+    public static readonly DependencyProperty PrefetchBadgeIsBusyProperty = DependencyProperty.Register(
+        nameof(PrefetchBadgeIsBusy), typeof(bool), typeof(VideoMomentPresenter),
+        new PropertyMetadata(false, OnPrefetchBadgeChanged));
+
+    private readonly MomentPrefetchBadgeHandle _prefetchBadge = new();
+
     private ReactorHostControl? _host;
 
     /// <summary>
@@ -40,12 +63,48 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
         set => SetValue(PreserveCoverAspectRatioProperty, value);
     }
 
+    /// <summary>
+    /// 预取角标文字.
+    /// </summary>
+    public string PrefetchBadgeText
+    {
+        get => (string)GetValue(PrefetchBadgeTextProperty);
+        set => SetValue(PrefetchBadgeTextProperty, value);
+    }
+
+    /// <summary>
+    /// 预取角标可见性.
+    /// </summary>
+    public Visibility PrefetchBadgeVisibility
+    {
+        get => (Visibility)GetValue(PrefetchBadgeVisibilityProperty);
+        set => SetValue(PrefetchBadgeVisibilityProperty, value);
+    }
+
+    /// <summary>
+    /// 预取是否进行中.
+    /// </summary>
+    public bool PrefetchBadgeIsBusy
+    {
+        get => (bool)GetValue(PrefetchBadgeIsBusyProperty);
+        set => SetValue(PrefetchBadgeIsBusyProperty, value);
+    }
+
     /// <inheritdoc/>
     protected override void OnViewModelChanged(MomentItemViewModel? oldValue, MomentItemViewModel? newValue)
         => Mount();
 
     private static void OnCoverAspectRatioChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
         => ((VideoMomentPresenter)sender).Mount();
+
+    private static void OnPrefetchBadgeChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+        => ((VideoMomentPresenter)sender).ApplyPrefetchBadge();
+
+    private void ApplyPrefetchBadge()
+        => _prefetchBadge.Apply(
+            PrefetchBadgeText,
+            PrefetchBadgeIsBusy,
+            PrefetchBadgeVisibility == Visibility.Visible);
 
     private void OnLoaded(object sender, RoutedEventArgs e) => Mount();
 
@@ -66,6 +125,7 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
         // 那里给每个 XamlHostElement 带了按条目身份变化的 TypeKey，
         // Reactor 认到 TypeKey 变了就会卸载旧元素、重新调工厂，
         // 不会把上一条的头像和封面留在回收来的卡片上（刷新后串图就是这个原因）.
-        _host.Mount(new MomentVideoCard(ViewModel, PreserveCoverAspectRatio));
+        _host.Mount(new MomentVideoCard(ViewModel, PreserveCoverAspectRatio, _prefetchBadge));
+        ApplyPrefetchBadge();
     }
 }
