@@ -28,6 +28,7 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
     private bool _paneResizeFrameQueued;
     private double? _pendingLeftWidth;
     private MomentSentinelPager? _pager;
+    private MomentPrefetchSentinel? _prefetchSentinel;
     private bool _rebuildQueued;
 
     /// <summary>
@@ -135,6 +136,11 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
             Attach();
         }
 
+        // 预取哨兵：动态页才是用户真正翻卡片的地方。之前它只挂在用户空间页
+        // （UserSpacePageBody → VideoMomentSpaceControl），所以这里两个开关都打开也永远
+        // 显示「未启用」—— 哨兵压根没跑过，预取服务从未被创建.
+        EnsurePrefetchSentinel();
+
         QueueAnchorUpdate();
     }
 
@@ -180,6 +186,25 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
         }
     }
 
+    /// <summary>
+    /// 挂上预取哨兵（视口可见卡片 → 预取候选）。重复调用安全.
+    /// </summary>
+    private void EnsurePrefetchSentinel()
+    {
+        if (_prefetchSentinel is not null)
+        {
+            _prefetchSentinel.QueueEvaluation();
+            return;
+        }
+
+        _prefetchSentinel = MomentPrefetchSentinel.Attach(
+            "moment-video-" + Guid.NewGuid().ToString("N"),
+            this,
+            () => View.ScrollHost,
+            this.Get<Services.Media.MediaPrefetchScheduler>(),
+            this.Get<Microsoft.Extensions.Logging.ILogger<VideoMomentSectionDetailControl>>());
+    }
+
     private void Detach()
     {
         var viewModel = ViewModel;
@@ -201,6 +226,8 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
     /// <inheritdoc/>
     protected override void OnControlUnloaded()
     {
+        _prefetchSentinel?.Dispose();
+        _prefetchSentinel = null;
         Detach();
         _pager?.Detach();
         FlushPendingPaneWidth();
@@ -531,7 +558,11 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
         }
     }
 
-    private void OnMomentLayoutUpdated(object? sender, object e) => QueueAnchorUpdate();
+    private void OnMomentLayoutUpdated(object? sender, object e)
+    {
+        QueueAnchorUpdate();
+        _prefetchSentinel?.QueueEvaluation();
+    }
 
     private void QueueAnchorUpdate()
     {

@@ -1,0 +1,381 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using BiliCopilot.UI.Controls.Components;
+using BiliCopilot.UI.Services.Media;
+using BiliCopilot.UI.ViewModels.Items;
+using Microsoft.Extensions.Logging;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Richasy.BiliKernel.Models.Media;
+using Windows.Foundation;
+
+namespace BiliCopilot.UI.Controls.Moment;
+
+/// <summary>
+/// 动态/空间页共用的「视口哨兵」：把当前可见卡片算成预取候选交给
+/// <see cref="MediaPrefetchScheduler"/>，悬停/焦点提升优先级。
+/// <para>
+/// 抽成独立类是因为它一开始只挂在用户空间页（<c>UserSpacePageBody</c>）的
+/// <c>VideoMomentSpaceControl</c> 上，而用户真正浏览的是「动态 → 视频」页
+/// （<c>VideoMomentSectionDetailControl</c>）。结果是：两个开关都打开、统计仍然显示未启用 ——
+/// 因为哨兵压根没在那张页面上跑，预取服务从未被创建过。
+/// 现在两边都挂同一个实现，避免再各写一份。
+/// </para>
+/// </summary>
+internal sealed class MomentPrefetchSentinel : IDisposable
+{
+    private readonly string _ownerKey;
+    private readonly FrameworkElement _root;
+    private readonly Func<ScrollView?> _scrollHostProvider;
+    private readonly MediaPrefetchScheduler? _scheduler;
+    private readonly ILogger? _logger;
+    private readonly Dictionary<MomentCardControl, CardInteraction> _interactions = new();
+    private readonly Dictionary<string, long> _visibleSince = new(StringComparer.Ordinal);
+
+    private bool _queued;
+    private bool _skippedLogged;
+    private bool _submittedLogged;
+    private bool _disposed;
+
+    private MomentPrefetchSentinel(
+        string ownerKey,
+        FrameworkElement root,
+        Func<ScrollView?> scrollHostProvider,
+        MediaPrefetchScheduler? scheduler,
+        ILogger? logger)
+    {
+        _ownerKey = ownerKey;
+        _root = root;
+        _scrollHostProvider = scrollHostProvider;
+        _scheduler = scheduler;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// 挂上一个页面的视口哨兵.
+    /// </summary>
+    /// <param name="ownerKey">页面级归属键（每张页面一个，别共用）.</param>
+    /// <param name="root">卡片所在的根元素（从这里递归找 <c>MomentCardControl</c>）.</param>
+    /// <param name="scrollHostProvider">滚动宿主；渲染时取，避免构造早于 XAML 初始化.</param>
+    /// <param name="scheduler">预取调度器（DI 拿不到时传 null，哨兵空转）.</param>
+    /// <param name="logger">日志.</param>
+    /// <returns>哨兵实例；调用方在卸载时 Dispose.</returns>
+    public static MomentPrefetchSentinel Attach(
+        string ownerKey,
+        FrameworkElement root,
+        Func<ScrollView?> scrollHostProvider,
+        MediaPrefetchScheduler? scheduler,
+        ILogger? logger)
+    {
+        var sentinel = new MomentPrefetchSentinel(ownerKey, root, scrollHostProvider, scheduler, logger);
+        if (scrollHostProvider() is { } host)
+        {
+            host.ViewChanged += sentinel.OnViewportChanged;
+            host.SizeChanged += sentinel.OnViewportSizeChanged;
+        }
+
+        sentinel.QueueEvaluation();
+        return sentinel;
+    }
+
+    /// <summary>
+    /// 列表内容变化后重新算一遍（滚到底补数据、切筛选都会走这里）.
+    /// </summary>
+    public void QueueEvaluation() => QueuePrefetchEvaluation();
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_scrollHostProvider() is { } host)
+        {
+            host.ViewChanged -= OnViewportChanged;
+            host.SizeChanged -= OnViewportSizeChanged;
+        }
+
+        foreach (var card in _interactions.Keys.ToArray())
+        {
+            DetachInteraction(card);
+        }
+
+        _interactions.Clear();
+        _visibleSince.Clear();
+        _scheduler?.DetachViewport(_ownerKey);
+    }
+
+    private void OnViewportChanged(ScrollView sender, object e) => QueuePrefetchEvaluation();
+
+    private void OnViewportSizeChanged(object sender, SizeChangedEventArgs e) => QueuePrefetchEvaluation();
+
+    /// <summary>
+    /// 一次滚动会来很多次 ViewChanged，只需要在布局稳定后扫一遍；
+    /// 真正的 500ms 防抖在调度器的 Gate 里.
+    /// </summary>
+    private void QueuePrefetchEvaluation()
+    {
+        if (_queued || _disposed || _scheduler is null)
+        {
+            return;
+        }
+
+        _queued = true;
+        _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _queued = false;
+            SubmitCandidates();
+        });
+    }
+
+    private void SubmitCandidates()
+    {
+        var scheduler = _scheduler;
+        if (scheduler is null || _disposed || _scrollHostProvider() is not { } host || !_root.IsLoaded)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!scheduler.IsEnabled)
+            {
+                if (!_skippedLogged)
+                {
+                    _skippedLogged = true;
+                    _logger?.LogInformation(
+                        "预取：未启用，视口哨兵空转（主动预取={Prefetch}，媒体字节缓存代理={Proxy}）",
+                        BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(BiliCopilot.UI.Models.Constants.SettingNames.PrefetchEnabled, false),
+                        MediaBufferProxyBridge.IsEnabled);
+                }
+
+                return;
+            }
+
+            var cards = new List<MomentCardControl>();
+            CollectCards(_root, cards);
+            var viewportWidth = host.ViewportWidth;
+            var viewportHeight = host.ViewportHeight;
+            if (viewportHeight <= 0 || viewportWidth <= 0)
+            {
+                return;
+            }
+
+            var now = Environment.TickCount64;
+            var seen = new HashSet<MomentCardControl>();
+            var candidates = new List<MediaPrefetchCandidate>(cards.Count);
+            var order = 0;
+            foreach (var card in cards)
+            {
+                var viewModel = card.ViewModel;
+                if (viewModel is null || !TryGetMedia(viewModel, out var videoId, out var title, out var isPgc))
+                {
+                    continue;
+                }
+
+                seen.Add(card);
+                var interaction = EnsureInteraction(card);
+                var bounds = GetBoundsInHost(host, card);
+                var ratio = GetVisibleRatio(bounds, viewportWidth, viewportHeight);
+                var isNextScreen = false;
+                if (ratio <= 0 && bounds is { } rect && rect.Top >= viewportHeight)
+                {
+                    isNextScreen = rect.Top <= viewportHeight * 2;
+                }
+
+                if (ratio > 0)
+                {
+                    if (!_visibleSince.ContainsKey(videoId))
+                    {
+                        _visibleSince[videoId] = now;
+                    }
+                }
+                else
+                {
+                    _visibleSince.Remove(videoId);
+                }
+
+                var dwell = ratio > 0 && _visibleSince.TryGetValue(videoId, out var since)
+                    ? TimeSpan.FromMilliseconds(now - since)
+                    : TimeSpan.Zero;
+
+                candidates.Add(new MediaPrefetchCandidate
+                {
+                    VideoId = videoId,
+                    Title = title,
+                    IsPgc = isPgc,
+                    VisibleRatio = ratio,
+                    IsHovered = interaction.IsHovered,
+                    IsFocused = interaction.IsFocused,
+                    Index = order++,
+                    Dwell = dwell,
+                    IsNextScreen = isNextScreen,
+                });
+            }
+
+            var stale = _interactions.Keys.Where(p => !seen.Contains(p)).ToList();
+            foreach (var card in stale)
+            {
+                DetachInteraction(card);
+                _interactions.Remove(card);
+            }
+
+            scheduler.UpdateCandidates(_ownerKey, candidates);
+
+            if (!_submittedLogged)
+            {
+                _submittedLogged = true;
+                _logger?.LogInformation(
+                    "预取：视口哨兵首次提交 {Count} 个候选（可见 {Visible} 个）",
+                    candidates.Count,
+                    candidates.Count(p => p.VisibleRatio > 0));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "预取：视口哨兵计算候选失败");
+        }
+    }
+
+    private static void CollectCards(DependencyObject root, List<MomentCardControl> cards)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is MomentCardControl card)
+            {
+                cards.Add(card);
+                continue;
+            }
+
+            CollectCards(child, cards);
+        }
+    }
+
+    private static bool TryGetMedia(MomentItemViewModel viewModel, out string videoId, out string title, out bool isPgc)
+    {
+        videoId = string.Empty;
+        title = string.Empty;
+        isPgc = false;
+        if (viewModel.FindInnerContent<VideoInformation>() is { } video)
+        {
+            videoId = video.Identifier.Id ?? string.Empty;
+            title = video.Identifier.Title ?? string.Empty;
+            return !string.IsNullOrEmpty(videoId);
+        }
+
+        if (viewModel.FindInnerContent<EpisodeInformation>() is { } episode)
+        {
+            videoId = episode.Identifier.Id ?? string.Empty;
+            title = episode.Identifier.Title ?? string.Empty;
+            isPgc = true;
+            return !string.IsNullOrEmpty(videoId) && videoId != "0";
+        }
+
+        return false;
+    }
+
+    private static Rect? GetBoundsInHost(ScrollView host, FrameworkElement card)
+    {
+        try
+        {
+            var transform = card.TransformToVisual(host);
+            return transform.TransformBounds(new Rect(0, 0, card.ActualWidth, card.ActualHeight));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static double GetVisibleRatio(Rect? bounds, double viewportWidth, double viewportHeight)
+    {
+        if (bounds is not { } rect || rect.Width <= 0 || rect.Height <= 0)
+        {
+            return 0;
+        }
+
+        var left = Math.Max(rect.Left, 0);
+        var right = Math.Min(rect.Right, viewportWidth);
+        var top = Math.Max(rect.Top, 0);
+        var bottom = Math.Min(rect.Bottom, viewportHeight);
+        if (right <= left || bottom <= top)
+        {
+            return 0;
+        }
+
+        var visible = (right - left) * (bottom - top);
+        var total = rect.Width * rect.Height;
+        return total <= 0 ? 0 : Math.Clamp(visible / total, 0, 1);
+    }
+
+    private CardInteraction EnsureInteraction(MomentCardControl card)
+    {
+        if (_interactions.TryGetValue(card, out var existing))
+        {
+            return existing;
+        }
+
+        var interaction = new CardInteraction();
+        card.PointerEntered += OnCardPointerEntered;
+        card.PointerExited += OnCardPointerExited;
+        card.GotFocus += OnCardGotFocus;
+        card.LostFocus += OnCardLostFocus;
+        _interactions[card] = interaction;
+        return interaction;
+    }
+
+    private void DetachInteraction(MomentCardControl card)
+    {
+        card.PointerEntered -= OnCardPointerEntered;
+        card.PointerExited -= OnCardPointerExited;
+        card.GotFocus -= OnCardGotFocus;
+        card.LostFocus -= OnCardLostFocus;
+    }
+
+    private void OnCardPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is MomentCardControl card && _interactions.TryGetValue(card, out var interaction))
+        {
+            interaction.IsHovered = true;
+        }
+    }
+
+    private void OnCardPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is MomentCardControl card && _interactions.TryGetValue(card, out var interaction))
+        {
+            interaction.IsHovered = false;
+        }
+    }
+
+    private void OnCardGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is MomentCardControl card && _interactions.TryGetValue(card, out var interaction))
+        {
+            interaction.IsFocused = true;
+            QueuePrefetchEvaluation();
+        }
+    }
+
+    private void OnCardLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is MomentCardControl card && _interactions.TryGetValue(card, out var interaction))
+        {
+            interaction.IsFocused = false;
+        }
+    }
+
+    private sealed class CardInteraction
+    {
+        public bool IsHovered { get; set; }
+
+        public bool IsFocused { get; set; }
+    }
+}

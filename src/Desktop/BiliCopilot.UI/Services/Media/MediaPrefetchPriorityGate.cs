@@ -135,13 +135,19 @@ public sealed class MediaPrefetchPriorityGate : IDisposable
         long version;
         lock (_gate)
         {
-            version = ++_version;
             // 内容没变（例如只是计时器重入）就不重置：否则一直有 ViewChanged 会永远等不到安静期.
+            // 注意两点：
+            // ① 这里只比「结构」——可见比例这类连续量不进签名，否则每次布局回调都算变化；
+            // ② version 只在真的要重启计时时才递增，否则在飞的那次 DebounceAsync 回来后
+            //    「version != _version」永远成立，Stabilized 一次都发不出去.
             if (string.Equals(signature, _lastSignature, StringComparison.Ordinal))
             {
+                // 结构没变，但可见比例可能在变：更新快照，别重启计时.
+                _last = ordered;
                 return;
             }
 
+            version = ++_version;
             _lastSignature = signature;
             _last = ordered;
             _pending?.Cancel();
@@ -254,11 +260,13 @@ public sealed class MediaPrefetchPriorityGate : IDisposable
 
     private static string BuildSignature(IReadOnlyList<MediaPrefetchCandidate> candidates)
     {
-        var builder = new System.Text.StringBuilder(candidates.Count * 32);
+        // 只放「结构性」信息：谁、什么顺序、是否悬停/焦点/在播/下一屏。
+        // 刻意不放 VisibleRatio：它是连续量，每次布局/滚动回调都会变，
+        // 放进来会让防抖永远被重置，Stabilized 一次都发不出去。
+        var builder = new System.Text.StringBuilder(candidates.Count * 24);
         foreach (var candidate in candidates)
         {
             builder.Append(candidate.VideoId).Append(':')
-                .Append(Math.Round(candidate.VisibleRatio, 2).ToString(CultureInfo.InvariantCulture)).Append(':')
                 .Append(candidate.IsHovered ? '1' : '0')
                 .Append(candidate.IsFocused ? '1' : '0')
                 .Append(candidate.IsPlaying ? '1' : '0')
@@ -299,7 +307,15 @@ public sealed class MediaPrefetchPriorityGate : IDisposable
 
         try
         {
-            Stabilized?.Invoke(candidates);
+            // 用 _last 而不是这次捕获的快照：防抖期间可见比例可能已经更新过，
+            // 回调要拿到最新的那份，否则会按过时的可见度去排优先级.
+            IReadOnlyList<MediaPrefetchCandidate> latest;
+            lock (_gate)
+            {
+                latest = _last;
+            }
+
+            Stabilized?.Invoke(latest);
         }
         catch
         {

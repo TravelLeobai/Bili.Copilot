@@ -35,6 +35,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
 
     private MediaPrefetchService? _service;
     private bool _proxyDisabledLogged;
+    private bool _evaluatedLogged;
     private bool _unlockSkipLogged;
     private bool _meteredSkipLogged;
     private int _disposed;
@@ -194,9 +195,37 @@ internal sealed class MediaPrefetchScheduler : IDisposable
     public string GetStatusText()
     {
         var statistics = GetStatistics();
-        return statistics is { } value
-            ? value.ToString()
-            : "预取未启用（需要同时打开「预取」与「媒体字节缓存代理」）";
+        if (statistics is { } value)
+        {
+            return value.ToString();
+        }
+
+        // 到这里说明预取服务还没建起来（还没被视口事件触发过一次）。
+        // 别再统一回一句「未启用」——要把到底是哪个开关没开、还是只是还没触发说清楚，
+        // 否则用户开了两个开关也只看到「未启用」，等于把问题藏起来.
+        var prefetchOn = ReadBool(SettingNames.PrefetchEnabled, false);
+        var proxyOn = MediaBufferProxyBridge.IsEnabled;
+        if (!prefetchOn && !proxyOn)
+        {
+            return "未启用：两个开关都关着（主动预取 + 媒体字节缓存代理）";
+        }
+
+        if (!proxyOn)
+        {
+            return "未启用：只有「媒体字节缓存代理」没开（预取要叠在它上面）";
+        }
+
+        if (!prefetchOn)
+        {
+            return "未启用：「主动预取」没开";
+        }
+
+        if (QualityUnlockService.IsEnabled)
+        {
+            return "已启用但不会预取：画质解锁开着（两次解析档位可能不同，缓存对不上，故跳过）";
+        }
+
+        return "已启用，尚未触发：打开「动态 → 视频」页并滚动一下，视口哨兵会在停稳后开始预取";
     }
 
     /// <inheritdoc/>
@@ -359,6 +388,17 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             }
 
             _meteredSkipLogged = false;
+
+            if (!_evaluatedLogged)
+            {
+                _evaluatedLogged = true;
+                _logger.LogInformation(
+                    "预取：开始评估（候选 {Total} 个，可见 {Visible} 个，目标 {Seconds}s）",
+                    candidates.Count,
+                    candidates.Count(p => p.VisibleRatio > 0),
+                    ReadInt(SettingNames.PrefetchSeconds, 5));
+            }
+
             var service = EnsureService(out var reason);
             if (service is null)
             {
