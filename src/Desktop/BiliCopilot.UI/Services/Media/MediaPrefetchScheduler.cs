@@ -565,6 +565,10 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                 .ConfigureAwait(false);
             if (outcome.Cancelled)
             {
+                // 卡片滚出视口 / 候选集合变了 → 这一趟被取消。
+                // 角标要跟着消失，不能留在「预取 40%」那种半截状态骗人.
+                UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.None, 0);
+                _logger.LogInformation("预取：{VideoId} 已取消（滚出视口或候选变化），角标收起", candidate.VideoId);
                 return true;
             }
 

@@ -97,6 +97,12 @@ internal static class PlayUrlOptimizer
         {
             foreach (var url in allUrls)
             {
+                // 节点签名地址（mcdn / os=mcdn / v1/resource）换 host 必 403，直接跳过.
+                if (MediaCdnSignature.IsBoundToHost(url))
+                {
+                    continue;
+                }
+
                 var replaced = ReplaceHost(url, host);
                 if (replaced is null)
                 {
@@ -161,9 +167,12 @@ internal static class PlayUrlOptimizer
             return false;
         }
 
-        if (HostProbeCache.TryGetValue(uri.Host, out var cached))
+        // 只缓存「这个 host 不通」的否定结论；通了必须逐个 URL 实测。
+        // 否则同一 host 上一条合法地址会把「换过 host 的合成地址」也连带判成可达，
+        // 合成地址随后在代理里 403（mcdn 签名换 upos 主机就是这个下场）.
+        if (HostProbeCache.TryGetValue(uri.Host, out var cached) && !cached)
         {
-            return cached;
+            return false;
         }
 
         try
@@ -176,9 +185,9 @@ internal static class PlayUrlOptimizer
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             var success = response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.PartialContent;
-            if (success)
+            if (!success)
             {
-                HostProbeCache[uri.Host] = true;
+                HostProbeCache[uri.Host] = false;
             }
 
             return success;

@@ -48,6 +48,7 @@ internal static class CdnAccelerator
     private static readonly HttpClient HttpClient = CreateHttpClient();
     private static DateTime _lastProbeTime = DateTime.MinValue;
     private static int _rotateCursor;
+    private static int _nodeBoundSkippedLogged;
 
     /// <summary>
     /// 是否启用 CDN 替换.
@@ -187,6 +188,19 @@ internal static class CdnAccelerator
 
         var (isMcdn, _, isSlow) = Classify(url);
         var targetHost = CurrentHost;
+
+        // 签名绑在节点上的地址（mcdn/P2P 节点、os=mcdn 参数、/v1/resource/ 路径）不能换 host：
+        // 这类地址的 upsig 是按节点自己的签名体系算的，换到普通 upos 镜像后 100% 403。
+        // 实测：换 Cookie / 换 Referer / 换 Range 形状都救不回来，只有用原 host 才 206.
+        if (MediaCdnSignature.IsBoundToHost(url))
+        {
+            if (Interlocked.Exchange(ref _nodeBoundSkippedLogged, 1) == 0)
+            {
+                Serilog.Log.Information("CDN 替换：检测到节点签名地址（mcdn / os=mcdn / v1/resource），保持原主机不再替换");
+            }
+
+            return url;
+        }
 
         // 只替换 PCDN 时，非慢速链接保持原样.
         if (!isSlow && !isMcdn && mode != CdnReplaceMode.All)

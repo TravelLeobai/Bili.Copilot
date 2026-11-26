@@ -250,6 +250,16 @@ internal sealed class MomentPrefetchSentinel : IDisposable
                 _interactions.Remove(card);
             }
 
+            // 上一轮在预取、这一轮已经不在窗口里的卡片：把角标收起来（真正的取消请求由调度器做）.
+            var currentIds = new HashSet<string>(candidates.Select(p => p.VideoId), StringComparer.Ordinal);
+            foreach (var staleId in _cardsByVideo.Keys.Where(id => !currentIds.Contains(id)).ToList())
+            {
+                foreach (var card in _cardsByVideo[staleId])
+                {
+                    ApplyBadge(card, null);
+                }
+            }
+
             RebuildCardIndex(cards);
             scheduler.UpdateCandidates(_ownerKey, candidates);
 
