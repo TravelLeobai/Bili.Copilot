@@ -5,6 +5,7 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media;
 
 namespace BiliCopilot.UI.Controls.Components;
@@ -30,6 +31,12 @@ public sealed class MomentPrefetchBadgeHandle
     private bool _pendingBusy;
     private bool _pendingVisible;
     private string _pendingIconKind = string.Empty;
+
+    /// <summary>上一次真正刷到界面上的文字，用来判断要不要跑宽度动画.</summary>
+    private string _appliedText = string.Empty;
+
+    /// <summary>当前宽度动画，换新目标时先停掉旧的，避免叠加.</summary>
+    private Storyboard? _widthStoryboard;
 
     /// <summary>
     /// 建出角标元素（由 Reactor 的工厂调用一次）.
@@ -167,14 +174,85 @@ public sealed class MomentPrefetchBadgeHandle
         var wasVisible = _root.Visibility == Visibility.Visible;
         _root.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
 
-        if (shouldShow && !wasVisible)
+        if (!shouldShow)
+        {
+            _appliedText = string.Empty;
+            return;
+        }
+
+        var textChanged = !string.Equals(_appliedText, _pendingText, StringComparison.Ordinal);
+        _appliedText = _pendingText;
+
+        if (!wasVisible)
         {
             PlayAppearAnimation();
+            return;
+        }
+
+        if (textChanged)
+        {
+            // 文字换了（预取 12% → 预取 46% → 已预取），胶囊宽度跟着内容走，
+            // 但用补间把它推过去，别让右边突然一跳.
+            AnimateWidthToFitContent();
         }
     }
 
     /// <summary>
-    /// 出现动画：淡入 + 轻微放大（0.86 → 1）。
+    /// 宽度随内容变化：先量出「自动宽」目标值，再从当前宽补间过去，结束后恢复自适应.
+    /// </summary>
+    private void AnimateWidthToFitContent()
+    {
+        if (_root is null)
+        {
+            return;
+        }
+
+        var current = _root.ActualWidth;
+        if (current <= 0)
+        {
+            // 还没量到实际宽度，让它自然布局就行，不硬塞动画.
+            _root.Width = double.NaN;
+            return;
+        }
+
+        // 量目标宽度：临时放开约束，按内容算一次.
+        _widthStoryboard?.Stop();
+        _root.Width = double.NaN;
+        _root.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var target = _root.DesiredSize.Width;
+        if (target <= 0 || Math.Abs(target - current) < 1.5)
+        {
+            return;
+        }
+
+        _root.Width = current;
+
+        var animation = new DoubleAnimation
+        {
+            From = current,
+            To = target,
+            Duration = new Duration(TimeSpan.FromMilliseconds(160)),
+            EnableDependentAnimation = true,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+
+        Storyboard.SetTarget(animation, _root);
+        Storyboard.SetTargetProperty(animation, "Width");
+
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(animation);
+        storyboard.Completed += (_, _) =>
+        {
+            // 动画跑完交还给「自动宽」，否则以后文字再变会被固定宽度卡住.
+            _root.Width = double.NaN;
+        };
+
+        _widthStoryboard = storyboard;
+        storyboard.Begin();
+    }
+
+    /// <summary>
+    /// 出现动画：淡入 + 弹一下（0.72 → 1.06 → 1）。
     /// 用合成层动画而不是 Storyboard，省得每次显示都动一棵可视化树节点.
     /// </summary>
     private void PlayAppearAnimation()
@@ -206,10 +284,12 @@ public sealed class MomentPrefetchBadgeHandle
             fade.InsertKeyFrame(1f, 1f, easing);
             fade.Duration = TimeSpan.FromMilliseconds(180);
 
+            // 缩放：先弹到 1.06 再回收，比单纯 0.86→1 更有「出现」的感觉.
             var scale = compositor.CreateVector3KeyFrameAnimation();
-            scale.InsertKeyFrame(0f, new Vector3(0.86f, 0.86f, 1f));
-            scale.InsertKeyFrame(1f, Vector3.One, easing);
-            scale.Duration = TimeSpan.FromMilliseconds(180);
+            scale.InsertKeyFrame(0f, new Vector3(0.72f, 0.72f, 1f));
+            scale.InsertKeyFrame(0.7f, new Vector3(1.06f, 1.06f, 1f), easing);
+            scale.InsertKeyFrame(1f, Vector3.One);
+            scale.Duration = TimeSpan.FromMilliseconds(220);
 
             visual.StartAnimation("Opacity", fade);
             visual.StartAnimation("Scale", scale);
