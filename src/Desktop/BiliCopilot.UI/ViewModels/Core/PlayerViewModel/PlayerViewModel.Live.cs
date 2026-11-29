@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Richasy.BiliKernel.Bili.Authorization;
+using Richasy.MpvKernel.Core;
 using Richasy.BiliKernel.Bili.User;
 using Richasy.BiliKernel.Models;
 using Richasy.BiliKernel.Models.User;
@@ -866,7 +867,7 @@ public sealed partial class PlayerViewModel
 
         try
         {
-            await Client.SetShadersAsync(Array.Empty<string>());
+            await TryInvokeClientAsync(c => c.SetShadersAsync(Array.Empty<string>()), nameof(MpvClient.SetShadersAsync));
             Anime4KMode = Models.Constants.Anime4KMode.None;
             ArtCNNMode = Models.Constants.ArtCNNMode.None;
             Nnedi3Mode = Models.Constants.Nnedi3Mode.None;

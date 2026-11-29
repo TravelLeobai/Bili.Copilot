@@ -5,6 +5,7 @@ using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using Richasy.MpvKernel.Core;
 using Richasy.MpvKernel.Core.Enums;
 using Richasy.WinUIKernel.Share.Base;
 using Richasy.WinUIKernel.Share.Toolkits;
@@ -329,7 +330,7 @@ public sealed partial class PlayerViewModel
     private async Task PlayNextAsync()
     {
         await ApplyPauseAsync();
-        await Client!.StopAsync();
+        await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
         await Task.Delay(500);
         if (IsConnecting || (DateTimeOffset.Now - _lastPlayNextOrPrevTime) < TimeSpan.FromSeconds(1))
         {
@@ -344,7 +345,7 @@ public sealed partial class PlayerViewModel
     private async Task PlayPreviousAsync()
     {
         await ApplyPauseAsync();
-        await Client!.StopAsync();
+        await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
         await Task.Delay(500);
         if (IsConnecting || (DateTimeOffset.Now - _lastPlayNextOrPrevTime) < TimeSpan.FromSeconds(1))
         {
@@ -393,7 +394,10 @@ public sealed partial class PlayerViewModel
         if (Client != null && Player != null)
         {
             SubtitlePosition = IsVerticalScreen ? _verticalSubtitlePosition : _horizontalSubtitlePosition;
-            await Client.SetSubtitlePositionAsync(Convert.ToInt32(SubtitlePosition));
+
+            // 这条就是 t14 崩溃栈里那条（MpvClient.SetSubtitlePositionAsync 在线程池里 set_option）：
+            // 必须走收口，client 释放后一律短路.
+            await TryInvokeClientAsync(c => c.SetSubtitlePositionAsync(Convert.ToInt32(SubtitlePosition)), nameof(MpvClient.SetSubtitlePositionAsync));
         }
     }
 
@@ -412,7 +416,7 @@ public sealed partial class PlayerViewModel
             }
 
             SubtitlePosition = position;
-            await Client.SetSubtitlePositionAsync(Convert.ToInt32(position));
+            await TryInvokeClientAsync(c => c.SetSubtitlePositionAsync(Convert.ToInt32(position)), nameof(MpvClient.SetSubtitlePositionAsync));
         }
     }
 
@@ -446,7 +450,7 @@ public sealed partial class PlayerViewModel
         {
             SubtitleFontSize = fontSize;
             SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.SubtitleFontSize, fontSize);
-            await Client.SetSubtitleFontSizeAsync(Convert.ToInt32(fontSize));
+            await TryInvokeClientAsync(c => c.SetSubtitleFontSizeAsync(Convert.ToInt32(fontSize)), nameof(MpvClient.SetSubtitleFontSizeAsync));
         }
     }
 
@@ -457,7 +461,7 @@ public sealed partial class PlayerViewModel
         {
             SubtitleFontFamily = font;
             SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.SubtitleFontFamily, font);
-            await Client.SetSubtitleFontFamilyAsync(font);
+            await TryInvokeClientAsync(c => c.SetSubtitleFontFamilyAsync(font), nameof(MpvClient.SetSubtitleFontFamilyAsync));
         }
     }
 
@@ -505,7 +509,7 @@ public sealed partial class PlayerViewModel
 
         try
         {
-            await Client!.SendKeyPressAsync(key);
+            await TryInvokeClientAsync(c => c.SendKeyPressAsync(key), nameof(MpvClient.SendKeyPressAsync));
         }
         catch (Exception ex)
         {
@@ -523,7 +527,7 @@ public sealed partial class PlayerViewModel
 
         try
         {
-            await Client!.ToggleStatsOverlayAsync();
+            await TryInvokeClientAsync(c => c.ToggleStatsOverlayAsync(), nameof(MpvClient.ToggleStatsOverlayAsync));
             IsStatsOverlayShown = !IsStatsOverlayShown;
         }
         catch (Exception ex)
@@ -542,7 +546,7 @@ public sealed partial class PlayerViewModel
 
         try
         {
-            await Client!.SetSubtitleDelaySecondsAsync(seconds);
+            await TryInvokeClientAsync(c => c.SetSubtitleDelaySecondsAsync(seconds), nameof(MpvClient.SetSubtitleDelaySecondsAsync));
             SubtitleDelaySeconds = seconds;
         }
         catch (Exception ex)
@@ -564,7 +568,7 @@ public sealed partial class PlayerViewModel
         }
         else
         {
-            await Client!.SetSubtitleTrackAsync(default);
+            await TryInvokeClientAsync(c => c.SetSubtitleTrackAsync(default), nameof(MpvClient.SetSubtitleTrackAsync));
         }
     }
 
@@ -579,7 +583,7 @@ public sealed partial class PlayerViewModel
         UsingPanscan = !UsingPanscan;
         try
         {
-            await Client!.SetPanscanAsync(v);
+            await TryInvokeClientAsync(c => c.SetPanscanAsync(v), nameof(MpvClient.SetPanscanAsync));
         }
         catch (Exception ex)
         {
@@ -596,7 +600,7 @@ public sealed partial class PlayerViewModel
         }
 
         IsMute = !IsMute;
-        await Client.SetMuteAsync(IsMute);
+        await TryInvokeClientAsync(c => c.SetMuteAsync(IsMute), nameof(MpvClient.SetMuteAsync));
     }
 
     [RelayCommand]
@@ -640,7 +644,7 @@ public sealed partial class PlayerViewModel
             }
 
             var path = Path.Combine(customScreenshotFolderPath, fileName);
-            await Client!.TakeScreenshotAsync(path);
+            await TryInvokeClientAsync(c => c.TakeScreenshotAsync(path), nameof(MpvClient.TakeScreenshotAsync));
             if (File.Exists(path))
             {
                 var action = SettingsToolkit.ReadLocalSetting(SettingNames.ScreenshotAction, ScreenshotAction.Open);
@@ -893,14 +897,21 @@ public sealed partial class PlayerViewModel
             else
             {
                 // 只切换滤镜和超分，不在播放期间重建 GPU 上下文，否则播放窗口会白屏.
-                await Client.SetNvidiaVsrAsync(scale != VsrScale.None, scaleNumber);
+                // 走收口：client 已换代时这条 vf 增删直接短路，不去碰已释放的句柄.
+                var vsrApplied = await TryInvokeClientAsync(
+                    c => c.SetNvidiaVsrAsync(scale != VsrScale.None, scaleNumber),
+                    nameof(MpvClient.SetNvidiaVsrAsync));
 
                 // 这两个标志就是「滤镜在不在链上」的唯一依据，必须等上面这步真的返回了才置位：
                 // 置早了，VSR 现场挂了也会被当成「已生效」，下一次载入就跳过重放（用户开了超分看不到效果）.
                 // 同时记下挂上的时刻，供「首挂失败 vs 运行中被判死」的判定用.
-                _appliedVsrScale = scale;
-                _vsrFilterLive = scale != VsrScale.None;
+                _appliedVsrScale = vsrApplied ? scale : VsrScale.None;
+                _vsrFilterLive = vsrApplied && scale != VsrScale.None;
                 _vsrMountedTick = _vsrFilterLive ? Environment.TickCount64 : 0;
+                if (!vsrApplied)
+                {
+                    logger.LogWarning("超分滤镜：这次 vf 增删没有下发（client 已释放或调用失败），状态保持未挂载");
+                }
 
                 if (scale == VsrScale.None)
                 {
@@ -921,8 +932,8 @@ public sealed partial class PlayerViewModel
             // （copy-back 与 nvdec 的帧它不吃）。这里显式钉住，避免「auto」挑到 copy 解码后滤镜直接失败.
             if (scale != VsrScale.None)
             {
-                await Client.SetGpuApiAsync(GpuApiType.D3D11);
-                await Client.SetHardwareDecodeAsync(HardwareDecodeType.D3D11va);
+                await TryInvokeClientAsync(c => c.SetGpuApiAsync(GpuApiType.D3D11), nameof(MpvClient.SetGpuApiAsync));
+                await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.D3D11va), nameof(MpvClient.SetHardwareDecodeAsync));
                 logger.LogInformation("超分：已把 gpu-api 钉到 d3d11、hwdec 钉到 d3d11va（超分只吃 D3D11 硬件帧）");
             }
 
@@ -950,35 +961,37 @@ public sealed partial class PlayerViewModel
             return;
         }
 
+        // 解码档位两连发（上下文 + 硬件解码）统一走收口：client 若已换代，两条都直接短路，
+        // 不会出现「前一条下去、后一条撞空句柄」这种半截状态.
         var decodeType = SettingsToolkit.ReadLocalSetting(SettingNames.PreferDecode, PreferDecodeType.Auto);
         if (decodeType == PreferDecodeType.Auto)
         {
-            await Client.SetGpuContextAsync(GpuContextType.Auto);
-            await Client.SetHardwareDecodeAsync(HardwareDecodeType.Auto);
+            await TryInvokeClientAsync(c => c.SetGpuContextAsync(GpuContextType.Auto), nameof(MpvClient.SetGpuContextAsync));
+            await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.Auto), nameof(MpvClient.SetHardwareDecodeAsync));
         }
         else if (decodeType == PreferDecodeType.D3D11)
         {
-            await Client.SetGpuContextAsync(GpuContextType.D3D11);
-            await Client.SetHardwareDecodeAsync(HardwareDecodeType.D3D11va);
+            await TryInvokeClientAsync(c => c.SetGpuContextAsync(GpuContextType.D3D11), nameof(MpvClient.SetGpuContextAsync));
+            await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.D3D11va), nameof(MpvClient.SetHardwareDecodeAsync));
         }
         else if (decodeType == PreferDecodeType.D3D12)
         {
-            await Client.SetGpuContextAsync(GpuContextType.D3D11);
-            await Client.SetHardwareDecodeAsync(HardwareDecodeType.D3D12vaCopy);
+            await TryInvokeClientAsync(c => c.SetGpuContextAsync(GpuContextType.D3D11), nameof(MpvClient.SetGpuContextAsync));
+            await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.D3D12vaCopy), nameof(MpvClient.SetHardwareDecodeAsync));
         }
         else if (decodeType == PreferDecodeType.NVDEC)
         {
-            await Client.SetGpuContextAsync(GpuContextType.D3D11);
-            await Client.SetHardwareDecodeAsync(HardwareDecodeType.Nvdec);
+            await TryInvokeClientAsync(c => c.SetGpuContextAsync(GpuContextType.D3D11), nameof(MpvClient.SetGpuContextAsync));
+            await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.Nvdec), nameof(MpvClient.SetHardwareDecodeAsync));
         }
         else if (decodeType == PreferDecodeType.Vulkan)
         {
-            await Client.SetGpuContextAsync(GpuContextType.WindowsVulkan);
-            await Client.SetHardwareDecodeAsync(HardwareDecodeType.Vulkan);
+            await TryInvokeClientAsync(c => c.SetGpuContextAsync(GpuContextType.WindowsVulkan), nameof(MpvClient.SetGpuContextAsync));
+            await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.Vulkan), nameof(MpvClient.SetHardwareDecodeAsync));
         }
         else if (decodeType == PreferDecodeType.Software)
         {
-            await Client.SetHardwareDecodeAsync(HardwareDecodeType.None);
+            await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.None), nameof(MpvClient.SetHardwareDecodeAsync));
         }
     }
 
@@ -1021,7 +1034,7 @@ public sealed partial class PlayerViewModel
 
             if (previouslyLive)
             {
-                await Client.SetNvidiaVsrAsync(false);
+                await TryInvokeClientAsync(c => c.SetNvidiaVsrAsync(false), nameof(MpvClient.SetNvidiaVsrAsync));
                 logger.LogWarning("超分滤镜：回退时已移除 @NVvsr（原档位 {Previous}），两个标志已复位", previousScale);
             }
             else
@@ -1030,8 +1043,8 @@ public sealed partial class PlayerViewModel
                 logger.LogWarning("超分滤镜：回退时本就没挂（applied={Previous}），跳过 vf-remove，只复位标志", previousScale);
             }
 
-            await Client.SetShadersAsync([]);
-            await Client.SetVideoOutputAsync(VideoOutputType.GpuNext);
+            await TryInvokeClientAsync(c => c.SetShadersAsync([]), nameof(MpvClient.SetShadersAsync));
+            await TryInvokeClientAsync(c => c.SetVideoOutputAsync(VideoOutputType.GpuNext), nameof(MpvClient.SetVideoOutputAsync));
             await RestoreDecodeSettingsAsync();
             logger.LogWarning("本次播放已临时回退着色器与超分辨率（设备异常），保存的偏好仍然保留");
         }
@@ -1106,7 +1119,7 @@ public sealed partial class PlayerViewModel
                 await ApplyPauseAsync();
             }
 
-            await Client.SetShadersAsync(GetCombinedShaders());
+            await TryInvokeClientAsync(c => c.SetShadersAsync(GetCombinedShaders()), nameof(MpvClient.SetShadersAsync));
             CheckClearShaderEnabled();
 
             if (wasPlaying)

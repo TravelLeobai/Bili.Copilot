@@ -18,6 +18,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Richasy.WinUIKernel.Share.ViewModels;
 using Richasy.BiliKernel.Models.Danmaku;
+using Richasy.MpvKernel.Core;
 using Richasy.BiliKernel.Models.Media;
 using WinUIEx;
 
@@ -131,6 +132,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             // 句柄跟着 client 一起作废：不清掉的话下次会拿着旧 handle 去读属性.
             _cacheBridge = null;
             _cacheStateReader.Reset();
+
+            // 先把这一代的调用全部作废（取消 token + 代号递增），再 Dispose：
+            // 内核在线程池里还排着 fire-and-forget 的 mpv 调用，直接 Dispose 会让它们撞空句柄（原生 c0000005）.
+            BumpClientGeneration("释放 mpv client");
             try
             {
                 await Client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
@@ -151,6 +156,17 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _initCts?.Dispose();
         _initCts = null;
         _lifetimeCts.Dispose();
+
+        // client 生命周期 token：先取消再释放。这里已经是播放器销毁的最后一步，
+        // 不会再有人拿它去注册；dispose 只是让 CA2213 满意并确认没有悬挂的取消回调.
+        try
+        {
+            await _clientLifetime.CancelAsync();
+            _clientLifetime.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
 
         // 播放器销毁 = 这一路播放结束：把代理登记和它的缓存租约一起放掉。
         // 不释放的话，条目会一直被租约钉住（有租约的条目不允许淘汰），连播多个视频后
@@ -414,16 +430,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         if (Client != null)
         {
-            try
-            {
-                        Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "pause");
-                await Client.PauseAsync();
-                        Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "stop");
-                await Client.StopAsync();
-            }
-            catch
-            {
-            }
+            Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "pause");
+            await TryInvokeClientAsync(c => c.PauseAsync(), nameof(MpvClient.PauseAsync));
+            Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "stop");
+            await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
         }
 
         try
@@ -576,16 +586,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 Player.PropertyChanged -= OnPlayerPropertyChanged;
                 if (Client is not null)
                 {
-                    try
-                    {
-                        Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "pause");
-                        await Client.PauseAsync();
-                        Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "stop");
-                        await Client.StopAsync();
-                    }
-                    catch
-                    {
-                    }
+                    Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "pause");
+                    await TryInvokeClientAsync(c => c.PauseAsync(), nameof(MpvClient.PauseAsync));
+                    Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "stop");
+                    await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
                 }
                 Services.PlayerLifecycle.Log("detach", $"PlayerVM#{LifecycleId}", "dispose old surface", withStack: true);
                 Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "surface-dispose-begin");
@@ -612,7 +616,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             {
                 // 共享 client 已经作废：这时再用 Client! 建 Player，InitializeAsync 会在线程池里
                 // 调 mpv_set_option（事件日志 1026 的栈），拿失效句柄直接 c0000005 把进程带走。
-                // 宁可这一轮不用 mpv，也不能让右键/换源把应用打死.
+                // 除了不建新 surface，还要把「已经排在这一代 client 上」的调用一并作废：
+                // 换代之后它们进 TryInvokeClientAsync 一律短路，不会再去碰已释放的句柄.
+                BumpClientGeneration("拆 surface 后发现 client 已释放");
                 logger.LogError("mpv client 已释放，拒绝用它创建新 surface（否则线程池里的 PlayAsync 会撞空句柄崩进程）；本轮改用网页播放器");
                 _mpvInitFailed = true;
                 ErrorMessage = "mpv 播放器句柄已释放，已切换到网页播放器；如画面异常请重开播放窗口";

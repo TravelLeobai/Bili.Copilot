@@ -6,6 +6,7 @@ using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Authorization;
+using Richasy.MpvKernel.Core;
 using Richasy.MpvKernel.Core.Enums;
 
 namespace BiliCopilot.UI.ViewModels.Core;
@@ -76,14 +77,8 @@ public sealed partial class PlayerViewModel
                 Player.PropertyChanged -= OnPlayerPropertyChanged;
                 if (Client is not null)
                 {
-                    try
-                    {
-                        await Client.PauseAsync();
-                        await Client.StopAsync();
-                    }
-                    catch
-                    {
-                    }
+                    await TryInvokeClientAsync(c => c.PauseAsync(), nameof(MpvClient.PauseAsync));
+                    await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
                 }
 
                 try
@@ -263,7 +258,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.SetVolumeAsync(volume);
+        await TryInvokeClientAsync(c => c.SetVolumeAsync(volume), nameof(MpvClient.SetVolumeAsync));
     }
 
     private async Task ApplySpeedAsync(double speed)
@@ -280,7 +275,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.SetSpeedAsync(speed);
+        await TryInvokeClientAsync(c => c.SetSpeedAsync(speed), nameof(MpvClient.SetSpeedAsync));
     }
 
     private async Task ApplySeekAsync(double position)
@@ -296,7 +291,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.SetCurrentPositionAsync(position);
+        await TryInvokeClientAsync(c => c.SetCurrentPositionAsync(position), nameof(MpvClient.SetCurrentPositionAsync));
     }
 
     private async Task ApplyPauseAsync()
@@ -314,7 +309,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.PauseAsync();
+        await TryInvokeClientAsync(c => c.PauseAsync(), nameof(MpvClient.PauseAsync));
     }
 
     private async Task ApplyResumeAsync()
@@ -330,7 +325,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.ResumeAsync();
+        await TryInvokeClientAsync(c => c.ResumeAsync(), nameof(MpvClient.ResumeAsync));
     }
 
     private async Task ApplyFullScreenAsync(bool isFullScreen)
@@ -350,7 +345,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.SetFullScreenStateAsync(isFullScreen);
+        await TryInvokeClientAsync(c => c.SetFullScreenStateAsync(isFullScreen), nameof(MpvClient.SetFullScreenStateAsync));
     }
 
     private async Task ApplyCompactOverlayAsync(bool isCompactOverlay)
@@ -370,7 +365,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.SetCompactOverlayStateAsync(isCompactOverlay);
+        await TryInvokeClientAsync(c => c.SetCompactOverlayStateAsync(isCompactOverlay), nameof(MpvClient.SetCompactOverlayStateAsync));
     }
 }
 

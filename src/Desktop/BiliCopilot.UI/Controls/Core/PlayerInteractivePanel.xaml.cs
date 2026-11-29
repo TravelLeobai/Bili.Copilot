@@ -268,11 +268,11 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
                 var state = ViewModel.Player.PlaybackState;
                 if (state == Richasy.MpvKernel.Core.Enums.MpvPlayerState.Playing)
                 {
-                    await ViewModel.Client.PauseAsync();
+                    await ViewModel.PauseClientAsync("面板双击暂停");
                 }
                 else if (state == Richasy.MpvKernel.Core.Enums.MpvPlayerState.Paused)
                 {
-                    await ViewModel.Client.ResumeAsync();
+                    await ViewModel.ResumeClientAsync("面板双击继续");
                 }
             }
             else if (_isLeftButton)
@@ -352,8 +352,9 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             var newPos = GetNewPosition();
             if (newPos.HasValue)
             {
-                await ViewModel.Client!.SetCurrentPositionAsync(newPos.Value);
-                await ViewModel.Client.ResumeAsync();
+                // 拖动跳转走收口：client 换代时这条宁可不下发，也不要拿旧句柄去 set_property.
+                await ViewModel.SeekClientAsync(newPos.Value, "面板拖动跳转");
+                await ViewModel.ResumeClientAsync("面板拖动后继续");
             }
         }
 

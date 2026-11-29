@@ -118,6 +118,9 @@ public sealed partial class PlayerViewModel
             // 性能探针（三级）：检查点，进 PERFWM3:layout 的 detail 时间线（client 创建之前的同步活到此为止）.
             Services.PerfWidgetMountTrace.Mark("mpv-client-create-start");
             Client = await MpvClient.CreateAsync(mpvPath, options, logger: new MpvLogWatcher(logger, OnMpvSuspectLog));
+
+            // 新 client = 新一代：旧的（已排队/在飞的）调用全部失效，新的调用用新代号.
+            BumpClientGeneration("新建 mpv client");
             Services.PlayerLifecycle.End($"PlayerVM#{LifecycleId}", "create-mpv-client", clientWatch);
             // 性能探针（三级）：检查点，进 PERFWM3:layout 的 detail 时间线（区分 mpv client 创建与后面建实例）.
             Services.PerfWidgetMountTrace.Mark("mpv-client-ready");
@@ -396,7 +399,7 @@ public sealed partial class PlayerViewModel
             var shaders = GetCombinedShaders();
             if (shaders.Length > 0)
             {
-                await Client.SetShadersAsync(shaders);
+                await TryInvokeClientAsync(c => c.SetShadersAsync(shaders), nameof(MpvClient.SetShadersAsync));
             }
 
             CheckClearShaderEnabled();
@@ -471,7 +474,7 @@ public sealed partial class PlayerViewModel
             var shaders = GetCombinedShaders();
             if (shaders.Length > 0)
             {
-                await Client.SetShadersAsync(shaders);
+                await TryInvokeClientAsync(c => c.SetShadersAsync(shaders), nameof(MpvClient.SetShadersAsync));
             }
 
             CheckClearShaderEnabled();
@@ -1143,7 +1146,7 @@ public sealed partial class PlayerViewModel
             }
 
             // 强制关闭可能开启的统计信息覆盖层.
-            await Client!.SendKeyPressAsync("ESC");
+            await TryInvokeClientAsync(c => c.SendKeyPressAsync("ESC"), nameof(MpvClient.SendKeyPressAsync));
             IsStatsOverlayShown = false;
 
             // Make sure playing.
@@ -1337,7 +1340,7 @@ public sealed partial class PlayerViewModel
         }
 
         await ApplyPauseAsync();
-        await Client!.StopAsync();
+        await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
         await InitializeAsync(e);
     }
 
@@ -1440,7 +1443,7 @@ public sealed partial class PlayerViewModel
                 Windows.System.VirtualKey.Number4 or
                 Windows.System.VirtualKey.Number5)
             {
-                await Client!.SendKeyPressAsync(args.VirtualKey.ToString().Replace("Number", string.Empty, StringComparison.Ordinal).ToLowerInvariant());
+                await TryInvokeClientAsync(c => c.SendKeyPressAsync(args.VirtualKey.ToString().Replace("Number", string.Empty, StringComparison.Ordinal).ToLowerInvariant()), nameof(MpvClient.SendKeyPressAsync));
                 return;
             }
         }
@@ -1549,8 +1552,13 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        var chapters = await Client.GetChaptersAsync();
-        if (chapters.IsSuccess && Chapters.Count == 0 && chapters.Value.Count > 1)
+        var chaptersResult = await TryInvokeClientAsync(c => c.GetChaptersAsync(), nameof(MpvClient.GetChaptersAsync));
+        if (chaptersResult is not { IsSuccess: true } chapters)
+        {
+            return;
+        }
+
+        if (chapters.Value.Count > 1 && Chapters.Count == 0)
         {
             var index = 0;
             foreach (var chapter in chapters.Value)
@@ -1752,7 +1760,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        await Client!.SetExternalSubtitleTrackAsync(vm._srtFilePath);
+        await TryInvokeClientAsync(c => c.SetExternalSubtitleTrackAsync(vm._srtFilePath), nameof(MpvClient.SetExternalSubtitleTrackAsync));
     }
 
     private async Task DeselectSubtitleAsync(SubtitleItemViewModel vm)
@@ -1762,7 +1770,7 @@ public sealed partial class PlayerViewModel
             item.IsSelected = false;
         }
 
-        await Client!.SetSubtitleTrackAsync(default);
+        await TryInvokeClientAsync(c => c.SetSubtitleTrackAsync(default), nameof(MpvClient.SetSubtitleTrackAsync));
     }
 
     private static string[] FindAnime4KShaders(Anime4KMode mode)
