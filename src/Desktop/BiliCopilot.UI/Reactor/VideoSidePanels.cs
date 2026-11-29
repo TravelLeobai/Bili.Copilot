@@ -308,11 +308,27 @@ public sealed class VideoSeasonPanel : Component
             .VAlign(VerticalAlignment.Center)
             .WithKey("season-subscribe");
 
-        var header = Grid(
+        // 顶栏：左上是合集标题（粗）+ 集数/播放/更新时间（细），右侧订阅按钮；
+        // 有多个分组时，分组下拉框放到标题下面一行（不挤在标题左边）.
+        Element titleBlock = VStack(
+            2,
+            TextBlock(viewModel.SeasonTitle)
+                .FontWeight(Microsoft.UI.Text.FontWeights.SemiBold)
+                .MaxLines(1),
+            TextBlock(viewModel.SeasonMetaText)
+                .FontSize(12)
+                .Foreground(SecondaryTextBrush())
+                .MaxLines(1));
+
+        Element headerInner = Grid(
             new[] { GridSize.Star(), GridSize.Auto },
             new[] { GridSize.Auto },
-            comboBox.Grid(row: 0, column: 0),
+            titleBlock.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
             subscribeButton.Grid(row: 0, column: 1));
+
+        Element header = viewModel.HasMultipleSections
+            ? VStack(8, headerInner, comboBox)
+            : VStack(0, headerInner);
 
         var cards = new List<Element>();
         foreach (var item in viewModel.VisibleItems)
@@ -366,6 +382,11 @@ public sealed class VideoSeasonPanel : Component
             header.Grid(row: 0),
             list.Grid(row: 1));
     }
+
+    private static Brush SecondaryTextBrush()
+        => Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var value) && value is Brush brush
+            ? brush
+            : new SolidColorBrush(Microsoft.UI.Colors.Gray);
 
     private void OnSubscribeClick(object sender, RoutedEventArgs e)
     {

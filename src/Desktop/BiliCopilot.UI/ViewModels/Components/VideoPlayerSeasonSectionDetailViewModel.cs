@@ -72,6 +72,23 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
     private string _seasonId = string.Empty;
 
     /// <summary>
+    /// 合集标题（顶栏第一行，粗体）.
+    /// </summary>
+    [ObservableProperty]
+    private string _seasonTitle = string.Empty;
+
+    /// <summary>
+    /// 合集副标题（顶栏第二行：总播放 · 更新时间）.
+    /// </summary>
+    [ObservableProperty]
+    private string _seasonMetaText = string.Empty;
+
+    /// <summary>
+    /// 合集里是否有多于一个分组（有才显示分组下拉框）.
+    /// </summary>
+    public bool HasMultipleSections => Seasons.Count > 1;
+
+    /// <summary>
     /// 是否已经订阅了这个合集.
     /// </summary>
     [ObservableProperty]
@@ -182,6 +199,40 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
             string.Join(',', trimmed));
     }
 
+    /// <summary>
+    /// 拼顶栏第二行：「40 集 · 12.3 万播放 · 2026-08-15 更新」.
+    /// </summary>
+    /// <param name="brief">合集摘要.</param>
+    /// <returns>展示文本.</returns>
+    private static string FormatSeasonMeta(Services.SeasonSubscriptionService.SeasonBrief brief)
+    {
+        var parts = new List<string>(3);
+        if (brief.EpisodeCount > 0)
+        {
+            parts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{brief.EpisodeCount} 集"));
+        }
+
+        if (brief.ViewCount > 0)
+        {
+            parts.Add(FormatCount(brief.ViewCount) + " 播放");
+        }
+
+        if (brief.LastPublishUnix > 0)
+        {
+            var time = DateTimeOffset.FromUnixTimeSeconds(brief.LastPublishUnix).ToLocalTime();
+            parts.Add(time.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + " 更新");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatCount(long value)
+        => value >= 100_000_000
+            ? (value / 100_000_000d).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " 亿"
+            : value >= 10_000
+                ? (value / 10_000d).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " 万"
+                : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private async Task LoadSubscriptionStateAsync()
     {
         if (_subscriptionService is null)
@@ -192,7 +243,14 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
 
         try
         {
-            var seasonId = await _subscriptionService.GetSeasonIdAsync(_videoId).ConfigureAwait(true);
+            var brief = await _subscriptionService.GetSeasonInfoAsync(_videoId).ConfigureAwait(true);
+            var seasonId = brief?.Id ?? string.Empty;
+            if (brief is not null)
+            {
+                SeasonTitle = brief.Title;
+                SeasonMetaText = FormatSeasonMeta(brief);
+            }
+
             if (string.IsNullOrEmpty(seasonId))
             {
                 CanSubscribe = false;

@@ -83,6 +83,84 @@ public sealed class SeasonSubscriptionService
     }
 
     /// <summary>
+    /// 合集摘要（标题、总播放、最后一集发布时间）.
+    /// </summary>
+    /// <param name="Id">合集 id.</param>
+    /// <param name="Title">合集标题.</param>
+    /// <param name="ViewCount">合集总播放.</param>
+    /// <param name="EpisodeCount">合集内视频数.</param>
+    /// <param name="LastPublishUnix">最后一集的发布时间（unix 秒），取不到为 0.</param>
+    public sealed record SeasonBrief(string Id, string Title, long ViewCount, int EpisodeCount, long LastPublishUnix);
+
+    /// <summary>
+    /// 从视频详情里取合集摘要（标题/播放/更新时间），不是合集返回 null.
+    /// </summary>
+    /// <param name="videoId">BV 号或 avid.</param>
+    /// <returns>合集摘要.</returns>
+    public async Task<SeasonBrief?> GetSeasonInfoAsync(string videoId)
+    {
+        if (string.IsNullOrEmpty(videoId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var query = long.TryParse(videoId, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                ? $"aid={Uri.EscapeDataString(videoId)}"
+                : $"bvid={Uri.EscapeDataString(videoId)}";
+            using var document = await GetJsonAsync(
+                $"https://api.bilibili.com/x/web-interface/view?{query}",
+                $"https://www.bilibili.com/video/{videoId}").ConfigureAwait(false);
+            if (document is null
+                || !document.RootElement.TryGetProperty("data", out var data)
+                || !data.TryGetProperty("ugc_season", out var season))
+            {
+                return null;
+            }
+
+            var id = season.TryGetProperty("id", out var idValue) ? idValue.GetInt64().ToString(CultureInfo.InvariantCulture) : string.Empty;
+            var title = season.TryGetProperty("title", out var titleValue) ? titleValue.GetString() ?? string.Empty : string.Empty;
+            long views = 0;
+            if (season.TryGetProperty("stat", out var stat) && stat.TryGetProperty("view", out var viewValue) && viewValue.ValueKind == JsonValueKind.Number)
+            {
+                views = viewValue.GetInt64();
+            }
+
+            var episodeCount = 0;
+            long lastPublish = 0;
+            if (season.TryGetProperty("sections", out var sections) && sections.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var section in sections.EnumerateArray())
+                {
+                    if (!section.TryGetProperty("episodes", out var episodes) || episodes.ValueKind != JsonValueKind.Array)
+                    {
+                        continue;
+                    }
+
+                    foreach (var episode in episodes.EnumerateArray())
+                    {
+                        episodeCount++;
+                        if (episode.TryGetProperty("arc", out var arc)
+                            && arc.TryGetProperty("pubdate", out var pubdate)
+                            && pubdate.ValueKind == JsonValueKind.Number)
+                        {
+                            lastPublish = Math.Max(lastPublish, pubdate.GetInt64());
+                        }
+                    }
+                }
+            }
+
+            return new SeasonBrief(id, title, views, episodeCount, lastPublish);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "订阅合集：取合集摘要失败（{VideoId}）", videoId);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// 从视频详情里取它所属合集 id（不是合集就返回空）.
     /// </summary>
     /// <param name="bvid">视频 BV 号.</param>
