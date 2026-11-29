@@ -34,8 +34,81 @@ public sealed partial class PlayerViewModel
     /// </summary>
     private CancellationTokenSource _clientLifetime = new();
 
-    /// <summary>被短路掉的调用计数（诊断用，日志里看得见「这条确实拦住了」）.</summary>
+    /// <summary>被短路掉的调用计数（累计，不按代清零；换代汇总里读它）.</summary>
     private int _clientInvokeSkipped;
+
+    /// <summary>被吞掉的异常计数（累计）：撞空句柄 / COM / 其它原生怪错误.</summary>
+    private int _clientInvokeSwallowed;
+
+    /// <summary>节流门槛：第 1、10 次必打，之后每 100 次一条 Information.</summary>
+    /// <param name="count">当前累计次数.</param>
+    /// <returns>是否该打 Information.</returns>
+    private static bool ShouldLogMilestone(int count)
+        => count == 1 || count == 10 || (count % 100) == 0;
+
+    /// <summary>
+    /// 记一次「守卫拦下」：里程碑打 Information（可计数证据），其余降为 Debug 不刷屏.
+    /// </summary>
+    /// <param name="what">调用名.</param>
+    /// <param name="reason">原因：disposed / stale-generation / null.</param>
+    private void CountSkipped(string what, string reason)
+    {
+        var count = Interlocked.Increment(ref _clientInvokeSkipped);
+        if (ShouldLogMilestone(count))
+        {
+            logger.LogInformation(
+                "mpv 调用已被守卫拦下：累计 {Count} 次（本次 {What}，原因={Reason}）",
+                count,
+                what,
+                reason);
+        }
+        else
+        {
+            logger.LogDebug(
+                "跳过 mpv 调用 {What}：client 不可用或已换代（原因={Reason}，累计 {Count}，gen={Generation}）",
+                what,
+                reason,
+                count,
+                _clientGeneration);
+        }
+    }
+
+    /// <summary>
+    /// 记一次「守卫吞掉异常」（撞空句柄 / COM / 原生怪错误）：同样按里程碑打一条，其余降 Debug.
+    /// 这类计数是「崩溃链路真的被拦住了」的直接证据，比逐条 warning 刷屏更有用.
+    /// </summary>
+    /// <param name="what">调用名.</param>
+    /// <param name="kind">异常类别.</param>
+    /// <param name="ex">异常（里程碑那条会带上它）.</param>
+    private void CountSwallowed(string what, string kind, Exception ex)
+    {
+        var count = Interlocked.Increment(ref _clientInvokeSwallowed);
+        if (ShouldLogMilestone(count))
+        {
+            logger.LogWarning(
+                ex,
+                "mpv 调用已被守卫吞掉异常：累计 {Count} 次（本次 {What}，类别={Kind}）",
+                count,
+                what,
+                kind);
+        }
+        else
+        {
+            logger.LogDebug(ex, "mpv 调用 {What} 异常已吞掉（类别={Kind}，累计 {Count}）", what, kind, count);
+        }
+    }
+
+    /// <summary>
+    /// 换代 / 释放时打一条汇总，作为「这一代到底拦了多少」的可观测证据.
+    /// </summary>
+    /// <param name="reason">汇总原因（换代 / VM Dispose）.</param>
+    internal void LogClientGuardSummary(string reason)
+        => logger.LogInformation(
+            "mpv client 换代汇总：gen={Generation} 拦下={Skipped} 吞异常={Swallowed}（{Reason}）",
+            _clientGeneration,
+            _clientInvokeSkipped,
+            _clientInvokeSwallowed,
+            reason);
 
     /// <summary>
     /// 给控件层用的收口包装（面板上的双击暂停、拖动跳转后恢复）。
@@ -78,6 +151,9 @@ public sealed partial class PlayerViewModel
     /// <returns>新的代号.</returns>
     private int BumpClientGeneration(string reason)
     {
+        // 换代 = 这一代结束了：先把它的拦截/吞异常计数汇总出来（可观测证据），再换新代号.
+        LogClientGuardSummary($"换代前汇总：{reason}");
+
         var old = _clientLifetime;
         var generation = Interlocked.Increment(ref _clientGeneration);
 
@@ -107,8 +183,7 @@ public sealed partial class PlayerViewModel
         var client = Client;
         if (client is null || client.IsDisposed || generation != _clientGeneration)
         {
-            Interlocked.Increment(ref _clientInvokeSkipped);
-            logger.LogDebug("跳过 mpv 调用 {What}：client 不可用或已换代（gen={Generation}，当前={Current}）", what, generation, _clientGeneration);
+            CountSkipped(what, client is null ? "null" : client.IsDisposed ? "disposed" : "stale-generation");
             return false;
         }
 
@@ -118,12 +193,12 @@ public sealed partial class PlayerViewModel
         }
         catch (ObjectDisposedException ex)
         {
-            logger.LogWarning(ex, "mpv 调用 {What} 撞上已释放的 client（已吞掉，不再下发）", what);
+            CountSwallowed(what, "ObjectDisposed（撞上已释放的 client）", ex);
             return false;
         }
         catch (COMException ex)
         {
-            logger.LogWarning(ex, "mpv 调用 {What} 出现 COM 异常（已吞掉）", what);
+            CountSwallowed(what, "COMException", ex);
             return false;
         }
         catch (OperationCanceledException)
@@ -134,7 +209,7 @@ public sealed partial class PlayerViewModel
         catch (Exception ex)
         {
             // 原生层其它怪错误（含 SEH 转成的托管异常）也不能让它冒到线程池顶部把进程带走.
-            logger.LogWarning(ex, "mpv 调用 {What} 失败（已吞掉）", what);
+            CountSwallowed(what, ex.GetType().Name, ex);
             return false;
         }
 
@@ -161,8 +236,7 @@ public sealed partial class PlayerViewModel
         var client = Client;
         if (client is null || client.IsDisposed || generation != _clientGeneration)
         {
-            Interlocked.Increment(ref _clientInvokeSkipped);
-            logger.LogDebug("跳过 mpv 调用 {What}：client 不可用或已换代（gen={Generation}，当前={Current}）", what, generation, _clientGeneration);
+            CountSkipped(what, client is null ? "null" : client.IsDisposed ? "disposed" : "stale-generation");
             return default;
         }
 
@@ -173,12 +247,12 @@ public sealed partial class PlayerViewModel
         }
         catch (Exception ex) when (ex is ObjectDisposedException or COMException or OperationCanceledException)
         {
-            logger.LogWarning(ex, "mpv 调用 {What} 在 client 换代后失败（已吞掉）", what);
+            CountSwallowed(what, ex.GetType().Name, ex);
             return default;
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "mpv 调用 {What} 失败（已吞掉）", what);
+            CountSwallowed(what, ex.GetType().Name, ex);
             return default;
         }
     }

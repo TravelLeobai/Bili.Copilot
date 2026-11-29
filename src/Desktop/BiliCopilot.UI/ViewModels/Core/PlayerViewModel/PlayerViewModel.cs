@@ -168,6 +168,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         {
         }
 
+        // 播放器结束 = 这一路的守卫工作到此为止：把「拦下 / 吞异常」的累计数打出来，
+        // 和换代汇总一起构成崩溃链路的可计数证据（真机复现时数这两条就够）.
+        LogClientGuardSummary("VM Dispose");
+
         // 播放器销毁 = 这一路播放结束：把代理登记和它的缓存租约一起放掉。
         // 不释放的话，条目会一直被租约钉住（有租约的条目不允许淘汰），连播多个视频后
         // 缓存写不进去、内存顶在容量上限.
