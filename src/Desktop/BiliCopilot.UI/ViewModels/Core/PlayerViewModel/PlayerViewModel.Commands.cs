@@ -269,6 +269,39 @@ public sealed partial class PlayerViewModel
     }
 
     [RelayCommand]
+    private async Task RetryPlaybackAsync()
+    {
+        var engine = Player?.IsWebEngine == true ? "web" : "mpv";
+        logger.LogInformation("错误页：重试（当前引擎={Engine}，原错误={Error}）", engine, ErrorMessage);
+        ErrorMessage = default;
+
+        // 网页回落失败（高画质 DASH 源浏览器放不出来 → NotSupportedError）之后，
+        // 「重试」必须是重新给 mpv 一次机会，而不是在同一条放不出来的网页源上再点一次：
+        // 摘掉网页宿主、清回落标志，下面走完整重载（重新解析源 + 重建 mpv 播放器）.
+        if (Player is { IsWebEngine: true })
+        {
+            Window?.SetVideoHost(null);
+            try
+            {
+                await Player.DisposeAsync();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "错误页重试：释放网页播放器失败（继续重载）");
+            }
+
+            Player = null;
+        }
+
+        _forceWebFallback = false;
+        _mpvInitFailed = false;
+        _mpvDeviceLost = false;
+        _deviceRecoverAttempts = 0;
+
+        await ReloadAtAsync(0);
+    }
+
+    [RelayCommand]
     private async Task ToggleFullScreenAsync()
     {
         if (Player is null)
@@ -786,7 +819,12 @@ public sealed partial class PlayerViewModel
 
     [RelayCommand]
     private async Task ChangeNvidiaVsrModeAsync(VsrScale scale)
-        => await ApplyVsrAsync(scale);
+    {
+        // 用户手动改档位 = 新的开始：把「本场已重挂过」的额度还回去.
+        _vsrRemountAttempts = 0;
+        await ApplyVsrAsync(scale);
+    }
+
     private async Task ApplyVsrAsync(VsrScale scale)
     {
         if (Player is null || Client is null)
@@ -859,8 +897,10 @@ public sealed partial class PlayerViewModel
 
                 // 这两个标志就是「滤镜在不在链上」的唯一依据，必须等上面这步真的返回了才置位：
                 // 置早了，VSR 现场挂了也会被当成「已生效」，下一次载入就跳过重放（用户开了超分看不到效果）.
+                // 同时记下挂上的时刻，供「首挂失败 vs 运行中被判死」的判定用.
                 _appliedVsrScale = scale;
                 _vsrFilterLive = scale != VsrScale.None;
+                _vsrMountedTick = _vsrFilterLive ? Environment.TickCount64 : 0;
 
                 if (scale == VsrScale.None)
                 {
@@ -869,10 +909,11 @@ public sealed partial class PlayerViewModel
                 else
                 {
                     logger.LogInformation(
-                        "超分滤镜：已挂上 @NVvsr {Scale}（applied={Applied}，live={Live}）",
+                        "超分滤镜：已挂上 @NVvsr {Scale}（applied={Applied}，live={Live}，本场重挂次数={Remount}）",
                         scale,
                         _appliedVsrScale,
-                        _vsrFilterLive);
+                        _vsrFilterLive,
+                        _vsrRemountAttempts);
                 }
             }
 

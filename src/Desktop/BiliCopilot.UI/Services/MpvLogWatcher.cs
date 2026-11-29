@@ -19,6 +19,15 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
         "Couldn't resize swapchain",
         "vulkan_swapchain",
         "Failed to create swapchain",
+
+        // mpv 把某个滤镜判死时会打这一行（filters/f_output_chain.c 里那条 MP_ERR）；
+        // 注意 vf 属性本身**不会**反映这件事——滤镜还挂在链上，所以只能从日志捞。
+        "Disabling filter",
+
+        // 解复用器读不出数据（字节源中途 404 / 读到半截）：mpv 侧表现为
+        // "partial file" + "Invalid data found when processing input"，随后按致命错误收场。
+        "Invalid data found when processing input",
+        "partial file",
     ];
 
     public IDisposable? BeginScope<TState>(TState state)

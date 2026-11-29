@@ -346,6 +346,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         IsLive = snapshot.Type == BiliMediaType.Live;
         _snapshot = snapshot;
 
+        // 新的一次媒体加载：把「读不出数据已自动重载过」的额度还回去，
+        // 否则第一次触发之后就再也不会自救了.
+        _mediaReadRecovered = false;
+        _lastMediaReadFailureTick = 0;
+        _errorEscRetried = false;
+
         // 诊断会话跟着播放会话走：新 id、旧监视器停掉（Debug 下才有监视器）.
         BeginPlaybackDiagnosticsSession();
         HookCdnStatus();
@@ -540,7 +546,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             await InitializeWebEngineAsync();
             logger.LogInformation("本次播放使用网页播放器（Shaka）");
         }
-        else if (reusePlayer && Player is { IsWebEngine: false, Mpv: not null })
+        else if (reusePlayer && Player is { IsWebEngine: false, Mpv: not null } && !_mpvDeviceLost)
         {
             // 收尾时换视频（结束页点推荐）走这条路：不重建 mpv，只把解析器换成新视频的，
             // 后面再让现有播放器重新加载媒体。重建实例就是白屏卡死的根源，重播按钮能稳
@@ -551,6 +557,15 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
         else
         {
+            if (reusePlayer && _mpvDeviceLost)
+            {
+                // 本场已经出现过画面输出设备丢失：这时候还去复用同一个 surface，等于把新视频
+                // 喂给一条死掉的输出链。实测「开超分 → 片尾点另一条视频」就是这条路：
+                // VoInitFailed → 第 2 次设备恢复 → 回落网页播放器（4K 源网页端放不出来）。
+                // 这里改走重建分支，至少换一条新 surface 再试.
+                logger.LogWarning("初始化：本次不复用 mpv —— 本场已出现过画面输出设备丢失，改为重建 surface");
+            }
+
             // 重载时必须先把上一个播放器放掉：MpvPlayer 共用同一个 mpv client，
             // 旧实例留着会和新实例抢同一路视频输出.
             // 同窗口换视频时旧实例的 vo/ao 还挂在窗口和音频设备上，新实例一初始化就
@@ -766,17 +781,152 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// <summary>
     /// mpv 报了"设备丢失 / swapchain 建不出来"这类消息：画面会直接变黑或白，
     /// 但音频还在跑，用户只能重开。这里自动重建一次播放器，还不行就退到网页播放器.
+    /// <para>
+    /// 同一个钩子还兜另外两类消息，因为它们的处理方式完全不同，必须分流，不能一并当设备丢失：
+    /// <list type="bullet">
+    /// <item><c>Disabling filter NVvsr because it has failed</c>：滤镜被 mpv 判死，画面还在，只是超分没了；</item>
+    /// <item><c>Invalid data found when processing input</c> / <c>partial file</c>：字节源读不出数据，
+    /// 常见于片尾重播在同一份（已失效的）源上 seek 回 0。</item>
+    /// </list>
+    /// </para>
     /// </summary>
     /// <param name="message">触发恢复的 mpv 日志原文.</param>
     private void OnMpvSuspectLog(string message)
     {
+        if (string.IsNullOrEmpty(message))
+        {
+            return;
+        }
+
+        // ① 滤镜被判死：mpv 已经把它从运行链上摘掉，但 vf 属性里还留着，
+        //    所以必须由这里把「已生效」的状态清掉，否则后面的守卫会一直跳过重挂.
+        if (message.Contains("Disabling filter", StringComparison.OrdinalIgnoreCase))
+        {
+            if (message.Contains("NVvsr", StringComparison.OrdinalIgnoreCase))
+            {
+                queue.TryEnqueue(() => _ = HandleVsrFilterDisabledAsync(message));
+            }
+            else
+            {
+                logger.LogWarning("mpv 判死了别的滤镜（不是 NVvsr，超分状态不动）：{Message}", message);
+            }
+
+            return;
+        }
+
+        // ② 字节源读不出数据：一条消息往往连打十几遍，这里做节流，一次播放只自动重载一次.
+        if (message.Contains("Invalid data found when processing input", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("partial file", StringComparison.OrdinalIgnoreCase))
+        {
+            queue.TryEnqueue(() => _ = HandleMediaReadFailureAsync(message));
+            return;
+        }
+
         if (_isDeviceRecovering)
         {
             return;
         }
 
         _isDeviceRecovering = true;
+        _mpvDeviceLost = true;
         queue.TryEnqueue(() => _ = RecoverFromDeviceLostAsync(message));
+    }
+
+    /// <summary>
+    /// 超分滤镜被 mpv 判死（<c>Disabling filter NVvsr because it has failed</c>）.
+    /// 分两种情况，日志写清楚是哪一种：
+    /// <list type="bullet">
+    /// <item>首挂失败：刚挂上不到 <see cref="VsrFirstMountWindowMs"/> 就死了，说明这个源/这台设备根本喂不进去；</item>
+    /// <item>运行中被判死：挂了更久才死，通常是设备丢了或驱动掉了，值得重挂一次。</item>
+    /// </list>
+    /// 只重挂一次：再死就记「超分重挂失败」并停手，不做死循环.
+    /// </summary>
+    /// <param name="message">mpv 日志原文.</param>
+    private async Task HandleVsrFilterDisabledAsync(string message)
+    {
+        if (!_vsrFilterLive && _appliedVsrScale == VsrScale.None)
+        {
+            // 已经处理过一轮（同一条消息在短时间内会重复出现），别重复重挂.
+            return;
+        }
+
+        var elapsedMs = _vsrMountedTick > 0 ? Environment.TickCount64 - _vsrMountedTick : -1;
+        var isFirstMountFailure = elapsedMs >= 0 && elapsedMs < VsrFirstMountWindowMs;
+        logger.LogWarning(
+            "超分滤镜被判死（{Kind}）：挂上后 {Elapsed}ms，applied={Applied} live={Live}，mpv 原文：{Message}",
+            isFirstMountFailure ? "首挂失败" : "运行中被判死",
+            elapsedMs,
+            _appliedVsrScale,
+            _vsrFilterLive,
+            message);
+
+        _vsrFilterLive = false;
+        _appliedVsrScale = VsrScale.None;
+
+        // 设备已经丢了（同一批日志里紧跟着 swapchain/887a0005）：这时候重挂毫无意义，
+        // 挂上去也喂不进帧，还会在设备重建窗口里再制造一次 vf 增删。等重建后的恢复路径处理.
+        if (_mpvDeviceLost || _isDeviceRecovering)
+        {
+            logger.LogWarning("超分滤镜：设备已丢，本场不再重挂（由设备恢复链路在重建后重新应用）");
+            return;
+        }
+
+        if (VsrScale == VsrScale.None)
+        {
+            // 用户已经关了超分，只是滞后收到消息：清完状态即可.
+            logger.LogInformation("超分滤镜：用户已关闭超分，只清状态不重挂");
+            return;
+        }
+
+        if (_vsrRemountAttempts >= 1)
+        {
+            logger.LogWarning("超分重挂失败：{Scale} 再次被判死，本场停止尝试（避免 vf 反复增删把输出链拖垮）", VsrScale);
+            return;
+        }
+
+        _vsrRemountAttempts++;
+        logger.LogInformation("超分滤镜：清状态后重挂一次（第 {Attempt} 次）{Scale}", _vsrRemountAttempts, VsrScale);
+        await ApplyVsrAsync(VsrScale);
+    }
+
+    /// <summary>
+    /// 字节源读不出数据：mpv 侧 <c>partial file</c> / <c>Invalid data found</c>，随后按致命错误收场。
+    /// 典型触发是片尾重播——在已经播到底、上游/代理登记可能已失效的同一个 URL 上 seek 回 0，
+    /// 解复用器重新读头部时读到半截。这里重解析一次源再加载（重新走 CDN/代理登记），只做一次.
+    /// </summary>
+    /// <param name="message">mpv 日志原文.</param>
+    private async Task HandleMediaReadFailureAsync(string message)
+    {
+        var now = Environment.TickCount64;
+        if (_mediaReadRecovered || now - _lastMediaReadFailureTick < MediaReadFailureThrottleMs)
+        {
+            return;
+        }
+
+        _lastMediaReadFailureTick = now;
+        _mediaReadRecovered = true;
+
+        // 片尾重播是最常见的触发点：位置停在时长上，直接按原位置重载会重新落到同一个坑，
+        // 所以「已经到片尾」时一律回到 0.
+        var position = Player?.Position ?? 0;
+        var atEnd = Player is { Duration: > 1 } && position >= Player.Duration - 1;
+        var target = atEnd ? 0 : Math.Max(0, position - 2);
+        logger.LogWarning(
+            "媒体读取失败（解复用器读到半截/坏数据）：{Message}；字节代理={Proxy}，位置 {Position:F1}s（{Where}），重解析源后从 {Target:F1}s 重新加载",
+            message,
+            Services.Media.MediaBufferProxyBridge.IsEnabled ? "开" : "关",
+            position,
+            atEnd ? "片尾" : "播放中",
+            target);
+
+        try
+        {
+            await ReloadAtAsync(target);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "媒体读取失败后重载失败");
+        }
     }
 
     private async Task RecoverFromDeviceLostAsync(string message)

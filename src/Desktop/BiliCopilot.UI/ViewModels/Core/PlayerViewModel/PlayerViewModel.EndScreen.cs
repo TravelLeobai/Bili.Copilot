@@ -167,7 +167,9 @@ public sealed partial class PlayerViewModel
     [RelayCommand]
     private async Task ReplayFromEndAsync()
     {
-        logger.LogInformation("结束页重播：跳回 0 秒继续播放（不重新解析源）");
+        logger.LogInformation(
+            "结束页重播：跳回 0 秒继续播放（不重新解析源，字节代理={Proxy}）",
+            Services.Media.MediaBufferProxyBridge.IsEnabled ? "开" : "关");
         try
         {
             ClearPlaybackEnded();

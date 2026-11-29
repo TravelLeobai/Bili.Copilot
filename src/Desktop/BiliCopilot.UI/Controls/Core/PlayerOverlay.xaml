@@ -254,12 +254,24 @@
                 Description="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                 Emoji="&#x1F494;"
                 Visibility="{x:Bind ViewModel.ErrorMessage, Mode=OneWay, Converter={StaticResource ObjectToVisibilityConverter}}">
-                <!--<base:EmptyHolder.ActionElement>
-                    <HyperlinkButton
-                        HorizontalAlignment="Stretch"
-                        Command="{x:Bind ViewModel.ReloadCurrentSourceCommand, Mode=OneWay}"
-                        Content="{ext:Locale Name=Reload}" />
-                </base:EmptyHolder.ActionElement>-->
+                <!--  错误页以前没有任何出口（动作按钮被注释掉了），只剩重启应用一条路。
+                     这里补「重试」（重新解析源 + 重新给 mpv 一次机会）与「返回」两条路，
+                     用户不必再杀进程.  -->
+                <base:EmptyHolder.ActionElement>
+                    <StackPanel
+                        HorizontalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <HyperlinkButton
+                            HorizontalAlignment="Center"
+                            Command="{x:Bind ViewModel.RetryPlaybackCommand, Mode=OneWay}"
+                            Content="{ext:Locale Name=Reload}" />
+                        <HyperlinkButton
+                            HorizontalAlignment="Center"
+                            Command="{x:Bind ViewModel.BackCommand, Mode=OneWay}"
+                            Content="{ext:Locale Name=Back}" />
+                    </StackPanel>
+                </base:EmptyHolder.ActionElement>
             </base:EmptyHolder>
             <controls:OverlayPanel
                 Grid.RowSpan="2"

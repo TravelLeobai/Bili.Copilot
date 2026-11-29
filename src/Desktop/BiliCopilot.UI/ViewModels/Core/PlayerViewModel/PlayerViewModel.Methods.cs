@@ -133,6 +133,9 @@ public sealed partial class PlayerViewModel
             // 会让载入后的守卫在「档位相同」时误判命中，跳过本该做的挂载.
             _vsrFilterLive = false;
             _appliedVsrScale = VsrScale.None;
+            _vsrMountedTick = 0;
+            _vsrRemountAttempts = 0;
+            _mpvDeviceLost = false;
             logger.LogInformation("mpv 客户端重建：超分滤镜标志已复位（live=false applied=None），本实例需要重新挂载");
 
             SetSubtitleDelaySecondsCommand.Execute(SubtitleDelaySeconds);
@@ -421,6 +424,30 @@ public sealed partial class PlayerViewModel
     /// <summary>mpv 里是否已经挂着 NVvsr 滤镜（新实例或换视频后可能丢失）.</summary>
     private bool _vsrFilterLive;
 
+    /// <summary>超分滤镜挂上的时刻（<see cref="Environment.TickCount64"/>），用来区分「首挂失败」和「运行中被判死」.</summary>
+    private long _vsrMountedTick;
+
+    /// <summary>本场（同一 mpv 客户端）已经重挂过几次超分；到 1 就不再重试.</summary>
+    private int _vsrRemountAttempts;
+
+    /// <summary>挂上多久内被判死算「首挂失败」.</summary>
+    private const int VsrFirstMountWindowMs = 5000;
+
+    /// <summary>本场是否已经出现过画面输出设备丢失（设备丢失期间不重挂超分）.</summary>
+    private bool _mpvDeviceLost;
+
+    /// <summary>本次媒体加载是否已经因「读不出数据」重载过一次（只做一次，避免重载风暴）.</summary>
+    private bool _mediaReadRecovered;
+
+    /// <summary>上一次「读不出数据」的时刻，用来节流（一条错误会连打十几遍）.</summary>
+    private long _lastMediaReadFailureTick;
+
+    /// <summary>「读不出数据」自动重载的最小间隔.</summary>
+    private const int MediaReadFailureThrottleMs = 2000;
+
+    /// <summary>错误页上是否已经用 Esc 重试过一次（第二次 Esc 才退出播放器）.</summary>
+    private bool _errorEscRetried;
+
     internal async Task ReapplyRememberedEnhancementsAsync()
     {
         if (Client is null || IsLive || Player is null || Player.IsWebEngine)
@@ -451,10 +478,19 @@ public sealed partial class PlayerViewModel
 
             if (VsrScale != VsrScale.None)
             {
+                // 本场已经因为「被 mpv 判死」重挂过一次：每次载入都再挂一遍，等于每次载入
+                // 都往输出链里加删一次滤镜，只会更快把设备搞挂，而且结果还是被判死。
+                // 这里停手，日志说明白；用户重新选一次档位（会清掉这个额度）才会再试.
+                if (_vsrRemountAttempts >= 1 && !_vsrFilterLive)
+                {
+                    logger.LogWarning(
+                        "载入后重放：超分本场已重挂过一次且再次失效，跳过自动挂载（用户重选档位才会重试），当前 {Vsr}",
+                        VsrScale);
+                }
                 // 超分已经在生效就别再动一遍滤镜链：每次 vf 增删都要重建输出链，
                 // 而 d3d11vpp 在重建窗口期最容易把 D3D11 设备搞成 DEVICE_REMOVED/RESET，
                 // 一旦 lp/驱动报 device lost，mpv 会直接把 NVvsr 标记失败并摘掉，用户看到的就是「不生效」.
-                if (_vsrFilterLive && _appliedVsrScale == VsrScale)
+                else if (_vsrFilterLive && _appliedVsrScale == VsrScale)
                 {
                     logger.LogInformation(
                         "载入后重放：超分已在生效（{Vsr}，applied={Applied} live={Live}），命中守卫，跳过滤镜增删",
@@ -1367,6 +1403,25 @@ public sealed partial class PlayerViewModel
 
         if (args.VirtualKey == Windows.System.VirtualKey.Escape)
         {
+            // 卡在错误页时，Esc 以前只走 BackToDefaultMode（退出全屏/紧凑），看起来就是"按了没反应"。
+            // 这里让 Esc 直接重试；重试还失败再按 Esc 走 Back（退出播放器），不逼用户去杀进程.
+            if (!string.IsNullOrEmpty(ErrorMessage))
+            {
+                if (!_errorEscRetried)
+                {
+                    _errorEscRetried = true;
+                    logger.LogInformation("错误页：Esc 触发重试（第二次 Esc 会退出播放器）");
+                    RetryPlaybackCommand.Execute(default);
+                }
+                else
+                {
+                    logger.LogInformation("错误页：Esc 退出播放器（重试过一次仍失败）");
+                    BackCommand.Execute(default);
+                }
+
+                return;
+            }
+
             BackToDefaultModeCommand.Execute(default);
         }
 
