@@ -247,11 +247,19 @@ public sealed class VideoSeasonPanel : Component
     {
         var viewModel = UseObservableTree(_viewModel);
 
+        // 只有一个分组（绝大多数合集都只有「正片」）时就不摆下拉框，省得占位还误导.
+        var showCombo = viewModel.Seasons.Count > 1;
         var comboBox = new XamlHostElement(
-            () => BuildSeasonComboBox(viewModel.Seasons, viewModel.SelectedSeason),
+            () =>
+            {
+                var created = BuildSeasonComboBox(viewModel.Seasons, viewModel.SelectedSeason);
+                created.Visibility = showCombo ? Visibility.Visible : Visibility.Collapsed;
+                return created;
+            },
             element =>
             {
                 var box = (ComboBox)element;
+                box.Visibility = showCombo ? Visibility.Visible : Visibility.Collapsed;
                 box.Items.Clear();
                 foreach (var season in viewModel.Seasons)
                 {
@@ -271,10 +279,12 @@ public sealed class VideoSeasonPanel : Component
                     }
                 };
             })
-            .Margin(12, 8, 12, 0)
+            .Margin(12, 8, 0, 0)
+            .VAlign(VerticalAlignment.Center)
             .WithKey("season-combo");
 
         // 订阅按钮：只有当前视频属于可订阅合集时才出现，状态跟着 IsSubscribed 走.
+        // 已订阅时套 AccentButtonStyle（系统强调色底 + 高对比文字），和「可点的新操作」区分开.
         var subscribeButton = new XamlHostElement(
             () => new Button
             {
@@ -288,6 +298,9 @@ public sealed class VideoSeasonPanel : Component
                 button.Content = viewModel.SubscriptionButtonText;
                 button.Visibility = viewModel.CanSubscribe ? Visibility.Visible : Visibility.Collapsed;
                 button.IsEnabled = !viewModel.IsSubscriptionBusy;
+                button.Style = viewModel.IsSubscribed
+                    ? ResolveStyle("AccentButtonStyle")
+                    : ResolveStyle("DefaultButtonStyle");
                 button.Click -= OnSubscribeClick;
                 button.Click += OnSubscribeClick;
             })
