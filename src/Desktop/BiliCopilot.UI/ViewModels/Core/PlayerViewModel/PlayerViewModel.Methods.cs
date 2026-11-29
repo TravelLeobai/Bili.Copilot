@@ -1541,6 +1541,8 @@ public sealed partial class PlayerViewModel
             }
 
             // 进度条上的章节点（ChapterPanel 会据此画点、点击跳转）.
+            // 侧栏「章节」页签由 VideoConnectorViewModel 在建分区时就建好了（页签只建一次，事后插不进去），
+            // 这里只负责进度条这一侧.
             Chapters.Clear();
             foreach (var chapter in chapters)
             {
@@ -1548,24 +1550,11 @@ public sealed partial class PlayerViewModel
             }
 
             ChapterInitialized?.Invoke(this, EventArgs.Empty);
-
-            // 侧栏「章节」分区：没有就插到最前面.
-            if (_chapterSection is null)
-            {
-                _chapterSection = new VideoPlayerChapterSectionDetailViewModel(ChangePositionAsync);
-                if (videoConnector.Sections is { } sections)
-                {
-                    sections.Insert(0, _chapterSection);
-                    videoConnector.Sections = [.. sections];
-                }
-            }
-
-            _chapterSection.Update(chapters);
             Serilog.Log.Information(
-                "章节：侧栏分区就绪（卡片 {Count} 张，播放器分区总数 {Total}，进度条章节点 {Dots}）",
-                _chapterSection.Items.Count,
-                videoConnector.Sections?.Count ?? 0,
-                Chapters.Count);
+                "章节：进度条章节点 {Dots} 个，侧栏页签={Tab}（{Total} 个分区）",
+                Chapters.Count,
+                videoConnector.ChapterSection is null ? "无" : "有",
+                videoConnector.Sections?.Count ?? 0);
         }
         catch (Exception ex)
         {

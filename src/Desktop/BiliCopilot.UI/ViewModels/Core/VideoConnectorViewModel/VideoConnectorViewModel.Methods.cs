@@ -50,6 +50,35 @@ public sealed partial class VideoConnectorViewModel
         FavoriteCount = info.FavoriteCount ?? 0;
     }
 
+    /// <summary>
+    /// 拉平台章节（view_points），供侧栏「章节」分区与进度条章节点使用.
+    /// </summary>
+    /// <returns>任务.</returns>
+    private async Task LoadChaptersAsync()
+    {
+        _chapters.Clear();
+        try
+        {
+            var service = this.Get<Services.VideoChapterService>();
+            var mediaId = _view?.Information.Identifier.Id ?? _snapshot?.Video?.Identifier.Id ?? string.Empty;
+            var cid = _part?.Identifier.Id ?? _snapshot?.PreferPart?.Identifier.Id ?? string.Empty;
+            if (string.IsNullOrEmpty(mediaId) || string.IsNullOrEmpty(cid))
+            {
+                return;
+            }
+
+            var chapters = await service.GetChaptersAsync(mediaId, cid);
+            _chapters.AddRange(chapters);
+            Serilog.Log.Information("章节：平台章节 {Count} 条（{MediaId}/{Cid}）", chapters.Count, mediaId, cid);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "章节：加载失败");
+        }
+    }
+
+    private readonly List<Services.VideoChapter> _chapters = [];
+
     private void InitializeSections()
     {
         if (Sections?.Count > 0)
@@ -61,6 +90,15 @@ public sealed partial class VideoConnectorViewModel
         {
             new VideoPlayerInfoSectionDetailViewModel(this),
         };
+
+        // 有章节就把「章节」放进选区栏最前面；没有就不出现这个页签.
+        if (_chapters.Count > 0)
+        {
+            ChapterSection = new VideoPlayerChapterSectionDetailViewModel(Parent.ChangePositionAsync);
+            ChapterSection.Update(_chapters);
+            sections.Insert(0, ChapterSection);
+            Serilog.Log.Information("章节：侧栏页签已建（{Count} 章）", _chapters.Count);
+        }
 
         if (_view.Seasons is not null)
         {

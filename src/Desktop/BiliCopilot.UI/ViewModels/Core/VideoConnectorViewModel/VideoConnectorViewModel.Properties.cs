@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.ViewModels.Components;
@@ -112,6 +112,12 @@ public sealed partial class VideoConnectorViewModel
 
     [ObservableProperty]
     public partial List<IPlayerSectionDetailViewModel>? Sections { get; set; }
+
+    /// <summary>侧栏「章节」分区（没有章节时为 null）.</summary>
+    public Components.VideoPlayerChapterSectionDetailViewModel? ChapterSection { get; private set; }
+
+    /// <summary>当前视频的平台章节.</summary>
+    internal List<Services.VideoChapter> ChapterItems => _chapters;
 
     [ObservableProperty]
     public partial bool IsAISectionPanelVisible { get; set; }

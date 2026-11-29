@@ -174,6 +174,9 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
             UpdateProperties();
             InitializeView(_view);
             _comments?.Initialize(_view.Information.Identifier.Id, Richasy.BiliKernel.Models.CommentTargetType.Video, Richasy.BiliKernel.Models.CommentSortType.Hot);
+            // 章节必须在建分区之前拿到：侧栏的分区页签只建一次，事后插进去的区块不会出现在选区栏里
+            // （2026-11-30 实测：数据进去了、页签没有）。这里 _part 已定，才有 cid 可查.
+            await LoadChaptersAsync();
             // 性能探针：进 InitializeSections 之前先把挂载窗口打开，万一侧栏是同步挂上来的，
             // "首次渲染"那次投递也还能发生（探针关闭时是空操作）.
             VideoPlayerInfoSectionDetailViewModel.BeginPanelMountProbe();
