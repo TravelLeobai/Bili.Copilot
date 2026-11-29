@@ -791,6 +791,14 @@ public sealed partial class PlayerViewModel
     {
         if (Player is null || Client is null)
         {
+            // 客户端刚建好、Player 还没挂上时会走到这里（RestorePlaybackEnhancements 阶段）：
+            // 这时不能假装挂了 —— 标志保持 false，等载入完成后的 Reapply 真正挂一次.
+            logger.LogInformation(
+                "超分滤镜：跳过挂载（Player={HasPlayer} Client={HasClient}），标志保持 live={Live} applied={Applied}",
+                Player is not null,
+                Client is not null,
+                _vsrFilterLive,
+                _appliedVsrScale);
             return;
         }
 
@@ -802,6 +810,19 @@ public sealed partial class PlayerViewModel
             VsrScale = VsrScale.None;
             SettingsToolkit.WriteLocalSetting(SettingNames.NvidiaVsrScale, VsrScale.None);
             Window?.ShowTip("当前设备没有检测到 NVIDIA 显卡，无法开启超分辨率", InfoType.Warning);
+            return;
+        }
+
+        // 同一个档位已经挂在链上：别再来一遍 vf remove+add。每次增删滤镜都要重建输出链，
+        // d3d11vpp 在这个窗口期最容易把 D3D11 设备搞成 DEVICE_REMOVED，用户看到的就是「超分忽然不生效」.
+        // （换档位不走这里：那时 _appliedVsrScale != scale，该重放就重放.）
+        if (scale != VsrScale.None && _vsrFilterLive && _appliedVsrScale == scale)
+        {
+            logger.LogInformation(
+                "超分滤镜：{Scale} 已在生效（命中守卫 applied={Applied} live={Live}），跳过重复挂载",
+                scale,
+                _appliedVsrScale,
+                _vsrFilterLive);
             return;
         }
 
@@ -822,10 +843,38 @@ public sealed partial class PlayerViewModel
                 _ => 1.0,
             };
 
-            // 只切换滤镜和超分，不在播放期间重建 GPU 上下文，否则播放窗口会白屏.
-            await Client.SetNvidiaVsrAsync(scale != VsrScale.None, scaleNumber);
-            _appliedVsrScale = scale;
-            _vsrFilterLive = scale != VsrScale.None;
+            // 关超分时，滤镜本来就不在链上（新 client、或上一次就没挂上）：
+            // 再发一次 remove 只会让 mpv 打一条 `Option vf-remove: item label @NVvsr not found`，
+            // 对结果没有影响，纯噪音. 只有确实挂着时才移除.
+            var previous = _appliedVsrScale;
+            if (scale == VsrScale.None && !_vsrFilterLive)
+            {
+                _appliedVsrScale = VsrScale.None;
+                logger.LogInformation("超分滤镜：当前本就没挂（applied={Previous}），跳过 vf-remove，不产生 mpv warn", previous);
+            }
+            else
+            {
+                // 只切换滤镜和超分，不在播放期间重建 GPU 上下文，否则播放窗口会白屏.
+                await Client.SetNvidiaVsrAsync(scale != VsrScale.None, scaleNumber);
+
+                // 这两个标志就是「滤镜在不在链上」的唯一依据，必须等上面这步真的返回了才置位：
+                // 置早了，VSR 现场挂了也会被当成「已生效」，下一次载入就跳过重放（用户开了超分看不到效果）.
+                _appliedVsrScale = scale;
+                _vsrFilterLive = scale != VsrScale.None;
+
+                if (scale == VsrScale.None)
+                {
+                    logger.LogInformation("超分滤镜：已移除（原来挂着 {Previous}），applied 归 None", previous);
+                }
+                else
+                {
+                    logger.LogInformation(
+                        "超分滤镜：已挂上 @NVvsr {Scale}（applied={Applied}，live={Live}）",
+                        scale,
+                        _appliedVsrScale,
+                        _vsrFilterLive);
+                }
+            }
 
             // 超分要吃得下 D3D11 硬件帧才工作：gpu-api 必须是 d3d11、hwdec 必须是 d3d11va
             // （copy-back 与 nvdec 的帧它不吃）。这里显式钉住，避免「auto」挑到 copy 解码后滤镜直接失败.
@@ -919,7 +968,27 @@ public sealed partial class PlayerViewModel
             VsrScale = VsrScale.None;
             IsEnhancementRecovered = true;
             CheckClearShaderEnabled();
-            await Client.SetNvidiaVsrAsync(false);
+
+            // 回退超分时，两个标志必须跟着复位：
+            // 不复位的话 _vsrFilterLive 还留着 true、_appliedVsrScale 还是旧档位，
+            // 下一次载入时 Methods.cs 的守卫会误判「已生效」直接跳过重放，
+            // 用户开了超分却永远看不到超分（VoInitFailed 之后每集都这样）.
+            var previouslyLive = _vsrFilterLive;
+            var previousScale = _appliedVsrScale;
+            _vsrFilterLive = false;
+            _appliedVsrScale = VsrScale.None;
+
+            if (previouslyLive)
+            {
+                await Client.SetNvidiaVsrAsync(false);
+                logger.LogWarning("超分滤镜：回退时已移除 @NVvsr（原档位 {Previous}），两个标志已复位", previousScale);
+            }
+            else
+            {
+                // 没挂过就别发 remove：mpv 会打 `Option vf-remove: item label @NVvsr not found`，纯噪音.
+                logger.LogWarning("超分滤镜：回退时本就没挂（applied={Previous}），跳过 vf-remove，只复位标志", previousScale);
+            }
+
             await Client.SetShadersAsync([]);
             await Client.SetVideoOutputAsync(VideoOutputType.GpuNext);
             await RestoreDecodeSettingsAsync();

@@ -111,6 +111,9 @@ public sealed class MomentVideoCard : Component
             .HAlign(HorizontalAlignment.Stretch)
             .VAlign(VerticalAlignment.Stretch);
 
+        // 「最近打开」原来也在右上角、同样 Margin(8)，和预取角标占同一格：预取角标后加进
+        // 这个 Grid，z 更靠上，于是最近打开那张卡的「最近打开」被整个盖住。
+        // 预取角标是需求钉死在右上角的，所以把「最近打开」挪到左上角（时长胶囊在左下角，不冲突）。
         Element badge = vm.IsOpenedBadgeVisible
             ? Border(
                 TextBlock("最近打开")
@@ -120,11 +123,11 @@ public sealed class MomentVideoCard : Component
                 .CornerRadius(4)
                 .Padding(7, 3, 7, 3)
                 .Margin(8)
-                .HAlign(HorizontalAlignment.Right)
+                .HAlign(HorizontalAlignment.Left)
                 .VAlign(VerticalAlignment.Top)
             : TextBlock(string.Empty);
 
-        // 预取角标：挂在封面右上角（和「最近打开」同一个格子，叠在封面上）.
+        // 预取角标：挂在封面右上角（独占这一角，不与「最近打开」重叠）.
         Element? prefetchBadge = _prefetchBadge is null
             ? null
             : new XamlHostElement(

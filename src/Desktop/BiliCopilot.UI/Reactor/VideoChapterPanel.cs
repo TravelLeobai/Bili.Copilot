@@ -41,7 +41,12 @@ public sealed class VideoChapterPanel : Component
             var item = chapter;
             cards.Add(new XamlHostElement(
                 () => BuildChapterCard(item, () => _viewModel.SeekCommand.Execute(item)),
-                element => ((Button)element).Click += (_, _) => _viewModel.SeekCommand.Execute(item))
+
+                // 这里不能再挂 Click：BuildChapterCard 里已经挂过一次（本卡自己的 onClick），
+                // 而 Reactor 每次重渲染都会再跑一遍这个回调，Click 又没有 -=，
+                // 结果点一次卡片会 Seek 好几次（日志里一次点击蹦出多条「章节：跳到 …」）.
+                // 需要一个「元素已存在」钩子的话只做幂等的属性同步，绝不注册事件.
+                _ => { })
             {
                 TypeKey = "chapter-" + item.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
             }

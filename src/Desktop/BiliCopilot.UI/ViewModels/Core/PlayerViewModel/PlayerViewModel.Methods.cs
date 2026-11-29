@@ -129,7 +129,11 @@ public sealed partial class PlayerViewModel
             _cacheBridge = null;
 
             // 新 mpv 实例的滤镜链是空的，之前记录的超分「已生效」状态作废.
+            // 两个标志必须一起清：只清 _vsrFilterLive 而留着 _appliedVsrScale，
+            // 会让载入后的守卫在「档位相同」时误判命中，跳过本该做的挂载.
             _vsrFilterLive = false;
+            _appliedVsrScale = VsrScale.None;
+            logger.LogInformation("mpv 客户端重建：超分滤镜标志已复位（live=false applied=None），本实例需要重新挂载");
 
             SetSubtitleDelaySecondsCommand.Execute(SubtitleDelaySeconds);
 
@@ -452,7 +456,11 @@ public sealed partial class PlayerViewModel
                 // 一旦 lp/驱动报 device lost，mpv 会直接把 NVvsr 标记失败并摘掉，用户看到的就是「不生效」.
                 if (_vsrFilterLive && _appliedVsrScale == VsrScale)
                 {
-                    logger.LogInformation("载入后重放：超分已在生效（{Vsr}），跳过滤镜增删", VsrScale);
+                    logger.LogInformation(
+                        "载入后重放：超分已在生效（{Vsr}，applied={Applied} live={Live}），命中守卫，跳过滤镜增删",
+                        VsrScale,
+                        _appliedVsrScale,
+                        _vsrFilterLive);
                 }
                 else
                 {

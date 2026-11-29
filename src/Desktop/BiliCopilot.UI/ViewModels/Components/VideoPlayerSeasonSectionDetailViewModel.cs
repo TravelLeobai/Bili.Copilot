@@ -134,7 +134,17 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
             if (ok)
             {
                 IsSubscribed = target;
-                Serilog.Log.Information("订阅合集：{Action}成功 season={SeasonId}", target ? "订阅" : "取消", SeasonId);
+
+                // 必须落盘：服务端的「我订没订这个合集」查询稳定返回 -400（x/space/fav/season/list），
+                // 不写本地的话，关掉合集面板重开、或换一集回来，按钮就退回「订阅合集」，
+                // 强调色按钮永远看不到。本地记录才是这个开关的唯一可靠来源.
+                WriteCachedSubscribed(SeasonId, target);
+                Serilog.Log.Information(
+                    "订阅合集：{Action}成功 season={SeasonId}，已写本地缓存 value={Cached}（按钮={Button}）",
+                    target ? "订阅" : "取消",
+                    SeasonId,
+                    target ? "1" : "0",
+                    SubscriptionButtonText);
             }
             else
             {
@@ -262,7 +272,8 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
             CanSubscribe = true;
 
             // 服务端没有可靠的「这个合集我订阅了吗」接口：x/space/fav/season/list 只给合集内容（匿名也能取），
-            // 其它路径要么 404 要么 -400。所以以本地记录为准，服务端查询只作补充，拿不到就不改状态.
+            // 其它路径要么 404 要么 -400。所以本地记录优先；服务端查询只作补充，
+            // 拿不到（null）时绝不覆盖本地结论.
             var cached = ReadCachedSubscribed(seasonId);
             if (cached is { } local)
             {
@@ -273,6 +284,23 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
             if (subscribed is { } value)
             {
                 IsSubscribed = value;
+
+                // 服务端这次给了明确结论，就和本地对齐，免得下次读到的还是旧值.
+                if (cached != value)
+                {
+                    WriteCachedSubscribed(seasonId, value);
+                    Serilog.Log.Information(
+                        "订阅合集：服务端结论与本地不一致，已回写本地缓存 season={SeasonId} value={Cached}",
+                        seasonId,
+                        value ? "1" : "0");
+                }
+            }
+            else
+            {
+                Serilog.Log.Information(
+                    "订阅合集：服务端判断不了（-400 / 未登录），沿用本地结论 season={SeasonId} 本地={Local}",
+                    seasonId,
+                    cached switch { true => "已订阅", false => "未订阅", null => "无记录（按未订阅显示）" });
             }
 
             Serilog.Log.Information(

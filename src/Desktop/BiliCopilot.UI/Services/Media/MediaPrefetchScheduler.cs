@@ -24,9 +24,16 @@ namespace BiliCopilot.UI.Services.Media;
 internal sealed class MediaPrefetchScheduler : IDisposable
 {
     /// <summary>
-    /// 一次最多同时预取几张卡（再多预算和带宽都摊薄，收益反而下降）.
+    /// 一次最多排几张卡进预取计划.
+    /// <para>
+    /// 原来取 6：一屏 16 张卡只有 6 张能拿到角标，剩下 10 张要再滚一下才会被评估，
+    /// 用户看到的是「一屏里一半卡片没有角标」。6 是当年按「并发也别太多」拍的，
+    /// 但这里限的是<b>本轮排进计划的总数</b>，不是并发 —— 并发由
+    /// <c>MediaPrefetchOptions.MaxConcurrent</c> 按批控制（默认每批 2 张）。
+    /// 取 24 覆盖一屏（16~20 张）再多一点余量，滚动时才不会有角标突然补齐的跳变.
+    /// </para>
     /// </summary>
-    public const int MaxCandidatesPerRun = 6;
+    public const int MaxCandidatesPerRun = 24;
 
     private readonly ILogger<MediaPrefetchScheduler> _logger;
     private readonly MediaPreResolver _resolver;
@@ -39,6 +46,9 @@ internal sealed class MediaPrefetchScheduler : IDisposable
     private bool _unlockSkipLogged;
     private bool _meteredSkipLogged;
     private int _disposed;
+
+    /// <summary>上一次记日志时的「本轮排入张数」，用于把取证日志压成变化时才写.</summary>
+    private int _lastWantedCount = -1;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MediaPrefetchScheduler"/> class.
@@ -494,6 +504,20 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             // 并发上限按设置来（默认 2）：分批跑，每批最多 2 张卡，跑完一批再下一批。
             // 这样既不会一大片同时开拉，也比一张一张排队快一倍.
             var parallel = Math.Clamp(service.Options.MaxConcurrent, 1, 4);
+
+            // 角标覆盖面的取证日志：本轮排了几张 / 候选几张 / 每批并发几张。
+            // 只在「本轮排进计划的张数」变化时记一行，滚动时不会刷屏.
+            if (wanted.Count != _lastWantedCount)
+            {
+                _lastWantedCount = wanted.Count;
+                _logger.LogInformation(
+                    "预取：本轮排入 {Wanted} 张（候选 {Total} 张，上限 {Cap}），每批并发 {Parallel} 张，共 {Batches} 批",
+                    wanted.Count,
+                    candidates.Count,
+                    MaxCandidatesPerRun,
+                    parallel,
+                    (wanted.Count + parallel - 1) / parallel);
+            }
             for (var index = 0; index < wanted.Count; index += parallel)
             {
                 if (generation != owner.Generation)

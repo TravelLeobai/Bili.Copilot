@@ -50,6 +50,9 @@ internal sealed class MomentPrefetchSentinel : IDisposable
     private bool _skippedLogged;
     private string _lastVisibilitySignature = string.Empty;
     private readonly Dictionary<string, MediaPrefetchScheduler.MediaPrefetchBadge> _pendingBadges = new(StringComparer.Ordinal);
+
+    /// <summary>每张卡上一次记过日志的角标档位（进度变化不记，避免刷屏）.</summary>
+    private readonly Dictionary<string, MediaPrefetchScheduler.MediaPrefetchBadgeState> _loggedBadgeStates = new(StringComparer.Ordinal);
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _badgeTimer;
     private bool _disposed;
 
@@ -338,6 +341,22 @@ internal sealed class MomentPrefetchSentinel : IDisposable
             if (_disposed || !_cardsByVideo.ContainsKey(badge.VideoId))
             {
                 return;
+            }
+
+            // 角标状态的取证日志：同一张卡只在「档位」变化时记一行
+            // （预取 12% → 13% 这种进度变化不记，否则一屏几十张卡会把日志刷满）.
+            var previousState = _loggedBadgeStates.TryGetValue(badge.VideoId, out var knownState)
+                ? knownState
+                : MediaPrefetchScheduler.MediaPrefetchBadgeState.None;
+            if (previousState != badge.State)
+            {
+                _loggedBadgeStates[badge.VideoId] = badge.State;
+                _logger?.LogInformation(
+                    "预取角标：{VideoId} {From} → {To}（进度 {Percent}%）",
+                    badge.VideoId,
+                    previousState,
+                    badge.State,
+                    badge.Percent);
             }
 
             // 收起的信号立刻生效（不能留半截状态）；要「出现」的先压住，
