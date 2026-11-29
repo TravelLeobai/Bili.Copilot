@@ -12,6 +12,11 @@ internal sealed partial class PlayerSectionTemplateSelector : DataTemplateSelect
 
     public DataTemplate UgcSeasonTemplate { get; set; }
 
+    /// <summary>
+    /// 章节模板.
+    /// </summary>
+    public DataTemplate ChapterTemplate { get; set; }
+
     public DataTemplate PartTemplate { get; set; }
 
     public DataTemplate PlaylistTemplate { get; set; }
@@ -47,6 +52,10 @@ internal sealed partial class PlayerSectionTemplateSelector : DataTemplateSelect
         else if (item is VideoPlayerSeasonSectionDetailViewModel)
         {
             return UgcSeasonTemplate;
+        }
+        else if (item is VideoPlayerChapterSectionDetailViewModel)
+        {
+            return ChapterTemplate;
         }
         else if (item is VideoPlayerPlaylistSectionDetailViewModel)
         {

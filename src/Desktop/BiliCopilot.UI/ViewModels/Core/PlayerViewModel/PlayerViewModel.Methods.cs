@@ -6,6 +6,7 @@ using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Resolvers;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Toolkits;
+using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
 using Humanizer;
 using Microsoft.Extensions.Logging;
@@ -1496,6 +1497,79 @@ public sealed partial class PlayerViewModel
             }
 
             ChapterInitialized?.Invoke(this, EventArgs.Empty);
+        }
+
+        await LoadPlatformChaptersAsync();
+    }
+
+    /// <summary>
+    /// 拉 B 站视频自带的章节（view_points），喂给进度条上的章节点和侧栏「章节」分区.
+    /// </summary>
+    /// <returns>任务.</returns>
+    private async Task LoadPlatformChaptersAsync()
+    {
+        if (_snapshot is null || IsLive)
+        {
+            return;
+        }
+
+        if (Connector is not VideoConnectorViewModel videoConnector)
+        {
+            return;
+        }
+
+        try
+        {
+            var mediaId = _snapshot.Video?.Identifier.Id ?? string.Empty;
+            var cid = videoConnector._part?.Identifier.Id ?? string.Empty;
+            if (string.IsNullOrEmpty(mediaId) || string.IsNullOrEmpty(cid))
+            {
+                return;
+            }
+
+            var service = this.Get<Services.VideoChapterService>();
+            var chapters = await service.GetChaptersAsync(mediaId, cid);
+            Serilog.Log.Information(
+                "章节：平台章节 {Count} 条（{MediaId}/{Cid}）",
+                chapters.Count,
+                mediaId,
+                cid);
+
+            if (chapters.Count == 0)
+            {
+                return;
+            }
+
+            // 进度条上的章节点（ChapterPanel 会据此画点、点击跳转）.
+            Chapters.Clear();
+            foreach (var chapter in chapters)
+            {
+                Chapters.Add(new ChapterItemViewModel(chapter.Index, chapter.Title, chapter.From));
+            }
+
+            ChapterInitialized?.Invoke(this, EventArgs.Empty);
+
+            // 侧栏「章节」分区：没有就插到最前面.
+            if (_chapterSection is null)
+            {
+                _chapterSection = new VideoPlayerChapterSectionDetailViewModel(ChangePositionAsync);
+                if (videoConnector.Sections is { } sections)
+                {
+                    sections.Insert(0, _chapterSection);
+                    videoConnector.Sections = [.. sections];
+                }
+            }
+
+            _chapterSection.Update(chapters);
+            Serilog.Log.Information(
+                "章节：侧栏分区就绪（卡片 {Count} 张，播放器分区总数 {Total}，进度条章节点 {Dots}）",
+                _chapterSection.Items.Count,
+                videoConnector.Sections?.Count ?? 0,
+                Chapters.Count);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "章节：加载平台章节失败");
         }
     }
 

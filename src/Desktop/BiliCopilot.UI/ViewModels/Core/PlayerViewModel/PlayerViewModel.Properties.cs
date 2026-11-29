@@ -322,6 +322,9 @@ public sealed partial class PlayerViewModel
 
     public ObservableCollection<ChapterItemViewModel> Chapters { get; } = [];
 
+    /// <summary>侧栏「章节」分区（懒建，有章节才插入）.</summary>
+    private Components.VideoPlayerChapterSectionDetailViewModel? _chapterSection;
+
     public ObservableCollection<SystemFont> Fonts { get; } = [];
 }
 
