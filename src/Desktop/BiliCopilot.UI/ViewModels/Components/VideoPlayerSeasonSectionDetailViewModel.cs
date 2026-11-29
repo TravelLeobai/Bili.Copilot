@@ -214,7 +214,7 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
 
         if (brief.ViewCount > 0)
         {
-            parts.Add(FormatCount(brief.ViewCount) + " 播放");
+            parts.Add(FormatCount(brief.ViewCount) + "播放");
         }
 
         if (brief.LastPublishUnix > 0)
@@ -281,6 +281,13 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
                 cached switch { true => "已订阅", false => "未订阅", null => "无记录" },
                 subscribed switch { true => "已订阅", false => "未订阅", null => "未知" },
                 IsSubscribed ? "已订阅" : "订阅合集");
+
+            Serilog.Log.Information(
+                "合集顶栏：标题={Title} 第二行={Meta} 按钮={Button} 分组下拉={Combo}",
+                SeasonTitle,
+                SeasonMetaText,
+                SubscriptionButtonText,
+                HasMultipleSections ? "显示" : "隐藏");
         }
         catch (Exception ex)
         {
