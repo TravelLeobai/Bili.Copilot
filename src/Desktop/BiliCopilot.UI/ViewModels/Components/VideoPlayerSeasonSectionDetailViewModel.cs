@@ -130,10 +130,63 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
         }
     }
 
+    /// <summary>
+    /// 读本地记下的订阅状态；没有记录返回 null.
+    /// </summary>
+    private static bool? ReadCachedSubscribed(string seasonId)
+    {
+        var raw = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.SubscribedSeasonIds, string.Empty);
+        if (string.IsNullOrEmpty(raw))
+        {
+            return null;
+        }
+
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var index = part.IndexOf(':', StringComparison.Ordinal);
+            if (index <= 0 || !part[..index].Equals(seasonId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            return part[(index + 1)..] == "1";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 记住这个合集的订阅状态（本地）.
+    /// </summary>
+    private static void WriteCachedSubscribed(string seasonId, bool subscribed)
+    {
+        var raw = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.SubscribedSeasonIds, string.Empty);
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var index = part.IndexOf(':', StringComparison.Ordinal);
+            if (index > 0)
+            {
+                map[part[..index]] = part[(index + 1)..];
+            }
+        }
+
+        map[seasonId] = subscribed ? "1" : "0";
+
+        // 只留最近 200 条，避免无限增长.
+        var trimmed = map
+            .TakeLast(200)
+            .Select(p => p.Key + ":" + p.Value);
+        SettingsToolkit.WriteLocalSetting(
+            Models.Constants.SettingNames.SubscribedSeasonIds,
+            string.Join(',', trimmed));
+    }
+
     private async Task LoadSubscriptionStateAsync()
     {
         if (_subscriptionService is null)
         {
+            Serilog.Log.Information("订阅合集：服务不可用（合集面板不带订阅按钮）");
             return;
         }
 
@@ -143,11 +196,21 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
             if (string.IsNullOrEmpty(seasonId))
             {
                 CanSubscribe = false;
+                Serilog.Log.Information("订阅合集：该视频不属于合集（bvid={Bvid}），不显示订阅按钮", _videoId);
                 return;
             }
 
             SeasonId = seasonId;
             CanSubscribe = true;
+
+            // 服务端没有可靠的「这个合集我订阅了吗」接口：x/space/fav/season/list 只给合集内容（匿名也能取），
+            // 其它路径要么 404 要么 -400。所以以本地记录为准，服务端查询只作补充，拿不到就不改状态.
+            var cached = ReadCachedSubscribed(seasonId);
+            if (cached is { } local)
+            {
+                IsSubscribed = local;
+            }
+
             var subscribed = await _subscriptionService.IsSubscribedAsync(seasonId).ConfigureAwait(true);
             if (subscribed is { } value)
             {
@@ -155,9 +218,11 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
             }
 
             Serilog.Log.Information(
-                "订阅合集：season={SeasonId} 状态={State}",
+                "订阅合集：season={SeasonId} 本地={Local} 服务端={Server} 最终={Final}",
                 seasonId,
-                subscribed switch { true => "已订阅", false => "未订阅", null => "未知" });
+                cached switch { true => "已订阅", false => "未订阅", null => "无记录" },
+                subscribed switch { true => "已订阅", false => "未订阅", null => "未知" },
+                IsSubscribed ? "已订阅" : "订阅合集");
         }
         catch (Exception ex)
         {
@@ -198,6 +263,11 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
         // 卡片本身是轻量 VM，一次铺完没有性能问题.
         VisibleItems = [.. Items];
         HasMoreItems = false;
+        Serilog.Log.Information(
+            "合集面板：{Title} 共 {Total} 集（一次铺全），合集数 {Seasons}",
+            SelectedSeason?.Title ?? "?",
+            Items.Count,
+            Seasons.Count);
     }
 
     /// <summary>

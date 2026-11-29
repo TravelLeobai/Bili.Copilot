@@ -96,8 +96,14 @@ public sealed class SeasonSubscriptionService
 
         try
         {
+            // 调用方给的不一定是 BV 号：播放器里存的常常是 avid（纯数字），
+            // 传成 bvid 会直接查空，订阅按钮就永远不出现（2026-11-29 踩过）.
+            var query = long.TryParse(bvid, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                ? $"aid={Uri.EscapeDataString(bvid)}"
+                : $"bvid={Uri.EscapeDataString(bvid)}";
             using var document = await GetJsonAsync(
-                $"https://api.bilibili.com/x/web-interface/view?bvid={Uri.EscapeDataString(bvid)}").ConfigureAwait(false);
+                $"https://api.bilibili.com/x/web-interface/view?{query}",
+                $"https://www.bilibili.com/video/{bvid}").ConfigureAwait(false);
             if (document is null
                 || !document.RootElement.TryGetProperty("data", out var data)
                 || !data.TryGetProperty("ugc_season", out var season)
@@ -150,10 +156,14 @@ public sealed class SeasonSubscriptionService
                 var code = root.TryGetProperty("code", out var codeValue) ? codeValue.GetInt32() : -1;
                 if (code != 0)
                 {
+                    // 打一次原始响应体（截断），否则只能看到 -400「请求错误」，没法判断缺什么参数.
+                    var raw = root.GetRawText();
                     Serilog.Log.Information(
-                        "订阅合集：读订阅列表返回 code={Code} msg={Message}（接口可能改了参数）",
+                        "订阅合集：读订阅列表返回 code={Code} msg={Message} url={Url} body={Body}",
                         code,
-                        root.TryGetProperty("message", out var message) ? message.GetString() : string.Empty);
+                        root.TryGetProperty("message", out var message) ? message.GetString() : string.Empty,
+                        url,
+                        raw.Length > 300 ? raw[..300] : raw);
                     return null;
                 }
 
