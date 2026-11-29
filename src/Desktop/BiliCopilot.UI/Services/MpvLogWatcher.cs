@@ -20,9 +20,19 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
         "vulkan_swapchain",
         "Failed to create swapchain",
 
-        // mpv 把某个滤镜判死时会打这一行（filters/f_output_chain.c 里那条 MP_ERR）；
-        // 注意 vf 属性本身**不会**反映这件事——滤镜还挂在链上，所以只能从日志捞。
+        // ── 「滤镜/输出链被 mpv 自动禁用」这一类（t10/t12 实测各命中过一条） ──
+        // 1) 滤镜自身失败：filters/f_output_chain.c 里那条 MP_ERR
+        //    "Disabling filter %s because it has failed."，运行链上摘掉，但 vf 属性仍留着；
+        // 2) 缩放器/输出链失败（通常紧跟设备丢失）：
+        //    gpu-next 侧 dispatching 失败后打 "Failed dispatching scaler.. disabling"；
+        // 3) 同族的还有 "Disabling filter lavfi..."（着色器链失败）、
+        //    "failed to configure the filter graph"（libavfilter 建图失败）、
+        //    "Could not initialize video chain"（整条视频链起不来）——
+        //    前两条与滤镜同义，第三条等价于 VoInitFailed，交给设备丢失/恢复分支即可，
+        //    这里只保留 1) 2) 与 3) 里的 lavfi 文本，避免把恢复策略搞乱。
         "Disabling filter",
+        "Failed dispatching scaler",
+        "failed to configure the filter graph",
 
         // 解复用器读不出数据（字节源中途 404 / 读到半截）：mpv 侧表现为
         // "partial file" + "Invalid data found when processing input"，随后按致命错误收场。

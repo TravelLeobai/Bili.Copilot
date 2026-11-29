@@ -180,12 +180,40 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         if (_isRightButton)
         {
             _isRightButton = false;
-            if (!ViewModel!.IsConnecting && ViewModel.Player?.IsPlaybackInitialized == true)
+
+            // 右键菜单只在「播放器确实可用」时弹：
+            // 设备丢失/换源重建期间 mpv client 可能已经作废，这时弹菜单会把交互继续往下带
+            // （菜单项里有点播相关命令），而 mpv 侧此时仍在线程池里跑 PlayAsync，
+            // 一旦句柄作废就是原生 c0000005（事件日志 1026）。宁可这次不弹.
+            var canShowMenu = !ViewModel!.IsConnecting
+                && ViewModel.Player?.IsPlaybackInitialized == true
+                && ViewModel.Client?.IsDisposed != true;
+
+            if (canShowMenu)
             {
-                FlyoutBase.GetAttachedFlyout(this).ShowAt(this, new FlyoutShowOptions
+                try
                 {
-                    Position = e.GetCurrentPoint(this).Position,
-                });
+                    var flyout = FlyoutBase.GetAttachedFlyout(this);
+                    if (flyout is not null)
+                    {
+                        flyout.ShowAt(this, new FlyoutShowOptions
+                        {
+                            Position = e.GetCurrentPoint(this).Position,
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "播放器右键菜单弹出失败（已忽略，不影响播放）");
+                }
+            }
+            else
+            {
+                Serilog.Log.Information(
+                    "播放器右键菜单跳过：连接中={Connecting} 已初始化={Initialized} client已释放={Disposed}",
+                    ViewModel.IsConnecting,
+                    ViewModel.Player?.IsPlaybackInitialized,
+                    ViewModel.Client?.IsDisposed);
             }
         }
 
@@ -486,11 +514,18 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
     {
         var btn = sender as FrameworkElement;
         var point = btn!.TransformToVisual(this).TransformPoint(new Point(0, 0));
-        FlyoutBase.GetAttachedFlyout(this).ShowAt(this, new FlyoutShowOptions
+        try
         {
-            Position = point,
-            Placement = FlyoutPlacementMode.Right,
-        });
+            FlyoutBase.GetAttachedFlyout(this)?.ShowAt(this, new FlyoutShowOptions
+            {
+                Position = point,
+                Placement = FlyoutPlacementMode.Right,
+            });
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "播放器「更多」菜单弹出失败（已忽略）");
+        }
     }
 
     private void OnAnime4KItemClick(object sender, RoutedEventArgs e)

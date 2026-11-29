@@ -598,6 +598,30 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 // 界面停在白屏，点播放键直接崩）.
 
                 await Task.Delay(800, cancellationToken);
+
+                // 取证：拆完 surface 之后 client 还活不活。事件日志 1026 的崩溃栈是
+                // MpvNative.SetOption ← MpvClient.PlayAsync（线程池里 fire-and-forget），
+                // 也就是「拿一个已经作废的 mpv_handle 去 set_option」在原生层 c0000005；
+                // 这条日志就是用来判定「拆 surface 会不会顺手把共享 client 也释放掉」的.
+                logger.LogInformation(
+                    "拆旧 surface 完成：Client.IsDisposed={Disposed}（false 才允许复用这个 client 建新 surface）",
+                    Client?.IsDisposed);
+            }
+
+            if (Client is null || Client.IsDisposed)
+            {
+                // 共享 client 已经作废：这时再用 Client! 建 Player，InitializeAsync 会在线程池里
+                // 调 mpv_set_option（事件日志 1026 的栈），拿失效句柄直接 c0000005 把进程带走。
+                // 宁可这一轮不用 mpv，也不能让右键/换源把应用打死.
+                logger.LogError("mpv client 已释放，拒绝用它创建新 surface（否则线程池里的 PlayAsync 会撞空句柄崩进程）；本轮改用网页播放器");
+                _mpvInitFailed = true;
+                ErrorMessage = "mpv 播放器句柄已释放，已切换到网页播放器；如画面异常请重开播放窗口";
+                if (!await TryFallbackToWebEngineAsync())
+                {
+                    return;
+                }
+
+                return;
             }
 
             logger.LogInformation("初始化：创建播放器");
@@ -798,17 +822,30 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             return;
         }
 
-        // ① 滤镜被判死：mpv 已经把它从运行链上摘掉，但 vf 属性里还留着，
-        //    所以必须由这里把「已生效」的状态清掉，否则后面的守卫会一直跳过重挂.
-        if (message.Contains("Disabling filter", StringComparison.OrdinalIgnoreCase))
+        // ① 滤镜/输出链被 mpv 自动禁用：mpv 已经把它从运行链上摘掉，但 vf 属性里还留着，
+        //    所以必须由这里把「已生效」的状态清掉，否则后面的守卫会一直跳过重挂。
+        //    实测两种文本：
+        //      - "Disabling filter NVvsr because it has failed."（滤镜自身失败）
+        //      - "Failed dispatching scaler.. disabling"（缩放器/输出链失败，通常跟着设备丢失）
+        //    两者的共同点都是「NVvsr 已经不在干活了」，所以都清状态；区别只在日志与「要不要重挂」。
+        if (message.Contains("Disabling filter", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("Failed dispatching scaler", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("failed to configure the filter graph", StringComparison.OrdinalIgnoreCase))
         {
-            if (message.Contains("NVvsr", StringComparison.OrdinalIgnoreCase))
+            var isScalerPath = message.Contains("Failed dispatching scaler", StringComparison.OrdinalIgnoreCase);
+            var isGraphPath = message.Contains("failed to configure the filter graph", StringComparison.OrdinalIgnoreCase);
+
+            // "Disabling filter" 后面跟的不一定是我们的滤镜（着色器链是 lavfi.*），按名字过滤.
+            if (message.Contains("NVvsr", StringComparison.OrdinalIgnoreCase)
+                || isScalerPath
+                || (isGraphPath && VsrScale != VsrScale.None))
             {
-                queue.TryEnqueue(() => _ = HandleVsrFilterDisabledAsync(message));
+                var kind = isScalerPath ? "输出链缩放失败" : isGraphPath ? "滤镜图建不起来" : "滤镜被判死";
+                queue.TryEnqueue(() => _ = HandleVsrFilterDisabledAsync(kind, message));
             }
             else
             {
-                logger.LogWarning("mpv 判死了别的滤镜（不是 NVvsr，超分状态不动）：{Message}", message);
+                logger.LogWarning("mpv 禁用了别的滤镜（不是 NVvsr，超分状态不动）：{Message}", message);
             }
 
             return;
@@ -833,16 +870,19 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     }
 
     /// <summary>
-    /// 超分滤镜被 mpv 判死（<c>Disabling filter NVvsr because it has failed</c>）.
-    /// 分两种情况，日志写清楚是哪一种：
+    /// 超分滤镜被 mpv 停用，或输出链把它踢掉。两种文本分开记，语义不同：
     /// <list type="bullet">
-    /// <item>首挂失败：刚挂上不到 <see cref="VsrFirstMountWindowMs"/> 就死了，说明这个源/这台设备根本喂不进去；</item>
-    /// <item>运行中被判死：挂了更久才死，通常是设备丢了或驱动掉了，值得重挂一次。</item>
+    /// <item><c>Disabling filter NVvsr because it has failed</c>：滤镜本身失败（首挂喂不进帧，或运行中设备掉了）；</item>
+    /// <item><c>Failed dispatching scaler.. disabling</c>：缩放器/输出链 dispatching 失败，几乎总跟着设备丢失。</item>
     /// </list>
-    /// 只重挂一次：再死就记「超分重挂失败」并停手，不做死循环.
+    /// 两种都要清 <c>_vsrFilterLive</c>/<c>_appliedVsrScale</c>；但「缩放失败/设备已丢」这种情况下重挂没有意义，
+    /// 直接并入设备丢失分支，等恢复链路重建后再应用.
+    /// 另外按「挂上后多久被停用」区分首挂失败（&lt;5s）与运行中被判死，日志写清是哪一种；
+    /// 只重挂一次，再死就记「超分重挂失败」并停手，不做死循环.
     /// </summary>
+    /// <param name="kind">命中的是哪一条 mpv 文本（滤镜判死 / 输出链缩放失败 / 滤镜图建不起来）.</param>
     /// <param name="message">mpv 日志原文.</param>
-    private async Task HandleVsrFilterDisabledAsync(string message)
+    private async Task HandleVsrFilterDisabledAsync(string kind, string message)
     {
         if (!_vsrFilterLive && _appliedVsrScale == VsrScale.None)
         {
@@ -852,8 +892,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         var elapsedMs = _vsrMountedTick > 0 ? Environment.TickCount64 - _vsrMountedTick : -1;
         var isFirstMountFailure = elapsedMs >= 0 && elapsedMs < VsrFirstMountWindowMs;
+        var isOutputChainFailure = !string.Equals(kind, "滤镜被判死", StringComparison.Ordinal);
         logger.LogWarning(
-            "超分滤镜被判死（{Kind}）：挂上后 {Elapsed}ms，applied={Applied} live={Live}，mpv 原文：{Message}",
+            "超分滤镜被停用（命中：{Kind}｜{Phase}）：挂上后 {Elapsed}ms，applied={Applied} live={Live}，mpv 原文：{Message}",
+            kind,
             isFirstMountFailure ? "首挂失败" : "运行中被判死",
             elapsedMs,
             _appliedVsrScale,
@@ -863,11 +905,13 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _vsrFilterLive = false;
         _appliedVsrScale = VsrScale.None;
 
-        // 设备已经丢了（同一批日志里紧跟着 swapchain/887a0005）：这时候重挂毫无意义，
-        // 挂上去也喂不进帧，还会在设备重建窗口里再制造一次 vf 增删。等重建后的恢复路径处理.
-        if (_mpvDeviceLost || _isDeviceRecovering)
+        // 缩放器/输出链失败，或设备已经丢了（同一批日志里紧跟着 swapchain/887a0005）：
+        // 这时候重挂毫无意义，挂上去也喂不进帧，还会在设备重建窗口里再制造一次 vf 增删.
+        if (isOutputChainFailure || _mpvDeviceLost || _isDeviceRecovering)
         {
-            logger.LogWarning("超分滤镜：设备已丢，本场不再重挂（由设备恢复链路在重建后重新应用）");
+            logger.LogWarning(
+                "超分滤镜：{Reason}，本场不再重挂（由设备恢复链路在重建后重新应用）",
+                isOutputChainFailure ? "输出链/缩放器失败" : "设备已丢");
             return;
         }
 
