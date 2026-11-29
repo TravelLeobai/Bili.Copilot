@@ -150,6 +150,9 @@ internal static class GlobalDependencies
     public static IKernelBuilder AddNotificationViewModel(this IKernelBuilder builder)
     {
         builder.Services.AddSingleton<INotificationViewModel, NotificationViewModel>();
+        // 订阅合集要按需注入到播放器合集面板；以前只有 SeasonDetailPage 自己 new，
+        // 容器里没有，this.Get 会抛出未注册异常.
+        builder.Services.AddSingleton<Services.SeasonSubscriptionService>();
         return builder;
     }
 

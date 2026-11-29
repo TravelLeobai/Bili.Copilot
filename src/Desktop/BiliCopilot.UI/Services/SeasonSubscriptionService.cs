@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using Richasy.BiliKernel.Bili.Authorization;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 
@@ -79,6 +80,173 @@ public sealed class SeasonSubscriptionService
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 从视频详情里取它所属合集 id（不是合集就返回空）.
+    /// </summary>
+    /// <param name="bvid">视频 BV 号.</param>
+    /// <returns>合集 id；取不到返回空串.</returns>
+    public async Task<string> GetSeasonIdAsync(string bvid)
+    {
+        if (string.IsNullOrEmpty(bvid))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var document = await GetJsonAsync(
+                $"https://api.bilibili.com/x/web-interface/view?bvid={Uri.EscapeDataString(bvid)}").ConfigureAwait(false);
+            if (document is null
+                || !document.RootElement.TryGetProperty("data", out var data)
+                || !data.TryGetProperty("ugc_season", out var season)
+                || !season.TryGetProperty("id", out var id))
+            {
+                return string.Empty;
+            }
+
+            return id.ValueKind == JsonValueKind.Number ? id.GetInt64().ToString(CultureInfo.InvariantCulture) : string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "订阅合集：取合集 id 失败（{Bvid}）", bvid);
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// 查这个合集当前是否已订阅.
+    /// </summary>
+    /// <param name="seasonId">合集 id.</param>
+    /// <returns>true 已订阅 / false 未订阅 / null 判断不了（未登录或接口报错）.</returns>
+    public async Task<bool?> IsSubscribedAsync(string seasonId)
+    {
+        if (string.IsNullOrEmpty(seasonId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var mid = await GetSelfMidAsync().ConfigureAwait(false);
+            if (string.IsNullOrEmpty(mid))
+            {
+                Serilog.Log.Information("订阅合集：未登录，无法读取订阅状态");
+                return null;
+            }
+
+            // 订阅的合集列表按分页给，一页 50 条足够覆盖绝大多数账号；翻到没有为止最多 3 页.
+            for (var page = 1; page <= 3; page++)
+            {
+                var url = $"https://api.bilibili.com/x/space/fav/season/list?up_mid={mid}&page_num={page}&page_size=50";
+                using var document = await GetJsonAsync(url, $"https://space.bilibili.com/{mid}/favlist").ConfigureAwait(false);
+                if (document is null)
+                {
+                    return null;
+                }
+
+                var root = document.RootElement;
+                var code = root.TryGetProperty("code", out var codeValue) ? codeValue.GetInt32() : -1;
+                if (code != 0)
+                {
+                    Serilog.Log.Information(
+                        "订阅合集：读订阅列表返回 code={Code} msg={Message}（接口可能改了参数）",
+                        code,
+                        root.TryGetProperty("message", out var message) ? message.GetString() : string.Empty);
+                    return null;
+                }
+
+                if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                {
+                    return false;
+                }
+
+                if (data.TryGetProperty("list", out var list) && list.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in list.EnumerateArray())
+                    {
+                        var id = ReadId(item);
+                        if (!string.IsNullOrEmpty(id) && id == seasonId)
+                        {
+                            return true;
+                        }
+                    }
+
+                    if (list.GetArrayLength() < 50)
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "订阅合集：读订阅状态失败");
+            return null;
+        }
+    }
+
+    private async Task<string> GetSelfMidAsync()
+    {
+        using var document = await GetJsonAsync("https://api.bilibili.com/x/web-interface/nav").ConfigureAwait(false);
+        if (document is null
+            || !document.RootElement.TryGetProperty("data", out var data)
+            || !data.TryGetProperty("mid", out var mid)
+            || mid.ValueKind != JsonValueKind.Number)
+        {
+            return string.Empty;
+        }
+
+        return mid.GetInt64().ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string ReadId(JsonElement item)
+    {
+        foreach (var key in new[] { "season_id", "id" })
+        {
+            if (item.TryGetProperty(key, out var value))
+            {
+                return value.ValueKind switch
+                {
+                    JsonValueKind.Number => value.GetInt64().ToString(CultureInfo.InvariantCulture),
+                    JsonValueKind.String => value.GetString() ?? string.Empty,
+                    _ => string.Empty,
+                };
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private async Task<JsonDocument?> GetJsonAsync(string url, string? referer = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var cookie = _cookies.GetCookieString();
+        if (!string.IsNullOrEmpty(cookie))
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
+        }
+
+        request.Headers.TryAddWithoutValidation("Referer", referer ?? LiveReferer);
+        request.Headers.TryAddWithoutValidation(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+
+        using var response = await Client.SendAsync(request).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(text) ? null : JsonDocument.Parse(text);
     }
 
     private static string ExtractCookie(string cookie, string key)

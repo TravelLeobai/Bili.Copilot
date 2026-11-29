@@ -64,7 +64,19 @@ public sealed partial class VideoConnectorViewModel
 
         if (_view.Seasons is not null)
         {
-            sections.Insert(0, new VideoPlayerSeasonSectionDetailViewModel(this, _view.Seasons, AvId));
+            // 订阅服务是按需 new 的（没注册进容器），拿不到就退化成一个不带订阅按钮的合集面板，
+            // 绝不能因为「取服务失败」把整条视频信息加载搞挂（2026-11-29 踩过）.
+            Services.SeasonSubscriptionService? subscriptionService = null;
+            try
+            {
+                subscriptionService = this.Get<Services.SeasonSubscriptionService>();
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Information(ex, "订阅合集：服务不可用，合集面板不带订阅按钮");
+            }
+
+            sections.Insert(0, new VideoPlayerSeasonSectionDetailViewModel(this, _view.Seasons, AvId, subscriptionService));
         }
 
         if (_view.Parts?.Count > 1)

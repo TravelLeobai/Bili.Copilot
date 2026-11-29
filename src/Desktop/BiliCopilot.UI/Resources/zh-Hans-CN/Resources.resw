@@ -2073,6 +2073,12 @@
   <data name="TwoCoin" xml:space="preserve">
     <value>两个币</value>
   </data>
+  <data name="UgcSeasonSubscribe" xml:space="preserve">
+    <value>订阅合集</value>
+  </data>
+  <data name="UgcSeasonSubscribed" xml:space="preserve">
+    <value>已订阅</value>
+  </data>
   <data name="UgcSeason" xml:space="preserve">
     <value>视频合集</value>
   </data>

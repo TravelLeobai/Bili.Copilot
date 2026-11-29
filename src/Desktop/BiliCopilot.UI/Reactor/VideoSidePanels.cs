@@ -274,6 +274,33 @@ public sealed class VideoSeasonPanel : Component
             .Margin(12, 8, 12, 0)
             .WithKey("season-combo");
 
+        // 订阅按钮：只有当前视频属于可订阅合集时才出现，状态跟着 IsSubscribed 走.
+        var subscribeButton = new XamlHostElement(
+            () => new Button
+            {
+                Content = viewModel.SubscriptionButtonText,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+            element =>
+            {
+                var button = (Button)element;
+                button.Content = viewModel.SubscriptionButtonText;
+                button.Visibility = viewModel.CanSubscribe ? Visibility.Visible : Visibility.Collapsed;
+                button.IsEnabled = !viewModel.IsSubscriptionBusy;
+                button.Click -= OnSubscribeClick;
+                button.Click += OnSubscribeClick;
+            })
+            .Margin(8, 8, 12, 0)
+            .VAlign(VerticalAlignment.Center)
+            .WithKey("season-subscribe");
+
+        var header = Grid(
+            new[] { GridSize.Star(), GridSize.Auto },
+            new[] { GridSize.Auto },
+            comboBox.Grid(row: 0, column: 0),
+            subscribeButton.Grid(row: 0, column: 1));
+
         var cards = new List<Element>();
         foreach (var item in viewModel.VisibleItems)
         {
@@ -323,8 +350,16 @@ public sealed class VideoSeasonPanel : Component
         return Grid(
             [GridSize.Star()],
             new[] { GridSize.Auto, GridSize.Star() },
-            comboBox.Grid(row: 0),
+            header.Grid(row: 0),
             list.Grid(row: 1));
+    }
+
+    private void OnSubscribeClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.ToggleSubscriptionCommand.CanExecute(null))
+        {
+            _viewModel.ToggleSubscriptionCommand.Execute(null);
+        }
     }
 
     /// <summary>
