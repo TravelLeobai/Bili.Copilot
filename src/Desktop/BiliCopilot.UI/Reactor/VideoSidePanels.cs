@@ -318,7 +318,9 @@ public sealed class VideoSeasonPanel : Component
             TextBlock(viewModel.SeasonMetaText)
                 .FontSize(12)
                 .Foreground(SecondaryTextBrush())
-                .MaxLines(1));
+                .MaxLines(1))
+            // 面板最左侧贴着边框，标题贴边会比下面卡片更靠左（用户反馈）——单独右移一点点.
+            .Margin(12, 0, 0, 0);
 
         Element headerInner = Grid(
             new[] { GridSize.Star(), GridSize.Auto },
@@ -326,9 +328,11 @@ public sealed class VideoSeasonPanel : Component
             titleBlock.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
             subscribeButton.Grid(row: 0, column: 1));
 
-        Element header = viewModel.HasMultipleSections
+        // 顶栏左右与卡片列对齐（都留 12），底边多留一点，别让标题贴着第一张卡（用户反馈：文字与卡片挨太近）.
+        Element header = (viewModel.HasMultipleSections
             ? VStack(8, headerInner, comboBox)
-            : VStack(0, headerInner);
+            : VStack(0, headerInner))
+            .Padding(12, 12, 12, 14);
 
         var cards = new List<Element>();
         foreach (var item in viewModel.VisibleItems)

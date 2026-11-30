@@ -67,6 +67,9 @@ public sealed class VideoChapterPanel : Component
             Source = string.IsNullOrEmpty(chapter.ImageUrl) ? null : new Uri(chapter.ImageUrl),
             Height = 68,
             Width = 120,
+            // 必须给解码宽度：BasicCoverImage 是按 DecodeWidth/DecodeHeight 建 CanvasImageSource 的，
+            // 留 0 的话画布是 0×0，控件在但图永远是空的（2026-11-30 实测：章节卡片一片灰）.
+            DecodeWidth = 240,
             CornerRadius = new CornerRadius(4),
             HorizontalAlignment = HorizontalAlignment.Left,
         };
