@@ -9,6 +9,7 @@ using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace BiliCopilot.UI.Reactor;
@@ -62,16 +63,62 @@ public sealed class VideoChapterPanel : Component
 
     private static Button BuildChapterCard(VideoChapter chapter, Action onClick)
     {
-        var cover = new BasicCoverImage
+        // 封面用普通 Image + BitmapImage：章节缩略图是 i0.hdslb.com/bfs/vchapter/ 下的直链，
+        // 不需要服务端缩略参数；BasicCoverImage 那套（DecodeWidth/CanvasImageSource/磁盘缓存）
+        // 在代码里 new 出来的实例上始终画不出东西（2026-11-30 实测两轮），这里直接绕开它.
+        var httpsUrl = chapter.ImageUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            ? "https://" + chapter.ImageUrl[7..]
+            : chapter.ImageUrl;
+
+        var image = new Image
         {
-            Source = string.IsNullOrEmpty(chapter.ImageUrl) ? null : new Uri(chapter.ImageUrl),
-            Height = 68,
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+
+        if (!string.IsNullOrEmpty(httpsUrl))
+        {
+            image.ImageOpened += (_, _) => Serilog.Log.Information("章节封面：已载入 {Url}", httpsUrl);
+            image.ImageFailed += (_, e) => Serilog.Log.Warning("章节封面加载失败：{Url} —— {Reason}", httpsUrl, e.ErrorMessage);
+            image.Source = new BitmapImage(new Uri(httpsUrl));
+        }
+        else
+        {
+            Serilog.Log.Information("章节封面：{Title} 没有 imgUrl", chapter.Title);
+        }
+
+        // 持续时间角标压在封面右下角.
+        var durationBadge = new Border
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Black) { Opacity = 0.72 },
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(4, 1, 4, 2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 4, 4),
+            Child = new TextBlock
+            {
+                Text = chapter.DurationText,
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            },
+        };
+
+        var coverHost = new Grid
+        {
             Width = 120,
-            // 必须给解码宽度：BasicCoverImage 是按 DecodeWidth/DecodeHeight 建 CanvasImageSource 的，
-            // 留 0 的话画布是 0×0，控件在但图永远是空的（2026-11-30 实测：章节卡片一片灰）.
-            DecodeWidth = 240,
-            CornerRadius = new CornerRadius(4),
+            Height = 68,
             HorizontalAlignment = HorizontalAlignment.Left,
+            Background = ResolveBrush("ControlFillColorDefaultBrush"),
+        };
+        coverHost.Children.Add(image);
+        coverHost.Children.Add(durationBadge);
+
+        var cover = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Child = coverHost,
         };
 
         var title = new TextBlock
@@ -85,7 +132,7 @@ public sealed class VideoChapterPanel : Component
 
         var time = new TextBlock
         {
-            Text = chapter.TimeRangeText + " · " + chapter.DurationText,
+            Text = chapter.TimeRangeText,
             FontSize = 12,
             Foreground = ResolveBrush("TextFillColorSecondaryBrush"),
         };
