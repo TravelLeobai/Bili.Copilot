@@ -24,6 +24,9 @@ public sealed partial class PlayerOverlay : PlayerControlBase
     private Point _statisticsDragStart;
     private Point _statisticsOffsetStart;
 
+    /// <summary>挂载探针只报一次：重挂会再走一次 OnControlLoaded，不能把首帧数字刷掉.</summary>
+    private bool _mountProbesReported;
+
     public PlayerOverlay()
     {
         InitializeComponent();
@@ -115,10 +118,15 @@ public sealed partial class PlayerOverlay : PlayerControlBase
     protected override void OnControlLoaded()
     {
         // 性能探针：播放器覆盖层第一次挂到可视树上，正好对应"加载入口 → 控件可用"这一段.
-        Services.PerfProbe.CompleteWidgetMountProbe();
+        // 重挂会再调一次本方法，只报第一次，别把首帧数字刷掉.
+        if (!_mountProbesReported)
+        {
+            _mountProbesReported = true;
+            Services.PerfProbe.CompleteWidgetMountProbe();
 
-        // 性能探针（三级）第二级终点 / 第三级起点：记 PERFWM3:layout，并起算首帧渲染.
-        Services.PerfWidgetMountTrace.CompleteLoaded();
+            // 性能探针（三级）第二级终点 / 第三级起点：记 PERFWM3:layout，并起算首帧渲染.
+            Services.PerfWidgetMountTrace.CompleteLoaded();
+        }
 
         // 这四个处理器是在构造函数里挂的，OnControlUnloaded 里摘掉；重挂会再调一次本方法，
         // 不在这里补回来就再也回不来 —— 症状是「覆盖层不再自动隐藏、鼠标不再自动隐藏、
