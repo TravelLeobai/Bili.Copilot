@@ -120,11 +120,24 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
         _pager?.Reset();
         _pager?.Attach(MomentSentinel);
 
-        // 刷新重建时会把 ItemsSource 摘下来再挂回去；万一中途控件被卸载，
-        // 下一次加载得把列表重新接上，否则整个网格是空的.
-        if (ViewModel is not null && MomentRepeater.ItemsSource is null)
+        // 卸载时把三条 ItemsSource 摘掉了（断开会崩的那条边），它们都是 Mode=OneWay：
+        // 源集合属性没变时 OneWay 不会自己再求值一次，所以这里必须**显式赋回**，否则列表永久空白.
+        if (ViewModel is not null)
         {
-            MomentRepeater.ItemsSource = ViewModel.Items;
+            if (MomentRepeater is not null && MomentRepeater.ItemsSource is null)
+            {
+                MomentRepeater.ItemsSource = ViewModel.Items;
+            }
+
+            if (WatchedRepeater is not null && WatchedRepeater.ItemsSource is null)
+            {
+                WatchedRepeater.ItemsSource = ViewModel.WatchedItems;
+            }
+
+            if (UperView is not null && UperView.ItemsSource is null)
+            {
+                UperView.ItemsSource = ViewModel.Upers;
+            }
         }
 
         // 动态页的两个分区控件是常驻的（切 tab 只切 Visibility），
@@ -261,6 +274,27 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
 
         _itemsRepeater = null;
         _watchedRepeater = null;
+
+        // 【崩溃面】控件卸载后这三条 ItemsSource 仍然指着 MomentPageViewModel 的集合，
+        // 而那个 VM 是 AddSingleton（控件卸了集合还活着）：
+        // SynchronizeHistoryCommand 在 Attach 后约 1.5 秒回来用 RemoveAt + Insert 改 WatchedItems，
+        // 已经 detach 的 ItemsRepeater 收到集合变更 → 走「遍历已 detach 子元素」的分支 → 原生 0xc0000005
+        // （Microsoft.UI.Xaml.Controls.dll，09:59:09.517 那次）。摘掉 ItemsSource 即断开这条边.
+        // 每个都要判 null：x:Load / 模板可能让生成字段为 null（Pinner 上踩过同款 NRE）.
+        if (UperView is not null)
+        {
+            UperView.ItemsSource = null;
+        }
+
+        if (MomentRepeater is not null)
+        {
+            MomentRepeater.ItemsSource = null;
+        }
+
+        if (WatchedRepeater is not null)
+        {
+            WatchedRepeater.ItemsSource = null;
+        }
     }
 
     private async void OnListUpdatedAsync(object? sender, EventArgs e)

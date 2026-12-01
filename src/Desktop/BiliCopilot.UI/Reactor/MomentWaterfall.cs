@@ -178,6 +178,15 @@ public sealed class MomentWaterfall : Component
 
     private static void SyncColumn(StackPanel panel, IReadOnlyList<MomentItemViewModel> items)
     {
+        // 守卫：这一列已经离开可视树（切页/切 tab 后 Reactor 还没把整树收走）时不要再去动它的子元素。
+        // t36 的现场表明「detach 之后仍去改 XAML 子树」是同类的 0xc0000005 来源；
+        // XamlRoot == null 就代表不在任何可视树上。注意条件是「且已经有子元素」：
+        // 首次挂载时列还是空的（XamlRoot 也可能还没连上），那种情况不能跳过，否则瀑布流会空白。
+        if (panel.XamlRoot is null && panel.Children.Count > 0)
+        {
+            return;
+        }
+
         // 回收多余卡片时先解绑：让卡片里的图片控件把旧请求取消、旧源清掉，
         // 否则这些卡片被复用给新数据时，会先闪一下上一个内容的图.
         while (panel.Children.Count > items.Count)
