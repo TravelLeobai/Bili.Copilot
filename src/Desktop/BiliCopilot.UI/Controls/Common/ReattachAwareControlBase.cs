@@ -32,6 +32,13 @@ namespace BiliCopilot.UI.Controls.Common;
 /// 重挂会再调一次 <c>OnControlLoaded</c>，所以里面挂的事件必须能在 <c>OnControlUnloaded</c> 里
 /// 一一退订，否则重挂一次就多一份订阅。
 /// </para>
+/// <para>
+/// <b>这个基类救不了「同一轮里移除又加回」。</b> WinUI 有已知缺陷：元素在同一个布局轮里被摘掉再加回去，
+/// 框架认为它「没有真正离开过」，于是<b>根本不发 Loaded</b>（microsoft-ui-xaml#8342，
+/// 期望在 WinAppSDK 2.0 之前不会修）—— 这里挂的 <c>Loaded</c> 同样不会触发，重挂后的
+/// <c>OnControlLoaded</c> 也就不会来。那种情况只能靠「延后一拍 + 用 Parent/XamlRoot 判断」
+/// 兜住（见播放器侧栏六个分区的 ReleaseHostDeferred）。两者互补，<b>不能因为有这个基类就删掉延后逻辑</b>。
+/// </para>
 /// </summary>
 /// <typeparam name="TViewModel">视图模型类型.</typeparam>
 public abstract class ReattachAwareControlBase<TViewModel> : LayoutUserControlBase<TViewModel>
