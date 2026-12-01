@@ -132,6 +132,29 @@
                     Text="RIFE 神经网络补帧（需 VapourSynth）" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutSubItem
+                    x:Name="FrameInterpolationModelItem"
+                    Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
+                    Text="补帧模型（RIFE）">
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationModelItemClick"
+                        GroupName="FrameInterpolationModelGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="Lite"
+                        Text="轻量 v4.25-lite（编号 70）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationModelItemClick"
+                        GroupName="FrameInterpolationModelGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="Fast"
+                        Text="快速 v4.4-fast（编号 19）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationModelItemClick"
+                        GroupName="FrameInterpolationModelGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="Quality"
+                        Text="高质量 v4.24-ensemble（编号 68）" />
+                </MenuFlyoutSubItem>
+                <MenuFlyoutSubItem
                     x:Name="FrameInterpolationFactorItem"
                     Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
                     Text="补帧倍数（RIFE）">

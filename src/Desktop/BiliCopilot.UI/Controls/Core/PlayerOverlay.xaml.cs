@@ -135,7 +135,7 @@ public sealed partial class PlayerOverlay : PlayerControlBase
 
         // Unload 时把字幕/画质源的 ItemsSource 置空了（断开 detached repeater 收集合变更的边），
         // 重挂回来必须手动接上；否则那个下拉永远是空的. 同样的处理见 SearchSideBody / PopularSideBody.
-        if (SourceListView.ItemsSource is null && ViewModel?.Sources is { Count: > 0 } sources)
+        if (SourceListView is not null && SourceListView.ItemsSource is null && ViewModel?.Sources is { Count: > 0 } sources)
         {
             SourceListView.ItemsSource = sources;
         }
@@ -172,8 +172,16 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         _cursorTimer.Tick += OnCursorTimerTick;
         SizeChanged -= OnOverlaySizeChanged;
         SizeChanged += OnOverlaySizeChanged;
-        LivePanelControl.SizeChanged -= OnLivePanelSizeChanged;
-        LivePanelControl.SizeChanged += OnLivePanelSizeChanged;
+
+        // LivePanelControl 在 XAML 里是直播面板的一部分：播放器窗口刚建、模板还没实例化时它可能是 null，
+        // 直接挂 SizeChanged 会稳定报
+        //   NullReferenceException at PlayerOverlay.OnControlLoaded()
+        // （这条和 ViewModel 判空是两处独立的 NRE，2026-12-01 20:50 实测各命中一次）.
+        if (LivePanelControl is not null)
+        {
+            LivePanelControl.SizeChanged -= OnLivePanelSizeChanged;
+            LivePanelControl.SizeChanged += OnLivePanelSizeChanged;
+        }
     }
 
     protected override void OnControlUnloaded()

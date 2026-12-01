@@ -35,7 +35,18 @@ internal static class FrameInterpolationService
     /// RIFE 模型编号，取值见 styler00dollar/VapourSynth-RIFE-ncnn-Vulkan 的 plugin.cpp：
     /// 70 = v4.25-lite（显存占用小、实时性最好），19 = v4.4-fast，68 = v4.24-ensemble（质量最高、最慢）.
     /// </summary>
-    private const int RifeModel = 70;
+    private const int RifeModelLite = 70;
+
+    /// <summary>
+    /// 模型档位到 vs-rife 模型编号的映射（编号定义见 styler00dollar 的 plugin.cpp）：
+    /// 19 = v4.4-fast，70 = v4.25-lite，68 = v4.24-ensemble.
+    /// </summary>
+    private static readonly Dictionary<FrameInterpolationModel, int> RifeModelIds = new()
+    {
+        [FrameInterpolationModel.Lite] = 70,
+        [FrameInterpolationModel.Fast] = 19,
+        [FrameInterpolationModel.Quality] = 68,
+    };
 
     /// <summary>
     /// 内置运行库目录名（跟随程序输出目录）.
@@ -72,6 +83,11 @@ internal static class FrameInterpolationService
     /// 最近一次成功应用的倍数.
     /// </summary>
     public static int LastMultiplier { get; private set; } = 2;
+
+    /// <summary>
+    /// 最近一次成功应用的模型编号（19 = v4.4-fast，70 = v4.25-lite，68 = v4.24-ensemble）.
+    /// </summary>
+    public static int LastModelId { get; private set; } = RifeModelLite;
 
     /// <summary>
     /// 最近几条补帧事件（新的在前）.
@@ -170,12 +186,14 @@ internal static class FrameInterpolationService
     /// <param name="client">mpv 客户端.</param>
     /// <param name="mode">目标模式.</param>
     /// <param name="factor">补帧倍数（仅 RIFE 生效）.</param>
+    /// <param name="model">RIFE 模型档位（仅 RIFE 生效）.</param>
     /// <param name="logger">日志.</param>
     /// <returns>实际生效的模式（RIFE 不可用时会被降级成 <see cref="FrameInterpolationMode.Mpv"/>）.</returns>
     public static async Task<FrameInterpolationMode> ApplyAsync(
         MpvClient client,
         FrameInterpolationMode mode,
         FrameInterpolationFactor factor,
+        FrameInterpolationModel model,
         ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -191,7 +209,7 @@ internal static class FrameInterpolationService
         {
             FrameInterpolationMode.Off => BuildOffScript(),
             FrameInterpolationMode.Mpv => BuildMpvInterpolationScript(),
-            _ => BuildRifeScript(EnsureRifeScript(factor, logger), ToMultiplier(factor)),
+            _ => BuildRifeScript(EnsureRifeScript(factor, model, logger), ToMultiplier(factor)),
         };
 
         // 每次用不同文件名：mpv 对同一路径的脚本只加载一次，重名会静默不生效.
@@ -204,6 +222,7 @@ internal static class FrameInterpolationService
 
         LastMode = mode;
         LastMultiplier = ToMultiplier(factor);
+        LastModelId = ToModelId(model);
         RuntimeState = mode switch
         {
             FrameInterpolationMode.Off => "已关闭",
@@ -344,6 +363,9 @@ internal static class FrameInterpolationService
         Environment.SetEnvironmentVariable("PATH", path);
     }
 
+    private static int ToModelId(FrameInterpolationModel model)
+        => RifeModelIds.TryGetValue(model, out var id) ? id : RifeModelLite;
+
     private static int ToMultiplier(FrameInterpolationFactor factor) => factor switch
     {
         FrameInterpolationFactor.X3 => 3,
@@ -351,11 +373,16 @@ internal static class FrameInterpolationService
         _ => 2,
     };
 
-    private static string EnsureRifeScript(FrameInterpolationFactor factor, ILogger? logger)
+    private static string EnsureRifeScript(FrameInterpolationFactor factor, FrameInterpolationModel model, ILogger? logger)
     {
         var path = Path.Combine(ScriptDirectory, RifeScriptName);
-        File.WriteAllText(path, BuildRifeVpy(factor), Encoding.UTF8);
-        logger?.LogInformation("帧插值：RIFE 脚本已写入 {Path}（倍数 {Factor}）", path, ToMultiplier(factor));
+        File.WriteAllText(path, BuildRifeVpy(factor, model), Encoding.UTF8);
+        logger?.LogInformation(
+            "帧插值：RIFE 脚本已写入 {Path}（倍数 {Factor}，模型 {Model}/{Id}）",
+            path,
+            ToMultiplier(factor),
+            model,
+            ToModelId(model));
         return path.Replace("\\", "/", StringComparison.Ordinal);
     }
 
@@ -410,7 +437,7 @@ internal static class FrameInterpolationService
     /// <summary>
     /// RIFE 的 VapourSynth 脚本：按用户选的倍数插帧.
     /// </summary>
-    private static string BuildRifeVpy(FrameInterpolationFactor factor) => string.Create(
+    private static string BuildRifeVpy(FrameInterpolationFactor factor, FrameInterpolationModel model) => string.Create(
         CultureInfo.InvariantCulture,
         $$"""
         # Bili.Copilot RIFE 补帧脚本（VapourSynth + vs-rife-ncnn-vulkan）
@@ -439,11 +466,11 @@ internal static class FrameInterpolationService
         src_format = clip.format.id
         clip = core.resize.Bicubic(clip, format=vs.RGBS, matrix_in_s='709')
 
-        # model={{RifeModel}}：v4.25-lite，显存占用小、实时性最好；
-        # 想换质量更高的档位把它改成 19（v4.4-fast）或 68（v4.24-ensemble）.
+        # model={{ToModelId(model)}}：19 = v4.4-fast，70 = v4.25-lite，68 = v4.24-ensemble；
+        # 换模型走「右键 → 帧插值 → 补帧模型」，不用改这里.
         clip = core.rife.RIFE(
             clip,
-            model={{RifeModel}},
+            model={{ToModelId(model)}},
             fps_num=num * factor,
             fps_den=den,
             sc=True,

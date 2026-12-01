@@ -190,6 +190,11 @@ public enum SettingNames
     FrameInterpolationFactor,
 
     /// <summary>
+    /// RIFE 模型档位（FrameInterpolationModel：Lite=70 / Fast=19 / Quality=68）
+    /// </summary>
+    FrameInterpolationModel,
+
+    /// <summary>
     /// 本地记下的合集订阅状态（"id:1,id2:0"），服务端没有可靠的查询接口时用它.
     /// </summary>
     SubscribedSeasonIds,

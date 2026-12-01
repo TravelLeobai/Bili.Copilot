@@ -357,7 +357,7 @@ public sealed partial class PlayerViewModel
         {
             Models.Constants.FrameInterpolationMode.Off => "关闭",
             Models.Constants.FrameInterpolationMode.Mpv => $"mpv 内置补帧（屏幕刷新率决定输出帧率）",
-            _ => $"RIFE 神经网络补帧 ×{Services.FrameInterpolationService.LastMultiplier}",
+            _ => $"RIFE 神经网络补帧 ×{Services.FrameInterpolationService.LastMultiplier}（模型 {Services.FrameInterpolationService.LastModelId}）",
         };
 
         lines.Add(new("帧插值", modeText));

@@ -411,6 +411,7 @@ public sealed partial class PlayerViewModel
         VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
         FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
         FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
+        FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {
@@ -536,6 +537,7 @@ public sealed partial class PlayerViewModel
         VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
         FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
         FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
+        FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {

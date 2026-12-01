@@ -135,6 +135,16 @@ try {
         }
     }
 
+    # 模型要放两份：VS 的 models\ 与 plugins\models\ —— vs-rife 是按插件所在目录找 models 的，
+    # 只放一份时会出现「模型明明在，却报 RIFE: failed to load model」（2026-12-01 实测）.
+    $modelsDir = Join-Path $target 'Lib\site-packages\vapoursynth\models'
+    $pluginModels = Join-Path $target 'Lib\site-packages\vapoursynth\plugins\models'
+    if (Test-Path $modelsDir) {
+        New-Item -ItemType Directory -Force -Path $pluginModels | Out-Null
+        Copy-Item (Join-Path $modelsDir '*') $pluginModels -Recurse -Force
+        Write-Host "    模型已同步到 plugins\models\"
+    }
+
     Write-Step '完成'
     Get-ChildItem $target -File | Select-Object -First 12 | ForEach-Object { Write-Host ("    {0,-40} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
     Write-Host ''

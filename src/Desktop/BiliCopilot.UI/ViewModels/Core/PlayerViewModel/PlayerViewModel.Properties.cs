@@ -310,6 +310,12 @@ public sealed partial class PlayerViewModel
     [ObservableProperty]
     public partial FrameInterpolationFactor FrameInterpolationFactor { get; set; }
 
+    /// <summary>
+    /// RIFE 模型档位（Lite=70 / Fast=19 / Quality=68）
+    /// </summary>
+    [ObservableProperty]
+    public partial FrameInterpolationModel FrameInterpolationModel { get; set; }
+
     [ObservableProperty]
     public partial bool HasNvidiaGpu { get; set; }
 

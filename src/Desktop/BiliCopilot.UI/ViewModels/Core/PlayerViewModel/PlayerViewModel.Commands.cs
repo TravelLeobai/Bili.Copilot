@@ -822,6 +822,19 @@ public sealed partial class PlayerViewModel
     }
 
     [RelayCommand]
+    private async Task ChangeFrameInterpolationModelAsync(FrameInterpolationModel model)
+    {
+        FrameInterpolationModel = model;
+        PersistEnhancement(SettingNames.FrameInterpolationModel, model);
+
+        // 换模型只在 RIFE 档下才需要重挂滤镜（内置补帧与模型无关）.
+        if (FrameInterpolation == FrameInterpolationMode.Rife)
+        {
+            await ApplyFrameInterpolationAsync(FrameInterpolation);
+        }
+    }
+
+    [RelayCommand]
     private async Task ChangeFrameInterpolationFactorAsync(FrameInterpolationFactor factor)
     {
         FrameInterpolationFactor = factor;
@@ -865,7 +878,7 @@ public sealed partial class PlayerViewModel
 
         try
         {
-            var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, logger);
+            var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, FrameInterpolationModel, logger);
             FrameInterpolation = applied;
             PersistEnhancement(SettingNames.FrameInterpolation, applied);
 
