@@ -49,11 +49,28 @@ public sealed class ViewLaterShell : Component
             Host(_body, control => control.ViewModel = _viewModel).Grid(row: 3));
     }
 
+    /// <summary>
+    /// 把一个已有的 XAML 控件挂进 Reactor 树，并在更新时把数据写进去。
+    /// </summary>
+    /// <param name="control">要挂的控件（调用方持有，不在这里 new）。</param>
+    /// <param name="apply">把当前数据写进控件的动作。</param>
+    /// <param name="state">
+    /// 兼容位：历史上这里是「用来触发更新的状态」，但实现从未读过它（更新完全靠 XamlHostElement 的 updater）。
+    /// 13 个调用点都在传 vm，逐个删只是机械改动，暂留；新代码不要再用这个参数。
+    /// </param>
     internal static Element Host<T>(T control, Action<T> apply, object? state = null)
         where T : Microsoft.UI.Xaml.FrameworkElement
         => new XamlHostElement(
             () => control,
-            _ => apply(control));
+            _ => apply(control))
+        {
+            // 【P0 修复】TypeKey 必须按控件类型区分。
+            // 历史页把「直播/专栏/视频」三种不同分区控件挂在同一个 Grid 行的同一个位置上：
+            // TypeKey 全为 null 时 Reactor 的 CanUpdate 认为「还是同一个元素」，于是树上永远留着
+            // 第一个挂上去的控件，而 updater 把新 VM 写给了没上树的新控件 —— 用户看到的症状就是
+            // 「切『视频/直播/专栏』内容不跟着换」。用类型名当 key，类型一变就重建宿主。
+            TypeKey = control.GetType().Name,
+        };
 
     internal static Element Divider()
         => Grid([GridSize.Star()], [GridSize.Px(1)])
