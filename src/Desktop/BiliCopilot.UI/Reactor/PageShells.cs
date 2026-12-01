@@ -54,11 +54,12 @@ public sealed class ViewLaterShell : Component
     /// </summary>
     /// <param name="control">要挂的控件（调用方持有，不在这里 new）。</param>
     /// <param name="apply">把当前数据写进控件的动作。</param>
-    /// <param name="state">
-    /// 兼容位：历史上这里是「用来触发更新的状态」，但实现从未读过它（更新完全靠 XamlHostElement 的 updater）。
-    /// 13 个调用点都在传 vm，逐个删只是机械改动，暂留；新代码不要再用这个参数。
-    /// </param>
-    internal static Element Host<T>(T control, Action<T> apply, object? state = null)
+    /// <remarks>
+    /// 历史上有第三个参数 <c>state</c>（注释写着「用来触发更新的状态」），但实现从未读过它：
+    /// 更新完全靠 <see cref="XamlHostElement"/> 的 updater，而 updater 每次 Render 都会重跑。
+    /// 留着它只会让调用点误以为「传了 state 就会跟着变 / 不传就不更新」，已删除。
+    /// </remarks>
+    internal static Element Host<T>(T control, Action<T> apply)
         where T : Microsoft.UI.Xaml.FrameworkElement
         => new XamlHostElement(
             () => control,
@@ -108,15 +109,15 @@ public sealed class HistoryShell : Component
         Element content;
         if (vm.IsSearchMode)
         {
-            content = ViewLaterShell.Host(_searchSection, control => control.ViewModel = vm, vm);
+            content = ViewLaterShell.Host(_searchSection, control => control.ViewModel = vm);
         }
         else
         {
             content = vm.SelectedSection switch
             {
-                LiveHistorySectionDetailViewModel live => ViewLaterShell.Host(_liveSection, c => c.ViewModel = live, vm),
-                ArticleHistorySectionDetailViewModel article => ViewLaterShell.Host(_articleSection, c => c.ViewModel = article, vm),
-                VideoHistorySectionDetailViewModel video => ViewLaterShell.Host(_videoSection, c => c.ViewModel = video, vm),
+                LiveHistorySectionDetailViewModel live => ViewLaterShell.Host(_liveSection, c => c.ViewModel = live),
+                ArticleHistorySectionDetailViewModel article => ViewLaterShell.Host(_articleSection, c => c.ViewModel = article),
+                VideoHistorySectionDetailViewModel video => ViewLaterShell.Host(_videoSection, c => c.ViewModel = video),
                 _ => TextBlock(string.Empty),
             };
         }
@@ -124,15 +125,15 @@ public sealed class HistoryShell : Component
         return Grid(
             [GridSize.Star()],
             [GridSize.Px(56), GridSize.Px(1), GridSize.Auto, GridSize.Star()],
-            ViewLaterShell.Host(_header, control => control.ViewModel = vm, vm).Grid(row: 0),
+            ViewLaterShell.Host(_header, control => control.ViewModel = vm).Grid(row: 0),
             ViewLaterShell.Divider().Grid(row: 1),
             ViewLaterShell.Host(
                 _banner,
                 control => _ = control.RefreshAsync(
                     "history",
                     vm.SelectedSection is VideoHistorySectionDetailViewModel videoSection ? videoSection.Items : [],
-                    null),
-                vm).Grid(row: 2),
+                    null))
+                .Grid(row: 2),
             content.Grid(row: 3));
     }
 }
@@ -179,16 +180,16 @@ public sealed class FavoritesShell : Component
             ? Grid(
                 [GridSize.Star()],
                 [GridSize.Px(56), GridSize.Px(1), GridSize.Star()],
-                ViewLaterShell.Host(_sideHeader, control => control.ViewModel = vm, vm).Grid(row: 0).Margin(0, 0, -6, 0),
+                ViewLaterShell.Host(_sideHeader, control => control.ViewModel = vm).Grid(row: 0).Margin(0, 0, -6, 0),
                 ViewLaterShell.Divider().Grid(row: 1),
-                ViewLaterShell.Host(_sideBody, control => control.ViewModel = vm, vm).Grid(row: 2).Margin(0, 0, -6, 0))
+                ViewLaterShell.Host(_sideBody, control => control.ViewModel = vm).Grid(row: 2).Margin(0, 0, -6, 0))
             : (Element)TextBlock(string.Empty);
 
         return Grid(
             [GridSize.Px(navVisible ? navWidth : 0), GridSize.Auto, GridSize.Star()],
             [GridSize.Star()],
             side.Grid(row: 0, column: 0),
-            ViewLaterShell.Host(_splitter, _ => { }, vm).Grid(row: 0, column: 1),
+            ViewLaterShell.Host(_splitter, _ => { }).Grid(row: 0, column: 1),
             BuildMain(vm).Grid(row: 0, column: 2));
     }
 
@@ -206,7 +207,7 @@ public sealed class FavoritesShell : Component
         return Grid(
             [GridSize.Star()],
             [GridSize.Px(56), GridSize.Px(1), GridSize.Auto, GridSize.Star()],
-            ViewLaterShell.Host(_mainHeader, control => control.ViewModel = vm, vm).Grid(row: 0).Margin(-6, 0, 0, 0),
+            ViewLaterShell.Host(_mainHeader, control => control.ViewModel = vm).Grid(row: 0).Margin(-6, 0, 0, 0),
             ViewLaterShell.Divider().Grid(row: 1),
             ViewLaterShell.Host(_banner, control =>
             {
@@ -218,8 +219,8 @@ public sealed class FavoritesShell : Component
 
                 control.Visibility = Visibility.Visible;
                 RefreshBanner(control, videoSection);
-            }, vm).Grid(row: 2),
-            ViewLaterShell.Host(_mainBody, control => control.ViewModel = vm, vm).Grid(row: 3).Margin(-6, 0, 0, 0));
+            }).Grid(row: 2),
+            ViewLaterShell.Host(_mainBody, control => control.ViewModel = vm).Grid(row: 3).Margin(-6, 0, 0, 0));
     }
 
     // 收藏夹刷新是「Sections.Clear() + 重建」：CurrentSection 会换成新实例。
@@ -324,14 +325,14 @@ public sealed class LivePartitionShell : Component
         }
 
         Element body = inPartition
-            ? ViewLaterShell.Host(_partitionBody, _ => { }, vm).Grid(row: 3).Margin(16, 0, 16, 0).WithKey("live-partition")
-            : ViewLaterShell.Host(_recommendBody, _ => { }, vm).Grid(row: 3).Margin(16, 0, 16, 0).WithKey("live-recommend");
+            ? ViewLaterShell.Host(_partitionBody, _ => { }).Grid(row: 3).Margin(16, 0, 16, 0).WithKey("live-partition")
+            : ViewLaterShell.Host(_recommendBody, _ => { }).Grid(row: 3).Margin(16, 0, 16, 0).WithKey("live-recommend");
         return Grid(
             [GridSize.Star()],
             [GridSize.Px(56), GridSize.Px(followVisible ? 76 : 0), GridSize.Px(1), GridSize.Star()],
             BuildHeader(vm).Grid(row: 0),
             followVisible
-                ? ViewLaterShell.Host(_followedBar, control => control.ViewModel = vm, vm).Grid(row: 1)
+                ? ViewLaterShell.Host(_followedBar, control => control.ViewModel = vm).Grid(row: 1)
                 : TextBlock(string.Empty),
             ViewLaterShell.Divider().Grid(row: 2),
             body);

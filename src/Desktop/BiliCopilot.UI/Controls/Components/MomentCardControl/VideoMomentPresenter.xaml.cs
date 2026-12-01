@@ -135,6 +135,19 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
     {
         if (ViewModel is null)
         {
+            // 卡片被回收时 ViewModel 先被清空（虚拟化复用同一个控件实例），如果这里直接 return，
+            // 上一张动态的 Reactor 树会原样留在 RootGrid 里，_mountedVm 也还是旧条目 ——
+            // 等这张卡被复用给下一条动态、VM 又恰好与 _mountedVm 同值时，守卫会把 Mount 挡掉，
+            // 用户看到的就是「串图」：新动态的位置上挂着上一条的封面和头像。
+            // 只 Remove 不 Dispose 也不行：那棵 Reactor 树还会继续跑 Render，是实打实的泄漏。
+            if (_host is not null)
+            {
+                RootGrid.Children.Remove(_host);
+                _host.Dispose();
+                _host = null;
+            }
+
+            _mountedVm = null;
             return;
         }
 

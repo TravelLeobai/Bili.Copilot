@@ -258,8 +258,11 @@ public sealed class VideoSeasonPanel : Component
     /// </summary>
     private bool _suppressSeasonChange;
 
-    /// <summary>下拉框当前铺的是哪一份 Seasons（按引用比较，用来避免每次渲染都重建条目）。</summary>
-    private IReadOnlyList<VideoSeason>? _comboSeasons;
+    /// <summary>条目当前铺在哪个 ComboBox 实例上。宿主换实例（重建/重挂）后必须重铺，否则新框是空的.</summary>
+    private ComboBox? _comboBox;
+
+    /// <summary>上次铺进下拉框的 Seasons 快照。逐项按引用比对，原地 Add/Insert/Remove 也要重铺.</summary>
+    private VideoSeason[]? _comboSeasons;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoSeasonPanel"/> class.
@@ -288,12 +291,15 @@ public sealed class VideoSeasonPanel : Component
                 var box = (ComboBox)element;
                 box.Visibility = showCombo ? Visibility.Visible : Visibility.Collapsed;
 
-                // 条目只在 Seasons 换了对象时才重建。原来每次 updater 都 Clear + 全量 Add，
-                // 顺带把 SelectionChanged 又挂一遍（闭包永不摘）——追加一批就多一个处理器，
-                // 而且程序化赋 SelectedItem 会在 Render 期间同步触发命令.
-                if (!ReferenceEquals(_comboSeasons, viewModel.Seasons))
+                // 条目重铺的条件有两条：
+                // 1) 铺的框换了 —— 宿主重建/重挂会给出新的 ComboBox，只按 Seasons 引用判断的话，
+                //    新框会一直是空的（旧框的条目跟着旧框一起没了，缓存却还认为"已经铺过了"）；
+                // 2) Seasons 的内容变了 —— 包括原地 Add/Insert/Remove（引用不变），
+                //    原先只比引用，原地追加的分组永远进不了下拉框。
+                if (!ReferenceEquals(_comboBox, box) || !IsSameSeasons(viewModel.Seasons))
                 {
-                    _comboSeasons = viewModel.Seasons;
+                    _comboBox = box;
+                    _comboSeasons = [.. viewModel.Seasons];
                     _suppressSeasonChange = true;
                     try
                     {
@@ -439,6 +445,28 @@ public sealed class VideoSeasonPanel : Component
         => Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var value) && value is Brush brush
             ? brush
             : new SolidColorBrush(Microsoft.UI.Colors.Gray);
+
+    /// <summary>
+    /// 判断当前 Seasons 是否与上次铺进下拉框的那份一致。
+    /// 逐项按引用比（合集对象是不可变的，一次解析出来就不再变），这样原地 Add/Insert/Remove 也能被发现.
+    /// </summary>
+    private bool IsSameSeasons(IReadOnlyList<VideoSeason> seasons)
+    {
+        if (_comboSeasons is null || _comboSeasons.Length != seasons.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < _comboSeasons.Length; i++)
+        {
+            if (!ReferenceEquals(_comboSeasons[i], seasons[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private void OnSubscribeClick(object sender, RoutedEventArgs e)
     {

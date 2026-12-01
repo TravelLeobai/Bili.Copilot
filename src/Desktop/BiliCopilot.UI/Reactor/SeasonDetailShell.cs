@@ -62,7 +62,7 @@ public sealed class SeasonDetailShell : Component
             [GridSize.Px(56), GridSize.Px(1), GridSize.Star()],
             BuildHeader(countText).Grid(row: 0),
             ViewLaterShell.Divider().Grid(row: 1),
-            ViewLaterShell.Host(_body, control => control.ViewModel = _section, _section).Grid(row: 2));
+            ViewLaterShell.Host(_body, control => control.ViewModel = _section).Grid(row: 2));
     }
 
     private Element BuildHeader(string countText)

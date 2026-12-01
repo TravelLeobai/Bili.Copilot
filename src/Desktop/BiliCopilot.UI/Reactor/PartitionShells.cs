@@ -101,7 +101,7 @@ public abstract class PartitionShellBase : Component
             .Margin(16, 0, -6, 0);
 
     private Element Host(FrameworkElement control)
-        => ViewLaterShell.Host(control, _ => { }, _viewModel);
+        => ViewLaterShell.Host(control, _ => { });
 }
 
 /// <summary>
