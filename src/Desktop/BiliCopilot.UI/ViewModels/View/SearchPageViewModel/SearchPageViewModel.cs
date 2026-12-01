@@ -35,6 +35,12 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
     protected override string GetPageKey()
         => nameof(SearchPage);
 
+    /// <summary>
+    /// 当前这次搜索的令牌. 每次 <see cref="SearchAsync"/> 自增，回来时比对；
+    /// 旧搜索的响应晚到就直接丢弃，不会覆盖新结果、也不会把 <see cref="HasError"/> 写脏.
+    /// </summary>
+    private int _searchToken;
+
     [RelayCommand]
     private async Task SearchAsync(string keyword)
     {
@@ -83,10 +89,20 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
         SelectedSection = default;
         HasError = false;
 
+        // 抢一次令牌：连续输入/连续点重试时，后发起的那个才算数.
+        var token = ++_searchToken;
+
         try
         {
             IsSearching = true;
             var (videos, nextVideoOffset) = await _service.GetComprehensiveSearchResultAsync(keyword);
+
+            // 期间又发起了新的搜索：这次的结果已经过时，整段丢弃.
+            if (token != _searchToken)
+            {
+                return;
+            }
+
             var sections = new List<ISearchSectionDetailViewModel>
             {
                 CreateVideoSection(videos, nextVideoOffset),
@@ -104,12 +120,20 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
         {
             // 首屏失败时原来只记日志，页面就停在一片空白上；现在标记出来，
             // 结果区渲染错误态 + 重试按钮（重试复用本命令）.
-            HasError = true;
+            // 只有仍然是「当前这次搜索」才允许把错误态点亮，否则旧请求会把新结果的界面写脏.
+            if (token == _searchToken)
+            {
+                HasError = true;
+            }
+
             _logger.LogError(ex, "尝试获取搜索结果时失败.");
         }
         finally
         {
-            IsSearching = false;
+            if (token == _searchToken)
+            {
+                IsSearching = false;
+            }
         }
     }
 
