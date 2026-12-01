@@ -51,34 +51,35 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
         Box.Text = text;
 
         // 预填不该把建议列表也弹出来：浮层是 Popup，会浮在分区栏上面把点击吃掉。
-        // 这里只清数据、只关浮层，不碰 ItemsSource（它是 OneTime 绑定，置空就再也回不来）.
-        ClearSuggestionsQuietly();
-        Box.IsSuggestionListOpen = false;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            ClearSuggestionsQuietly();
-            Box.IsSuggestionListOpen = false;
-        });
+        // 这里只关浮层，既不碰 ItemsSource（它是 OneTime 绑定，置空就再也回不来），
+        // 也不清集合 —— ViewModel 是单例，Suggestion 是首页搜索框和结果页顶栏共用的同一份，
+        // 在这里 Clear() 会把首页正在显示的建议一起清掉。集合由 ViewModel 在"发起新请求"时清.
+        CloseSuggestionOverlay();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, CloseSuggestionOverlay);
     }
 
     /// <summary>
     /// 强制收起建议浮层（结果页顶栏用：浮层是 Popup，会挡住下面的分区栏）.
     /// 这个方法会被 Reactor 每次 Render 调用一次，所以这里必须便宜且幂等.
+    /// <para>
+    /// 只关本控件自己的浮层，不动 <see cref="SearchBoxViewModel.Suggestion"/>：
+    /// ViewModel 是单例，那个集合是首页搜索框和结果页顶栏共用的同一份，
+    /// 在这里 Clear() 会把首页正在显示的建议一起清空（审查 F3）。
+    /// 集合该清的时候由 ViewModel 在"发起新请求"时清，并且带令牌校验.
+    /// </para>
     /// </summary>
     public void SuppressSuggestions()
     {
         EnsureListSources();
 
-        // 已经压制、浮层也关着、集合本来就空：什么都不用做。
-        // 空集合上的 Clear() 一样会发 Reset 通知，绑在同一个单例集合上的列表会被无谓地刷一遍.
-        if (_suppressSuggestions && !Box.IsSuggestionListOpen && ViewModel.Suggestion.Count == 0)
+        // 已经压制、浮层也关着：什么都不用做（每帧都会进来，这里基本都是这条路）.
+        if (_suppressSuggestions && !Box.IsSuggestionListOpen)
         {
             return;
         }
 
         _suppressSuggestions = true;
-        ClearSuggestionsQuietly();
-        Box.IsSuggestionListOpen = false;
+        CloseSuggestionOverlay();
     }
 
     /// <summary>
@@ -92,10 +93,16 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
     }
 
     /// <summary>
-    /// 取消还在飞的建议请求.
+    /// 取消还在飞的建议请求 —— 只取消<b>本控件发起</b>的那个.
+    /// <para>
+    /// ViewModel 是单例，首页搜索框和结果页顶栏共用同一个实例、同一份在飞请求：
+    /// 卸载时无条件取消会把另一个搜索框正在等的响应掐掉，而且对方不会自动重发（审查 F4）。
+    /// 这里把 <c>this</c> 当 owner 传进去，由 ViewModel 比对发起者：
+    /// 不是自己发的就原样留着，响应回来后由令牌判断归属.
+    /// </para>
     /// </summary>
     public void CancelPendingRequests()
-        => ViewModel.TryCancelSuggestCommand.Execute(default);
+        => ViewModel.TryCancelSuggestCommand.Execute(this);
 
     /// <summary>
     /// 聚焦并把输入框内容全选.
@@ -228,15 +235,14 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
     }
 
     /// <summary>
-    /// 清空建议集合，但集合本来就空就不发通知.
-    /// <see cref="SuppressSuggestions"/> 会被 Reactor 每帧调一次，空集合上的 Clear() 依然会发 Reset，
-    /// 绑在同一个单例集合上的列表（搜索首页那个 Suggestions 列表）就会被无谓地重刷.
+    /// 收起本控件自己的建议浮层，已经关着就不写（空写也会走一遍依赖属性，每帧调用要省）.
+    /// 只动浮层，不动 <see cref="SearchBoxViewModel.Suggestion"/> —— 那是单例共享集合.
     /// </summary>
-    private void ClearSuggestionsQuietly()
+    private void CloseSuggestionOverlay()
     {
-        if (ViewModel?.Suggestion is { Count: > 0 } suggestions)
+        if (Box is not null && Box.IsSuggestionListOpen)
         {
-            suggestions.Clear();
+            Box.IsSuggestionListOpen = false;
         }
     }
 
@@ -266,7 +272,8 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
 
         if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
         {
-            ViewModel.ReloadSuggestionsCommand.Execute(default);
+            // 带上自己的实例当 owner：取消/归属判定都按"谁发的"来算，单例共享状态下才不会互相误伤.
+            ViewModel.ReloadSuggestionsCommand.Execute(this);
         }
     }
 
@@ -310,12 +317,9 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
         CancelPendingRequests();
 
         // 建议浮层是 Popup，跳到结果页后它还会浮在最上层，提交时就要收掉.
-        Box.IsSuggestionListOpen = false;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            Box.IsSuggestionListOpen = false;
-            ClearSuggestionsQuietly();
-        });
+        // 这里只收浮层，不清集合：集合是单例共享的，清了会顺手清掉另一个搜索框正在显示的建议.
+        CloseSuggestionOverlay();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, CloseSuggestionOverlay);
     }
 }
 

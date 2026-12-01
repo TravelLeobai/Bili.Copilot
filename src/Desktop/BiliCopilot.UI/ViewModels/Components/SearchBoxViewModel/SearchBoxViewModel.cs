@@ -36,9 +36,11 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private async Task ReloadSuggestionsAsync()
+    private async Task ReloadSuggestionsAsync(object? owner)
     {
-        TryCancelSuggest();
+        // 新请求取代旧请求：这一步跟 owner 无关，最后一次输入永远赢。
+        // 旧请求的响应会被 IsSuggestRequestStale 判定为过期并丢弃，不会按到达顺序回灌.
+        CancelInFlightSuggest();
 
         if (string.IsNullOrEmpty(Keyword.Trim()))
         {
@@ -91,11 +93,14 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
         {
             if (string.IsNullOrEmpty(_extraRegionId))
             {
-                // 本次请求的令牌：await 回来之后要确认"我还是最新的那个请求"，
+                // 本次请求的令牌 + 发起者：await 回来之后要确认"我还是最新的那个请求"，
                 // 否则连打几个字就会有几个响应回来按到达顺序回灌，建议列表先被旧的覆盖再被新的覆盖，
                 // 看起来就是候选词乱跳.
+                // 记下 owner 是为了让"取消"能分清是谁发的：本视图模型是单例，首页搜索框和结果页顶栏
+                // 共用一个实例，顶栏卸载时不许把首页那个框正在等的响应掐掉（而且掐掉后不会自动重发）.
                 var cts = new CancellationTokenSource();
                 _cancellationTokenSource = cts;
+                _suggestRequestOwner = owner;
                 var token = cts.Token;
                 try
                 {
@@ -121,6 +126,17 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "尝试加载搜索建议时出错.");
+                }
+                finally
+                {
+                    // 请求结束就把"在飞"标记收掉：否则后来者会拿着 owner 去取消一个早就完成的请求.
+                    if (ReferenceEquals(_cancellationTokenSource, cts))
+                    {
+                        _cancellationTokenSource = null;
+                        _suggestRequestOwner = null;
+                    }
+
+                    cts.Dispose();
                 }
             }
             else
@@ -177,15 +193,52 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
     private bool IsSuggestRequestStale(CancellationTokenSource cts, CancellationToken token)
         => token.IsCancellationRequested || !ReferenceEquals(_cancellationTokenSource, cts);
 
+    /// <summary>
+    /// 取消还没回来的建议请求.
+    /// <para>
+    /// <paramref name="owner"/> 是发起者标记（搜索框控件传自己的实例）。
+    /// 本视图模型是单例，首页搜索框和结果页顶栏搜索框共用同一份状态：
+    /// 只有"当前在飞的这个请求确实是 <paramref name="owner"/> 发起的"才取消，
+    /// 别人发的请求由它自己收尾 —— 在这里取消等于把对方的响应掐掉，而对方不会自动重发.
+    /// </para>
+    /// </summary>
+    /// <param name="owner">发起者标记；传 null 表示无条件取消（内部兜底用法）.</param>
     [RelayCommand]
-    private void TryCancelSuggest()
+    private void TryCancelSuggest(object? owner)
     {
-        if (_cancellationTokenSource is not null)
+        if (owner is not null && !IsSuggestRequestOwnedBy(owner))
         {
-            _cancellationTokenSource.Cancel();
-            _cancellationTokenSource.Dispose();
-            _cancellationTokenSource = null;
+            return;
         }
+
+        CancelInFlightSuggest();
+    }
+
+    /// <summary>
+    /// 当前在飞的建议请求是不是 <paramref name="owner"/> 发起的.
+    /// </summary>
+    /// <param name="owner">发起者标记.</param>
+    /// <returns>确实是它发起的（且请求还没结束）时为 true.</returns>
+    private bool IsSuggestRequestOwnedBy(object owner)
+        => _cancellationTokenSource is not null && ReferenceEquals(_suggestRequestOwner, owner);
+
+    /// <summary>
+    /// 无条件掐掉在飞的建议请求. 只给"新请求取代旧请求"和 owner 校验通过之后的取消用.
+    /// </summary>
+    private void CancelInFlightSuggest()
+    {
+        var cts = _cancellationTokenSource;
+        if (cts is null)
+        {
+            return;
+        }
+
+        // 先把字段清掉再 cancel：cancel 会同步跑进 await 之后的分支，
+        // 那一刻它读到的 _cancellationTokenSource 必须已经不是自己了.
+        _cancellationTokenSource = null;
+        _suggestRequestOwner = null;
+        cts.Cancel();
+        cts.Dispose();
     }
 
     [RelayCommand]
