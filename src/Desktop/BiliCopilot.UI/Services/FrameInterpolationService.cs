@@ -53,6 +53,95 @@ internal static class FrameInterpolationService
 
     private static bool _bundledWired;
 
+    /// <summary>
+    /// 最近几条补帧相关事件（给「属性」面板显示用，最多留 6 条）.
+    /// </summary>
+    private static readonly Queue<string> RecentEventQueue = new();
+
+    /// <summary>
+    /// 当前运行的简短状态：滤镜是否真的在链上、有没有被判死.
+    /// </summary>
+    public static string RuntimeState { get; private set; } = "未启用";
+
+    /// <summary>
+    /// 最近一次成功应用的模式.
+    /// </summary>
+    public static FrameInterpolationMode LastMode { get; private set; } = FrameInterpolationMode.Off;
+
+    /// <summary>
+    /// 最近一次成功应用的倍数.
+    /// </summary>
+    public static int LastMultiplier { get; private set; } = 2;
+
+    /// <summary>
+    /// 最近几条补帧事件（新的在前）.
+    /// </summary>
+    public static IReadOnlyList<string> RecentEvents => RecentEventQueue.Reverse().ToArray();
+
+    /// <summary>
+    /// 记一条补帧事件（写进「属性」面板的补帧日志，同时进 Serilog）.
+    /// </summary>
+    /// <param name="message">事件文本.</param>
+    public static void Note(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        var line = string.Create(CultureInfo.InvariantCulture, $"{DateTime.Now:HH:mm:ss} {message}");
+        RecentEventQueue.Enqueue(line);
+        while (RecentEventQueue.Count > 6)
+        {
+            RecentEventQueue.Dequeue();
+        }
+    }
+
+    /// <summary>
+    /// 观察 mpv 日志里与补帧相关的行，更新运行状态.
+    /// <para>
+    /// RIFE 是否真的在跑，外部唯一能看到的信号就是 mpv 的这几句：
+    /// 滤镜被建起来（无输出）、<c>Creating filter 'vapoursynth' failed</c>、
+    /// <c>Disabling filter bili-rife because it has failed</c>、以及 Python 异常。
+    /// </para>
+    /// </summary>
+    /// <param name="message">mpv 日志行.</param>
+    public static void NoteMpvLog(string message)
+    {
+        if (string.IsNullOrEmpty(message))
+        {
+            return;
+        }
+
+        if (message.Contains("Disabling filter bili-rife", StringComparison.OrdinalIgnoreCase))
+        {
+            RuntimeState = "滤镜被判死（已从链上摘除，画面回落到原帧率）";
+            Note("mpv 禁用了 bili-rife 滤镜");
+            return;
+        }
+
+        if (message.Contains("Creating filter 'vapoursynth' failed", StringComparison.OrdinalIgnoreCase))
+        {
+            RuntimeState = "VapourSynth 滤镜创建失败（运行库没被 mpv 找到）";
+            Note("vapoursynth 滤镜创建失败");
+            return;
+        }
+
+        if (message.Contains("Failed to load VapourSynth", StringComparison.OrdinalIgnoreCase))
+        {
+            RuntimeState = "加载 VSScript 失败（VSSCRIPT_PATH/PATH 未生效）";
+            Note("加载 VapourSynth VSScript 失败");
+            return;
+        }
+
+        if (message.Contains("vapoursynth.Error", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("Python exception", StringComparison.OrdinalIgnoreCase))
+        {
+            RuntimeState = "脚本报错（看补帧日志里的 Python 异常）";
+            Note(message.Length > 110 ? message[..110] : message);
+        }
+    }
+
     private static string ScriptDirectory
     {
         get
@@ -94,6 +183,7 @@ internal static class FrameInterpolationService
         if (mode == FrameInterpolationMode.Rife && !IsVapourSynthAvailable(out var reason))
         {
             logger?.LogWarning("帧插值：VapourSynth 不可用（{Reason}），本次改用 mpv 内置补帧", reason);
+            Note("VapourSynth 不可用，已降级内置补帧：" + reason);
             mode = FrameInterpolationMode.Mpv;
         }
 
@@ -111,6 +201,17 @@ internal static class FrameInterpolationService
         await File.WriteAllTextAsync(path, lua, Encoding.UTF8).ConfigureAwait(false);
 
         await client.LoadScriptAsync(path).ConfigureAwait(false);
+
+        LastMode = mode;
+        LastMultiplier = ToMultiplier(factor);
+        RuntimeState = mode switch
+        {
+            FrameInterpolationMode.Off => "已关闭",
+            FrameInterpolationMode.Mpv => "mpv 内置补帧（无外部滤镜）",
+            _ => "RIFE 已挂载，等待首帧",
+        };
+        Note($"应用 {mode} ×{LastMultiplier}");
+
         logger?.LogInformation(
             "帧插值：已应用 {Mode}（倍数 {Factor}，脚本 {File}）",
             mode,

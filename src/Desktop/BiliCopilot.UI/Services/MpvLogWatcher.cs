@@ -97,6 +97,10 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
                 LastErrorLine = text.Trim();
             }
 
+            // 补帧的运行动态也走这里收：RIFE 有没有挂上、有没有被判死，
+            // 外部只能从 mpv 日志看出来（"Disabling filter bili-rife" / VapourSynth 异常）。
+            FrameInterpolationService.NoteMpvLog(text);
+
             foreach (var keyword in SuspectKeywords)
             {
                 if (text.Contains(keyword, StringComparison.OrdinalIgnoreCase))

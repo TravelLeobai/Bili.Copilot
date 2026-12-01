@@ -181,6 +181,7 @@ public sealed partial class PlayerViewModel
             lines.Add(new("网络活动", cacheSpeed < 1 ? "—" : $"{cacheSpeed / 1024d:F0} KB/s"));
 
             AppendSponsorStatistics(lines);
+            AppendFrameInterpolationStatistics(lines);
             AppendDiagnosticsStatistics(lines);
         }
         catch (Exception ex)
@@ -339,6 +340,48 @@ public sealed partial class PlayerViewModel
             _ => value,
         };
         return rolledBack ? $"{label}（本次已回退）" : label;
+    }
+
+    /// <summary>
+    /// 帧插值的开关状态、运行情况与最近几条事件。数据由 <see cref="Services.FrameInterpolationService"/> 维护。
+    /// <para>
+    /// 为什么要放进「属性」：RIFE 是否真的在补帧，界面上一眼看不出——滤镜被判死时播放照样继续，
+    /// 只是帧率退回原样。这里把「选了哪档 / 倍数多少 / 滤镜在不在链上 / 最近报了什么」一次列清楚，
+    /// 出问题不用翻日志。
+    /// </para>
+    /// </summary>
+    private static void AppendFrameInterpolationStatistics(List<PlayerStatisticItem> lines)
+    {
+        var mode = Services.FrameInterpolationService.LastMode;
+        var modeText = mode switch
+        {
+            Models.Constants.FrameInterpolationMode.Off => "关闭",
+            Models.Constants.FrameInterpolationMode.Mpv => $"mpv 内置补帧（屏幕刷新率决定输出帧率）",
+            _ => $"RIFE 神经网络补帧 ×{Services.FrameInterpolationService.LastMultiplier}",
+        };
+
+        lines.Add(new("帧插值", modeText));
+        lines.Add(new("补帧运行", Services.FrameInterpolationService.RuntimeState));
+
+        // 运行库情况：有没有内置那套、核心插件在不在.
+        var bundled = Services.FrameInterpolationService.BundledRuntimePath;
+        var runtime = bundled is null
+            ? (Services.FrameInterpolationService.IsVapourSynthAvailable(out var why) ? "外部 VapourSynth" : $"不可用（{why}）")
+            : "内置便携版（vapoursynth\\）";
+        lines.Add(new("补帧运行库", runtime));
+
+        var events = Services.FrameInterpolationService.RecentEvents;
+        if (events.Count == 0)
+        {
+            lines.Add(new("补帧日志", "还没有事件"));
+        }
+        else
+        {
+            for (var i = 0; i < events.Count; i++)
+            {
+                lines.Add(new(i == 0 ? "补帧日志" : string.Empty, events[i]));
+            }
+        }
     }
 
     /// <summary>
