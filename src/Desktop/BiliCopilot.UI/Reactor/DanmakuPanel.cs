@@ -47,11 +47,23 @@ public sealed class DanmakuPanel : Component
 
         void Refresh() => setVersion(++_version);
 
-        var cards = new List<Element>();
-        foreach (var item in viewModel.Items)
-        {
-            cards.Add(CreateCard(viewModel, item, Refresh));
-        }
+        var items = viewModel.Items;
+
+        // 一次最多 400 条弹幕（VideoPlayerDanmakuSectionDetailViewModel.MaxItems）。
+        // 原来是 foreach 全量铺卡：首屏就要建 400 个 Border + 头像 + 两个按钮，而且全都常驻，
+        // 滚不滚都不回收。换成 VirtualList 后只建可视区那十几张，滚出去的会被回收.
+        var list = VirtualList(
+            items.Count,
+            index =>
+            {
+                var item = items[index];
+                // 间距照搬原来那层 ScrollView(VStack(...).Padding(12,4,12,12)) + 卡片 Margin(0,0,0,8)：
+                // VirtualList 自己就是滚动宿主，所以外层的 padding 摊到每张卡片上.
+                return CreateCard(viewModel, item, Refresh, KeyOf(item)).Margin(12, 4, 12, 8);
+            },
+            index => KeyOf(items[index]),
+            estimatedItemHeight: 96,
+            spacing: 0);
 
         Element status = viewModel.IsLoading
             ? TextBlock("正在加载弹幕…").FontSize(12).Opacity(0.6).Margin(0, 8, 0, 0).HAlign(HorizontalAlignment.Center)
@@ -63,16 +75,27 @@ public sealed class DanmakuPanel : Component
             columns: new[] { GridSize.Star() },
             rows: new[] { GridSize.Auto, GridSize.Star() },
             status.Grid(row: 0, column: 0),
-            ScrollView(VStack(0, cards.ToArray()).Padding(12, 4, 12, 12))
-                .Grid(row: 1, column: 0)
-                .Padding(0)
-                .VerticalScrollMode(ScrollingScrollMode.Enabled));
+            list.Grid(row: 1, column: 0));
     }
+
+    /// <summary>
+    /// 弹幕卡片的稳定 key.
+    /// <para>
+    /// 不带索引：屏蔽一条弹幕会把后面的索引整体前移，用索引做 key 会让整个窗口重挂。
+    /// 用「用户 + 时间点 + 内容哈希」：同一用户在同一秒发的不同弹幕不会被判成同一条，
+    /// 而同一条弹幕在前后两次渲染里 key 不变，屏蔽/插入都不会牵连别人.
+    /// </para>
+    /// </summary>
+    /// <param name="item">弹幕条目.</param>
+    /// <returns>稳定 key.</returns>
+    private static string KeyOf(DanmakuListItemViewModel item)
+        => $"danmaku-{item.Uid}-{item.PositionSeconds:0.###}-{item.Content.GetHashCode()}";
 
     private static Element CreateCard(
         VideoPlayerDanmakuSectionDetailViewModel viewModel,
         DanmakuListItemViewModel item,
-        Action refresh)
+        Action refresh,
+        string key)
     {
         Element avatar = string.IsNullOrEmpty(item.Avatar?.ToString())
             ? Border(
@@ -164,7 +187,7 @@ public sealed class DanmakuPanel : Component
             .CornerRadius(4)
             .Padding(12)
             .Margin(0, 0, 0, 8)
-            .WithKey($"danmaku-{item.Uid}-{item.PositionSeconds:0.###}");
+            .WithKey(key);
     }
 
     private static Brush ResolveBrush(string name)

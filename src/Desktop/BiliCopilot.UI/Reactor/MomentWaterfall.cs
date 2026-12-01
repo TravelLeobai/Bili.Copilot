@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Specialized;
 using BiliCopilot.UI.Controls.Components;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
@@ -27,6 +28,12 @@ public sealed class MomentWaterfall : Component
     private ScrollView? _scrollView;
 
     /// <summary>
+    /// 集合变更的版本号。用来在 Items.CollectionChanged 里触发重绘（必须是字段自增，
+    /// 用闭包捕获的值会永远 set 同一个数，被 Reactor 的等值短路吃掉）.
+    /// </summary>
+    private int _version;
+
+    /// <summary>
     /// 底部哨兵的「滚到底再补一批」触发器（瀑布流没有虚拟化，一次只建一屏的卡片）.
     /// </summary>
     private readonly MomentSentinelPager _pager;
@@ -45,6 +52,34 @@ public sealed class MomentWaterfall : Component
     {
         var viewModel = UseObservableTree(_viewModel);
         var (columnCount, setColumnCount) = UseState(1);
+
+        // 集合变更必须自己订一次：UseObservableTree 只覆盖视图模型的 PropertyChanged，
+        // 而哨兵 LoadNextBatch() 往 Items 里 Add 的时候，视图模型上一个标量属性都没变 ——
+        // 没人触发重绘，卡片就停在上一次铺出来的结果（表现是「滚到底不动」，
+        // 或者憋几批之后靠 IsLoading 翻转顺带刷一次、突然跳出一大片）.
+        var (version, setVersion) = UseState(0);
+        _ = version;
+
+        UseEffect(
+            () =>
+            {
+                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+                {
+                    // 数据变了就排队做两件事：内容够不够撑满一屏（不够继续补）、用户是否正停在底部
+                    // （是就顺手放一批，别让他再滚一下）。
+                    // 这两件事原来挂在下面那条按 contentSignature 触发的 effect 上，但那一条只在
+                    // 「已经发生重绘」时才会跑，补不上「没人触发重绘」这个洞.
+                    _pager.QueueRevealIfAtBottom();
+                    _pager.QueueFillCheck();
+
+                    // 字段自增：闭包捕获一个常量再 set 同一个值会被等值短路吃掉（LiveInteractionList 踩过）.
+                    setVersion(++_version);
+                }
+
+                viewModel.Items.CollectionChanged += OnCollectionChanged;
+                return () => viewModel.Items.CollectionChanged -= OnCollectionChanged;
+            },
+            Array.Empty<object>());
 
         var items = viewModel.Items;
         if (items.Count == 0)
@@ -105,22 +140,9 @@ public sealed class MomentWaterfall : Component
             .WithKey("moment-waterfall-sentinel")
             .OnUnmountAdd(_ => _pager.Detach());
 
-        // 数据一变就先检查内容有没有撑满一屏，没撑满继续补（补到撑满就停）；
-        // 用户正停在底部时顺手放一批出来，不用再滚一下才动.
-        // 依赖不能只看 items.Count：刷新后条数不变（比如换了一批动态、或某条被替换）时
-        // Count 相等会让这条 effect 不重跑，卡片就停在上一次铺的结果。这里用
-        // 「条数 + 首尾条目身份」组成一个便宜的内容指纹：只要内容换过（VM 实例变了）就重铺.
-        var contentSignature = items.Count == 0
-            ? 0
-            : HashCode.Combine(items.Count, items[0].GetHashCode(), items[^1].GetHashCode());
-
-        UseEffect(
-            () =>
-            {
-                _pager.QueueRevealIfAtBottom();
-                _pager.QueueFillCheck();
-            },
-            contentSignature);
+        // 数据变化的触发已经交给上面的 Items.CollectionChanged 订阅：
+        // 每次增删都会重绘，重绘时按当前 Items 重新分列铺卡，所以这里不再需要内容指纹 effect
+        // （它只能在「已经重绘」时补做一次排队，救不了「根本没重绘」）.
 
         return ScrollView(
             VStack(

@@ -206,20 +206,28 @@ public sealed class CommentPanel : Component
             listItems.Add((comment.Data, comment.ShowMoreCommand));
         }
 
+        // key 用「位置前缀 + 评论 id」：置顶评论通常同时出现在 Comments 里，只按 id 做 key 会撞车，
+        // Reactor 会把同一个元素复用给两处，第一张卡片的按钮就失效了。
+        // 但带上索引又不行：插进一条新评论、或者切排序，后面所有 key 都会换成新的，整个窗口重挂
+        // （滚动位置丢、头像重新解码）。前缀区分「置顶 / 普通」这两个位置，id 保证同一条评论
+        // 在前后两次渲染里是同一个 key.
+        string KeyOf(int index)
+            => index == 0 && viewModel.TopItem is not null
+                ? $"top-{listItems[index].Data.Data.Id}"
+                : $"c-{listItems[index].Data.Data.Id}";
+
         var list = VirtualList(
             listItems.Count,
             index =>
             {
                 var item = listItems[index];
 
-                // key 里带上位置：置顶评论通常同时出现在 Comments 里，只按 rpid 做 key 会撞车，
-                // Reactor 会把同一个元素复用给两处，第一张卡片的按钮就失效了.
                 // 第一张卡片的上边距 12：和顶栏上方"SelectorBar → 评论列表"那 14 的间距对齐
                 // （面板顶 padding 12 + 顶栏自身 2 = 14；这边是顶栏底 padding 2 + 卡片 12）.
-                return CreateCard(item.Data, item.ShowMore, true, $"c-{index}-{item.Data.Data.Id}", Refresh)
+                return CreateCard(item.Data, item.ShowMore, true, KeyOf(index), Refresh)
                     .Margin(12, index == 0 ? 14 : 4, 12, 4);
             },
-            index => $"c-{index}-{listItems[index].Data.Data.Id}",
+            KeyOf,
             estimatedItemHeight: 132,
             spacing: 0,
             onVisibleRangeChanged: (first, last) =>
