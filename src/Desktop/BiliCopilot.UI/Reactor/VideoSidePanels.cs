@@ -201,8 +201,11 @@ public sealed class VideoInfoPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        _ = UseObservableTree(_viewModel);
-
+        // 这里原来整树订阅了 _viewModel（VideoPlayerInfoSectionDetailViewModel），
+        // 而它的 Page 是 VideoConnectorViewModel —— tree 订阅会顺着对象图把整页都订上，
+        // 结果是「播放器任意一页的属性变化」都让这个面板重渲染。
+        // 本面板 Render 里只读 _viewModel.Page（一个实例引用，用于传给两个 XAML 控件），
+        // 没有任何会变的标量；控件内部自己绑 VM。所以这里不需要任何订阅.
         var descriptor = new XamlHostElement(
             () => new VideoDescriptorControl { ViewModel = _viewModel.Page },
             element => ((VideoDescriptorControl)element).ViewModel = _viewModel.Page)

@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -19,6 +19,16 @@ namespace BiliCopilot.UI.Controls.Article;
 public sealed partial class ArticleReader : LayoutUserControlBase
 {
     private string? _selectedText;
+
+    /// <summary>
+    /// WebView2 事件是否已经挂过。
+    /// <para>
+    /// <c>OnControlLoaded</c> 会随控件进出可视树反复执行，而 <c>await EnsureCoreWebView2Async()</c>
+    /// 之后每次都会重新 <c>+=</c> 一遍——同一控件加载两次就收到两份 <c>WebMessageReceived</c>，
+    /// 文章内的跳转/复制会被执行两次。这里做幂等，卸载时再统一解绑。
+    /// </para>
+    /// </summary>
+    private bool _isHooked;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ArticleReader"/> class.
@@ -86,10 +96,28 @@ public sealed partial class ArticleReader : LayoutUserControlBase
         MainView.CoreWebView2.Settings.IsSwipeNavigationEnabled = false;
         MainView.CoreWebView2.Settings.IsZoomControlEnabled = false;
         MainView.CoreWebView2.Settings.AreDevToolsEnabled = false;
-        MainView.CoreWebView2.ContextMenuRequested += OnContextMenuRequested;
-        MainView.WebMessageReceived += OnMessageReceivedAsync;
+
+        // 幂等：控件卸载再加载时不重复挂（否则同一事件会收到两份）.
+        if (!_isHooked)
+        {
+            MainView.CoreWebView2.ContextMenuRequested += OnContextMenuRequested;
+            MainView.WebMessageReceived += OnMessageReceivedAsync;
+            _isHooked = true;
+        }
+
         IsInitialized = true;
         Initialized?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnControlUnloaded()
+    {
+        if (_isHooked && MainView?.CoreWebView2 is { } core)
+        {
+            core.ContextMenuRequested -= OnContextMenuRequested;
+            MainView.WebMessageReceived -= OnMessageReceivedAsync;
+            _isHooked = false;
+        }
     }
 
     private void OnContextMenuRequested(CoreWebView2 sender, CoreWebView2ContextMenuRequestedEventArgs args)

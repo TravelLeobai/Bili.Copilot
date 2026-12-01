@@ -107,13 +107,20 @@ public sealed class MomentWaterfall : Component
 
         // 数据一变就先检查内容有没有撑满一屏，没撑满继续补（补到撑满就停）；
         // 用户正停在底部时顺手放一批出来，不用再滚一下才动.
+        // 依赖不能只看 items.Count：刷新后条数不变（比如换了一批动态、或某条被替换）时
+        // Count 相等会让这条 effect 不重跑，卡片就停在上一次铺的结果。这里用
+        // 「条数 + 首尾条目身份」组成一个便宜的内容指纹：只要内容换过（VM 实例变了）就重铺.
+        var contentSignature = items.Count == 0
+            ? 0
+            : HashCode.Combine(items.Count, items[0].GetHashCode(), items[^1].GetHashCode());
+
         UseEffect(
             () =>
             {
                 _pager.QueueRevealIfAtBottom();
                 _pager.QueueFillCheck();
             },
-            items.Count);
+            contentSignature);
 
         return ScrollView(
             VStack(

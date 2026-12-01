@@ -60,15 +60,14 @@ public sealed class CommentPanel : Component
         UseEffect(
             () =>
             {
-                void OnChanged(object? sender, EventArgs e) => setVersion(++_version);
+                // 只留 Comments.CollectionChanged：Comments 是固定实例的 ObservableCollection
+                // （`public ObservableCollection<...> Comments { get; } = new();`），加评论就是 Add，
+                // 这条已经覆盖「一批评论到货」；TopItem / IsLoading / IsEmpty 这些标量由上面的
+                // UseObservableTree 覆盖。原来还额外挂了 ListUpdated（每批一次），
+                // 和这两条叠在一起，一批评论最多触发 3 次重渲染 —— 去掉它，留一条能覆盖 Items 的路.
                 void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
-                viewModel.ListUpdated += OnChanged;
                 viewModel.Comments.CollectionChanged += OnCollectionChanged;
-                return () =>
-                {
-                    viewModel.ListUpdated -= OnChanged;
-                    viewModel.Comments.CollectionChanged -= OnCollectionChanged;
-                };
+                return () => viewModel.Comments.CollectionChanged -= OnCollectionChanged;
             },
             Array.Empty<object>());
 
