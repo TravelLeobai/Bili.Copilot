@@ -1,8 +1,8 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Common;
 using BiliCopilot.UI.ViewModels.Items;
 using BiliCopilot.UI.ViewModels.View;
-using Richasy.WinUIKernel.Share.Base;
 
 namespace BiliCopilot.UI.Controls.Article;
 
@@ -19,6 +19,15 @@ public sealed partial class ArticlePartitionSideBody : ArticlePartitionSideBodyB
     /// <inheritdoc/>
     protected override void OnControlLoaded()
     {
+        // 卸载时把 ItemsSource 摘掉了（断开「detached repeater 收到集合变更」这条崩溃边，
+        // 见 microsoft-ui-xaml#12488），而 XAML 里是 x:Bind（OneTime）：ViewModel 与集合引用
+        // 不变就不会重新求值。重挂回来必须手动接上，否则整条分区列表是空的。
+        // 同样的处理见 SearchSideBody / PopularSideBody。
+        if (PartitionView.ItemsSource is null && ViewModel.Partitions is { Count: > 0 } partitions)
+        {
+            PartitionView.ItemsSource = partitions;
+        }
+
         ViewModel.PartitionInitialized += OnPartitionInitialized;
         CheckPartitionSelection();
     }
@@ -52,7 +61,7 @@ public sealed partial class ArticlePartitionSideBody : ArticlePartitionSideBodyB
 /// <summary>
 /// 文章分区侧边栏基类.
 /// </summary>
-public abstract class ArticlePartitionSideBodyBase : LayoutUserControlBase<ArticlePartitionPageViewModel>
+public abstract class ArticlePartitionSideBodyBase : ReattachAwareControlBase<ArticlePartitionPageViewModel>
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="ArticlePartitionSideBodyBase"/> class.
