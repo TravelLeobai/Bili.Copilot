@@ -38,18 +38,30 @@ public sealed class VideoPartsPanel : Component
         var viewModel = UseObservableTree(_viewModel);
 
         var toggle = new XamlHostElement(
-            () => new ToggleSwitch
+            () =>
             {
-                OffContent = ResourceToolkit.GetLocalizedString(StringNames.OnlyIndex),
-                OnContent = ResourceToolkit.GetLocalizedString(StringNames.OnlyIndex),
-                Margin = new Thickness(12, 8, 12, 0),
-                IsOn = viewModel.OnlyIndex,
+                // 事件只在工厂里挂一次（新建控件时）。原来挂在 updater 里：
+                // 每次重渲染都给同一个 ToggleSwitch 再 += 一遍，用户点一下处理器跑 N 遍，
+                // 设置也被写 N 次.
+                var control = new ToggleSwitch
+                {
+                    OffContent = ResourceToolkit.GetLocalizedString(StringNames.OnlyIndex),
+                    OnContent = ResourceToolkit.GetLocalizedString(StringNames.OnlyIndex),
+                    Margin = new Thickness(12, 8, 12, 0),
+                    IsOn = viewModel.OnlyIndex,
+                };
+                control.Toggled += OnToggleToggled;
+                return control;
             },
             element =>
             {
                 var control = (ToggleSwitch)element;
-                control.IsOn = viewModel.OnlyIndex;
-                control.Toggled += OnToggleToggled;
+
+                // 程序化赋值也会触发 Toggled；只有值真的不同才写，避免 UI→VM→UI 的抖振.
+                if (control.IsOn != viewModel.OnlyIndex)
+                {
+                    control.IsOn = viewModel.OnlyIndex;
+                }
             })
             .WithKey("parts-toggle");
 
@@ -241,6 +253,15 @@ public sealed class VideoSeasonPanel : Component
     private ScrollView? _scrollView;
 
     /// <summary>
+    /// 分组下拉框：程序化设置 SelectedItem 期间置位，用来压住 SelectionChanged。
+    /// 不加这层，updater 里赋值会同步触发一次 SelectionChanged，进而在 Render 期间执行命令.
+    /// </summary>
+    private bool _suppressSeasonChange;
+
+    /// <summary>下拉框当前铺的是哪一份 Seasons（按引用比较，用来避免每次渲染都重建条目）。</summary>
+    private IReadOnlyList<VideoSeason>? _comboSeasons;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="VideoSeasonPanel"/> class.
     /// </summary>
     public VideoSeasonPanel(VideoPlayerSeasonSectionDetailViewModel viewModel) => _viewModel = viewModel;
@@ -257,30 +278,54 @@ public sealed class VideoSeasonPanel : Component
             {
                 var created = BuildSeasonComboBox(viewModel.Seasons, viewModel.SelectedSeason);
                 created.Visibility = showCombo ? Visibility.Visible : Visibility.Collapsed;
+
+                // 事件只在工厂里挂一次（每建一个 ComboBox 挂一条），updater 里不再挂.
+                created.SelectionChanged += OnSeasonSelectionChanged;
                 return created;
             },
             element =>
             {
                 var box = (ComboBox)element;
                 box.Visibility = showCombo ? Visibility.Visible : Visibility.Collapsed;
-                box.Items.Clear();
-                foreach (var season in viewModel.Seasons)
+
+                // 条目只在 Seasons 换了对象时才重建。原来每次 updater 都 Clear + 全量 Add，
+                // 顺带把 SelectionChanged 又挂一遍（闭包永不摘）——追加一批就多一个处理器，
+                // 而且程序化赋 SelectedItem 会在 Render 期间同步触发命令.
+                if (!ReferenceEquals(_comboSeasons, viewModel.Seasons))
                 {
-                    box.Items.Add(CreateSeasonItem(season));
+                    _comboSeasons = viewModel.Seasons;
+                    _suppressSeasonChange = true;
+                    try
+                    {
+                        box.Items.Clear();
+                        foreach (var season in viewModel.Seasons)
+                        {
+                            box.Items.Add(CreateSeasonItem(season));
+                        }
+                    }
+                    finally
+                    {
+                        _suppressSeasonChange = false;
+                    }
                 }
 
-                box.SelectedItem = box.Items
+                var target = box.Items
                     .OfType<ComboBoxItem>()
                     .FirstOrDefault(p => ReferenceEquals(p.Tag, viewModel.SelectedSeason))
                     ?? box.Items.FirstOrDefault();
-                box.SelectionChanged += (_, _) =>
+
+                if (!ReferenceEquals(box.SelectedItem, target))
                 {
-                    if (box.SelectedItem is ComboBoxItem { Tag: VideoSeason season }
-                        && !ReferenceEquals(season, viewModel.SelectedSeason))
+                    _suppressSeasonChange = true;
+                    try
                     {
-                        viewModel.ChangeSeasonCommand.Execute(season);
+                        box.SelectedItem = target;
                     }
-                };
+                    finally
+                    {
+                        _suppressSeasonChange = false;
+                    }
+                }
             })
             .Margin(12, 8, 0, 0)
             .VAlign(VerticalAlignment.Center)
@@ -440,6 +485,25 @@ public sealed class VideoSeasonPanel : Component
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 分组下拉框的选中变化：只在用户真的换了分组时执行命令。
+    /// 程序化赋值（updater 里回填 SelectedItem）会被 <see cref="_suppressSeasonChange"/> 压住，
+    /// 避免在 Render 期间同步执行命令、也避免同一次刷新里重复触发.
+    /// </summary>
+    private void OnSeasonSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSeasonChange)
+        {
+            return;
+        }
+
+        if (sender is ComboBox { SelectedItem: ComboBoxItem { Tag: VideoSeason season } }
+            && !ReferenceEquals(season, _viewModel.SelectedSeason))
+        {
+            _viewModel.ChangeSeasonCommand.Execute(season);
+        }
     }
 
     private static ComboBox BuildSeasonComboBox(IEnumerable<VideoSeason> seasons, VideoSeason? selected)

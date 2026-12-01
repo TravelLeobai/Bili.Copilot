@@ -55,16 +55,34 @@ public sealed partial class VideoCardReactorHost : UserControl
     private static void OnViewModelChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
         => (sender as VideoCardReactorHost)?.Mount();
 
+    /// <summary>上一次真正 Mount 出去的 VM（用来挡住重复 Mount）。</summary>
+    private VideoItemViewModel? _mountedVm;
+
+    /// <summary>上一次真正 Mount 出去的版式。</summary>
+    private VideoCardLayout _mountedLayout;
+
     private void Mount()
     {
         if (ViewModel is null)
         {
             if (_host is not null)
             {
+                // 只 Remove 不 Dispose 会让上次的 Reactor 树继续挂在宿主里跑 Render；
+                // 卡片被回收时这是实打实的泄漏.
                 RootGrid.Children.Remove(_host);
+                _host.Dispose();
                 _host = null;
             }
 
+            _mountedVm = null;
+            return;
+        }
+
+        // ViewModel 与 Layout 是两个 DP，各自都会触发一次本方法（构造时 SetValue 两次）。
+        // 没有守卫的话每张卡都要整树重建两遍；而且 ReactorHostControl.Mount 本身是「换根」语义，
+        // 同一个 body 重复挂也只是白跑.
+        if (ReferenceEquals(_mountedVm, ViewModel) && _mountedLayout == Layout)
+        {
             return;
         }
 
@@ -75,5 +93,7 @@ public sealed partial class VideoCardReactorHost : UserControl
         }
 
         _host.Mount(new VideoCardBody(ViewModel, Layout));
+        _mountedVm = ViewModel;
+        _mountedLayout = Layout;
     }
 }

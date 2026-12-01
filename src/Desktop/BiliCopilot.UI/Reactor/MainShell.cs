@@ -58,6 +58,9 @@ public sealed class MainShell : Component
         _viewModel = viewModel;
         _accountViewModel = accountViewModel;
         _accountControl.AvatarSize = 20;
+
+        // 头像控件只留图不留昵称：Loaded 钩子必须只挂一次（原来挂在 updater 里，每次外壳渲染都会多一条）.
+        _accountControl.Loaded += (_, _) => HideDescendantTexts(_accountControl);
         _contentHost = new Grid();
         _contentHost.Children.Add(mainFrame);
         _contentHost.Children.Add(overlayFrame);
@@ -135,7 +138,7 @@ public sealed class MainShell : Component
             .Where(item => item.IsVisible)
             .Select(item => BuildSideNavItem(item, isPaneOpen)));
 
-// 头像只留图，不要昵称；和上面的图标一样居中.
+        // 头像只留图，不要昵称；和上面的图标一样居中.
         Element accountRow = new XamlHostElement(() => _accountControl, control =>
             {
                 control.MinWidth = 0;
@@ -143,7 +146,9 @@ public sealed class MainShell : Component
                 control.Height = 32;
                 control.HorizontalAlignment = HorizontalAlignment.Center;
                 control.VerticalAlignment = VerticalAlignment.Center;
-                control.Loaded += (_, _) => HideDescendantTexts(control);
+                // 原来这里写的是 control.Loaded += ...：外壳每渲染一次就多挂一条，
+                // 之后头像每次 Loaded 都要把整棵可视树递归遍历 N 遍（HideDescendantTexts）。
+                // 事件已经挪到构造函数里挂一次，这里只做幂等的属性写入.
             })
             .Size(32, 32)
             .HAlign(HorizontalAlignment.Center)

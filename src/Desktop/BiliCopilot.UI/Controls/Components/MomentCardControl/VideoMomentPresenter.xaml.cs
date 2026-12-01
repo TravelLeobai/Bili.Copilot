@@ -58,7 +58,6 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
     public VideoMomentPresenter()
     {
         InitializeComponent();
-        Loaded += OnLoaded;
     }
 
     /// <summary>
@@ -113,6 +112,9 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
     private static void OnCoverAspectRatioChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
         => ((VideoMomentPresenter)sender).Mount();
 
+    // OnLoaded → Mount 这条已经删掉：卡片每次进出可视树（虚拟化回收、滚动重挂）都会触发 Loaded，
+    // 每次都整卡重建（封面/头像重新解码），这是滚动掉帧的一个来源。首次挂载由
+    // OnViewModelChanged 覆盖（DP 赋值必然先于 Loaded），这里只留守卫。
     private static void OnPrefetchBadgeChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
         => ((VideoMomentPresenter)sender).ApplyPrefetchBadge();
 
@@ -123,11 +125,22 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
             PrefetchBadgeVisibility == Visibility.Visible,
             PrefetchBadgeIcon);
 
-    private void OnLoaded(object sender, RoutedEventArgs e) => Mount();
+    /// <summary>上一次真正 Mount 出去的条目（挡住重复 Mount）。</summary>
+    private MomentItemViewModel? _mountedVm;
+
+    /// <summary>上一次真正 Mount 出去的比例。</summary>
+    private bool _mountedPreserveAspectRatio;
 
     private void Mount()
     {
         if (ViewModel is null)
+        {
+            return;
+        }
+
+        // ViewModel 与 PreserveCoverAspectRatio 各会触发一次本方法；没有守卫时同一张卡会被
+        // 整树重建两次（封面头像重复解码）。两个输入都没变就直接返回.
+        if (ReferenceEquals(_mountedVm, ViewModel) && _mountedPreserveAspectRatio == PreserveCoverAspectRatio)
         {
             return;
         }
@@ -143,6 +156,8 @@ public sealed partial class VideoMomentPresenter : MomentCardPresenter
         // Reactor 认到 TypeKey 变了就会卸载旧元素、重新调工厂，
         // 不会把上一条的头像和封面留在回收来的卡片上（刷新后串图就是这个原因）.
         _host.Mount(new MomentVideoCard(ViewModel, PreserveCoverAspectRatio, _prefetchBadge));
+        _mountedVm = ViewModel;
+        _mountedPreserveAspectRatio = PreserveCoverAspectRatio;
         ApplyPrefetchBadge();
     }
 }
