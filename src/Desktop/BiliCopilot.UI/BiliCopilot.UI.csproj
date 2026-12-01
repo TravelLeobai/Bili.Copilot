@@ -37,6 +37,16 @@
   <ItemGroup>
     <!--  主题包的图标和背景：复制到输出目录，用绝对路径读，不走 PRI  -->
     <Content Update="Assets\Theme\**\*" CopyToOutputDirectory="PreserveNewest" />
+
+    <!--
+      帧插值内置运行库（可选）：由 tools\fetch-vapoursynth.ps1 生成，目录存在才参与复制。
+      VapourSynth 便携版 + 嵌入式 Python + core.rife 插件 + 模型，全部放在输出目录的 vapoursynth\ 下，
+      FrameInterpolationService 会把这个目录写进 VAPOURSYNTH_PATH / PATH，让同进程的 libmpv 找到它。
+    -->
+    <None Include="Assets\vapoursynth\**\*"
+          Condition="Exists('Assets\vapoursynth')"
+          Link="vapoursynth\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Content Remove="Assets\basic-mpv.conf" />

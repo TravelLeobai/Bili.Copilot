@@ -40,17 +40,35 @@ Unloaded -= OnUnloaded;
 |---|---|---|
 | 关闭 | `interpolation=no`、`video-sync=audio`，并摘掉 RIFE 滤镜 | 无 |
 | mpv 内置补帧 | `video-sync=display-resample` + `interpolation=yes` + `tscale=oversample` | 无 |
-| RIFE 神经网络补帧 | `vf add @bili-rife:vapoursynth=file=…/bili-rife.vpy`，走 `core.rife` 推理中间帧 | VapourSynth + vs-rife |
+| RIFE 神经网络补帧 | `vf add @bili-rife:vapoursynth=file=…/bili-rife.vpy`，走 `core.rife` 推理中间帧 | 内置运行库或自装 VapourSynth |
 
-内置补帧是按显示刷新率做时间轴重采样，**不是推理补帧**——高动态镜头会有形变，优点是零依赖、几乎不吃 GPU。
-RIFE 才是真补帧，但要有运行库：
+**补帧倍数**（只对 RIFE 生效）：插一倍（帧数 ×2，30→60）、插两倍（×3，30→90）、插三倍（×4，30→120）。
+内置补帧那一档没有倍数概念——它的输出帧率由显示器刷新率决定。
 
-1. 装 [VapourSynth](https://www.vapoursynth.com/)，把 `VapourSynth.dll` + `python3xx.dll` 放到程序目录（或 `vapoursynth\` 子目录），
-   也可以设环境变量 `VAPOURSYNTH_PATH` 指向安装目录
-2. 装 `core.rife`：编译 [styler00dollar/VapourSynth-RIFE-ncnn-Vulkan](https://github.com/styler00dollar/VapourSynth-RIFE-ncnn-Vulkan)，模型目录一并放好
-3. 菜单里选 RIFE
+### 内置运行库（推荐）
 
-没装运行库时选 RIFE **不会黑屏**：会提示「未检测到 VapourSynth，已改用 mpv 内置补帧」并自动降级。
+程序自带一套便携 VapourSynth，不需要你装 Python：
+
+```
+pwsh -File tools\fetch-vapoursynth.ps1
+```
+
+脚本会往 `src\Desktop\BiliCopilot.UI\Assets\vapoursynth\` 下载并装好（约 80MB，不进仓库）：
+
+- VapourSynth 便携包（R82）+ 官方 wheel，用嵌入式 Python 装进 `Lib\site-packages\vapoursynth\`
+- `librife_windows_x86-64.dll`（vs-rife 的 `core.rife` 插件）
+- `rife-v4.25-lite_ensembleFalse` 模型（10.8MB，模型编号 70）
+
+跑完重新构建即可——`Assets\vapoursynth` 会被复制到输出目录的 `vapoursynth\`，
+程序启动时把 `VSSCRIPT_PATH` / `PATH` / `PYTHONHOME` 指过去。**必须在程序启动阶段就设**：
+mpv 用 CRT 的 `getenv` 读这些变量，进程起来之后再设它读不到（实测报
+`Failed to load VapourSynth VSScript library: 0x7e`）。
+
+### 自装也行
+
+不想用内置那套的话，装 [VapourSynth](https://www.vapoursynth.com/) + `core.rife`
+（[styler00dollar/VapourSynth-RIFE-ncnn-Vulkan](https://github.com/styler00dollar/VapourSynth-RIFE-ncnn-Vulkan)），
+再把 `VAPOURSYNTH_PATH` 指到安装目录即可。没装也能选 RIFE——会提示并自动降级成内置补帧，不会黑屏。
 模型默认 `70`（v4.25-lite，显存小、实时性好），想换质量档改
 `%LOCALAPPDATA%\Packages\Richasy.BiliCopilot.Dev_g7ew4fxhv1f46\LocalState\scripts\bili-rife.vpy` 里的 `model=`：
 `19` = v4.4-fast，`68` = v4.24-ensemble（最慢最好）。

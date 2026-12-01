@@ -410,6 +410,7 @@ public sealed partial class PlayerViewModel
         RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
         VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
         FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+        FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {
@@ -534,6 +535,7 @@ public sealed partial class PlayerViewModel
         RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
         VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
         FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+        FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {

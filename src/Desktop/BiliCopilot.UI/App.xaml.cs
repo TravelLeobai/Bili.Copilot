@@ -161,6 +161,14 @@ public partial class App : Application
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
         Services.StartupTrace.Mark("OnLaunched:enter", $"version={Services.StartupTrace.Version} sha={Services.StartupTrace.GitSha}");
+
+        // 帧插值的内置 VapourSynth：必须**在 libmpv 被加载之前**把 VSSCRIPT_PATH / PATH 设好。
+        // mpv 是用 CRT 的 getenv 读 VSSCRIPT_PATH 的，进程起来之后再改环境变量它看不到——
+        // 实测放在「用户点 RIFE 时」才设，mpv 一直报
+        //   Failed to load VapourSynth VSScript library: 找不到指定的模块 (0x7e)
+        // 即使同一个 dll 在别的进程里 LoadLibrary 是成功的.
+        Services.FrameInterpolationService.PrepareBundledRuntime();
+
         try
         {
             var instance = Microsoft.Windows.AppLifecycle.AppInstance.FindOrRegisterForKey(Id);

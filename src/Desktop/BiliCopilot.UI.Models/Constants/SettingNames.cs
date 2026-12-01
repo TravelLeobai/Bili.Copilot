@@ -185,6 +185,11 @@ public enum SettingNames
     FrameInterpolation,
 
     /// <summary>
+    /// 补帧倍数（FrameInterpolationFactor：X2 = 插一倍，X3 = 插两倍…）
+    /// </summary>
+    FrameInterpolationFactor,
+
+    /// <summary>
     /// 本地记下的合集订阅状态（"id:1,id2:0"），服务端没有可靠的查询接口时用它.
     /// </summary>
     SubscribedSeasonIds,

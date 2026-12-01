@@ -378,3 +378,6 @@ tools/wm3-shots/
 # 播放停滞 dump（运行时产物，含 Cookie/Token/URL 明文，绝不入库）
 StallDumps/
 stall-*.dmp
+
+# 帧插值内置运行库：用 tools/fetch-vapoursynth.ps1 生成，不进仓库（~80MB 二进制）
+src/Desktop/BiliCopilot.UI/Assets/vapoursynth/

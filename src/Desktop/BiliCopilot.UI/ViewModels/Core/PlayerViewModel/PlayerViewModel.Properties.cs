@@ -304,6 +304,12 @@ public sealed partial class PlayerViewModel
     [ObservableProperty]
     public partial FrameInterpolationMode FrameInterpolation { get; set; }
 
+    /// <summary>
+    /// 补帧倍数（仅 RIFE 生效）：X2 = 插一倍，X3 = 插两倍，X4 = 插三倍.
+    /// </summary>
+    [ObservableProperty]
+    public partial FrameInterpolationFactor FrameInterpolationFactor { get; set; }
+
     [ObservableProperty]
     public partial bool HasNvidiaGpu { get; set; }
 

@@ -130,6 +130,30 @@
                     Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                     Tag="Rife"
                     Text="RIFE 神经网络补帧（需 VapourSynth）" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutSubItem
+                    x:Name="FrameInterpolationFactorItem"
+                    Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
+                    Text="补帧倍数（RIFE）">
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationFactorItemClick"
+                        GroupName="FrameInterpolationFactorGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="X2"
+                        Text="插一倍（帧数 ×2，30→60）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationFactorItemClick"
+                        GroupName="FrameInterpolationFactorGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="X3"
+                        Text="插两倍（帧数 ×3，30→90）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationFactorItemClick"
+                        GroupName="FrameInterpolationFactorGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="X4"
+                        Text="插三倍（帧数 ×4，30→120）" />
+                </MenuFlyoutSubItem>
             </MenuFlyoutSubItem>
             <MenuFlyoutSubItem Style="{StaticResource ContextMenuFlyoutSubItemStyle}" Text="{ext:Locale Name=Shaders}">
                 <MenuFlyoutSubItem.Icon>

@@ -822,6 +822,19 @@ public sealed partial class PlayerViewModel
     }
 
     [RelayCommand]
+    private async Task ChangeFrameInterpolationFactorAsync(FrameInterpolationFactor factor)
+    {
+        FrameInterpolationFactor = factor;
+        PersistEnhancement(SettingNames.FrameInterpolationFactor, factor);
+
+        // 倍数只对 RIFE 有意义；当前不是 RIFE 时只记状态，等切到 RIFE 再下发.
+        if (FrameInterpolation == FrameInterpolationMode.Rife)
+        {
+            await ApplyFrameInterpolationAsync(FrameInterpolation);
+        }
+    }
+
+    [RelayCommand]
     private async Task ChangeFrameInterpolationModeAsync(FrameInterpolationMode mode)
     {
         FrameInterpolation = mode;
@@ -852,7 +865,7 @@ public sealed partial class PlayerViewModel
 
         try
         {
-            var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, logger);
+            var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, logger);
             FrameInterpolation = applied;
             PersistEnhancement(SettingNames.FrameInterpolation, applied);
 

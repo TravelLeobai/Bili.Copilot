@@ -508,6 +508,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
                 item.IsChecked = ViewModel.FrameInterpolation == mode;
             }
         }
+
+        foreach (var item in FrameInterpolationFactorItem.Items.OfType<RadioMenuFlyoutItem>())
+        {
+            var tag = item.Tag.ToString();
+            if (Enum.TryParse<FrameInterpolationFactor>(tag, out var factor))
+            {
+                item.IsChecked = ViewModel.FrameInterpolationFactor == factor;
+            }
+        }
     }
 
     private void OnRowBarButtonClick(object sender, EventArgs e)
@@ -553,6 +562,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         if (Enum.TryParse<ArtCNNMode>(tag, out var mode))
         {
             ViewModel.ChangeArtCNNModeCommand.Execute(mode);
+        }
+    }
+
+    private void OnFrameInterpolationFactorItemClick(object sender, RoutedEventArgs e)
+    {
+        var tag = (sender as FrameworkElement)!.Tag.ToString();
+        if (Enum.TryParse<FrameInterpolationFactor>(tag, out var factor))
+        {
+            ViewModel.ChangeFrameInterpolationFactorCommand.Execute(factor);
         }
     }
 
