@@ -282,6 +282,22 @@ internal static class MediaBufferProxyBridge
     /// <param name="logger">日志.</param>
     /// <returns>包装结果.</returns>
     public static MediaProxyWrappedSource TryWrap(MediaProxySourceRequest request, string? cookie, ILogger? logger)
+        // 同步兼容入口：解析器的两个调用点已改成 await TryWrapAsync，这里只为不破坏其它潜在调用方.
+        => TryWrapAsync(request, cookie, logger).ConfigureAwait(false).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// 接管媒体地址（异步版）：登记后先探一次上游，探不通就回退直连.
+    /// <para>
+    /// 加这一步的原因：代理接管只代表「本地登记成功」，不代表上游连得上。上游连不上时
+    /// mpv 会收到 502 直接放弃（<c>Failed to open http://127.0.0.1:port/m/...</c>），
+    /// 用户看到的就是「点开视频转两下报错」。探测失败回退直连，至少让播放能起来.
+    /// </para>
+    /// </summary>
+    /// <param name="request">媒体请求.</param>
+    /// <param name="cookie">B 站 Cookie.</param>
+    /// <param name="logger">日志.</param>
+    /// <returns>包装结果（探测失败时为直连地址）.</returns>
+    public static async Task<MediaProxyWrappedSource> TryWrapAsync(MediaProxySourceRequest request, string? cookie, ILogger? logger)
     {
         ArgumentNullException.ThrowIfNull(request);
         var original = new MediaProxyWrappedSource(request.VideoUrl, request.AudioUrl, false);
@@ -349,6 +365,28 @@ internal static class MediaBufferProxyBridge
                     // 音频没接管成功不算致命：视频照用代理，音频退回原地址.
                     logger?.LogWarning(ex, "音频轨接管代理失败，音频回退原地址");
                 }
+            }
+
+            // 登记成功 ≠ 上游连得上。这里先探一次：探不通就整条回退直连，
+            // 否则 mpv 会收到 502 并直接放弃（用户侧症状「点开视频转两下报错」）。
+            // 探测本身在代理内部有超时，失败不保留结论，下次换集还会重试接管.
+            if (!await proxy.CanServeUpstreamAsync(videoRegistration).ConfigureAwait(false))
+            {
+                try
+                {
+                    audioRegistration?.Dispose();
+                    videoRegistration.Dispose();
+                    proxy.ReleaseAllOwnedBy(request.OwnerKey);
+                }
+                catch (Exception ex)
+                {
+                    logger?.LogDebug(ex, "媒体代理回退时清理登记出错（可忽略）");
+                }
+
+                logger?.LogWarning(
+                    "媒体代理：上游探测未通过（{Name}），本次回退直连播放地址，避免 mpv 收到 502",
+                    request.DisplayName);
+                return original;
             }
 
             string? previousOwner = null;

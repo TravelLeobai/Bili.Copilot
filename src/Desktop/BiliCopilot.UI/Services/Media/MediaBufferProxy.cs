@@ -1534,6 +1534,43 @@ public sealed class MediaBufferProxy : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// 接管前先探一次上游能不能真取到数据.
+    /// <para>
+    /// 为什么需要：代理只要登记成功就会把播放地址换成 <c>http://127.0.0.1:port/m/...</c>，
+    /// 而上游能不能连是另一回事。上游连不上时，请求路径会走 502（见 <c>ServeGetAsync</c>），
+    /// mpv 只看到「HTTP error 502 / Failed to open」就直接放弃，用户侧表现是
+    /// **点开视频转两下就报错**。改造前这条 502 只能事后从日志里看到，
+    /// 现在调用方可以先用本方法探一次，失败就回退直连地址，别把 502 丢给 mpv.
+    /// </para>
+    /// <para>
+    /// 返回值语义：<c>true</c> 只代表「这一次探测拿到了可用响应」（206/200/416），
+    /// <c>false</c> 表示上游此刻不可用或探测超时——两种情况调用方都应当回退直连。
+    /// </para>
+    /// </summary>
+    /// <param name="registration">已登记的媒体源.</param>
+    /// <param name="ct">取消令牌（探测自身另有超时，这里只用于提前中止）.</param>
+    /// <returns>上游是否可用.</returns>
+    public async Task<bool> CanServeUpstreamAsync(MediaProxyRegistration registration, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(registration);
+        if (ct.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        try
+        {
+            var result = await ProbeOnceAsync(registration).ConfigureAwait(false);
+            return result == true;
+        }
+        catch (Exception ex)
+        {
+            LogMessage(MediaProxyLogLevel.Warning, "接管前探测异常：" + ex.GetType().Name);
+            return false;
+        }
+    }
+
     private async Task<bool?> ProbeOnceAsync(MediaProxyRegistration registration)
     {
         try

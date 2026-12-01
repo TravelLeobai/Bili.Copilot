@@ -142,7 +142,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 playbackInfo: _playbackInfo,
                 quality: GetCurrentFormat()?.Quality ?? 0,
                 preferCodec: AppToolkit.GetPreferCodecId());
-            var wrapped = MediaBufferProxyBridge.TryWrap(proxyRequest, cookies, logger);
+            var wrapped = await MediaBufferProxyBridge.TryWrapAsync(proxyRequest, cookies, logger);
             if (wrapped.Proxied)
             {
                 videoUrl = wrapped.VideoUrl;
