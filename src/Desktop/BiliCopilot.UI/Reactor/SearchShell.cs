@@ -352,7 +352,15 @@ public sealed class SearchShell : Component
 
         // 自己这一个先收：C 的 SearchInputHost 里两个浮层都能直接收掉，
         // 不用依赖下面那次全树遍历（遍历只兜"别处还浮着一个"的情况）.
-        _searchInput.CollapsePopups();
+        // Render 里不能让异常漏出去，收浮层失败也不该把整页带崩.
+        try
+        {
+            _searchInput.CollapsePopups();
+        }
+        catch
+        {
+            // 收不掉就交给下面那次遍历.
+        }
 
         _searchInput.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
