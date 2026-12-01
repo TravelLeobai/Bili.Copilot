@@ -23,6 +23,14 @@ public sealed partial class LiveSearchSectionDetailViewModel
     private string _keyword;
     private SearchPartition _partition;
 
+    // 刷新 / 重新初始化时如果已有请求在飞，记一笔，等它在 finally 里收尾后再拉一次.
+    // 没有这个标志，刷新那次会被 IsLoading 早退挡掉，列表已经被 Clear 排队清空，就再没人去拉了.
+    private bool _isReloadPending;
+
+    // 当前这次加载的代次. Clear（刷新 / 换关键词）时自增，
+    // 在飞的旧响应回来发现代次变了就整段丢弃，不往刚清空的列表里塞旧页、也不把游标写回旧值.
+    private int _loadToken;
+
     [ObservableProperty]
     private bool _isEmpty;
 
