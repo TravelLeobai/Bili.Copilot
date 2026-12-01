@@ -69,6 +69,11 @@ mpv 用 CRT 的 `getenv` 读这些变量，进程起来之后再设它读不到�
 不想用内置那套的话，装 [VapourSynth](https://www.vapoursynth.com/) + `core.rife`
 （[styler00dollar/VapourSynth-RIFE-ncnn-Vulkan](https://github.com/styler00dollar/VapourSynth-RIFE-ncnn-Vulkan)），
 再把 `VAPOURSYNTH_PATH` 指到安装目录即可。没装也能选 RIFE——会提示并自动降级成内置补帧，不会黑屏。
+**补帧 GPU**：右键 → 帧插值 → 补帧 GPU（RIFE），0 = 第一块，1/2 对应 ncnn 枚举到的其它设备。
+混合显卡机型通常 iGPU 排在前、独显在后，所以「设备 1」多半就是 RTX 3070 那张。
+不确定的话，把 `bili-rife.vpy` 里 `core.rife.RIFE(...)` 那段临时改成 `list_gpu=1`（vs-rife 自带参数），
+跑一次后 mpv 日志里会打出 `0: Intel…` / `1: NVIDIA GeForce RTX 3070…` 这样的设备表——照着它填序号即可。
+
 模型默认 `70`（v4.25-lite，显存小、实时性好），想换质量档改
 `%LOCALAPPDATA%\Packages\Richasy.BiliCopilot.Dev_g7ew4fxhv1f46\LocalState\scripts\bili-rife.vpy` 里的 `model=`：
 `19` = v4.4-fast，`68` = v4.24-ensemble（最慢最好）。

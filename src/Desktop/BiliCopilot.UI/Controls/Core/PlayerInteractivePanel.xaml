@@ -132,6 +132,29 @@
                     Text="RIFE 神经网络补帧（需 VapourSynth）" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutSubItem
+                    x:Name="FrameInterpolationGpuItem"
+                    Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
+                    Text="补帧 GPU（RIFE）">
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationGpuItemClick"
+                        GroupName="FrameInterpolationGpuGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="0"
+                        Text="设备 0（默认，通常第一块）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationGpuItemClick"
+                        GroupName="FrameInterpolationGpuGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="1"
+                        Text="设备 1（混合显卡机型通常是独显）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationGpuItemClick"
+                        GroupName="FrameInterpolationGpuGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="2"
+                        Text="设备 2" />
+                </MenuFlyoutSubItem>
+                <MenuFlyoutSubItem
                     x:Name="FrameInterpolationModelItem"
                     Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
                     Text="补帧模型（RIFE）">

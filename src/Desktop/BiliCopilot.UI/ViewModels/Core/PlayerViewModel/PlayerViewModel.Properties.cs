@@ -316,6 +316,12 @@ public sealed partial class PlayerViewModel
     [ObservableProperty]
     public partial FrameInterpolationModel FrameInterpolationModel { get; set; }
 
+    /// <summary>
+    /// 补帧用的 Vulkan 设备序号（0 = 第一块；多卡机器用它指定 3070）.
+    /// </summary>
+    [ObservableProperty]
+    public partial int FrameInterpolationGpu { get; set; }
+
     [ObservableProperty]
     public partial bool HasNvidiaGpu { get; set; }
 

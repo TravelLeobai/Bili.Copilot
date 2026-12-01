@@ -195,6 +195,11 @@ public enum SettingNames
     FrameInterpolationModel,
 
     /// <summary>
+    /// 补帧用的 Vulkan 设备序号（0 = 自动/第一块）
+    /// </summary>
+    FrameInterpolationGpu,
+
+    /// <summary>
     /// 本地记下的合集订阅状态（"id:1,id2:0"），服务端没有可靠的查询接口时用它.
     /// </summary>
     SubscribedSeasonIds,

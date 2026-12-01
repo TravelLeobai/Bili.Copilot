@@ -350,7 +350,7 @@ public sealed partial class PlayerViewModel
     /// 出问题不用翻日志。
     /// </para>
     /// </summary>
-    private static void AppendFrameInterpolationStatistics(List<PlayerStatisticItem> lines)
+    private void AppendFrameInterpolationStatistics(List<PlayerStatisticItem> lines)
     {
         var mode = Services.FrameInterpolationService.LastMode;
         var modeText = mode switch
@@ -362,6 +362,29 @@ public sealed partial class PlayerViewModel
 
         lines.Add(new("帧插值", modeText));
         lines.Add(new("补帧运行", Services.FrameInterpolationService.RuntimeState));
+
+        // GPU 与实时表现：这三项只有 mpv 侧给得出，走属性桥现查（每秒刷新一次，成本可忽略）.
+        // estimated-vf-fps 是**输出**帧率（含补帧），和上面那一行的「帧率」（解码帧率）不是一回事——
+        // RIFE ×2 时一个 25fps 的片源，这里应该看到 ~50。
+        lines.Add(new("补帧 GPU", $"设备 {Services.FrameInterpolationService.LastGpuId}（0 = 第一块；多卡机器可切）"));
+
+        var vfFps = "—";
+        if (Player is not null && _cacheBridge is not null
+            && _cacheBridge.TryGetDouble("estimated-vf-fps", out var fps) && fps > 0)
+        {
+            vfFps = $"{fps:F2} fps";
+        }
+
+        lines.Add(new("输出帧率", vfFps));
+
+        var drops = "—";
+        if (Player is not null && _cacheBridge is not null
+            && _cacheBridge.TryGetInt64("frame-drop-count", out var dropCount) && dropCount >= 0)
+        {
+            drops = dropCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        lines.Add(new("丢帧（vo）", drops));
 
         // 运行库情况：有没有内置那套、核心插件在不在.
         var bundled = Services.FrameInterpolationService.BundledRuntimePath;

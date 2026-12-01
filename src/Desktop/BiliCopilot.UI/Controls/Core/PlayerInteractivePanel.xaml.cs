@@ -509,6 +509,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             }
         }
 
+        foreach (var item in FrameInterpolationGpuItem.Items.OfType<RadioMenuFlyoutItem>())
+        {
+            var tag = item.Tag.ToString();
+            if (int.TryParse(tag, out var gpu))
+            {
+                item.IsChecked = ViewModel.FrameInterpolationGpu == gpu;
+            }
+        }
+
         foreach (var item in FrameInterpolationModelItem.Items.OfType<RadioMenuFlyoutItem>())
         {
             var tag = item.Tag.ToString();
@@ -571,6 +580,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         if (Enum.TryParse<ArtCNNMode>(tag, out var mode))
         {
             ViewModel.ChangeArtCNNModeCommand.Execute(mode);
+        }
+    }
+
+    private void OnFrameInterpolationGpuItemClick(object sender, RoutedEventArgs e)
+    {
+        var tag = (sender as FrameworkElement)!.Tag.ToString();
+        if (int.TryParse(tag, out var gpu))
+        {
+            ViewModel.ChangeFrameInterpolationGpuCommand.Execute(gpu);
         }
     }
 

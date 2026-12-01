@@ -90,6 +90,11 @@ internal static class FrameInterpolationService
     public static int LastModelId { get; private set; } = RifeModelLite;
 
     /// <summary>
+    /// 最近一次成功应用时用的 Vulkan 设备序号（ncnn 的 gpu_id）.
+    /// </summary>
+    public static int LastGpuId { get; private set; }
+
+    /// <summary>
     /// 最近几条补帧事件（新的在前）.
     /// </summary>
     public static IReadOnlyList<string> RecentEvents => RecentEventQueue.Reverse().ToArray();
@@ -187,6 +192,7 @@ internal static class FrameInterpolationService
     /// <param name="mode">目标模式.</param>
     /// <param name="factor">补帧倍数（仅 RIFE 生效）.</param>
     /// <param name="model">RIFE 模型档位（仅 RIFE 生效）.</param>
+    /// <param name="gpuId">ncnn 的 Vulkan 设备序号（0 = 第一块，多卡机器用它指定 3070）.</param>
     /// <param name="logger">日志.</param>
     /// <returns>实际生效的模式（RIFE 不可用时会被降级成 <see cref="FrameInterpolationMode.Mpv"/>）.</returns>
     public static async Task<FrameInterpolationMode> ApplyAsync(
@@ -194,6 +200,7 @@ internal static class FrameInterpolationService
         FrameInterpolationMode mode,
         FrameInterpolationFactor factor,
         FrameInterpolationModel model,
+        int gpuId,
         ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -209,7 +216,7 @@ internal static class FrameInterpolationService
         {
             FrameInterpolationMode.Off => BuildOffScript(),
             FrameInterpolationMode.Mpv => BuildMpvInterpolationScript(),
-            _ => BuildRifeScript(EnsureRifeScript(factor, model, logger), ToMultiplier(factor)),
+            _ => BuildRifeScript(EnsureRifeScript(factor, model, gpuId, logger), ToMultiplier(factor)),
         };
 
         // 每次用不同文件名：mpv 对同一路径的脚本只加载一次，重名会静默不生效.
@@ -223,6 +230,7 @@ internal static class FrameInterpolationService
         LastMode = mode;
         LastMultiplier = ToMultiplier(factor);
         LastModelId = ToModelId(model);
+        LastGpuId = gpuId;
         RuntimeState = mode switch
         {
             FrameInterpolationMode.Off => "已关闭",
@@ -373,10 +381,10 @@ internal static class FrameInterpolationService
         _ => 2,
     };
 
-    private static string EnsureRifeScript(FrameInterpolationFactor factor, FrameInterpolationModel model, ILogger? logger)
+    private static string EnsureRifeScript(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId, ILogger? logger)
     {
         var path = Path.Combine(ScriptDirectory, RifeScriptName);
-        File.WriteAllText(path, BuildRifeVpy(factor, model), Encoding.UTF8);
+        File.WriteAllText(path, BuildRifeVpy(factor, model, gpuId), Encoding.UTF8);
         logger?.LogInformation(
             "帧插值：RIFE 脚本已写入 {Path}（倍数 {Factor}，模型 {Model}/{Id}）",
             path,
@@ -437,7 +445,7 @@ internal static class FrameInterpolationService
     /// <summary>
     /// RIFE 的 VapourSynth 脚本：按用户选的倍数插帧.
     /// </summary>
-    private static string BuildRifeVpy(FrameInterpolationFactor factor, FrameInterpolationModel model) => string.Create(
+    private static string BuildRifeVpy(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId) => string.Create(
         CultureInfo.InvariantCulture,
         $$"""
         # Bili.Copilot RIFE 补帧脚本（VapourSynth + vs-rife-ncnn-vulkan）
@@ -474,6 +482,7 @@ internal static class FrameInterpolationService
             fps_num=num * factor,
             fps_den=den,
             sc=True,
+            gpu_id={{gpuId}},
             gpu_thread=2)
 
         clip = core.resize.Bicubic(clip, format=src_format, matrix_s='709')
