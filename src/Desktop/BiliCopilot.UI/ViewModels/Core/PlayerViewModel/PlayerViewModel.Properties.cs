@@ -31,6 +31,8 @@ public sealed partial class PlayerViewModel
     private bool _isDanmakuInitialized;
     private double _lastSpeed;
     private bool _isCdnRotated;
+    private bool _isOpenRecoveryRunning;
+    private MediaSnapshot? _lastCdnResetSnapshot;
     private double? _continuePosition;
     private Windows.Media.Playback.MediaPlayer? _nativeMp;
     private SystemMediaTransportControls? _smtc;

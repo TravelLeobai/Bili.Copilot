@@ -38,6 +38,13 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
         // "partial file" + "Invalid data found when processing input"，随后按致命错误收场。
         "Invalid data found when processing input",
         "partial file",
+
+        // 打开媒体就失败（DNS 解析不到 / CDN 节点不可用 / 本地字节代理 502）：
+        // 这一类**不会**触发 MpvError 回调，只以日志形式出现，必须在日志层接住，
+        // 否则换节点重试的逻辑永远不会跑（实测 2026-12-01 upos-sz-mirrorhw 不可用时，
+        // 播放器每次都是「Failed to open」然后直接收工）。
+        "Failed to open",
+        "Could not resolve hostname",
     ];
 
     public IDisposable? BeginScope<TState>(TState state)
@@ -46,6 +53,17 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
 
     public bool IsEnabled(LogLevel logLevel)
         => inner.IsEnabled(logLevel);
+
+    /// <summary>
+    /// 最近一条 mpv 错误日志（形如 <c>error - Could not resolve hostname</c>）.
+    /// 播放失败时错误页要显示「为什么失败」，这条是唯一能拿到的原始线索.
+    /// </summary>
+    public static string? LastErrorLine { get; private set; }
+
+    /// <summary>
+    /// 清掉上一条错误（换视频/重载时调用，避免把上一次的失败原因显示到这一条上）.
+    /// </summary>
+    public static void ResetLastError() => LastErrorLine = null;
 
     public void Log<TState>(
         LogLevel logLevel,
@@ -69,6 +87,14 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
             if (string.IsNullOrEmpty(text))
             {
                 return;
+            }
+
+            // 记住最后一条 mpv 错误：播放失败时要把「为什么失败」写进错误页，
+            // 否则用户只看到一句通用的「播放失败」，日志里的 Could not resolve hostname / HTTP 502
+            // 这些真正的线索全被埋掉（2026-12-01 排查 CDN 坏节点就是这么绕远的）.
+            if (text.Contains("error -", StringComparison.OrdinalIgnoreCase))
+            {
+                LastErrorLine = text.Trim();
             }
 
             foreach (var keyword in SuspectKeywords)

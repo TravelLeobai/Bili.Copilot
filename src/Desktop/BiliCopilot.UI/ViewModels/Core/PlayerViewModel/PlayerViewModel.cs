@@ -243,6 +243,19 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _forceWebFallback = false;
         _mpvInitFailed = false;
 
+        // 换视频/重载时清掉上一条 mpv 错误，避免把上一次的失败原因显示到这一条的错误页上.
+        Services.MpvLogWatcher.ResetLastError();
+
+        // 每次开始播放都允许重新走一次「打开失败 → 换节点重载」，但**只在换视频时**复位：
+        // 重载用的是同一份快照，如果这里无条件复位，就会变成「失败 → 重载 → 复位 → 再失败 → 再重载」的无限循环
+        // （实测 2026-12-01 18:34：一直重载、始终打不开，永远走不到回落）.
+        if (!ReferenceEquals(_lastCdnResetSnapshot, snapshot))
+        {
+            _lastCdnResetSnapshot = snapshot;
+            _isCdnRotated = false;
+            _isOpenRecoveryRunning = false;
+        }
+
         // 性能探针：播放器创建时启动 UI 线程排队延迟采样（探针关闭时空操作，重复调用无副作用）.
         // 挂在播放器初始化而不是某个控件上，控件的加载/卸载不会把采样停掉.
         Services.PerfProbe.StartUiLagProbe(queue);
@@ -874,7 +887,16 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             return;
         }
 
-        // ② 字节源读不出数据：一条消息往往连打十几遍，这里做节流，一次播放只自动重载一次.
+        // ② 打开媒体就失败：mpv 只把这条打进日志（Failed to open / Could not resolve hostname），
+//    不会走 MpvError 回调。这里接住，交给「换 CDN 节点重载」那条路径，否则播放器会直接收工.
+        if (message.Contains("Failed to open", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("Could not resolve hostname", StringComparison.OrdinalIgnoreCase))
+        {
+            queue.TryEnqueue(() => _ = HandleMediaOpenFailureAsync(message));
+            return;
+        }
+
+        // ③ 字节源读不出数据：一条消息往往连打十几遍，这里做节流，一次播放只自动重载一次.
         if (message.Contains("Invalid data found when processing input", StringComparison.OrdinalIgnoreCase)
             || message.Contains("partial file", StringComparison.OrdinalIgnoreCase))
         {

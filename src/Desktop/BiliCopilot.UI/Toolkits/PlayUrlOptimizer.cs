@@ -160,6 +160,21 @@ internal static class PlayUrlOptimizer
         return builder.Uri.AbsoluteUri;
     }
 
+    /// <summary>
+    /// 单个地址验活（供「画质解锁地址」这类不走优选流程的分支使用）.
+    /// <para>
+    /// 判据与 <see cref="PickPlayableUrlAsync"/> 一致：只有 200/206，或跳到 B 站自家域名才算可用。
+    /// 画质解锁拿到的地址如果被劫持到第三方域（实测 2026-12-01 那种 302 到 zz12.yirujs.com），
+    /// 这里会判死，调用方应退回常规地址.
+    /// </para>
+    /// </summary>
+    /// <param name="url">待验地址.</param>
+    /// <param name="userAgent">UA.</param>
+    /// <param name="referer">Referer.</param>
+    /// <returns>是否可用.</returns>
+    public static Task<bool> IsPlayableAsync(string url, string userAgent, string referer)
+        => IsReachableAsync(url, userAgent, referer);
+
     private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -184,6 +199,29 @@ internal static class PlayUrlOptimizer
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+
+            // 跳转必须看清楚跳到哪儿：B 站 CDN 会把请求 302 到另一台自己的节点（正常），
+            // 但也会被劫持到第三方域（zz12.yirujs.com 就是实测遇到的那种，自己在 302 循环）。
+            // 只有落在 B 站域里的跳转才算可用，否则这个地址交给播放器一定失败.
+            if (response.StatusCode is HttpStatusCode.MovedPermanently
+                or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect
+                or HttpStatusCode.PermanentRedirect)
+            {
+                var location = response.Headers.Location;
+                var target = location is null
+                    ? null
+                    : location.IsAbsoluteUri ? location : new Uri(uri, location);
+                var trusted = target is not null && IsTrustedCdnHost(target.Host);
+                if (!trusted)
+                {
+                    HostProbeCache[uri.Host] = false;
+                }
+
+                return trusted;
+            }
+
             var success = response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.PartialContent;
             if (!success)
             {
@@ -203,11 +241,43 @@ internal static class PlayUrlOptimizer
         var handler = new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
+
+            // 不自动跟随跳转：验活要看第一跳是谁。
+            // 实测 2026-12-01：upos-sz-mirrorhw.bilivideo.com 对 m4s 请求回 302，
+            // Location 指到 zz12.yirujs.com（不是 B 站域名，而且自己也在 302 循环）——
+            // 跟随跳转后判定成「可达」，于是播放器拿到一个第三方劫持地址：
+            // mpv 报 Could not resolve hostname、Chromium 报 The element has no supported sources。
+            AllowAutoRedirect = false,
         };
 
         return new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(8),
         };
+    }
+
+    /// <summary>
+    /// 判断跳转目标是不是 B 站自家的 CDN 域（第三方域名一律视为被劫持）.
+    /// </summary>
+    /// <param name="host">跳转目标主机.</param>
+    /// <returns>是否可信.</returns>
+    private static bool IsTrustedCdnHost(string host)
+    {
+        if (string.IsNullOrEmpty(host))
+        {
+            return false;
+        }
+
+        string[] suffixes = ["bilivideo.com", "bilivideo.cn", "bilibili.com", "hdslb.com", "szbdyd.com"];
+        foreach (var suffix in suffixes)
+        {
+            if (host.Equals(suffix, StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith("." + suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

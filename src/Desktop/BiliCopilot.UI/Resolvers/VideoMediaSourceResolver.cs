@@ -450,6 +450,20 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 var unlockedAudio = string.IsNullOrEmpty(unlocked.Audio)
                     ? null
                     : QualityUnlockService.PreferMirrorHost(CdnAccelerator.Rewrite(unlocked.Audio!, true));
+
+                // 解锁地址也要验活：这条分支绕过了 PlayUrlOptimizer，原来拿到什么就用什么。
+                // 实测 2026-12-01：解锁返回的 upos-sz-mirrorhw 会 302 到第三方域 zz12.yirujs.com，
+                // mpv 报 Could not resolve hostname、网页播放器报 no supported sources，用户侧就是「转两下报错」。
+                // 验活失败就**不用这次解锁结果**，落到下面常规地址选择（那里会挑到能用的节点）.
+                if (unlockedVideo is not null
+                    && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer))
+                {
+                    logger.LogWarning("画质解锁地址验活失败（可能被劫持或该节点不可用），本次改用常规地址：{Host}", unlockedVideo);
+                    LastUnlockSummary = "否（解锁地址不可用）";
+                    LastUnlockDiagnostic = unlockedVideo;
+                }
+                else
+                {
                 SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality);
                 LastUnlockSummary = $"是（第三方服务器，qn={(unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality)}）";
                 _unlockedQuality = unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality;
@@ -459,6 +473,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 _unlockedCodecs = unlocked.Codecs;
                 LastUnlockDiagnostic = string.Empty;
                 return (unlockedVideo, unlockedAudio);
+                }
             }
 
             LastUnlockSummary = $"否（{unlocked.Message}）";

@@ -737,12 +737,19 @@ public sealed partial class PlayerViewModel
             {
                 _isBroken = true;
 
-                // 卡顿时按候选池轮换 CDN 节点，再重试一次.
-                if (CdnAccelerator.StallRecovery && CdnAccelerator.IsEnabled && !_isCdnRotated)
+                // 首次打开失败：先做一次「CDN 重新实测 + 重载」，而不是在原地重放同一条 URL.
+                // 原来这里只 RotateHost() 再 ReplayAsync()：RotateHost 只挪了游标，已经解析好的
+                // 播放地址没跟着换，重放还是打到同一台坏节点（实测 2026-12-01：upos-sz-mirrorhw
+                // 不可用，每次重放都失败）。强制重新实测后重载，才会换到能用的节点.
+                if (CdnAccelerator.IsEnabled && !_isCdnRotated)
                 {
                     _isCdnRotated = true;
-                    var nextHost = CdnAccelerator.RotateHost();
-                    logger.LogInformation("播放失败，切换 CDN 节点到 {Host}", nextHost);
+                    CdnAccelerator.RequestForceProbe();
+                    logger.LogInformation(
+                        "首次播放失败（{Detail}）：强制重新实测 CDN 排名并重载播放器",
+                        MpvLogWatcher.LastErrorLine ?? e.ToString());
+                    await ReloadAsync();
+                    return;
                 }
 
                 await player.ReplayAsync();
@@ -773,7 +780,10 @@ public sealed partial class PlayerViewModel
 
             if (!string.IsNullOrEmpty(errorContent) && (player.Duration < 1 || e == MpvError.PassthroughFormatUnsupported))
             {
-                ErrorMessage = errorContent;
+                // 错误页上除了通用文案，再补上「为什么失败」：mpv 的原始错误行（可能是
+                // Could not resolve hostname / HTTP error 502 / Device lost）加上出错时正在用的主机。
+                // 原来只有一句「播放失败」，排查得靠翻日志，用户也说不清是什么问题.
+                ErrorMessage = BuildPlaybackFailureMessage(errorContent);
             }
             else
             {
@@ -782,6 +792,115 @@ public sealed partial class PlayerViewModel
 
             CheckBlackBackgroundVisible();
         });
+    }
+
+    /// <summary>
+    /// 处理「媒体打不开」（mpv 报 Failed to open / Could not resolve hostname / 本地代理 502）：
+    /// 换一台 CDN 节点重载一次；再失败就把原因写进错误页.
+    /// <para>
+    /// 为什么要单独一条路：这类失败**不会**触发 MpvError 回调，只能在日志层接住。
+    /// 而原来的重试逻辑（RotateHost + ReplayAsync）即使跑起来也没用——它只挪了游标，
+    /// 已经解析好的 URL 没变，重放还是打到同一台坏节点。这里改成「强制重新实测排名 + 重载」，
+    /// 重载时解析器会按新排名拿到另一个主机.
+    /// </para>
+    /// </summary>
+    /// <param name="message">mpv 的原始错误行.</param>
+    /// <returns>任务.</returns>
+    private async Task HandleMediaOpenFailureAsync(string message)
+    {
+        if (_disposed || _isOpenRecoveryRunning)
+        {
+            return;
+        }
+
+        // 已经换过一次节点还是打不开：先回落网页播放器，别把用户停在错误页上。
+        // mpv 报 Could not resolve hostname 这类失败是「这条 CDN 地址在 mpv 侧根本连不上」，
+        // 换节点也不一定救得回来（签名绑节点的地址不能换 host），网页播放器走的是另一条链路，能起来就先让它起.
+        if (_isCdnRotated)
+        {
+            logger.LogError("媒体打开失败且换节点后仍失败：{Message}", message);
+            if (await TryFallbackToWebEngineAsync())
+            {
+                logger.LogInformation("媒体打不开，已回落到网页播放器");
+                return;
+            }
+
+            ErrorMessage = BuildPlaybackFailureMessage(
+                ResourceToolkit.GetLocalizedString(StringNames.MpvErrorLoadingFailed));
+            return;
+        }
+
+        _isOpenRecoveryRunning = true;
+        try
+        {
+            _isCdnRotated = true;
+            CdnAccelerator.RequestForceProbe();
+            logger.LogWarning("媒体打开失败（{Detail}）：强制重新实测 CDN 排名并重载播放器", message);
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "媒体打开失败后的重载出错");
+        }
+        finally
+        {
+            _isOpenRecoveryRunning = false;
+        }
+    }
+
+    /// <summary>
+    /// 拼出「播放失败」错误页要显示的文字：通用文案 + mpv 原始错误 + 出错主机.
+    /// <para>
+    /// 只有一句通用文案时，用户和排查的人都看不出是 DNS、TLS、502 还是节点本身坏了；
+    /// mpv 的原始错误行（例如 <c>Could not resolve hostname</c>、<c>HTTP error 502</c>）
+    /// 才是真线索，这里把它和主机名一起带到界面上.
+    /// </para>
+    /// </summary>
+    /// <param name="headline">本地化的通用错误文案.</param>
+    /// <returns>可直接显示的失败说明.</returns>
+    private static string BuildPlaybackFailureMessage(string headline)
+    {
+        var detail = MpvLogWatcher.LastErrorLine;
+        if (string.IsNullOrWhiteSpace(detail))
+        {
+            return headline;
+        }
+
+        var reason = detail.Trim();
+        const string prefix = "error -";
+        if (reason.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = reason[prefix.Length..].Trim();
+        }
+
+        if (reason.Length == 0)
+        {
+            return headline;
+        }
+
+        var host = TryExtractMediaHost(reason);
+        return string.IsNullOrEmpty(host)
+            ? headline + "\n原因：" + reason
+            : headline + "\n原因：" + reason + "\n节点：" + host;
+    }
+
+    /// <summary>
+    /// 从 mpv 错误行里抠出媒体主机名（<c>Failed to open https://host/…</c> 这种形态）.
+    /// </summary>
+    /// <param name="reason">错误行.</param>
+    /// <returns>主机名；拿不到时返回空串.</returns>
+    private static string TryExtractMediaHost(string reason)
+    {
+        var index = reason.IndexOf("http", StringComparison.OrdinalIgnoreCase);
+        if (index < 0)
+        {
+            return string.Empty;
+        }
+
+        var tail = reason[index..];
+        var end = tail.IndexOfAny(['/', ' '], 8);
+        var url = end > 0 ? tail[..end] : tail;
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : string.Empty;
     }
 
     private async Task ResetPlayerPresenterModeAsync()

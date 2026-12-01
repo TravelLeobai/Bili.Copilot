@@ -21,6 +21,21 @@ namespace BiliCopilot.UI.Services;
 internal static class CdnAccelerator
 {
     /// <summary>
+    /// 下一次排名请求是否强制重新实测（跳过 6 小时缓存）.
+    /// <para>
+    /// 为什么需要：排名结果按 6 小时缓存复用，而「缓存里排第一的主机现在连不上」是实测遇到过的常态
+    /// （2026-12-01：upos-sz-mirrorhw 的 TLS 直接失败，.NET 拿到 959、mpv 报 Could not resolve hostname）。
+    /// 播放失败时置位本标志，让下一次 <see cref="RankHostsAsync"/> 走真实探测，把坏节点从排名里剔掉.
+    /// </para>
+    /// </summary>
+    private static bool _forceProbeRequested;
+
+    /// <summary>
+    /// 请求下一次排名时强制实测（消费一次后自动清除）.
+    /// </summary>
+    public static void RequestForceProbe() => _forceProbeRequested = true;
+
+    /// <summary>
     /// 默认的媒体代理主机（脚本里的 proxyHost），把 MCDN 地址整体包一层代理.
     /// </summary>
     public const string MediaProxyHost = "proxy-tf-all-ws.bilivideo.com";
@@ -277,9 +292,17 @@ internal static class CdnAccelerator
             return GetRankedHosts();
         }
 
-        if (DateTime.UtcNow - _lastProbeTime < TimeSpan.FromHours(6) && Speeds.Count > 0)
+        // 播放失败过一次时会置位：这次不吃缓存，直接真实探测，把已经连不上的节点剔出排名.
+        var force = _forceProbeRequested;
+        if (!force && DateTime.UtcNow - _lastProbeTime < TimeSpan.FromHours(6) && Speeds.Count > 0)
         {
             return GetRankedHosts();
+        }
+
+        _forceProbeRequested = false;
+        if (force)
+        {
+            logger?.LogInformation("CDN 优选：播放失败后强制重新实测（跳过 6 小时缓存）");
         }
 
         var tasks = CdnPoolService.GetCandidates().Select(host => ProbeHostAsync(host, sampleUrl)).ToList();
