@@ -140,6 +140,16 @@ public sealed partial class PlayerOverlay : PlayerControlBase
             SourceListView.ItemsSource = sources;
         }
 
+        // ViewModel 是依赖属性：播放器窗口创建时 Loaded 可能先于 DP 赋值触发，
+        // 这里以前直接 ViewModel.PropertyChanged -= …，于是稳定报
+        //   NullReferenceException at PlayerOverlay.OnControlLoaded()
+        // 并被全局未处理异常钩子吞掉 —— 后半段（Alignment/Warning/NextTip 的事件接回）全被跳过.
+        // 上面两步（ReArmHandlers / ItemsSource 回填）不依赖 ViewModel，先跑完再判空.
+        if (ViewModel is null)
+        {
+            return;
+        }
+
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ApplyLiveHeaderAlignment();
@@ -168,10 +178,16 @@ public sealed partial class PlayerOverlay : PlayerControlBase
 
     protected override void OnControlUnloaded()
     {
-        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        ViewModel.WarningOccurred -= OnWarningOccurred;
-        ViewModel.RequestShowNextTip -= OnRequestShowNextTip;
-        ViewModel.RequestHideNextTip -= OnRequestHideNextTip;
+        // ViewModel 可能还没赋值（Loaded/Unloaded 都可能早于 DP 赋值），
+        // 直接 ViewModel.PropertyChanged -= 会抛 NRE；计时器/尺寸这些不依赖 VM 的照常摘.
+        if (ViewModel is { } vm)
+        {
+            vm.PropertyChanged -= OnViewModelPropertyChanged;
+            vm.WarningOccurred -= OnWarningOccurred;
+            vm.RequestShowNextTip -= OnRequestShowNextTip;
+            vm.RequestHideNextTip -= OnRequestHideNextTip;
+        }
+
         _controlTimer.Tick -= OnControlTimerTick;
         _controlTimer.Stop();
         _cursorTimer.Tick -= OnCursorTimerTick;
