@@ -1,6 +1,5 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
-using BiliCopilot.UI.Controls.Components;
 using BiliCopilot.UI.Controls.Search;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -10,6 +9,7 @@ using BiliCopilot.UI.ViewModels.View;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -22,6 +22,8 @@ namespace BiliCopilot.UI.Reactor;
 /// 搜索结果页外壳（Reactor 重写）.
 /// 只重排顶栏与分区栏：搜索框复用搜索首页的 XAML 控件，排序按钮与视频卡片仍是原有 XAML 控件，
 /// 分区栏用 SelectorBar 横向排在顶栏下面（下划线选中样式）.
+/// 结果区由一个固定的粗粒度宿主承载（见 <see cref="SearchResultsHost"/>），
+/// 加载中 / 空结果 / 加载失败三种占位状态也在这里渲染.
 /// </summary>
 public sealed class SearchShell : Component
 {
@@ -30,13 +32,35 @@ public sealed class SearchShell : Component
     /// </summary>
     private const double WideBreakpointDip = 1000d;
 
+    /// <summary>
+    /// 这个外壳真正渲染到的页面属性白名单.
+    /// 原来是 <c>UseObservableTree(_viewModel)</c>：整树订阅，于是分区里每加一条结果、
+    /// 每次 IsLoading/IsEmpty 抖动都会把整个外壳（含搜索框宿主、分区栏）重跑一遍 Render。
+    /// 现在只认这几个属性，输入框打字、结果集合追加都不再触发外壳重渲染.
+    /// </summary>
+    private static readonly HashSet<string> ShellPropertyNames = new(StringComparer.Ordinal)
+    {
+        nameof(SearchPageViewModel.Keyword),
+        nameof(SearchPageViewModel.IsSearching),
+        nameof(SearchPageViewModel.HasError),
+        nameof(SearchPageViewModel.SelectedSection),
+        nameof(SearchPageViewModel.Sections),
+    };
+
     private readonly SearchPageViewModel _viewModel;
-    private readonly AppSearchBox _searchBox = new();
+
+    // 搜索框由 SearchInputHost 钉死实例：跨 1000 DIP 断点重排顶栏时只是"挪动"，
+    // 不会重建 AutoSuggestBox / 建议集合 / 焦点.
+    private readonly SearchInputHost _searchInput = new();
     private readonly VideoSearchExtraHeader _videoExtra = new();
+    private readonly SearchResultsHost _resultsHost = new();
     private readonly Dictionary<SearchSectionType, FrameworkElement> _contentCache = [];
 
+    private int _version;
     private string _appliedKeyword = string.Empty;
     private bool _popupCleanupDone;
+    private FrameworkElement? _shownSectionContent;
+    private ISearchSectionDetailViewModel? _appliedSection;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SearchShell"/> class.
@@ -47,8 +71,30 @@ public sealed class SearchShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+
+        // 只取实例、不整树订阅：重渲染一律由下面白名单里的 setVersion 触发.
+        var (version, setVersion) = UseState(0);
+        _ = version;
+
+        UseEffect(
+            () =>
+            {
+                void OnProperty(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName) || ShellPropertyNames.Contains(e.PropertyName))
+                    {
+                        setVersion(++_version);
+                    }
+                }
+
+                viewModel.PropertyChanged += OnProperty;
+                return () => viewModel.PropertyChanged -= OnProperty;
+            },
+            Array.Empty<object>());
+
         CloseLingeringSuggestions();
+
         var sections = viewModel.Sections ?? [];
         var selectedIndex = Math.Max(0, sections.IndexOf(viewModel.SelectedSection));
 
@@ -56,7 +102,12 @@ public sealed class SearchShell : Component
         // 排序和刷新挪到分区栏那一行，避免三个东西挤在一起互相压住.
         var isWide = UseBreakpoint(WideBreakpointDip);
 
-        var searchBoxHost = ViewLaterShell.Host(_searchBox, _ => ApplySearchBox(viewModel))
+        var keyword = viewModel.Keyword ?? string.Empty;
+        var isSearching = viewModel.IsSearching;
+        var hasError = viewModel.HasError;
+        var hasSection = viewModel.SelectedSection is not null;
+
+        var searchBoxHost = ViewLaterShell.Host(_searchInput, _ => ApplySearchInput(keyword))
             .VAlign(VerticalAlignment.Center);
         if (isWide)
         {
@@ -67,6 +118,7 @@ public sealed class SearchShell : Component
         Element extra = viewModel.SelectedSection is VideoSearchSectionDetailViewModel videoSection
             ? ViewLaterShell.Host(_videoExtra, control => control.ViewModel = videoSection)
                 .VAlign(VerticalAlignment.Center)
+                .WithKey("search-video-extra")
             : TextBlock(string.Empty);
 
         var refresh = BuildRefreshButton(viewModel);
@@ -115,12 +167,106 @@ public sealed class SearchShell : Component
 
         return Grid(
             [GridSize.Star()],
-            [GridSize.Px(56), GridSize.Auto, GridSize.Px(1), GridSize.Star()],
+            [GridSize.Px(56), GridSize.Auto, GridSize.Auto, GridSize.Px(1), GridSize.Star()],
             header.Grid(row: 0, column: 0),
-            tabs.Grid(row: 1, column: 0),
-            ViewLaterShell.Divider().Grid(row: 2, column: 0),
-            BuildContent(viewModel).Grid(row: 3, column: 0))
+            BuildKeywordTitle(keyword).Grid(row: 1, column: 0),
+            tabs.Grid(row: 2, column: 0),
+            ViewLaterShell.Divider().Grid(row: 3, column: 0),
+            BuildContentArea(viewModel, keyword, isSearching, hasError, hasSection).Grid(row: 4, column: 0))
             .WithKey("search-shell");
+    }
+
+    /// <summary>
+    /// 当前搜索词标题：「搜索 + 关键词」，关键词用强调色。
+    /// 这个标题原来在死代码 SearchHeader 里，Reactor 化时丢了；现在补回来。
+    /// 关键词为空时整行 Collapsed（Auto 行自动收成 0 高），不占位.
+    /// </summary>
+    private static Element BuildKeywordTitle(string keyword)
+        => HStack(
+                4,
+                TextBlock(ResourceToolkit.GetLocalizedString(StringNames.Search))
+                    .FontWeight(FontWeights.SemiBold),
+                TextBlock(keyword)
+                    .FontWeight(FontWeights.SemiBold)
+                    .Foreground(ViewLaterShell.ResolveBrush("AccentTextFillColorPrimaryBrush"))
+                    .MaxLines(1)
+                    .TextTrimming(TextTrimming.CharacterEllipsis))
+            .Padding(16, 2, 16, 6)
+            .IsVisible(!string.IsNullOrWhiteSpace(keyword))
+            .WithKey("search-keyword-title");
+
+    /// <summary>
+    /// 结果区：固定的内容宿主 + 三种常驻占位状态.
+    /// 宿主带固定 key，分区切换只让它换子元素，Reactor 不重建它；
+    /// 三个占位层用 IsVisible 切换，只在对应状态下可见，隐藏时不参与命中测试.
+    /// </summary>
+    private Element BuildContentArea(
+        SearchPageViewModel viewModel,
+        string keyword,
+        bool isSearching,
+        bool hasError,
+        bool hasSection)
+    {
+        void Retry() => viewModel.SearchCommand.Execute(viewModel.Keyword);
+
+        var emptyDescription = string.IsNullOrWhiteSpace(keyword)
+            ? ResourceToolkit.GetLocalizedString(StringNames.SearchTip)
+            : ResourceToolkit.GetLocalizedString(StringNames.NoSpecificData);
+
+        // 内容与错误/空态互斥：加载中或出错时分区内容本来就是空的，直接压在同一个格子里.
+        return Grid(
+            [GridSize.Star()],
+            [GridSize.Star()],
+            ViewLaterShell.Host(_resultsHost, _ => ApplySectionContent(viewModel))
+                .WithKey("search-results-host")
+                .Grid(row: 0, column: 0),
+            SearchStateViews.Loading(isSearching)
+                .IsVisible(isSearching)
+                .WithKey("search-state-loading")
+                .Grid(row: 0, column: 0),
+            SearchStateViews.Error(ResourceToolkit.GetLocalizedString(StringNames.NetworkError), Retry)
+                .IsVisible(hasError && !isSearching)
+                .WithKey("search-state-error")
+                .Grid(row: 0, column: 0),
+            SearchStateViews.Empty(emptyDescription)
+                .IsVisible(!isSearching && !hasError && !hasSection)
+                .WithKey("search-state-empty")
+                .Grid(row: 0, column: 0));
+    }
+
+    /// <summary>
+    /// 把当前分区的内容控件换到稳定宿主上；分区没变时是空操作.
+    /// </summary>
+    private void ApplySectionContent(SearchPageViewModel viewModel)
+    {
+        var section = viewModel.SelectedSection;
+        var target = section is null ? null : GetOrCreateSectionControl(section);
+
+        if (!ReferenceEquals(_shownSectionContent, target))
+        {
+            _shownSectionContent = target;
+            _resultsHost.Show(target);
+        }
+
+        // 只有换了分区才重绑 ViewModel：同分区下结果集合变化由分区控件自己的 x:Bind 跟进，
+        // 不需要在这里再赋一次值.
+        if (target is not null && !ReferenceEquals(_appliedSection, section))
+        {
+            _appliedSection = section;
+            ApplySectionViewModel(target, section!);
+        }
+    }
+
+    private FrameworkElement GetOrCreateSectionControl(ISearchSectionDetailViewModel section)
+    {
+        if (_contentCache.TryGetValue(section.SectionType, out var cached))
+        {
+            return cached;
+        }
+
+        var control = CreateSectionControl(section);
+        _contentCache[section.SectionType] = control;
+        return control;
     }
 
     /// <summary>
@@ -192,7 +338,7 @@ public sealed class SearchShell : Component
             .WithKey("search-refresh");
 
     /// <summary>
-    /// 搜索首页那个搜索框的建议浮层是 Popup，跳到结果页后仍浮在最上层，会挡住分区栏的点击.
+    /// 搜索首页那个搜索框的建议浮层是 Popup，跳到结果页后仍浮在最上层，会挡住分区栏的点击。
     /// 结果页首次渲染时把整棵树里所有 AutoSuggestBox 的建议列表关掉.
     /// </summary>
     private void CloseLingeringSuggestions()
@@ -203,11 +349,16 @@ public sealed class SearchShell : Component
         }
 
         _popupCleanupDone = true;
-        _searchBox.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+
+        // 自己这一个先收：C 的 SearchInputHost 里两个浮层都能直接收掉，
+        // 不用依赖下面那次全树遍历（遍历只兜"别处还浮着一个"的情况）.
+        _searchInput.CollapsePopups();
+
+        _searchInput.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             try
             {
-                if (_searchBox.XamlRoot?.Content is not DependencyObject root)
+                if (_searchInput.XamlRoot?.Content is not DependencyObject root)
                 {
                     return;
                 }
@@ -244,13 +395,15 @@ public sealed class SearchShell : Component
 
     /// <summary>
     /// 关键词变化时把当前搜索词预填进顶栏搜索框；用户点一下就会清空，直接开新搜索.
+    /// 这个 updater 每次外壳 Render 都会跑，但外壳已经不再跟着输入框文本变化重建，
+    /// 所以这里不会再被逐字符触发；关键词没变时只做一次幂等的浮层压制.
     /// </summary>
-    private void ApplySearchBox(SearchPageViewModel viewModel)
+    private void ApplySearchInput(string keyword)
     {
         // 每次渲染都压一次建议浮层：它会在各种时机被重新打开，只压一次压不住.
-        _searchBox.SuppressSuggestions();
+        // C 版 AppSearchBox 里这个方法是幂等的，并且不再动 ItemsSource.
+        _searchInput.SuppressSuggestions();
 
-        var keyword = viewModel.Keyword ?? string.Empty;
         if (string.Equals(keyword, _appliedKeyword, StringComparison.Ordinal))
         {
             return;
@@ -260,28 +413,8 @@ public sealed class SearchShell : Component
 
         // 结果页这个搜索框不该在页面加载时抢焦点（会连带弹出建议浮层），
         // 从 Tab 序列里摘掉，用户点击时仍可正常输入.
-        _searchBox.IsTabStop = false;
-        _searchBox.PrefillKeyword(keyword);
-    }
-
-    private Element BuildContent(SearchPageViewModel viewModel)
-    {
-        if (viewModel.SelectedSection is not { } section)
-        {
-            return TextBlock(string.Empty);
-        }
-
-        var type = section.SectionType;
-        if (!_contentCache.TryGetValue(type, out var control))
-        {
-            control = CreateSectionControl(section);
-            _contentCache[type] = control;
-        }
-
-        // key 带上分区类型：换分区时必须把旧的内容控件换下去，
-        // 否则旧控件的卡片还挂在树上，看起来就是"切了没变化".
-        return ViewLaterShell.Host(control, element => ApplySectionViewModel(element, section), viewModel)
-            .WithKey($"search-content-{type}");
+        _searchInput.SetTabStop(false);
+        _searchInput.PrefillKeyword(keyword);
     }
 
     private static FrameworkElement CreateSectionControl(ISearchSectionDetailViewModel section)
@@ -329,12 +462,3 @@ public sealed class SearchShell : Component
             _ => type.ToString(),
         };
 }
-
-
-
-
-
-
-
-
-

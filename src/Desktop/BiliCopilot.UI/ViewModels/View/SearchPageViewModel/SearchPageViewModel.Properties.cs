@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -20,6 +20,13 @@ public sealed partial class SearchPageViewModel
 
     [ObservableProperty]
     private bool _isSearching;
+
+    /// <summary>
+    /// 首屏搜索是否失败（网络/接口异常）。
+    /// 失败后结果区渲染错误态并提供重试，而不是留一片空白.
+    /// </summary>
+    [ObservableProperty]
+    private bool _hasError;
 
     [ObservableProperty]
     private ISearchSectionDetailViewModel _selectedSection;

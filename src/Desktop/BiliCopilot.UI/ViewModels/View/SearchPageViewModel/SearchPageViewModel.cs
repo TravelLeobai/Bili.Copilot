@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Pages.Overlay;
@@ -43,7 +43,9 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
             throw new ArgumentNullException(nameof(keyword));
         }
 
-        if (keyword == Keyword)
+        // 关键词和上次一样、而且上次确实搜出结果了，就不重复请求。
+        // 上次失败（HasError）时必须放行，否则错误态上的「重试」会被这个 if 直接挡掉.
+        if (keyword == Keyword && Sections is { Count: > 0 } && !HasError)
         {
             return;
         }
@@ -79,6 +81,7 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
         Keyword = keyword;
         Sections = default;
         SelectedSection = default;
+        HasError = false;
 
         try
         {
@@ -99,6 +102,9 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
         }
         catch (Exception ex)
         {
+            // 首屏失败时原来只记日志，页面就停在一片空白上；现在标记出来，
+            // 结果区渲染错误态 + 重试按钮（重试复用本命令）.
+            HasError = true;
             _logger.LogError(ex, "尝试获取搜索结果时失败.");
         }
         finally
