@@ -180,6 +180,11 @@ public enum SettingNames
     NvidiaVsrScale,
 
     /// <summary>
+    /// 帧插值（补帧）模式，见 FrameInterpolationMode.
+    /// </summary>
+    FrameInterpolation,
+
+    /// <summary>
     /// 本地记下的合集订阅状态（"id:1,id2:0"），服务端没有可靠的查询接口时用它.
     /// </summary>
     SubscribedSeasonIds,

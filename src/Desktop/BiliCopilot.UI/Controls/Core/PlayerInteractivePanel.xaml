@@ -104,6 +104,33 @@
                 </MenuFlyoutItem.Icon>
             </MenuFlyoutItem>
             <MenuFlyoutSeparator />
+            <MenuFlyoutSubItem
+                x:Name="FrameInterpolationItem"
+                Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
+                Text="帧插值">
+                <MenuFlyoutSubItem.Icon>
+                    <ic:SymbolIcon Symbol="ArrowSync" />
+                </MenuFlyoutSubItem.Icon>
+                <RadioMenuFlyoutItem
+                    Click="OnFrameInterpolationItemClick"
+                    GroupName="FrameInterpolationGroup"
+                    Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                    Tag="Off"
+                    Text="关闭" />
+                <MenuFlyoutSeparator />
+                <RadioMenuFlyoutItem
+                    Click="OnFrameInterpolationItemClick"
+                    GroupName="FrameInterpolationGroup"
+                    Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                    Tag="Mpv"
+                    Text="mpv 内置补帧（零依赖）" />
+                <RadioMenuFlyoutItem
+                    Click="OnFrameInterpolationItemClick"
+                    GroupName="FrameInterpolationGroup"
+                    Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                    Tag="Rife"
+                    Text="RIFE 神经网络补帧（需 VapourSynth）" />
+            </MenuFlyoutSubItem>
             <MenuFlyoutSubItem Style="{StaticResource ContextMenuFlyoutSubItemStyle}" Text="{ext:Locale Name=Shaders}">
                 <MenuFlyoutSubItem.Icon>
                     <ic:SymbolIcon Symbol="VideoClipWand" />

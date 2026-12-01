@@ -499,6 +499,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
                 item.IsChecked = ViewModel.VsrScale == mode;
             }
         }
+
+        foreach (var item in FrameInterpolationItem.Items.OfType<RadioMenuFlyoutItem>())
+        {
+            var tag = item.Tag.ToString();
+            if (Enum.TryParse<FrameInterpolationMode>(tag, out var mode))
+            {
+                item.IsChecked = ViewModel.FrameInterpolation == mode;
+            }
+        }
     }
 
     private void OnRowBarButtonClick(object sender, EventArgs e)
@@ -544,6 +553,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         if (Enum.TryParse<ArtCNNMode>(tag, out var mode))
         {
             ViewModel.ChangeArtCNNModeCommand.Execute(mode);
+        }
+    }
+
+    private void OnFrameInterpolationItemClick(object sender, RoutedEventArgs e)
+    {
+        var tag = (sender as FrameworkElement)!.Tag.ToString();
+        if (Enum.TryParse<FrameInterpolationMode>(tag, out var mode))
+        {
+            ViewModel.ChangeFrameInterpolationModeCommand.Execute(mode);
         }
     }
 

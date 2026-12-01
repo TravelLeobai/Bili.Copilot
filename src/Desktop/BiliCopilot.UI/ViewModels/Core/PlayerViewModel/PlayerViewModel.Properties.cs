@@ -298,6 +298,12 @@ public sealed partial class PlayerViewModel
     [ObservableProperty]
     public partial VsrScale VsrScale { get; set; }
 
+    /// <summary>
+    /// 帧插值（补帧）模式，右键菜单里切换.
+    /// </summary>
+    [ObservableProperty]
+    public partial FrameInterpolationMode FrameInterpolation { get; set; }
+
     [ObservableProperty]
     public partial bool HasNvidiaGpu { get; set; }
 

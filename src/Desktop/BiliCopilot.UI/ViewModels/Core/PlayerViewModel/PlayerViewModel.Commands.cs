@@ -822,6 +822,53 @@ public sealed partial class PlayerViewModel
     }
 
     [RelayCommand]
+    private async Task ChangeFrameInterpolationModeAsync(FrameInterpolationMode mode)
+    {
+        FrameInterpolation = mode;
+        await ApplyFrameInterpolationAsync(mode);
+    }
+
+    /// <summary>
+    /// 应用补帧模式.
+    /// <para>
+    /// 具体怎么落由 <see cref="Services.FrameInterpolationService"/> 决定（生成一段 Lua 交给 mpv 加载）：
+    /// mpv 的内核封装没有通用的 set property，只有 LoadScriptAsync，所以走脚本这条路.
+    /// </para>
+    /// <para>
+    /// RIFE 依赖 VapourSynth，本机没装时服务会降级成 mpv 内置补帧并把实际生效的模式返回回来，
+    /// 这里再按返回值纠正 UI 状态，避免「菜单上勾着 RIFE 其实跑的是内置补帧」.
+    /// </para>
+    /// </summary>
+    /// <param name="mode">目标模式.</param>
+    /// <returns>任务.</returns>
+    private async Task ApplyFrameInterpolationAsync(FrameInterpolationMode mode)
+    {
+        if (Client is null)
+        {
+            // 客户端还没建好（初始化早期）：只记状态，等 Reapply 时真正下发.
+            logger.LogInformation("帧插值：客户端未就绪，仅记录状态 {Mode}", mode);
+            return;
+        }
+
+        try
+        {
+            var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, logger);
+            FrameInterpolation = applied;
+            PersistEnhancement(SettingNames.FrameInterpolation, applied);
+
+            if (applied != mode)
+            {
+                Window?.ShowTip("未检测到 VapourSynth，已改用 mpv 内置补帧", InfoType.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "帧插值：应用 {Mode} 失败", mode);
+            FrameInterpolation = FrameInterpolationMode.Off;
+        }
+    }
+
+    [RelayCommand]
     private async Task ChangeNvidiaVsrModeAsync(VsrScale scale)
     {
         // 用户手动改档位 = 新的开始：把「本场已重挂过」的额度还回去.

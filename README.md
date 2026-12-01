@@ -32,6 +32,35 @@ Unloaded -= OnUnloaded;
 
 ---
 
+## 帧插值（补帧）
+
+播放器里右键 → **帧插值**，三档：
+
+| 档位 | 做了什么 | 依赖 |
+|---|---|---|
+| 关闭 | `interpolation=no`、`video-sync=audio`，并摘掉 RIFE 滤镜 | 无 |
+| mpv 内置补帧 | `video-sync=display-resample` + `interpolation=yes` + `tscale=oversample` | 无 |
+| RIFE 神经网络补帧 | `vf add @bili-rife:vapoursynth=file=…/bili-rife.vpy`，走 `core.rife` 推理中间帧 | VapourSynth + vs-rife |
+
+内置补帧是按显示刷新率做时间轴重采样，**不是推理补帧**——高动态镜头会有形变，优点是零依赖、几乎不吃 GPU。
+RIFE 才是真补帧，但要有运行库：
+
+1. 装 [VapourSynth](https://www.vapoursynth.com/)，把 `VapourSynth.dll` + `python3xx.dll` 放到程序目录（或 `vapoursynth\` 子目录），
+   也可以设环境变量 `VAPOURSYNTH_PATH` 指向安装目录
+2. 装 `core.rife`：编译 [styler00dollar/VapourSynth-RIFE-ncnn-Vulkan](https://github.com/styler00dollar/VapourSynth-RIFE-ncnn-Vulkan)，模型目录一并放好
+3. 菜单里选 RIFE
+
+没装运行库时选 RIFE **不会黑屏**：会提示「未检测到 VapourSynth，已改用 mpv 内置补帧」并自动降级。
+模型默认 `70`（v4.25-lite，显存小、实时性好），想换质量档改
+`%LOCALAPPDATA%\Packages\Richasy.BiliCopilot.Dev_g7ew4fxhv1f46\LocalState\scripts\bili-rife.vpy` 里的 `model=`：
+`19` = v4.4-fast，`68` = v4.24-ensemble（最慢最好）。
+
+实现上是「生成一小段 Lua → `client.LoadScriptAsync`」：mpv 内核封装没有通用 `set property`，
+只有强类型 setter 和加载脚本两条路，这里走后者，所以每次切换都会在 `LocalState\scripts\` 留一个
+`bili-interp-<ticks>.lua`，属于正常现象（mpv 对同一路径只加载一次，必须换名）。
+
+---
+
 ## 目录
 
 - [边界](#边界)

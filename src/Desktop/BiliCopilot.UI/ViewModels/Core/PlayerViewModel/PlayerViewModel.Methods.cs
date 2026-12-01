@@ -409,6 +409,12 @@ public sealed partial class PlayerViewModel
         Nnedi3Mode = ReadEnhancement(SettingNames.Nnedi3Mode, Nnedi3Mode.None);
         RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
         VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
+        FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+
+        if (FrameInterpolation != FrameInterpolationMode.Off)
+        {
+            await ApplyFrameInterpolationAsync(FrameInterpolation);
+        }
 
         logger.LogInformation(
             "恢复播放增强：Anime4K={Anime4K} ArtCNN={ArtCNN} NNEDI3={Nnedi3} RAVU={Ravu} VSR={Vsr}",
@@ -527,6 +533,12 @@ public sealed partial class PlayerViewModel
         Nnedi3Mode = ReadEnhancement(SettingNames.Nnedi3Mode, Nnedi3Mode.None);
         RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
         VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
+        FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+
+        if (FrameInterpolation != FrameInterpolationMode.Off)
+        {
+            await ApplyFrameInterpolationAsync(FrameInterpolation);
+        }
 
         try
         {
