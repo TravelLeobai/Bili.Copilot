@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Reactor;
+using BiliCopilot.UI.Controls.Common;
 using BiliCopilot.UI.ViewModels.Components;
 using Microsoft.UI.Reactor.Hosting;
 using Richasy.WinUIKernel.Share.Base;
@@ -26,10 +27,24 @@ public sealed partial class VideoPlaylistSection : VideoPlaylistSectionBase
     /// <inheritdoc/>
     protected override void OnControlUnloaded()
     {
-        _reactorHost?.Dispose();
-        _reactorHost = null;
-        _mountedViewModel = null;
-        RootGrid.Children.Clear();
+        // reparent（主题重载 / DPI 变化 / 侧栏拖拽）也会走 Unloaded，但控件随即会被挂回去；
+        // 这时候立刻 Dispose 会把整个分区拆掉重建（播放列表回顶部、封面重新解码）。
+        // 不能靠「Loaded 到来就撤销」：基类在第一次 Unloaded 时就把自己的 Loaded/Unloaded 退订了。
+        // 所以改成「延后一拍 + 用树状态判断」：Parent / XamlRoot 还在就说明已经挂回去了，撤销释放。
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (Parent is not null || XamlRoot is not null)
+            {
+                Serilog.Log.Debug("播放列表分区：Unloaded 后仍在树上（reparent），保留 Reactor 树不重建");
+                return;
+            }
+
+            _reactorHost?.Dispose();
+            _reactorHost = null;
+            _mountedViewModel = null;
+            RootGrid.Children.Clear();
+            Serilog.Log.Debug("播放列表分区：确认已离开可视树，释放 Reactor 树");
+        });
     }
 
     /// <inheritdoc/>
@@ -56,6 +71,6 @@ public sealed partial class VideoPlaylistSection : VideoPlaylistSectionBase
 /// <summary>
 /// 播放列表面板基类.
 /// </summary>
-public abstract class VideoPlaylistSectionBase : LayoutUserControlBase<VideoPlayerPlaylistSectionDetailViewModel>
+public abstract class VideoPlaylistSectionBase : ReattachAwareControlBase<VideoPlayerPlaylistSectionDetailViewModel>
 {
 }
