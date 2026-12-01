@@ -1,5 +1,6 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Common;
 using BiliCopilot.UI.ViewModels.Components;
 using Richasy.WinUIKernel.Share.Base;
 
@@ -36,6 +37,6 @@ public sealed partial class VideoSectionDetailControl : VideoSectionDetailContro
 /// <summary>
 /// 视频搜索分区详情基类.
 /// </summary>
-public abstract class VideoSectionDetailControlBase : LayoutUserControlBase<VideoSearchSectionDetailViewModel>
+public abstract class VideoSectionDetailControlBase : ReattachAwareControlBase<VideoSearchSectionDetailViewModel>
 {
 }

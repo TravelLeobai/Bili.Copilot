@@ -1,5 +1,6 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Common;
 using BiliCopilot.UI.ViewModels.Components;
 using Richasy.WinUIKernel.Share.Base;
 
@@ -36,6 +37,6 @@ public sealed partial class LiveSectionDetailControl : LiveSectionDetailControlB
 /// <summary>
 /// 直播搜索分区详情控件基类.
 /// </summary>
-public abstract class LiveSectionDetailControlBase : LayoutUserControlBase<LiveSearchSectionDetailViewModel>
+public abstract class LiveSectionDetailControlBase : ReattachAwareControlBase<LiveSearchSectionDetailViewModel>
 {
 }

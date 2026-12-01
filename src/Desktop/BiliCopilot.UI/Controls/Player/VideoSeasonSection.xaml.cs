@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Reactor;
+using BiliCopilot.UI.Controls.Common;
 using BiliCopilot.UI.ViewModels.Components;
 using Microsoft.UI.Reactor.Hosting;
 using Richasy.WinUIKernel.Share.Base;
@@ -71,6 +72,6 @@ public sealed partial class VideoSeasonSection : VideoSeasonSectionBase
 /// <summary>
 /// 视频合集区域基类.
 /// </summary>
-public abstract class VideoSeasonSectionBase : LayoutUserControlBase<VideoPlayerSeasonSectionDetailViewModel>
+public abstract class VideoSeasonSectionBase : ReattachAwareControlBase<VideoPlayerSeasonSectionDetailViewModel>
 {
 }

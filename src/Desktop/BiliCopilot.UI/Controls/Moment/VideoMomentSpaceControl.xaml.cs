@@ -28,6 +28,7 @@ public sealed partial class VideoMomentSpaceControl : UserMomentDetailControlBas
     private MediaPrefetchScheduler? _scheduler;
     private ILogger<VideoMomentSpaceControl>? _logger;
     private bool _prefetchSkippedLogged;
+    private bool _prefetchSubmittedLogged;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoMomentSpaceControl"/> class.
@@ -116,7 +117,10 @@ public sealed partial class VideoMomentSpaceControl : UserMomentDetailControlBas
                 if (!_prefetchSkippedLogged)
                 {
                     _prefetchSkippedLogged = true;
-                    _logger?.LogDebug("预取：未启用，视口哨兵空转");
+                    _logger?.LogInformation(
+                        "预取：未启用，视口哨兵空转（主动预取={Prefetch}，媒体字节缓存代理={Proxy}）",
+                        BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(BiliCopilot.UI.Models.Constants.SettingNames.PrefetchEnabled, false),
+                        Services.Media.MediaBufferProxyBridge.IsEnabled);
                 }
 
                 return;
@@ -192,6 +196,15 @@ public sealed partial class VideoMomentSpaceControl : UserMomentDetailControlBas
             }
 
             scheduler.UpdateCandidates(_prefetchOwnerKey, candidates);
+
+            if (!_prefetchSubmittedLogged)
+            {
+                _prefetchSubmittedLogged = true;
+                _logger?.LogInformation(
+                    "预取：视口哨兵首次提交 {Count} 个候选（可见 {Visible} 个）",
+                    candidates.Count,
+                    candidates.Count(p => p.VisibleRatio > 0));
+            }
         }
         catch (Exception ex)
         {

@@ -1,5 +1,6 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Common;
 using BiliCopilot.UI.ViewModels.Components;
 using Richasy.WinUIKernel.Share.Base;
 
@@ -36,6 +37,6 @@ public sealed partial class UserSectionDetailControl : UserSectionDetailControlB
 /// <summary>
 /// 用户搜索分区详情控件基类.
 /// </summary>
-public abstract class UserSectionDetailControlBase : LayoutUserControlBase<UserSearchSectionDetailViewModel>
+public abstract class UserSectionDetailControlBase : ReattachAwareControlBase<UserSearchSectionDetailViewModel>
 {
 }

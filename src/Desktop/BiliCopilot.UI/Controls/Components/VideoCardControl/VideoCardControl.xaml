@@ -906,7 +906,7 @@
                                 Margin="6"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="4"
-                                DecodeWidth="600"
+                                DecodeWidth="200"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
                             <Border
                                 Margin="8"
@@ -1018,7 +1018,7 @@
                                 Margin="6"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="4"
-                                DecodeWidth="600"
+                                DecodeWidth="160"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
                             <Border
                                 Margin="8"
@@ -1130,7 +1130,7 @@
                                 Margin="6"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="4"
-                                DecodeWidth="600"
+                                DecodeWidth="160"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
                             <Border
                                 Margin="8"

@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 
@@ -19,6 +19,15 @@ public sealed partial class SearchSideBody : SearchPageControlBase
     {
         ViewModel.SectionInitialized += OnSectionInitialized;
         SectionView.SelectionChanged += OnSectionSelectionChanged;
+
+        // Unload 时把 ItemsSource 摘掉了（断开「detached repeater 收到集合变更」这条崩溃边），
+        // 而它是 x:Bind：ViewModel 和集合引用不变就不会重新求值。重挂回来必须手动接上，
+        // 否则整条分区列表（含热搜入口）是空的。同样的处理见 VideoMomentSectionDetailControl.OnControlLoaded.
+        if (SectionView.ItemsSource is null && ViewModel.Sections is { Count: > 0 } sections)
+        {
+            SectionView.ItemsSource = sections;
+        }
+
         CheckSectionSelection();
     }
 

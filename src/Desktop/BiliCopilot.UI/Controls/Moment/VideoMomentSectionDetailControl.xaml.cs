@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Common;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
@@ -728,7 +729,7 @@ public sealed partial class VideoMomentSectionDetailControl : VideoMomentSection
 /// <summary>
 /// 视频动态详情控件基类.
 /// </summary>
-public abstract class VideoMomentSectionDetailControlBase : LayoutUserControlBase<VideoMomentSectionDetailViewModel>
+public abstract class VideoMomentSectionDetailControlBase : ReattachAwareControlBase<VideoMomentSectionDetailViewModel>
 {
 }
 
