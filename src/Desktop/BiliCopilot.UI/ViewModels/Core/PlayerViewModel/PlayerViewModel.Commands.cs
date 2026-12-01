@@ -855,6 +855,15 @@ public sealed partial class PlayerViewModel
             return;
         }
 
+        // 本场已经因为超分丢过 ≥2 次设备：直接不再挂，断掉「重建 surface → 重挂 → 再丢」的循环.
+        if (scale != VsrScale.None && _vsrSuspendedForSession)
+        {
+            logger.LogInformation(
+                "超分滤镜：本场已因设备丢失暂停超分（累计 {Count} 次设备丢失），跳过挂载；重开视频即可恢复",
+                _vsrDeviceLostCount);
+            return;
+        }
+
         // 同一个档位已经挂在链上：别再来一遍 vf remove+add。每次增删滤镜都要重建输出链，
         // d3d11vpp 在这个窗口期最容易把 D3D11 设备搞成 DEVICE_REMOVED，用户看到的就是「超分忽然不生效」.
         // （换档位不走这里：那时 _appliedVsrScale != scale，该重放就重放.）
@@ -928,13 +937,34 @@ public sealed partial class PlayerViewModel
                 }
             }
 
-            // 超分要吃得下 D3D11 硬件帧才工作：gpu-api 必须是 d3d11、hwdec 必须是 d3d11va
-            // （copy-back 与 nvdec 的帧它不吃）。这里显式钉住，避免「auto」挑到 copy 解码后滤镜直接失败.
+            // 超分要吃得下 D3D11 硬件帧才工作：gpu-api 必须是 d3d11、hwdec 必须是 d3d11va.
+            // 【重要】这里不再在播放中下发——播放中改 gpu-api/hwdec 会让 mpv 重配输出/解码链，
+            // 把刚挂上的 NVvsr 连同 GPU 上下文一起掀掉（log-2026-12-01 09:14:20.090 钉住 → 09:14:20.358
+            // Device lost 只隔 268ms；09:14:32.162 → 09:14:32.581 隔 419ms），随后就是
+            // 「设备丢失 → 重建 surface → 重挂 → 再钉 → 再丢」的 ~6 秒循环.
+            // 正确做法：创建 client 时（Methods.cs 创建分支）就按 VSR 档位预置好，运行期一律不动.
             if (scale != VsrScale.None)
             {
-                await TryInvokeClientAsync(c => c.SetGpuApiAsync(GpuApiType.D3D11), nameof(MpvClient.SetGpuApiAsync));
-                await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.D3D11va), nameof(MpvClient.SetHardwareDecodeAsync));
-                logger.LogInformation("超分：已把 gpu-api 钉到 d3d11、hwdec 钉到 d3d11va（超分只吃 D3D11 硬件帧）");
+                if (_vsrDecodePinnedGeneration == _clientGeneration)
+                {
+                    logger.LogInformation(
+                        "超分：解码链已在创建期预置（hwdec=d3d11va，gen={Gen}），运行期不再改 gpu-api/hwdec",
+                        _clientGeneration);
+                }
+                else if (Player is null || !Player.IsPlaybackInitialized)
+                {
+                    // 只有「刚建好、还没 Load 媒体」这一个窗口允许补一次；补完同样登记，之后不再动.
+                    await TryInvokeClientAsync(c => c.SetGpuApiAsync(GpuApiType.D3D11), nameof(MpvClient.SetGpuApiAsync));
+                    await TryInvokeClientAsync(c => c.SetHardwareDecodeAsync(HardwareDecodeType.D3D11va), nameof(MpvClient.SetHardwareDecodeAsync));
+                    _vsrDecodePinnedGeneration = _clientGeneration;
+                    logger.LogInformation("超分：创建期未预置，趁「还没开始播放」补设一次 hwdec=d3d11va（gen={Gen}）", _clientGeneration);
+                }
+                else
+                {
+                    // 播放中：宁可这一次超分喂不进帧，也不能重配解码链把设备掀掉.
+                    logger.LogWarning(
+                        "超分：播放中不修改 gpu-api/hwdec（会重配输出链导致设备丢失）；当前解码链未为超分预置，本次挂载可能失败，重开视频即可生效");
+                }
             }
 
             if (scale == VsrScale.None)
@@ -958,6 +988,18 @@ public sealed partial class PlayerViewModel
     {
         if (Client is null)
         {
+            return;
+        }
+
+        // 播放中不重配解码链：和「超分钉 gpu-api/hwdec」是同一个雷区——改 gpu-api/hwdec
+        // 会让 mpv 重建输出/解码链，正在跑的画面与滤镜会被一起掀掉（设备丢失）。
+        // 关超分时要「回到正常解码」这件事推迟到下一次进视频（创建期本来就会按 decodeType 重设），
+        // 这里只记一行，说明为什么这一次没动.
+        if (Player is { IsPlaybackInitialized: true } && !_mpvDeviceLost)
+        {
+            logger.LogInformation(
+                "解码链恢复：当前正在播放，跳过运行期重配（避免重建输出链导致设备丢失）；下次进视频时按 decodeType={Decode} 生效",
+                SettingsToolkit.ReadLocalSetting(SettingNames.PreferDecode, PreferDecodeType.Auto));
             return;
         }
 

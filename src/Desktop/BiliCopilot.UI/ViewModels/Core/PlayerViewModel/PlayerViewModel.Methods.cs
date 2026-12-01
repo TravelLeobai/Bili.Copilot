@@ -143,12 +143,20 @@ public sealed partial class PlayerViewModel
 
             SetSubtitleDelaySecondsCommand.Execute(SubtitleDelaySeconds);
 
+            // 超分开着的话，解码链必须在「创建期」就是 d3d11va：
+            // 运行期再改 gpu-api/hwdec 会让 mpv 重配输出链，把刚挂上的 NVvsr 和 GPU 上下文一起掀掉，
+            // 直接演成「钉住 → 300~400ms 后 Device lost」的循环（log-2026-12-01 09:14:20 / 09:14:32 两次都是这个顺序）.
+            _vsrDecodePinnedGeneration = -1;
+            var pinDecodeForVsr = ShouldPinDecodeForVsr(decodeType);
+
             if (decodeType == PreferDecodeType.Auto)
             {
                 await Client.SetVideoOutputAsync(VideoOutputType.GpuNext);
                 await Client.SetGpuApiAsync(GpuApiType.D3D11);
                 await Client.SetGpuContextAsync(GpuContextType.Auto);
-                await Client.SetHardwareDecodeAsync(HardwareDecodeType.Auto);
+
+                // Auto 原来给的是 hwdec=auto，mpv 可能挑到 copy 解码 → 超分吃不到 D3D11 硬件帧.
+                await Client.SetHardwareDecodeAsync(pinDecodeForVsr ? HardwareDecodeType.D3D11va : HardwareDecodeType.Auto);
             }
             else if (decodeType == PreferDecodeType.D3D11)
             {
@@ -181,6 +189,22 @@ public sealed partial class PlayerViewModel
             else if (decodeType == PreferDecodeType.Software)
             {
                 await Client.SetHardwareDecodeAsync(HardwareDecodeType.None);
+            }
+
+            if (pinDecodeForVsr)
+            {
+                // 这一代 client 的解码链已经是「超分可用」：记下来，运行期 ApplyVsrAsync 就不再下发.
+                _vsrDecodePinnedGeneration = _clientGeneration;
+                logger.LogInformation(
+                    "创建期已为超分预置 hwdec=d3d11va（gpu-api=d3d11，decodeType={Decode}，gen={Gen}）；运行期不再改解码链",
+                    decodeType,
+                    _clientGeneration);
+            }
+            else if (ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None) != VsrScale.None)
+            {
+                logger.LogWarning(
+                    "超分开着，但当前解码模式是 {Decode}（超分只吃 d3d11va，且 D3D12/NVDEC/Vulkan/软解是用户显式选择，不强行改写）；本实例不预置超分解码，运行期也不会改",
+                    decodeType);
             }
 
             await Client.SetMuteAsync(IsMute);
@@ -450,6 +474,41 @@ public sealed partial class PlayerViewModel
 
     /// <summary>错误页上是否已经用 Esc 重试过一次（第二次 Esc 才退出播放器）.</summary>
     private bool _errorEscRetried;
+
+    /// <summary>
+    /// 解码链是在哪一代 client 上「创建期预置」成超分可用的（hwdec=d3d11va）。
+    /// 等于 <see cref="_clientGeneration"/> 时，运行期绝不再下发 gpu-api/hwdec——
+    /// 播放中改这两项会让 mpv 重配输出链，把刚挂上的 NVvsr 连同 GPU 上下文一起掀掉（设备丢失）。
+    /// </summary>
+    private int _vsrDecodePinnedGeneration = -1;
+
+    /// <summary>本场（同一个视频）因超分而发生的设备丢失次数；换视频清零.</summary>
+    private int _vsrDeviceLostCount;
+
+    /// <summary>本场是否已因设备丢失暂停超分（≥2 次后置位，换视频才恢复）.</summary>
+    private bool _vsrSuspendedForSession;
+
+    /// <summary>本场设备丢失达到这么多次就不再挂超分，断掉「重建 surface → 重挂 → 再丢」的循环.</summary>
+    private const int VsrDeviceLostSuspendThreshold = 2;
+
+    /// <summary>
+    /// 超分需要 D3D11 硬件帧：只在创建 client 时（还没 Load 媒体）把 hwdec 预置成 d3d11va，
+    /// 运行期不再改。返回 true 表示这一代 client 已经是超分可用解码链.
+    /// </summary>
+    /// <param name="decodeType">用户选的解码模式.</param>
+    /// <returns>是否已预置.</returns>
+    private bool ShouldPinDecodeForVsr(PreferDecodeType decodeType)
+    {
+        // 只有「自动 / D3D11」两种解码模式能预置成 d3d11va：
+        // D3D12 / NVDEC / Vulkan / 软解是用户显式选择，硬改成 d3d11va 等于偷偷改设置，不做.
+        if (decodeType is not (PreferDecodeType.Auto or PreferDecodeType.D3D11))
+        {
+            return false;
+        }
+
+        var scale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
+        return scale != VsrScale.None && HasNvidiaGpu;
+    }
 
     internal async Task ReapplyRememberedEnhancementsAsync()
     {

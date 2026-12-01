@@ -372,6 +372,19 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _lastMediaReadFailureTick = 0;
         _errorEscRetried = false;
 
+        // 换视频 = 新的会话：超分的设备丢失计数与「本场挂起」一并复位，
+        // 用户在下一个视频里还能用超分（同视频内累计 ≥2 次才挂起，见 OnMpvSuspectLog）.
+        if (_vsrDeviceLostCount > 0 || _vsrSuspendedForSession)
+        {
+            logger.LogInformation(
+                "换视频：重置超分设备丢失计数（上一场累计 {Count} 次，挂起={Suspended}）",
+                _vsrDeviceLostCount,
+                _vsrSuspendedForSession);
+        }
+
+        _vsrDeviceLostCount = 0;
+        _vsrSuspendedForSession = false;
+
         // 诊断会话跟着播放会话走：新 id、旧监视器停掉（Debug 下才有监视器）.
         BeginPlaybackDiagnosticsSession();
         HookCdnStatus();
@@ -876,6 +889,29 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         _isDeviceRecovering = true;
         _mpvDeviceLost = true;
+
+        // 会话级计数：超分开着时每丢一次设备就 +1；累计到阈值就把本场超分挂起，
+        // 不再让「重建 surface → 重挂 NVvsr → 再丢」滚成 ~6 秒一圈的循环（log-2026-12-01 09:14）。
+        if (VsrScale != VsrScale.None)
+        {
+            _vsrDeviceLostCount++;
+            if (!_vsrSuspendedForSession && _vsrDeviceLostCount >= VsrDeviceLostSuspendThreshold)
+            {
+                _vsrSuspendedForSession = true;
+                logger.LogWarning(
+                    "本场已因设备丢失暂停超分（累计 {Count} 次，阈值 {Threshold}），本场不再挂 NVvsr，重开视频即可恢复",
+                    _vsrDeviceLostCount,
+                    VsrDeviceLostSuspendThreshold);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "超分开着，本场设备丢失累计 {Count}/{Threshold} 次；达到阈值将暂停本场超分",
+                    _vsrDeviceLostCount,
+                    VsrDeviceLostSuspendThreshold);
+            }
+        }
+
         queue.TryEnqueue(() => _ = RecoverFromDeviceLostAsync(message));
     }
 
