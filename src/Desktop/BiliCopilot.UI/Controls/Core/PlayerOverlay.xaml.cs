@@ -119,11 +119,43 @@ public sealed partial class PlayerOverlay : PlayerControlBase
 
         // 性能探针（三级）第二级终点 / 第三级起点：记 PERFWM3:layout，并起算首帧渲染.
         Services.PerfWidgetMountTrace.CompleteLoaded();
+
+        // 这四个处理器是在构造函数里挂的，OnControlUnloaded 里摘掉；重挂会再调一次本方法，
+        // 不在这里补回来就再也回不来 —— 症状是「覆盖层不再自动隐藏、鼠标不再自动隐藏、
+        // 窗口尺寸/直播面板尺寸变化不再跟随」。先 -= 再 += 保证幂等（首次加载时是空操作）.
+        ReArmHandlers();
+
+        // Unload 时把字幕/画质源的 ItemsSource 置空了（断开 detached repeater 收集合变更的边），
+        // 重挂回来必须手动接上；否则那个下拉永远是空的. 同样的处理见 SearchSideBody / PopularSideBody.
+        if (SourceListView.ItemsSource is null && ViewModel?.Sources is { Count: > 0 } sources)
+        {
+            SourceListView.ItemsSource = sources;
+        }
+
+        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ApplyLiveHeaderAlignment();
+        ViewModel.WarningOccurred -= OnWarningOccurred;
         ViewModel.WarningOccurred += OnWarningOccurred;
+        ViewModel.RequestShowNextTip -= OnRequestShowNextTip;
         ViewModel.RequestShowNextTip += OnRequestShowNextTip;
+        ViewModel.RequestHideNextTip -= OnRequestHideNextTip;
         ViewModel.RequestHideNextTip += OnRequestHideNextTip;
+    }
+
+    /// <summary>
+    /// 把构造函数里挂上、Unloaded 里摘掉的那几个处理器重新接回来（幂等）.
+    /// </summary>
+    private void ReArmHandlers()
+    {
+        _controlTimer.Tick -= OnControlTimerTick;
+        _controlTimer.Tick += OnControlTimerTick;
+        _cursorTimer.Tick -= OnCursorTimerTick;
+        _cursorTimer.Tick += OnCursorTimerTick;
+        SizeChanged -= OnOverlaySizeChanged;
+        SizeChanged += OnOverlaySizeChanged;
+        LivePanelControl.SizeChanged -= OnLivePanelSizeChanged;
+        LivePanelControl.SizeChanged += OnLivePanelSizeChanged;
     }
 
     protected override void OnControlUnloaded()

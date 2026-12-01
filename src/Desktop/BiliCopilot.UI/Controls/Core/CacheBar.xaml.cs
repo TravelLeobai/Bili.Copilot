@@ -31,6 +31,19 @@ public sealed partial class CacheBar : PlayerControlBase
         ViewModel?.CacheStateChanged -= OnCacheStateChanged;
     }
 
+    /// <inheritdoc/>
+    protected override void OnControlLoaded()
+    {
+        // 缓存条的事件在 OnViewModelChanged 里挂、在 Unloaded 里摘；重挂会再调一次本方法，
+        // 不在这里接回来，缓冲段就再也不刷新（拖动进度条时缓存条停住不动）。
+        // 先 -= 再 += 保证幂等（首次加载时是空操作，不会和 OnViewModelChanged 叠加）。
+        if (ViewModel is not null)
+        {
+            ViewModel.CacheStateChanged -= OnCacheStateChanged;
+            ViewModel.CacheStateChanged += OnCacheStateChanged;
+        }
+    }
+
     private void OnCacheStateChanged(object? sender, MpvCacheStateEventArgs e)
     {
         DispatcherQueue.TryEnqueue(() =>

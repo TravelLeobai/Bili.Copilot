@@ -52,6 +52,20 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
 
     protected override void OnControlLoaded()
     {
+        // 两个计时器在构造函数里挂 Tick、在 OnControlUnloaded 里摘掉；重挂会再调一次本方法，
+        // 不在这里接回来，「调速提示 / 进度提示」就再也不会消失。先 -= 再 += 保证幂等.
+        _speedChangeTimer.Tick -= OnSpeedChangeTick;
+        _speedChangeTimer.Tick += OnSpeedChangeTick;
+        _progressChangeTimer.Tick -= OnProgressChangeTick;
+        _progressChangeTimer.Tick += OnProgressChangeTick;
+
+        // 进度事件同理：挂在 OnViewModelChanged、摘在 Unloaded，重挂后要接回来.
+        if (ViewModel is not null)
+        {
+            ViewModel.ProgressChanged -= OnViewModelProgressChanged;
+            ViewModel.ProgressChanged += OnViewModelProgressChanged;
+        }
+
         BalanceLeftRightWidth();
     }
 
