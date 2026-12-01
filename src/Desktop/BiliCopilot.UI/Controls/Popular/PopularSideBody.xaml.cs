@@ -17,6 +17,14 @@ public sealed partial class PopularSideBody : PopularPageControlBase
     /// <inheritdoc/>
     protected override void OnControlLoaded()
     {
+        // 卸载时把 ItemsSource 置成了 null，而它是 XAML 里的 OneTime x:Bind，置空之后不会自己绑回来。
+        // 基类现在会在重挂后再调一次本方法，所以这里必须把源补回去，否则 CheckSectionSelection
+        // 会对着空列表 Select（-1 / 越界），侧边栏也就永远空着.
+        if (SectionView.ItemsSource is null)
+        {
+            SectionView.ItemsSource = ViewModel.Sections;
+        }
+
         ViewModel.SectionInitialized += OnSectionInitialized;
         SectionView.SelectionChanged += OnSectionSelectionChanged;
         CheckSectionSelection();
