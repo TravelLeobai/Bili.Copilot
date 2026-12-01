@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Core;
@@ -54,8 +54,19 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
 
                 if (_recommendItems.Count == 0)
                 {
-                    var recommends = await _searchService.GetSearchRecommendsAsync();
-                    _recommendItems.AddRange(recommends);
+                    try
+                    {
+                        var recommends = await _searchService.GetSearchRecommendsAsync();
+                        if (recommends is not null)
+                        {
+                            _recommendItems.AddRange(recommends);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // 推荐词拉不到就别把整个建议流程崩掉：集合留空，用户打字照样能出建议.
+                        _logger.LogError(ex, "尝试加载搜索推荐词时出错.");
+                    }
                 }
 
                 if (Suggestion.Count == _recommendItems.Count)
@@ -80,11 +91,21 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
         {
             if (string.IsNullOrEmpty(_extraRegionId))
             {
+                // 本次请求的令牌：await 回来之后要确认"我还是最新的那个请求"，
+                // 否则连打几个字就会有几个响应回来按到达顺序回灌，建议列表先被旧的覆盖再被新的覆盖，
+                // 看起来就是候选词乱跳.
+                var cts = new CancellationTokenSource();
+                _cancellationTokenSource = cts;
+                var token = cts.Token;
                 try
                 {
                     Suggestion.Clear();
-                    _cancellationTokenSource = new CancellationTokenSource();
-                    var suggests = await _searchService.GetSearchSuggestsAsync(Keyword, _cancellationTokenSource.Token);
+                    var suggests = await _searchService.GetSearchSuggestsAsync(Keyword, token);
+                    if (IsSuggestRequestStale(cts, token))
+                    {
+                        return;
+                    }
+
                     if (suggests is not null)
                     {
                         foreach (var item in suggests)
@@ -92,6 +113,10 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
                             Suggestion.Add(new(item));
                         }
                     }
+                }
+                catch (OperationCanceledException)
+                {
+                    // 用户继续输入 / 页面离开时主动取消，属于正常路径，不当错误记.
                 }
                 catch (Exception ex)
                 {
@@ -117,22 +142,40 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
             return;
         }
 
+        // 热搜浮层开了又关、关了又开时会连着进来两次：只认第一次，
+        // 否则两个请求的响应都会 Add，列表里就出现重复条目（30 条变 60 条）.
+        if (IsHotSearchLoading)
+        {
+            return;
+        }
+
         IsHotSearchLoading = true;
         try
         {
             var hotSearches = await _searchService.GetTotalHotSearchAsync(30);
-            foreach (var item in hotSearches)
+            if (hotSearches is not null)
             {
-                HotSearchItems.Add(item);
+                foreach (var item in hotSearches)
+                {
+                    HotSearchItems.Add(item);
+                }
             }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "尝试加载热搜榜单时出错.");
         }
-
-        IsHotSearchLoading = false;
+        finally
+        {
+            IsHotSearchLoading = false;
+        }
     }
+
+    /// <summary>
+    /// 判断某个建议请求是否已经被后来的请求取代：取代之后它的响应一律丢弃.
+    /// </summary>
+    private bool IsSuggestRequestStale(CancellationTokenSource cts, CancellationToken token)
+        => token.IsCancellationRequested || !ReferenceEquals(_cancellationTokenSource, cts);
 
     [RelayCommand]
     private void TryCancelSuggest()

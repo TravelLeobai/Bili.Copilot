@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="BiliCopilot.UI.Controls.Search.SearchInputHost"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:components="using:BiliCopilot.UI.Controls.Components"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!--
+        只是给 AppSearchBox 一个稳定的父级：控件实例在这里创建一次，
+        之后 Reactor 无论重渲染多少次，都是同一棵树、同一个 AutoSuggestBox、同一个 Flyout。
+        这里不放 Padding / 背景 / 尺寸 —— 外观仍由 AppSearchBox 自己决定。
+    -->
+    <Grid>
+        <components:AppSearchBox x:Name="SearchBoxControl" />
+    </Grid>
+</UserControl>
