@@ -22,6 +22,17 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
     private ScrollView? _scroll;
 
     /// <summary>
+    /// 重渲染版本号。
+    /// <para>
+    /// 必须放在字段里：原来写的是 <c>setVersion(version + 1)</c>，而 <c>version</c> 是首次渲染时捕获的 0，
+    /// <c>UseEffect</c> 的空依赖数组又不会重建这个闭包 —— 于是每次都是 <c>set(1)</c>；
+    /// Reactor 的 setter 对等值写入会短路（EqualityComparer 比较后不请求重渲染），
+    /// 结果就是「第一次之后互动列表再也不刷新」，用户看到的是停在旧内容。
+    /// </para>
+    /// </summary>
+    private int _version;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="LiveInteractionList"/> class.
     /// </summary>
     /// <param name="viewModel">播放器视图模型.</param>
@@ -40,7 +51,8 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
             {
                 void OnCollection(object? sender, NotifyCollectionChangedEventArgs e)
                 {
-                    setVersion(version + 1);
+                    // ++_version：字段累加，保证每次都是新值（详见字段注释里的「永远 set(1)」问题）.
+                    setVersion(++_version);
                     ScrollToLatest();
                 }
 
@@ -48,7 +60,7 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
                 {
                     if (e.PropertyName is nameof(PlayerViewModel.LivePanelTab))
                     {
-                        setVersion(version + 1);
+                        setVersion(++_version);
                     }
                 }
 

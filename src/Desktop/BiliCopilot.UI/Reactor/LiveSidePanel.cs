@@ -43,6 +43,8 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     private TextBox? _liveInputBox;
 
     // 会真正影响这个面板的属性（其余一律忽略，尤其是播放位置这类高频属性）.
+    // 这份白名单是面板唯一的重渲染来源（Render 里已不再整树订阅），所以面板读到的每个
+    // 「会变的标量属性」都必须在这里出现，否则那块 UI 就停在旧值.
     private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
     {
         nameof(PlayerViewModel.LiveTitle),
@@ -58,6 +60,9 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         nameof(PlayerViewModel.LiveGoldText),
         nameof(PlayerViewModel.LiveSilverText),
         nameof(PlayerViewModel.LivePanelTab),
+        nameof(PlayerViewModel.IsLiveUserFollowed),
+        nameof(PlayerViewModel.LiveCookieText),
+        nameof(PlayerViewModel.LiveRoomIdText),
     };
 
     /// <summary>
@@ -73,7 +78,12 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var vm = UseObservableTree(_viewModel);
+        // 这里原来写的是 UseObservableTree(_viewModel)：整树订阅 PlayerViewModel 的 PropertyChanged，
+        // 于是 PositionText（每秒变）、IsControlsVisible（鼠标每次越区变）都会让整个直播面板
+        // ——含弹幕行和输入框宿主——重跑一遍 Render。
+        // 下面那个 PanelProperties 白名单本来就是为这个面板挑属性的，两者叠加等于白名单白写；
+        // 现在只取实例、不订阅，重渲染一律由白名单里的 setVersion 触发.
+        var vm = _viewModel;
         var (version, setVersion) = UseState(0);
         _ = version;
 

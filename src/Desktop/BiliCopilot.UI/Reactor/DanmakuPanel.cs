@@ -36,15 +36,12 @@ public sealed class DanmakuPanel : Component
         UseEffect(
             () =>
             {
-                void OnChanged(object? sender, EventArgs e) => setVersion(++_version);
+                // 只订 Items.CollectionChanged：上面的 UseObservableTree 已经在订 PropertyChanged 并触发重渲染，
+                // 这里再订一次 PropertyChanged 会让「属性变化」这条路重渲染两遍.
+                // （Items 的增删由下面这条覆盖；IsLoading/IsEmpty 之类的属性由 tree 订阅覆盖.）
                 void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
                 viewModel.Items.CollectionChanged += OnCollectionChanged;
-                viewModel.PropertyChanged += OnChanged;
-                return () =>
-                {
-                    viewModel.Items.CollectionChanged -= OnCollectionChanged;
-                    viewModel.PropertyChanged -= OnChanged;
-                };
+                return () => viewModel.Items.CollectionChanged -= OnCollectionChanged;
             },
             Array.Empty<object>());
 
