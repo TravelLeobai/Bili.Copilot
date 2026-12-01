@@ -8,6 +8,30 @@
 
 ---
 
+## 这一版（v1.1.0）改了什么
+
+这一版主线是**「生命周期钩子丢了」这一类不可见故障**。起因是一段反编译：`Richasy.WinUIKernel.Share` 的 `LayoutUserControlBase.OnUnloaded` 第一件事就是
+
+```csharp
+Loaded -= OnLoaded;
+Unloaded -= OnUnloaded;
+```
+
+把自己退订。也就是说这类控件**一生只会走一次「卸载 → 重挂」**，重挂之后 `OnControlLoaded` 再也不会触发。而绝大多数派生控件的初始化（订阅 VM 事件、建立滚动加载链路、Mount Reactor 宿主）都写在 `OnControlLoaded` 里——于是 reparent 一次（切主题、拖分栏、DPI 变化、切分区）就永久失效：列表回顶部、封面重新解码闪一下、滚到底不加载、面板空白。这类故障不报错、不弹窗，用户只会觉得「有时候它就不动了」。
+
+修了什么：
+
+- **新增 `ReattachAwareControlBase`**：自己再挂 `Loaded/Unloaded`，重挂时转发 `OnControlLoaded` 并补 `ControlBindings.Initialize`，重卸时转发 `OnControlUnloaded` 并补 `StopTracking`（基类卸载会把 `x:Bind` 跟踪一起停掉，只补前半句会让 OneWay 绑定冻住）。3 个由 Reactor `Host(...)` 持有的页面壳基类与播放器 8 个分区控件已迁。
+- **搜索结果页**：分区控件不再从宿主里摘掉，改常驻 + 切 `Visibility`（原来摘一次、挂回来，滚动分页就静默失效）；搜索请求加令牌，旧响应不再覆盖新结果；刷新/切排序不再拿到空白列表。
+- **搜索框**：`SuppressSuggestions` 不再清单例共享的建议集合（原来结果页每帧都清，会把首页正在显示的候选词清掉）；取消建议请求改为比对 owner，不再误杀另一个搜索框的 in-flight 请求。
+- **播放器侧栏**：六个分区控件不再「`Unloaded` 就 `Dispose`」，改用树状态判断并延后一拍；合集下拉按 ComboBox 实例重铺（宿主重建后新框原来是空的）；卡片回收清树，不再串上一条的封面/头像。
+- **动态页瀑布流**：补上 `Items.CollectionChanged` 订阅（全仓唯一漏掉的 Reactor 列表，表现为「滚到底不动」或「憋几批突然跳出一大片」）；弹幕面板改 `VirtualList`；紧凑版式封面解码从硬编码 600 降到 200/160；评论 Key 去掉索引，插新评论不再整窗重挂。
+- **历史记录页**：切「视频 / 直播 / 文章」内容不换的 P0 —— `XamlHostElement` 缺 `TypeKey`，Reactor 判「还是同一个元素」原地更新，树上永远留着第一个控件。
+
+诚实标注：**上面大部分改动只过了编译（0 error / 0 warning），没有逐条真机验收**。这一版仍带着「已知问题」里那两条（mpv 初始化超时毒化、切集稳定性）——播放器生命周期那条正在单独处理，没并进来。
+
+---
+
 ## 目录
 
 - [边界](#边界)
