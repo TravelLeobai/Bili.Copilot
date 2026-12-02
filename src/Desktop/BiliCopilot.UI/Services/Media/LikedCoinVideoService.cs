@@ -93,39 +93,85 @@ internal static class LikedCoinVideoService
             ["vmid"] = mid,
             ["pn"] = page.ToString(CultureInfo.InvariantCulture),
             ["ps"] = PageSize.ToString(CultureInfo.InvariantCulture),
-            ["order"] = "pubdate",
         };
 
-        var query = await BiliWbiSigner.SignAsync(parameters, cookie, logger).ConfigureAwait(false);
+        // 社区实现（RSSHub 的 bilibili/like.ts、coin.ts）是**裸请求**、不加 WBI 签名：
+        //   https://api.bilibili.com/x/space/like/video?vmid=<mid>
+        // 所以先按这个来；万一撞上风控（-352 / -412）再补签名重试一次。
         var path = isCoin ? "/x/space/coin/video" : "/x/space/like/video";
-        var url = $"https://api.bilibili.com{path}?{query}";
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.TryAddWithoutValidation("Cookie", cookie);
-            request.Headers.TryAddWithoutValidation("Referer", "https://space.bilibili.com/");
-            request.Headers.TryAddWithoutValidation(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+            var (videos, total, code) = await RequestAsync(path, parameters, cookie, isCoin, logger, cancellationToken)
+                .ConfigureAwait(false);
 
-            using var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var (videos, total, hasMore) = Parse(json, isCoin, logger);
+            if (code is -352 or -412 or 412)
+            {
+                logger?.LogWarning("{Kind} 列表被风控（code={Code}），改用 WBI 签名重试", isCoin ? "投币" : "点赞", code);
+                var signed = await BiliWbiSigner.SignAsync(parameters, cookie, logger).ConfigureAwait(false);
+                var signedQuery = ParseQuery(signed);
+                (videos, total, code) = await RequestAsync(path, signedQuery, cookie, isCoin, logger, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             logger?.LogInformation(
-                "点赞/投币列表：{Kind} 第 {Page} 页 → {Count} 条（total={Total}，hasMore={More}）",
+                "点赞/投币列表：{Kind} 第 {Page} 页 → {Count} 条（total={Total}）",
                 isCoin ? "投币" : "点赞",
                 page,
                 videos.Count,
-                total,
-                hasMore);
-            return (new VideoFavoriteFolderDetail(folder, videos, total), hasMore ? page : null);
+                total);
+
+            // 这两个 web 接口只给「最近的一批」（社区文档：仅包含最近 20 个视频），
+            // 没有可靠的分页，所以永远不返回下一页 —— 否则加载更多会把同一批数据再追加一遍。
+            return (new VideoFavoriteFolderDetail(folder, videos, total), null);
         }
         catch (Exception ex)
         {
             logger?.LogError(ex, "拉取 {Kind} 列表失败", isCoin ? "投币" : "点赞");
             return (new VideoFavoriteFolderDetail(folder, [], 0), null);
         }
+    }
+
+    private static async Task<(List<VideoInformation> Videos, int Total, int Code)> RequestAsync(
+        string path,
+        IDictionary<string, string> parameters,
+        string cookie,
+        bool isCoin,
+        ILogger? logger,
+        CancellationToken cancellationToken)
+    {
+        var query = string.Join(
+            '&',
+            parameters.Select(p => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(p.Value)}"));
+        var url = $"https://api.bilibili.com{path}?{query}";
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.TryAddWithoutValidation("Cookie", cookie);
+        request.Headers.TryAddWithoutValidation("Referer", "https://space.bilibili.com/");
+        request.Headers.TryAddWithoutValidation(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+
+        using var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return Parse(json, isCoin, logger);
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var result = new Dictionary<string, string>();
+        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var index = pair.IndexOf('=', StringComparison.Ordinal);
+            if (index <= 0)
+            {
+                continue;
+            }
+
+            result[Uri.UnescapeDataString(pair[..index])] = Uri.UnescapeDataString(pair[(index + 1)..]);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -157,7 +203,7 @@ internal static class LikedCoinVideoService
         return string.Empty;
     }
 
-    private static (List<VideoInformation> Videos, int Total, bool HasMore) Parse(string json, bool isCoin, ILogger? logger)
+    private static (List<VideoInformation> Videos, int Total, int Code) Parse(string json, bool isCoin, ILogger? logger)
     {
         var videos = new List<VideoInformation>();
         try
@@ -168,18 +214,38 @@ internal static class LikedCoinVideoService
             {
                 var message = root.TryGetProperty("message", out var m) ? m.GetString() : "unknown";
                 logger?.LogWarning("{Kind} 接口返回 {Code}：{Message}", isCoin ? "投币" : "点赞", code.GetInt32(), message);
-                return (videos, 0, false);
+                return (videos, 0, code.GetInt32());
             }
 
             if (!root.TryGetProperty("data", out var data))
             {
-                return (videos, 0, false);
+                return (videos, 0, 0);
             }
 
-            var total = data.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : 0;
-            if (!data.TryGetProperty("list", out var list) || list.ValueKind != JsonValueKind.Array)
+            // 两个接口的 data 形状不一样：
+            //   点赞  data = { count, list: [...] }（外层是对象，带 total）
+            //   投币  data = [ {...}, ... ]      （data 本身就是数组）
+            // 直接用 data.TryGetProperty 会抛 InvalidOperationException（实测 11:07 那次）。
+            JsonElement list;
+            var total = 0;
+            if (data.ValueKind == JsonValueKind.Array)
             {
-                return (videos, total, false);
+                list = data;
+                total = data.GetArrayLength();
+            }
+            else if (data.ValueKind == JsonValueKind.Object
+                && data.TryGetProperty("list", out var array)
+                && array.ValueKind == JsonValueKind.Array)
+            {
+                list = array;
+                if (data.TryGetProperty("count", out var count) && count.ValueKind == JsonValueKind.Number)
+                {
+                    total = count.GetInt32();
+                }
+            }
+            else
+            {
+                return (videos, 0, 0);
             }
 
             foreach (var item in list.EnumerateArray())
@@ -191,12 +257,12 @@ internal static class LikedCoinVideoService
                 }
             }
 
-            return (videos, total, videos.Count >= PageSize);
+            return (videos, total, 0);
         }
         catch (Exception ex)
         {
             logger?.LogError(ex, "解析 {Kind} 列表失败", isCoin ? "投币" : "点赞");
-            return (videos, 0, false);
+            return (videos, 0, -1);
         }
     }
 
@@ -212,11 +278,19 @@ internal static class LikedCoinVideoService
 
         var cover = ReadString(item, "pic") ?? ReadString(item, "cover") ?? ReadString(item, "cover_url");
         var duration = ReadLong(item, "duration");
-        var publish = ReadLong(item, "pubdate") ?? ReadLong(item, "ctime") ?? ReadLong(item, "pub_time");
 
-        // 点赞列表带 author / author_mid；投币列表可能只带 mid 字段，取不到就用占位.
+        // 时间字段两边不一样：点赞列表是 pubdate（稿件发布时间），投币列表是 time（投币时间）。
+        // 这两个字段名来自 RSSHub 的 bilibili/like.ts 与 coin.ts，实测可用.
+        var publish = ReadLong(item, "pubdate") ?? ReadLong(item, "time") ?? ReadLong(item, "ctime");
+
+        // 作者是嵌套对象 owner{ mid, name, face }，不是扁平字段.
         var authorName = ReadString(item, "author") ?? ReadString(item, "uname");
-        var authorId = ReadString(item, "author_mid") ?? ReadString(item, "mid") ?? "0";
+        var authorId = ReadString(item, "author_mid") ?? "0";
+        if (item.TryGetProperty("owner", out var owner) && owner.ValueKind == JsonValueKind.Object)
+        {
+            authorName ??= ReadString(owner, "name");
+            authorId = ReadString(owner, "mid") ?? authorId;
+        }
 
         var identifier = new MediaIdentifier(
             aid > 0 ? aid.ToString(CultureInfo.InvariantCulture) : bvid ?? Guid.NewGuid().ToString("N"),
