@@ -900,9 +900,22 @@ public sealed partial class PlayerViewModel
             return;
         }
 
+        // 同一次播放里，「初始化恢复」和「媒体载入后重挂」会各调一次：参数没变就别重挂.
+        // 每次重挂都是重建一遍 VapourSynth 实例 + 重载模型，表现就是「一换片先卡几秒」.
+        var signature = string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{mode}|{FrameInterpolationFactor}|{FrameInterpolationModel}|{FrameInterpolationGpu}|{FrameInterpolationPreScale}|{_snapshot?.Video?.Identifier.Id}");
+        if (signature == _lastInterpolationSignature
+            && !Services.FrameInterpolationService.RuntimeState.StartsWith("滤镜被判死", StringComparison.Ordinal))
+        {
+            logger.LogDebug("帧插值：参数未变，跳过重复挂载（{Signature}）", signature);
+            return;
+        }
+
         try
         {
             var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, FrameInterpolationModel, FrameInterpolationGpu, FrameInterpolationPreScale, logger);
+            _lastInterpolationSignature = signature;
             FrameInterpolation = applied;
             PersistEnhancement(SettingNames.FrameInterpolation, applied);
 

@@ -362,6 +362,7 @@ public sealed partial class PlayerViewModel
 
         lines.Add(new("帧插值", modeText));
         lines.Add(new("补帧运行", Services.FrameInterpolationService.RuntimeState));
+        lines.Add(new("补帧引擎", Services.FrameInterpolationService.LastEngine));
 
         // GPU 与实时表现：这三项只有 mpv 侧给得出，走属性桥现查（每秒刷新一次，成本可忽略）.
         // estimated-vf-fps 是**输出**帧率（含补帧），和上面那一行的「帧率」（解码帧率）不是一回事——

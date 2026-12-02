@@ -427,7 +427,9 @@ public sealed partial class PlayerViewModel
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {
-            await ApplyFrameInterpolationAsync(FrameInterpolation);
+            // 这里只记状态，不真挂：此刻媒体还没载入（Player=false），挂了也是空挂，
+            // 载入后会再来一次完整重挂，结果是同一次播放白拆一次链（vf remove/add + vpy 重写 + 模型重载）.
+            logger.LogDebug("帧插值：初始化阶段仅恢复状态 {Mode}，等媒体载入后再挂载", FrameInterpolation);
         }
 
         logger.LogInformation(
