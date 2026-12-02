@@ -462,11 +462,14 @@ internal static class FrameInterpolationService
         // 原生优先：libmpv 里带 vf_rife（Richasy fork）且配好 .onnx 模型时，不再起 VapourSynth/Python ——
         // 解码帧直接留在 D3D11 里，省掉 hwdownload → RGBS → Vulkan → hwupload 这一整圈.
         var onnx = BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.FrameInterpolationOnnxModel, string.Empty);
+        // ⚠ 这条分支**没有在真机上验证过**：随包 libmpv 没有 vf_rife（探测恒为 false），
+        // 所以它从没被执行过。写在这里是为了「换 dll 即用」，不能当成已完成的迁移。
         if (NativeRifeSupport.IsAvailable)
         {
             if (!string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
             {
-                LastEngine = "原生 vf_rife（ONNX/DirectML）";
+                LastEngine = "原生 vf_rife（ONNX/DirectML，未验证）";
+                logger?.LogWarning("帧插值：走原生 vf_rife 路径 —— 这条路径尚未经过真机验证，出问题请回退到 VapourSynth");
                 Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier}");
                 return BuildNativeRifeScript(onnx, multiplier, gpuId, preScaleHeight);
             }
