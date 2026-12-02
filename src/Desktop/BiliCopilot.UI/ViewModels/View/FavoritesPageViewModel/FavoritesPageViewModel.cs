@@ -171,6 +171,13 @@ public sealed partial class FavoritesPageViewModel : LayoutPageViewModelBase
             defaultGroupVM.InjectFirstPageData(defaultGroup);
             Sections.Add(defaultGroupVM);
 
+            // 「点赞过的视频」「投币过的视频」：B 站没有把它们做成收藏夹，这里合成两个分区放在默认收藏夹后面，
+            // 数据走 /x/space/like/video 与 /x/space/coin/video（见 LikedCoinVideoService）。
+            Sections.Add(new VideoFavoriteSectionDetailViewModel(
+                Services.Media.LikedCoinVideoService.CreateFolder(Services.Media.LikedCoinVideoService.LikedFolderId), _service));
+            Sections.Add(new VideoFavoriteSectionDetailViewModel(
+                Services.Media.LikedCoinVideoService.CreateFolder(Services.Media.LikedCoinVideoService.CoinFolderId), _service));
+
             foreach (var group in groups)
             {
                 foreach (var folder in group.Folders)

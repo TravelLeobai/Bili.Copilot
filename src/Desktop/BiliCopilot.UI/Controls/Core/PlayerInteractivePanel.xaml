@@ -132,6 +132,29 @@
                     Text="RIFE 神经网络补帧（需 VapourSynth）" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutSubItem
+                    x:Name="FrameInterpolationPreScaleItem"
+                    Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
+                    Text="补帧预处理（省 GPU）">
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationPreScaleItemClick"
+                        GroupName="FrameInterpolationPreScaleGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="0"
+                        Text="原始分辨率（最清晰，最吃显卡）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationPreScaleItemClick"
+                        GroupName="FrameInterpolationPreScaleGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="720"
+                        Text="先缩到 720p 再补帧（约 45% 工作量）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationPreScaleItemClick"
+                        GroupName="FrameInterpolationPreScaleGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="540"
+                        Text="先缩到 540p 再补帧（约 25% 工作量）" />
+                </MenuFlyoutSubItem>
+                <MenuFlyoutSubItem
                     x:Name="FrameInterpolationGpuItem"
                     Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
                     Text="补帧 GPU（RIFE）">

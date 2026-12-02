@@ -95,6 +95,11 @@ internal static class FrameInterpolationService
     public static int LastGpuId { get; private set; }
 
     /// <summary>
+    /// 最近一次补帧用的预处理高度（0 = 原始分辨率）.
+    /// </summary>
+    public static int LastPreScaleHeight { get; private set; }
+
+    /// <summary>
     /// 最近几条补帧事件（新的在前）.
     /// </summary>
     public static IReadOnlyList<string> RecentEvents => RecentEventQueue.Reverse().ToArray();
@@ -193,6 +198,7 @@ internal static class FrameInterpolationService
     /// <param name="factor">补帧倍数（仅 RIFE 生效）.</param>
     /// <param name="model">RIFE 模型档位（仅 RIFE 生效）.</param>
     /// <param name="gpuId">ncnn 的 Vulkan 设备序号（0 = 第一块，多卡机器用它指定 3070）.</param>
+    /// <param name="preScaleHeight">补帧前把画面缩到这个高度（0 = 原始分辨率）.</param>
     /// <param name="logger">日志.</param>
     /// <returns>实际生效的模式（RIFE 不可用时会被降级成 <see cref="FrameInterpolationMode.Mpv"/>）.</returns>
     public static async Task<FrameInterpolationMode> ApplyAsync(
@@ -201,6 +207,7 @@ internal static class FrameInterpolationService
         FrameInterpolationFactor factor,
         FrameInterpolationModel model,
         int gpuId,
+        int preScaleHeight,
         ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -216,7 +223,7 @@ internal static class FrameInterpolationService
         {
             FrameInterpolationMode.Off => BuildOffScript(),
             FrameInterpolationMode.Mpv => BuildMpvInterpolationScript(),
-            _ => BuildRifeScript(EnsureRifeScript(factor, model, gpuId, logger), ToMultiplier(factor)),
+            _ => BuildRifeScript(EnsureRifeScript(factor, model, gpuId, preScaleHeight, logger), ToMultiplier(factor)),
         };
 
         // 每次用不同文件名：mpv 对同一路径的脚本只加载一次，重名会静默不生效.
@@ -231,6 +238,7 @@ internal static class FrameInterpolationService
         LastMultiplier = ToMultiplier(factor);
         LastModelId = ToModelId(model);
         LastGpuId = gpuId;
+        LastPreScaleHeight = preScaleHeight;
         RuntimeState = mode switch
         {
             FrameInterpolationMode.Off => "已关闭",
@@ -381,10 +389,10 @@ internal static class FrameInterpolationService
         _ => 2,
     };
 
-    private static string EnsureRifeScript(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId, ILogger? logger)
+    private static string EnsureRifeScript(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId, int preScaleHeight, ILogger? logger)
     {
         var path = Path.Combine(ScriptDirectory, RifeScriptName);
-        File.WriteAllText(path, BuildRifeVpy(factor, model, gpuId), Encoding.UTF8);
+        File.WriteAllText(path, BuildRifeVpy(factor, model, gpuId, preScaleHeight), Encoding.UTF8);
         logger?.LogInformation(
             "帧插值：RIFE 脚本已写入 {Path}（倍数 {Factor}，模型 {Model}/{Id}）",
             path,
@@ -428,6 +436,10 @@ internal static class FrameInterpolationService
         local mp = require 'mp'
         pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
         pcall(function() mp.set_property('video-sync', 'display-resample') end)
+        -- RIFE 已经负责造中间帧，mpv 自己再来一次插值等于重复劳动：
+        -- 两套插值同时开着时 GPU 会先被 mpv 的 tscale 吃掉一截，然后 RIFE 追不上 → 掉帧。
+        -- HyperMPV 的 [vsync_auto] profile 也是这个思路（fps > 32 就关掉 mpv 插值）.
+        pcall(function() mp.set_property('interpolation', 'no') end)
         local ok, err = pcall(function()
             mp.commandv('vf', 'add', '@bili-rife:vapoursynth=file={{vpyPath}}')
         end)
@@ -445,7 +457,7 @@ internal static class FrameInterpolationService
     /// <summary>
     /// RIFE 的 VapourSynth 脚本：按用户选的倍数插帧.
     /// </summary>
-    private static string BuildRifeVpy(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId) => string.Create(
+    private static string BuildRifeVpy(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId, int preScaleHeight) => string.Create(
         CultureInfo.InvariantCulture,
         $$"""
         # Bili.Copilot RIFE 补帧脚本（VapourSynth + vs-rife-ncnn-vulkan）
@@ -467,6 +479,13 @@ internal static class FrameInterpolationService
 
         # 倍数在界面上选：2 = 插一倍（帧数 ×2），3 = 插两倍，4 = 插三倍.
         factor = {{ToMultiplier(factor)}}
+
+        # 预处理高度：RIFE 的成本按像素数走 —— 1080p 降到 720p 只剩约 45% 的工作量
+        # （HyperMPV 里这个开关叫 H_Pre，卡了就往下调）。0 表示保持原始分辨率.
+        pre = {{preScaleHeight}}
+        if pre > 0 and clip.height > pre:
+            new_w = int(clip.width * pre / clip.height / 2) * 2
+            clip = core.resize.Bicubic(clip, width=new_w, height=pre)
 
         # RIFE 只吃「32 位浮点 RGB」：直接喂 YUV 会报
         #   vapoursynth.Error: RIFE: only constant RGB format 32 bit float input supported

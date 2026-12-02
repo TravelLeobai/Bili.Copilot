@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.ViewModels.Core;
@@ -34,10 +34,25 @@ public sealed partial class VideoFavoriteSectionDetailViewModel : ViewModelBase<
         TotalCount = detail.TotalCount;
         foreach (var item in detail.Videos)
         {
-            Items.Add(new VideoItemViewModel(item, Models.Constants.VideoCardStyle.Favorite, removeAction: RemoveVideo, favFolder: Data));
+            Items.Add(CreateItem(item));
         }
 
         IsEmpty = Items.Count == 0;
+    }
+
+    /// <summary>
+    /// 造一张视频卡片。
+    /// <para>
+    /// 「点赞过的视频」「投币过的视频」是我们在本地合成的两个分区，B 站没有对应的「从列表移除」接口，
+    /// 所以它们不挂 removeAction —— 否则卡片右键会出现一个点了必然失败的「取消收藏」。
+    /// </para>
+    /// </summary>
+    private VideoItemViewModel CreateItem(VideoInformation item)
+    {
+        var canRemove = !Services.Media.LikedCoinVideoService.IsSyntheticFolder(Data.Id);
+        return canRemove
+            ? new VideoItemViewModel(item, Models.Constants.VideoCardStyle.Favorite, removeAction: RemoveVideo, favFolder: Data)
+            : new VideoItemViewModel(item, Models.Constants.VideoCardStyle.Favorite, favFolder: Data);
     }
 
     [RelayCommand]
@@ -72,7 +87,20 @@ public sealed partial class VideoFavoriteSectionDetailViewModel : ViewModelBase<
         try
         {
             IsLoading = true;
-            var (detail, nextPn) = await _service.GetVideoFavoriteFolderDetailAsync(Data, _pageNumber);
+            VideoFavoriteFolderDetail detail;
+            int? nextPn;
+            if (Services.Media.LikedCoinVideoService.IsSyntheticFolder(Data.Id))
+            {
+                var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                (detail, nextPn) = await Services.Media.LikedCoinVideoService
+                    .GetAsync(Data.Id, _pageNumber, cookie, _logger)
+                    .ConfigureAwait(true);
+            }
+            else
+            {
+                (detail, nextPn) = await _service.GetVideoFavoriteFolderDetailAsync(Data, _pageNumber);
+            }
+
             _preventLoadMore = detail is null || detail.Videos is null || nextPn is null;
             _pageNumber = nextPn ?? 0;
             TotalCount = detail.TotalCount;
@@ -80,7 +108,7 @@ public sealed partial class VideoFavoriteSectionDetailViewModel : ViewModelBase<
             {
                 foreach (var item in detail.Videos)
                 {
-                    Items.Add(new VideoItemViewModel(item, Models.Constants.VideoCardStyle.Favorite, removeAction: RemoveVideo, favFolder: Data));
+                    Items.Add(CreateItem(item));
                 }
 
                 ListUpdated?.Invoke(this, EventArgs.Empty);

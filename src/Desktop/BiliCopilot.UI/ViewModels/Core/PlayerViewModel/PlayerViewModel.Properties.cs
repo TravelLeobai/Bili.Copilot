@@ -322,6 +322,12 @@ public sealed partial class PlayerViewModel
     [ObservableProperty]
     public partial int FrameInterpolationGpu { get; set; }
 
+    /// <summary>
+    /// 补帧预处理高度（0 = 原始分辨率；720 / 540 先缩小再补帧，明显省 GPU）.
+    /// </summary>
+    [ObservableProperty]
+    public partial int FrameInterpolationPreScale { get; set; }
+
     [ObservableProperty]
     public partial bool HasNvidiaGpu { get; set; }
 

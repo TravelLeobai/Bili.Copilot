@@ -413,6 +413,7 @@ public sealed partial class PlayerViewModel
         FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
         FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
         FrameInterpolationGpu = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationGpu, 0);
+        FrameInterpolationPreScale = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationPreScale, 0);
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {
@@ -540,6 +541,7 @@ public sealed partial class PlayerViewModel
         FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
         FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
         FrameInterpolationGpu = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationGpu, 0);
+        FrameInterpolationPreScale = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationPreScale, 0);
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {

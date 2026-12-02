@@ -509,6 +509,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             }
         }
 
+        foreach (var item in FrameInterpolationPreScaleItem.Items.OfType<RadioMenuFlyoutItem>())
+        {
+            var tag = item.Tag.ToString();
+            if (int.TryParse(tag, out var height))
+            {
+                item.IsChecked = ViewModel.FrameInterpolationPreScale == height;
+            }
+        }
+
         foreach (var item in FrameInterpolationGpuItem.Items.OfType<RadioMenuFlyoutItem>())
         {
             var tag = item.Tag.ToString();
@@ -580,6 +589,15 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         if (Enum.TryParse<ArtCNNMode>(tag, out var mode))
         {
             ViewModel.ChangeArtCNNModeCommand.Execute(mode);
+        }
+    }
+
+    private void OnFrameInterpolationPreScaleItemClick(object sender, RoutedEventArgs e)
+    {
+        var tag = (sender as FrameworkElement)!.Tag.ToString();
+        if (int.TryParse(tag, out var height))
+        {
+            ViewModel.ChangeFrameInterpolationPreScaleCommand.Execute(height);
         }
     }
 

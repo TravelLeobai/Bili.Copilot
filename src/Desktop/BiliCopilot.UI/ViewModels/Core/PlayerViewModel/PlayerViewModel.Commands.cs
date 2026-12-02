@@ -822,6 +822,18 @@ public sealed partial class PlayerViewModel
     }
 
     [RelayCommand]
+    private async Task ChangeFrameInterpolationPreScaleAsync(int height)
+    {
+        FrameInterpolationPreScale = height;
+        PersistEnhancement(SettingNames.FrameInterpolationPreScale, height);
+
+        if (FrameInterpolation == FrameInterpolationMode.Rife)
+        {
+            await ApplyFrameInterpolationAsync(FrameInterpolation);
+        }
+    }
+
+    [RelayCommand]
     private async Task ChangeFrameInterpolationGpuAsync(int gpuId)
     {
         FrameInterpolationGpu = gpuId;
@@ -890,7 +902,7 @@ public sealed partial class PlayerViewModel
 
         try
         {
-            var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, FrameInterpolationModel, FrameInterpolationGpu, logger);
+            var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, FrameInterpolationModel, FrameInterpolationGpu, FrameInterpolationPreScale, logger);
             FrameInterpolation = applied;
             PersistEnhancement(SettingNames.FrameInterpolation, applied);
 

@@ -200,6 +200,11 @@ public enum SettingNames
     FrameInterpolationGpu,
 
     /// <summary>
+    /// RIFE 预处理高度（0 = 原始分辨率；720/540 会先缩小再补帧，成本按像素数平方下降）
+    /// </summary>
+    FrameInterpolationPreScale,
+
+    /// <summary>
     /// 本地记下的合集订阅状态（"id:1,id2:0"），服务端没有可靠的查询接口时用它.
     /// </summary>
     SubscribedSeasonIds,
