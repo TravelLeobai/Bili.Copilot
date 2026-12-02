@@ -462,6 +462,15 @@ internal static class FrameInterpolationService
         // 原生优先：libmpv 里带 vf_rife（Richasy fork）且配好 .onnx 模型时，不再起 VapourSynth/Python ——
         // 解码帧直接留在 D3D11 里，省掉 hwdownload → RGBS → Vulkan → hwupload 这一整圈.
         var onnx = BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.FrameInterpolationOnnxModel, string.Empty);
+        if (string.IsNullOrWhiteSpace(onnx))
+        {
+            // 没在设置里指路径时，用随包的模型（Assets\libmpv\x64\models\rife.onnx，vs-mlrt rife/ 11 通道布局）.
+            var bundled = Path.Combine(AppContext.BaseDirectory, "Assets", "libmpv", "x64", "models", "rife.onnx");
+            if (File.Exists(bundled))
+            {
+                onnx = bundled;
+            }
+        }
         // ⚠ 这条分支**没有在真机上验证过**：随包 libmpv 没有 vf_rife（探测恒为 false），
         // 所以它从没被执行过。写在这里是为了「换 dll 即用」，不能当成已完成的迁移。
         if (NativeRifeSupport.IsAvailable)
@@ -476,7 +485,7 @@ internal static class FrameInterpolationService
 
             LastEngine = "原生可用但缺模型（回退 VapourSynth）";
             Note("libmpv 带 vf_rife，但没配 .onnx 模型，本次仍走 VapourSynth");
-            logger?.LogWarning("帧插值：检测到原生 rife 滤镜，但未配置 ONNX 模型路径，回退 VapourSynth");
+            logger?.LogWarning("帧插值：检测到原生 rife 滤镜，但没找到 .onnx 模型（设置里没指、随包 models/rife.onnx 也没有），本次没有补帧");
         }
         else
         {
@@ -496,7 +505,12 @@ internal static class FrameInterpolationService
     /// </summary>
     private static string BuildNativeRifeScript(string onnxPath, int multiplier, int gpuId, int preScaleHeight)
     {
-        var escapedModel = onnxPath.Replace("\\", "\\\\").Replace(":", "\\:");
+        // 两层转义要分开算：
+        //  ① mpv 的滤镜参数用 ':' 分隔，路径里的盘符冒号必须写成 "\:"，字面反斜杠写成 "\\"；
+        //  ② 这段字符串还要塞进 Lua 单引号串里，Lua 自己也吃转义，所以每个反斜杠再翻一倍。
+        // 之前只做了 ①，结果 Lua 报 invalid escape sequence near '':model-path=E' —— 原生滤镜根本没挂上。
+        var mpvEscaped = onnxPath.Replace("\\", "\\\\").Replace(":", "\\:");
+        var escapedModel = mpvEscaped.Replace("\\", "\\\\");
         var scale = preScaleHeight <= 0 ? 1.0 : 0.5;
         return string.Create(
             CultureInfo.InvariantCulture,
@@ -505,6 +519,8 @@ internal static class FrameInterpolationService
             -- 原生路径不解码回内存：帧留在 D3D11 纹理上，由滤镜内部做 pack/unpack.
             local mp = require 'mp'
             pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
+            -- 原生路径还在验证期：把 vf 相关的 info 日志放出来，日志里才能看到 'Creating filter' / metadata.
+            pcall(function() mp.set_property('msg-level', 'vfilter=info,cplayer=info') end)
             pcall(function() mp.set_property('video-sync', 'display-resample') end)
             pcall(function() mp.set_property('interpolation', 'no') end)
             local spec = '@bili-rife:rife=enabled=yes'

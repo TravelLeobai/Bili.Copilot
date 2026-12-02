@@ -60,24 +60,9 @@ internal static class NativeRifeSupport
 
                 _mpvPath = candidate;
 
-                // 只读前面一段：滤镜描述串在只读数据段，没必要整块 116MB 读进内存两遍.
-                using var stream = File.OpenRead(candidate);
-                var length = (int)Math.Min(stream.Length, 64L * 1024 * 1024);
-                var buffer = new byte[length];
-                var read = 0;
-                while (read < length)
-                {
-                    var n = stream.Read(buffer, read, length - read);
-                    if (n <= 0)
-                    {
-                        break;
-                    }
-
-                    read += n;
-                }
-
-                var text = System.Text.Encoding.ASCII.GetString(buffer, 0, read);
-                if (text.Contains(Marker, StringComparison.Ordinal))
+                // 分块扫描全文件：滤镜描述串不在固定段（76MB 的 dll 里它在 64MB 之后也有），
+                // 只读前 64MB 会漏判 —— 这正是第一次原生路径没生效的原因.
+                if (ContainsMarker(candidate, Marker))
                 {
                     return true;
                 }
@@ -89,6 +74,35 @@ internal static class NativeRifeSupport
         }
 
         return false;
+    }
+
+
+    private static bool ContainsMarker(string path, string marker)
+    {
+        const int ChunkSize = 8 * 1024 * 1024;
+        var needle = System.Text.Encoding.ASCII.GetBytes(marker);
+        var overlap = needle.Length - 1;
+
+        using var stream = File.OpenRead(path);
+        var buffer = new byte[ChunkSize + overlap];
+        var carry = 0;
+        while (true)
+        {
+            var read = stream.Read(buffer, carry, ChunkSize);
+            if (read <= 0)
+            {
+                return false;
+            }
+
+            var total = carry + read;
+            if (System.MemoryExtensions.IndexOf(buffer.AsSpan(0, total), needle.AsSpan()) >= 0)
+            {
+                return true;
+            }
+
+            carry = Math.Min(overlap, total);
+            Array.Copy(buffer, total - carry, buffer, 0, carry);
+        }
     }
 
     private static IEnumerable<string> EnumerateCandidates()
