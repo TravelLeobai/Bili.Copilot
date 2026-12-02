@@ -1210,6 +1210,15 @@ public sealed partial class PlayerViewModel
     /// <summary>
     /// 读取播放增强设置（按字符串存，读不到就回落默认值）.
     /// </summary>
+    /// <summary>
+    /// 读取按字符串存的整数设置（gpu_id / 预处理高度这类）.
+    /// </summary>
+    private static int ReadEnhancementInt(SettingNames key, int defaultValue)
+    {
+        var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
+        return int.TryParse(raw, out var value) ? value : defaultValue;
+    }
+
     private static T ReadEnhancement<T>(SettingNames key, T defaultValue)
         where T : struct, Enum
     {

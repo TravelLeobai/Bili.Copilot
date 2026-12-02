@@ -404,16 +404,26 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        Anime4KMode = ReadEnhancement(SettingNames.Anime4KMode, Anime4KMode.None);
-        ArtCNNMode = ReadEnhancement(SettingNames.ArtCNNMode, ArtCNNMode.None);
-        Nnedi3Mode = ReadEnhancement(SettingNames.Nnedi3Mode, Nnedi3Mode.None);
-        RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
-        VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
-        FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
-        FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
-        FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
-        FrameInterpolationGpu = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationGpu, 0);
-        FrameInterpolationPreScale = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationPreScale, 0);
+        // 这一段全是「读设置 + 立刻应用」。任何一项读失败都不能让整条恢复流程炸掉：
+        // 它在 InitializeInternalAsync 里，抛出去 = mpv 初始化被判失败 = 整场播放回落到网页引擎，
+        // 连带画质解锁、空降助手、着色器全部失效（2026-12-02 的 InvalidCastException 就是这么来的）。
+        try
+        {
+            Anime4KMode = ReadEnhancement(SettingNames.Anime4KMode, Anime4KMode.None);
+            ArtCNNMode = ReadEnhancement(SettingNames.ArtCNNMode, ArtCNNMode.None);
+            Nnedi3Mode = ReadEnhancement(SettingNames.Nnedi3Mode, Nnedi3Mode.None);
+            RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
+            VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
+            FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+            FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
+            FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
+            FrameInterpolationGpu = ReadEnhancementInt(SettingNames.FrameInterpolationGpu, 0);
+            FrameInterpolationPreScale = ReadEnhancementInt(SettingNames.FrameInterpolationPreScale, 0);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "读取播放增强设置失败，本次按默认值继续（不影响播放）");
+        }
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {
@@ -532,16 +542,23 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        Anime4KMode = ReadEnhancement(SettingNames.Anime4KMode, Anime4KMode.None);
-        ArtCNNMode = ReadEnhancement(SettingNames.ArtCNNMode, ArtCNNMode.None);
-        Nnedi3Mode = ReadEnhancement(SettingNames.Nnedi3Mode, Nnedi3Mode.None);
-        RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
-        VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
-        FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
-        FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
-        FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
-        FrameInterpolationGpu = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationGpu, 0);
-        FrameInterpolationPreScale = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationPreScale, 0);
+        try
+        {
+            Anime4KMode = ReadEnhancement(SettingNames.Anime4KMode, Anime4KMode.None);
+            ArtCNNMode = ReadEnhancement(SettingNames.ArtCNNMode, ArtCNNMode.None);
+            Nnedi3Mode = ReadEnhancement(SettingNames.Nnedi3Mode, Nnedi3Mode.None);
+            RavuMode = ReadEnhancement(SettingNames.RavuMode, RavuMode.None);
+            VsrScale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
+            FrameInterpolation = ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+            FrameInterpolationFactor = ReadEnhancement(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
+            FrameInterpolationModel = ReadEnhancement(SettingNames.FrameInterpolationModel, FrameInterpolationModel.Lite);
+            FrameInterpolationGpu = ReadEnhancementInt(SettingNames.FrameInterpolationGpu, 0);
+            FrameInterpolationPreScale = ReadEnhancementInt(SettingNames.FrameInterpolationPreScale, 0);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "读取播放增强设置失败（重挂路径），本次按默认值继续");
+        }
 
         if (FrameInterpolation != FrameInterpolationMode.Off)
         {

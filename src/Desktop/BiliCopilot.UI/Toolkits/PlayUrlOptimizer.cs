@@ -109,7 +109,9 @@ internal static class PlayUrlOptimizer
                     continue;
                 }
 
-                if (await IsReachableAsync(replaced, userAgent, referer))
+                // 换节点这条路必须实测：不能吃「这个 host 之前不通」的否定缓存，
+            // 被劫持的往往是解析结果、过一阵就换回来了.
+            if (await IsReachableAsync(replaced, userAgent, referer, useCache: false))
                 {
                     logger?.LogInformation("播放地址已替换 CDN 主机：{From} => {To}", GetHost(url), host);
                     return replaced;
@@ -175,7 +177,43 @@ internal static class PlayUrlOptimizer
     public static Task<bool> IsPlayableAsync(string url, string userAgent, string referer)
         => IsReachableAsync(url, userAgent, referer);
 
-    private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer)
+    /// <summary>
+    /// 换节点再验一次：第三方解锁（画质解锁）给回来的地址常常挂在被劫持的那台 CDN 上
+    /// （upos-sz-mirrorhw 会 302 到第三方域），但路径里的签名对同一批镜像节点是通用的，
+    /// 把 host 换掉往往就能播。
+    /// </summary>
+    /// <param name="url">原始地址.</param>
+    /// <param name="userAgent">UA.</param>
+    /// <param name="referer">Referer.</param>
+    /// <returns>可用的替换地址；换了一圈都不行则 null.</returns>
+    public static async Task<string?> TryRebindAsync(string url, string userAgent, string referer)
+    {
+        if (MediaCdnSignature.IsBoundToHost(url))
+        {
+            // 签名跟 host 绑死（mcdn / os=mcdn / v1/resource），换 host 必 403.
+            return null;
+        }
+
+        foreach (var host in GetCdnHosts())
+        {
+            var replaced = ReplaceHost(url, host);
+            if (replaced is null)
+            {
+                continue;
+            }
+
+            // 换节点这条路必须实测：不能吃「这个 host 之前不通」的否定缓存，
+            // 被劫持的往往是解析结果、过一阵就换回来了.
+            if (await IsReachableAsync(replaced, userAgent, referer, useCache: false))
+            {
+                return replaced;
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer, bool useCache = true)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
@@ -185,7 +223,7 @@ internal static class PlayUrlOptimizer
         // 只缓存「这个 host 不通」的否定结论；通了必须逐个 URL 实测。
         // 否则同一 host 上一条合法地址会把「换过 host 的合成地址」也连带判成可达，
         // 合成地址随后在代理里 403（mcdn 签名换 upos 主机就是这个下场）.
-        if (HostProbeCache.TryGetValue(uri.Host, out var cached) && !cached)
+        if (useCache && HostProbeCache.TryGetValue(uri.Host, out var cached) && !cached)
         {
             return false;
         }

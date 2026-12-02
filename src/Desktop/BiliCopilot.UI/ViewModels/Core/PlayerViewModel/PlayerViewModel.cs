@@ -1957,7 +1957,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         if (!manual)
         {
-            logger.LogInformation("进入待跳过区间：{Category} {Start:F1}-{End:F1}s，当前 {Position:F1}s，时长 {Duration:F1}s", current.CategoryName, current.Start, current.End, position, Player.Duration);
+            logger.LogDebug("进入待跳过区间：{Category} {Start:F1}-{End:F1}s，当前 {Position:F1}s，时长 {Duration:F1}s", current.CategoryName, current.Start, current.End, position, Player.Duration);
         }
 
         // mute 类片段：不跳，只在区间内把音量压掉（SponsorBlock 的 actionType=mute）.
@@ -2009,6 +2009,43 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             target,
             current.Duration);
         _ = ChangePositionAsync(target);
+
+        // 跳完要回看一次：seek 失败（或者引擎压根不支持）时，界面上的表现只是「一直卡在广告里」，
+        // 日志里却只留下一句「已跳转到」，查起来毫无抓手。这里隔半秒确认位置真的动了，没动就记一条警告.
+        _ = VerifySponsorSkipAsync(target, current);
+    }
+
+    private async Task VerifySponsorSkipAsync(double target, SponsorSegment segment)
+    {
+        try
+        {
+            await Task.Delay(500);
+            if (Player is null)
+            {
+                return;
+            }
+
+            var position = Player.Position;
+            var moved = position >= segment.End - 1 || Math.Abs(position - target) <= 3;
+            if (!moved)
+            {
+                logger.LogWarning(
+                    "自动跳过未生效：目标 {Target:F1}s，半秒后位置仍是 {Position:F1}s（引擎 {Engine}，片段 {Start:F1}-{End:F1}s）",
+                    target,
+                    position,
+                    IsWebEngine ? "web" : "mpv",
+                    segment.Start,
+                    segment.End);
+                PushAdSkipLog($"跳过没生效（当前 {FormatSkipStamp(position)}），正在重试");
+                return;
+            }
+
+            logger.LogInformation("自动跳过已生效：{Target:F1}s（当前 {Position:F1}s）", target, position);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "跳过校验出错");
+        }
     }
 
     private void MuteForSponsoredSegment()

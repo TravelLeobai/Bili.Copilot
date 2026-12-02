@@ -105,7 +105,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             {
                 var preferred = availableFormats.FirstOrDefault(p => p.Data.Quality == targetQuality)
                     ?? availableFormats.OrderByDescending(p => p.Data.Quality).First();
-                this.Get<ILogger<VideoMediaSourceResolver>>().LogInformation(
+                this.Get<ILogger<VideoMediaSourceResolver>>().LogDebug(
                     "画质解锁：按偏好选 qn={Quality}（偏好={Preference}）",
                     preferred.Data.Quality,
                     QualityUnlockService.Preference);
@@ -455,14 +455,48 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 // 实测 2026-12-01：解锁返回的 upos-sz-mirrorhw 会 302 到第三方域 zz12.yirujs.com，
                 // mpv 报 Could not resolve hostname、网页播放器报 no supported sources，用户侧就是「转两下报错」。
                 // 验活失败就**不用这次解锁结果**，落到下面常规地址选择（那里会挑到能用的节点）.
+                var unlockUsable = true;
                 if (unlockedVideo is not null
                     && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer))
                 {
-                    logger.LogWarning("画质解锁地址验活失败（可能被劫持或该节点不可用），本次改用常规地址：{Host}", unlockedVideo);
-                    LastUnlockSummary = "否（解锁地址不可用）";
-                    LastUnlockDiagnostic = unlockedVideo;
+                    // 别急着放弃：换个 CDN 节点再试一次。upsig 只对 query 计算、不含主机名，
+                    // 所以普通 upos 节点之间换 host 签名照样有效（mcdn 那类 bound 地址已在 TryRebindAsync 里排除）.
+                    var rebound = await PlayUrlOptimizer.TryRebindAsync(unlockedVideo, userAgent, referer);
+                    if (rebound is not null)
+                    {
+                        logger.LogInformation("画质解锁地址换节点后可用：{From} => {To}", unlockedVideo, rebound);
+                        unlockedVideo = rebound;
+                    }
+                    else
+                    {
+                        logger.LogWarning("画质解锁地址验活失败（可能被劫持或该节点不可用），本次改用常规地址：{Host}", unlockedVideo);
+                        LastUnlockSummary = "否（解锁地址不可用）";
+                        LastUnlockDiagnostic = unlockedVideo;
+                        unlockUsable = false;
+                    }
                 }
-                else
+
+                // 音轨也要验：实测视频地址换好节点后，音频那条还挂在被劫持的 mirrorhw 上，
+                // mpv 直接 Could not resolve hostname → 整场回落网页播放器.
+                if (unlockUsable && unlockedAudio is not null
+                    && !await PlayUrlOptimizer.IsPlayableAsync(unlockedAudio, userAgent, referer))
+                {
+                    var reboundAudio = await PlayUrlOptimizer.TryRebindAsync(unlockedAudio, userAgent, referer);
+                    if (reboundAudio is not null)
+                    {
+                        logger.LogInformation("画质解锁音轨换节点后可用：{To}", reboundAudio);
+                        unlockedAudio = reboundAudio;
+                    }
+                    else
+                    {
+                        logger.LogWarning("画质解锁音轨不可用，本次改用常规地址：{Host}", unlockedAudio);
+                        LastUnlockSummary = "否（解锁音轨不可用）";
+                        LastUnlockDiagnostic = unlockedAudio;
+                        unlockUsable = false;
+                    }
+                }
+
+                if (unlockUsable)
                 {
                 SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality);
                 LastUnlockSummary = $"是（第三方服务器，qn={(unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality)}）";
