@@ -129,7 +129,7 @@
                     GroupName="FrameInterpolationGroup"
                     Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                     Tag="Rife"
-                    Text="RIFE 神经网络补帧（需 VapourSynth）" />
+                    Text="RIFE 神经网络补帧（原生 DirectML）" />
                 <MenuFlyoutSeparator />
                 <MenuFlyoutSubItem
                     x:Name="FrameInterpolationPreScaleItem"

@@ -27,6 +27,30 @@ namespace BiliCopilot.UI.Services;
 internal static class FrameInterpolationService
 {
     /// <summary>
+    /// 把进程工作目录固定到应用目录.
+    /// <para>
+    /// 打包应用的 cwd 是 <c>C:\WINDOWS\system32</c>，而 mpv 的滤镜参数不能带盘符冒号
+    /// （<c>model-path=E:/…</c> 会把 <c>E</c> 当成前一个参数的值，报 "Invalid parameter for
+    /// enabled flag"）。所以模型只能用相对路径，而相对路径要成立，cwd 必须是应用目录.
+    /// </para>
+    /// </summary>
+    static FrameInterpolationService()
+    {
+        try
+        {
+            var dir = AppContext.BaseDirectory;
+            if (!string.IsNullOrEmpty(dir)
+                && !string.Equals(Environment.CurrentDirectory, dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                Directory.SetCurrentDirectory(dir);
+            }
+        }
+        catch
+        {
+            // 改不了就退到绝对路径（会带冒号，滤镜可能挂不上，但至少不崩）.
+        }
+    }
+    /// <summary>
     /// 生成的 vpy 脚本文件名（放在脚本目录下）.
     /// </summary>
     private const string RifeScriptName = "bili-rife.vpy";
@@ -108,6 +132,12 @@ internal static class FrameInterpolationService
     /// 最近一次补帧实际走的引擎（原生 vf_rife / VapourSynth），给「属性」面板显示.
     /// </summary>
     public static string LastEngine { get; private set; } = "未启用";
+    /// <summary>
+    /// 原生 vf_rife 的挂载回执文件路径：Lua 挂完滤镜后把 vf-metadata 写这里，
+    /// C# 侧靠它判断「到底挂上了没有」—— 只看 LoadScriptAsync 有没有抛异常是不够的，
+    /// mpv 的 vf add 是异步的，失败只会在日志里出现一行，命令本身照样返回成功.
+    /// </summary>
+    public static string NativeStatusPath { get; } = Path.Combine(ScriptDirectory, "rife-status.txt");
 
     /// <summary>
     /// 最近几条补帧事件（新的在前）.
@@ -222,7 +252,9 @@ internal static class FrameInterpolationService
     {
         ArgumentNullException.ThrowIfNull(client);
 
-        if (mode == FrameInterpolationMode.Rife && !IsVapourSynthAvailable(out var reason))
+        // 原生 vf_rife 在时不依赖 VapourSynth —— 之前这里无条件要求 VS 可用，会在新 dll 上把
+        // 「RIFE」静默降级成内置补帧，用户看到勾上了其实没补（假开关之一）.
+        if (mode == FrameInterpolationMode.Rife && !NativeRifeSupport.IsAvailable && !IsVapourSynthAvailable(out var reason))
         {
             logger?.LogWarning("帧插值：VapourSynth 不可用（{Reason}），本次改用 mpv 内置补帧", reason);
             Note("VapourSynth 不可用，已降级内置补帧：" + reason);
@@ -244,6 +276,55 @@ internal static class FrameInterpolationService
         await File.WriteAllTextAsync(path, lua, Encoding.UTF8).ConfigureAwait(false);
 
         await client.LoadScriptAsync(path).ConfigureAwait(false);
+        // 回执校验：mpv 的 vf add 是异步的，命令返回成功不代表滤镜真挂上了（模型路径带盘符
+        // 冒号时就是「命令成功、滤镜不进链」）。以 Lua 写回的 vf-metadata 为准；挂不上就把
+        // 状态退回 Off，让菜单勾选和实际一致，而不是留一个假开关.
+        if (mode == FrameInterpolationMode.Rife && NativeRifeSupport.IsAvailable)
+        {
+            var receipt = await WaitForNativeReceiptAsync(logger).ConfigureAwait(false);
+            if (receipt is null || receipt.StartsWith("ok=0", StringComparison.Ordinal))
+            {
+                var detail = receipt ?? "无回执（Lua 没跑完或脚本没加载）";
+                RuntimeState = "原生滤镜未生效：" + detail;
+                LastEngine = "原生 vf_rife（未生效）";
+                Note("原生补帧未生效：" + detail);
+                logger?.LogWarning("帧插值：原生 vf_rife 未生效（{Detail}）", detail);
+                return FrameInterpolationMode.Off;
+            }
+
+            // 适配器选错很常见：DirectML 的 device_id 是 IDXGIFactory 顺序，0 号通常是被
+            // Optimus 接管的集显。这台机器上 gpu=1 落到 AMD Radeon 核显，推理慢到丢帧 700+。
+            // 回执里能读到实际 gpu-name，落到集显就换 0 号再试一次.
+            var gpuName = ExtractField(receipt, "gpu-name");
+            if (gpuId != 0
+                && gpuName.Length > 0
+                && gpuName.Contains("Radeon", StringComparison.OrdinalIgnoreCase)
+                && gpuName.Contains("Graphics", StringComparison.OrdinalIgnoreCase))
+            {
+                logger?.LogWarning("帧插值：原生 RIFE 选中了集显（{Gpu}），改用 0 号适配器重挂", gpuName);
+                var retryLua = BuildRifeScriptCore(factor, model, 0, preScaleHeight, logger);
+                var retryPath = Path.Combine(ScriptDirectory, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"bili-interp-{DateTime.UtcNow.Ticks}.lua"));
+                await File.WriteAllTextAsync(retryPath, retryLua, Encoding.UTF8).ConfigureAwait(false);
+                await client.LoadScriptAsync(retryPath).ConfigureAwait(false);
+                var retryReceipt = await WaitForNativeReceiptAsync(logger).ConfigureAwait(false);
+                if (retryReceipt is not null && retryReceipt.StartsWith("ok=1", StringComparison.Ordinal))
+                {
+                    receipt = retryReceipt;
+                    gpuName = ExtractField(receipt, "gpu-name");
+                    logger?.LogInformation("帧插值：换 0 号适配器后 gpu-name={Gpu}", gpuName);
+                }
+            }
+
+            var src = ExtractField(receipt, "source-fps");
+            var dst = ExtractField(receipt, "output-fps");
+            var infer = ExtractField(receipt, "last-infer-ms");
+            RuntimeState = (string.IsNullOrEmpty(src) && string.IsNullOrEmpty(dst))
+                ? "RIFE 运行中（原生 DirectML）"
+                : $"RIFE 运行中：{src} → {dst} fps，推理 {infer} ms";
+            logger?.LogInformation("帧插值：原生回执 {Receipt}", receipt);
+        }
 
         LastMode = mode;
         LastMultiplier = ToMultiplier(factor);
@@ -477,10 +558,10 @@ internal static class FrameInterpolationService
         {
             if (!string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
             {
-                LastEngine = "原生 vf_rife（ONNX/DirectML，未验证）";
-                logger?.LogWarning("帧插值：走原生 vf_rife 路径 —— 这条路径尚未经过真机验证，出问题请回退到 VapourSynth");
+                LastEngine = "原生 vf_rife（ONNX/DirectML）";
+                logger?.LogInformation("帧插值：走原生 vf_rife 路径（D3D11 帧直通，不经 VapourSynth）");
                 Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier}");
-                return BuildNativeRifeScript(onnx, multiplier, gpuId, preScaleHeight);
+                return BuildNativeRifeScript(onnx, multiplier, gpuId, preScaleHeight, logger, NativeStatusPath);
             }
 
             LastEngine = "原生可用但缺模型（回退 VapourSynth）";
@@ -503,6 +584,53 @@ internal static class FrameInterpolationService
     /// 不是 <c>model=</c> 那种猜测名。vf 参数里冒号和反斜杠都要转义，路径是绝对路径。
     /// </para>
     /// </summary>
+
+
+    private static async Task<string?> WaitForNativeReceiptAsync(ILogger? logger)
+    {
+        try
+        {
+            if (File.Exists(NativeStatusPath))
+            {
+                File.Delete(NativeStatusPath);
+            }
+
+            // 1.5 秒是 Lua 侧的回读时点；再给 2.5 秒余量（首帧解码慢时会晚一些）.
+            for (var i = 0; i < 40; i++)
+            {
+                await Task.Delay(150).ConfigureAwait(false);
+                if (File.Exists(NativeStatusPath))
+                {
+                    var text = await File.ReadAllTextAsync(NativeStatusPath).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        return text.Trim();
+                    }
+                }
+            }
+
+            logger?.LogWarning("帧插值：等待原生回执超时（{Path}）", NativeStatusPath);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "帧插值：读取原生回执失败");
+            return null;
+        }
+    }
+
+    private static string ExtractField(string receipt, string key)
+    {
+        foreach (var part in receipt.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part.StartsWith(key + "=", StringComparison.Ordinal))
+            {
+                return part[(key.Length + 1)..];
+            }
+        }
+
+        return string.Empty;
+    }
 
     /// <summary>
     /// 把模型放到 mpv 的 ~~home 目录下（%APPDATA%\mpv\models\rife.onnx），返回可直接写进
@@ -543,13 +671,19 @@ internal static class FrameInterpolationService
             return sourcePath.Replace("\\", "/");
         }
     }
-    private static string BuildNativeRifeScript(string onnxPath, int multiplier, int gpuId, int preScaleHeight)
+    private static string BuildNativeRifeScript(string onnxPath, int multiplier, int gpuId, int preScaleHeight, ILogger? logger, string statusPath)
     {
         // 路径不能带盘符冒号：mpv 的滤镜参数用 ':' 分隔，Windows 绝对路径里的 "E:" 无论怎么
         // 转义（"E\:" 也不行，实测滤镜会被静默丢弃）都会让整条 vf 规格解析失败。
         // 走 mpv 自己的 ~~home/ 展开（= %APPDATA%\mpv），路径里既没有冒号也没有反斜杠。
         var staged = StageModelForMpv(onnxPath);
+        logger?.LogInformation(
+            "帧插值：原生 cwd={Cwd} 源模型={Source} 传给 mpv 的 model-path={Staged}",
+            Environment.CurrentDirectory,
+            onnxPath,
+            staged);
         var escapedModel = staged;
+        var escapedStatus = statusPath.Replace("\\", "\\\\");
 
         var scale = preScaleHeight <= 0 ? 1.0 : 0.5;
         return string.Create(
@@ -572,19 +706,41 @@ internal static class FrameInterpolationService
                 .. ':static-threshold=0.01'
                 .. ':hdr-passthrough=yes'
                 .. ':nv12-input=yes'
-            local ok, err = pcall(function() mp.commandv('vf', 'add', spec) end)
-            -- 证据落地：3 秒后把 vf-metadata 写文件，日志里看不到的字段靠它核对.
-            mp.add_timeout(3, function()
-                local md = mp.get_property_native('vf-metadata/bili-rife')
-                local dir = os.getenv('LOCALAPPDATA')
-                if not (md and dir) then return end
-                local f = io.open(dir .. '\\BiliCopilotRifeProof.log', 'a')
-                if not f then return end
-                local t = {}
-                for k, v in pairs(md) do t[#t + 1] = k .. '=' .. tostring(v) end
-                f:write(os.date('%Y-%m-%d %H:%M:%S ') .. table.concat(t, ' ') .. '\n')
-                f:close()
-            end)
+            local function writeStatus(line)
+                local f = io.open('{{escapedStatus}}', 'w')
+                if f then f:write(line .. '\n'); f:close() end
+            end
+            local function vfNames()
+                local vfs = mp.get_property_native('vf')
+                local names = {}
+                if vfs then for _, v in pairs(vfs) do names[#names + 1] = tostring(v.label or v.name) end end
+                return table.concat(names, ',')
+            end
+            local attempts, maxAttempts = 0, 4
+            local function tryMount()
+                attempts = attempts + 1
+                -- 用 append 语义（vf add 就是追加），排在已有滤镜之后：先让 VSR 放大，再补帧.
+                pcall(function() mp.commandv('vf', 'add', spec) end)
+                -- 2.5 秒再看：太早的话滤镜刚挂上还没吃到帧，metadata 里 src/output-fps 全是 0.
+                mp.add_timeout(2.5, function()
+                    local md = mp.get_property_native('vf-metadata/bili-rife')
+                    if md then
+                        local t = {}
+                        for k, v in pairs(md) do t[#t + 1] = k .. '=' .. tostring(v) end
+                        writeStatus('ok=1 attempts=' .. attempts .. ' ' .. table.concat(t, ' '))
+                        mp.osd_message('帧插值：原生 RIFE ×{{multiplier}}', 2)
+                        return
+                    end
+                    if attempts < maxAttempts then
+                        -- 常见原因：VSR 之类的滤镜晚一步重设了整条 vf 链，把刚加的滤镜冲掉.
+                        tryMount()
+                        return
+                    end
+                    writeStatus('ok=0 attempts=' .. attempts .. ' reason=no-metadata vf=[' .. vfNames() .. ']')
+                    mp.osd_message('帧插值：原生 RIFE 未生效', 3)
+                end)
+            end
+            tryMount()
             if ok then
                 mp.osd_message('帧插值：原生 RIFE ×{{multiplier}}', 2)
             else
