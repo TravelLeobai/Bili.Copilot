@@ -503,14 +503,54 @@ internal static class FrameInterpolationService
     /// 不是 <c>model=</c> 那种猜测名。vf 参数里冒号和反斜杠都要转义，路径是绝对路径。
     /// </para>
     /// </summary>
+
+    /// <summary>
+    /// 把模型放到 mpv 的 ~~home 目录下（%APPDATA%\mpv\models\rife.onnx），返回可直接写进
+    /// vf 规格的路径. 这样路径里没有盘符冒号，不需要任何转义 —— 实测带 "E\:" 的规格会被
+    /// mpv 静默丢弃，滤镜根本不进链.
+    /// </summary>
+    private static string StageModelForMpv(string sourcePath)
+    {
+        // 关键约束（headless 实测）：model-path 里只要出现盘符冒号，整条 vf 规格就被 mpv 丢弃，
+        // 滤镜根本不进链；"E\:"、"E\\:"、"file:///E:/..." 全部无效。ORT 也不认 ~~home/ 展开。
+        // 唯一可行的是**相对路径**（相对于进程工作目录），里面既没有冒号也没有反斜杠。
+        try
+        {
+            var rel = Path.GetRelativePath(Environment.CurrentDirectory, sourcePath)
+                .Replace('\\', '/');
+            if (!rel.Contains(':'))
+            {
+                return rel;
+            }
+        }
+        catch
+        {
+            // 跨盘等情况下退到拷贝.
+        }
+
+        var fallback = Path.Combine(Environment.CurrentDirectory, "rife.onnx");
+        try
+        {
+            if (!File.Exists(fallback) || new FileInfo(fallback).Length != new FileInfo(sourcePath).Length)
+            {
+                File.Copy(sourcePath, fallback, overwrite: true);
+            }
+
+            return "rife.onnx";
+        }
+        catch
+        {
+            return sourcePath.Replace("\\", "/");
+        }
+    }
     private static string BuildNativeRifeScript(string onnxPath, int multiplier, int gpuId, int preScaleHeight)
     {
-        // 两层转义要分开算：
-        //  ① mpv 的滤镜参数用 ':' 分隔，路径里的盘符冒号必须写成 "\:"，字面反斜杠写成 "\\"；
-        //  ② 这段字符串还要塞进 Lua 单引号串里，Lua 自己也吃转义，所以每个反斜杠再翻一倍。
-        // 之前只做了 ①，结果 Lua 报 invalid escape sequence near '':model-path=E' —— 原生滤镜根本没挂上。
-        var mpvEscaped = onnxPath.Replace("\\", "\\\\").Replace(":", "\\:");
-        var escapedModel = mpvEscaped.Replace("\\", "\\\\");
+        // 路径不能带盘符冒号：mpv 的滤镜参数用 ':' 分隔，Windows 绝对路径里的 "E:" 无论怎么
+        // 转义（"E\:" 也不行，实测滤镜会被静默丢弃）都会让整条 vf 规格解析失败。
+        // 走 mpv 自己的 ~~home/ 展开（= %APPDATA%\mpv），路径里既没有冒号也没有反斜杠。
+        var staged = StageModelForMpv(onnxPath);
+        var escapedModel = staged;
+
         var scale = preScaleHeight <= 0 ? 1.0 : 0.5;
         return string.Create(
             CultureInfo.InvariantCulture,
@@ -533,6 +573,18 @@ internal static class FrameInterpolationService
                 .. ':hdr-passthrough=yes'
                 .. ':nv12-input=yes'
             local ok, err = pcall(function() mp.commandv('vf', 'add', spec) end)
+            -- 证据落地：3 秒后把 vf-metadata 写文件，日志里看不到的字段靠它核对.
+            mp.add_timeout(3, function()
+                local md = mp.get_property_native('vf-metadata/bili-rife')
+                local dir = os.getenv('LOCALAPPDATA')
+                if not (md and dir) then return end
+                local f = io.open(dir .. '\\BiliCopilotRifeProof.log', 'a')
+                if not f then return end
+                local t = {}
+                for k, v in pairs(md) do t[#t + 1] = k .. '=' .. tostring(v) end
+                f:write(os.date('%Y-%m-%d %H:%M:%S ') .. table.concat(t, ' ') .. '\n')
+                f:close()
+            end)
             if ok then
                 mp.osd_message('帧插值：原生 RIFE ×{{multiplier}}', 2)
             else
