@@ -32,6 +32,12 @@ public sealed partial class PlayerViewModel
     private double _lastSpeed;
     private bool _isCdnRotated;
     private bool _isOpenRecoveryRunning;
+
+    /// <summary>
+    /// 上一次真正挂载补帧时的参数签名（mode|factor|model|gpu|prescale|videoId）：
+    /// 用来挡掉「初始化恢复 + 载入后重挂」这种同参数重复挂载。
+    /// </summary>
+    private string? _lastInterpolationSignature;
     private MediaSnapshot? _lastCdnResetSnapshot;
     private double? _continuePosition;
     private Windows.Media.Playback.MediaPlayer? _nativeMp;

@@ -205,6 +205,11 @@ public enum SettingNames
     FrameInterpolationPreScale,
 
     /// <summary>
+    /// 原生 RIFE 用的 ONNX 模型绝对路径（配合带 vf_rife 的 libmpv）
+    /// </summary>
+    FrameInterpolationOnnxModel,
+
+    /// <summary>
     /// 本地记下的合集订阅状态（"id:1,id2:0"），服务端没有可靠的查询接口时用它.
     /// </summary>
     SubscribedSeasonIds,
