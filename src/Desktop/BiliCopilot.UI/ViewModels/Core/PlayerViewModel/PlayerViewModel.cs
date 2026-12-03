@@ -682,6 +682,11 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 // 界面就一直白屏+连接中）。给个上限，超时就走网页播放器，别让用户干等.
                 await Player.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
                 logger.LogInformation("初始化：播放器就绪");
+                // 常驻帧率探针：补帧菜单要靠源帧率决定给不给 3×、要不要整个隐藏.
+                if (Client is not null)
+                {
+                    await Services.VideoFrameRateProbe.EnsureLoadedAsync(Client, logger).ConfigureAwait(true);
+                }
                 Services.PlayerLifecycle.End($"PlayerVM#{LifecycleId}", "create-player", createWatch, $"mpv={Player?.GetHashCode():X}");
             }
             catch (TimeoutException)

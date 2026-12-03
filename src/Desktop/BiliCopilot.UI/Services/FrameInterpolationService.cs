@@ -211,7 +211,7 @@ internal static class FrameInterpolationService
         }
     }
 
-    private static string ScriptDirectory
+    internal static string ScriptDirectory
     {
         get
         {

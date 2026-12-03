@@ -861,6 +861,21 @@ public sealed partial class PlayerViewModel
     [RelayCommand]
     private async Task ChangeFrameInterpolationFactorAsync(FrameInterpolationFactor factor)
     {
+        // 60 帧上限：24/25 帧源才允许 3x，30 帧源只有 2x，源已是高帧率时没有档位可选.
+        var sourceFps = Services.VideoFrameRateProbe.ReadSourceFps();
+        var clamped = Services.FrameInterpolationLimits.Clamp(sourceFps, factor);
+        if (clamped is null)
+        {
+            Window?.ShowTip($"源视频 {sourceFps:0.##} fps 已经是高帧率，不提供补帧", InfoType.Information);
+            return;
+        }
+
+        if (clamped != factor)
+        {
+            Window?.ShowTip($"{sourceFps:0.##} fps 源只支持 {clamped.Value}，已按该档位执行", InfoType.Information);
+            factor = clamped.Value;
+        }
+
         FrameInterpolationFactor = factor;
         PersistEnhancement(SettingNames.FrameInterpolationFactor, factor);
 
@@ -898,6 +913,20 @@ public sealed partial class PlayerViewModel
             // 客户端还没建好（初始化早期）：只记状态，等 Reapply 时真正下发.
             logger.LogInformation("帧插值：客户端未就绪，仅记录状态 {Mode}", mode);
             return;
+        }
+
+        // 源已经是 60 帧上下时不给补帧：菜单藏了，设置里可能还留着 RIFE，这里兜底.
+        if (mode == FrameInterpolationMode.Rife)
+        {
+            var detectedFps = Services.VideoFrameRateProbe.ReadSourceFps();
+            if (Services.FrameInterpolationLimits.ShouldHideMenu(detectedFps))
+            {
+                Window?.ShowTip($"源视频 {detectedFps:0.##} fps 不需要补帧，已保持关闭", InfoType.Information);
+
+                FrameInterpolation = FrameInterpolationMode.Off;
+                PersistEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+                return;
+            }
         }
 
         // 同一次播放里，「初始化恢复」和「媒体载入后重挂」会各调一次：参数没变就别重挂.

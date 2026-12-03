@@ -209,19 +209,22 @@
                         GroupName="FrameInterpolationFactorGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="X2"
-                        Text="插一倍（帧数 ×2，30→60）" />
+                        x:Name="FrameInterpolationX2Item"
+                        Text="插一倍（×2，30→60）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationFactorItemClick"
                         GroupName="FrameInterpolationFactorGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="X3"
-                        Text="插两倍（帧数 ×3，30→90）" />
+                        x:Name="FrameInterpolationX3Item"
+                        Text="插两倍（×3，24/25 帧源可用）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationFactorItemClick"
                         GroupName="FrameInterpolationFactorGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="X4"
-                        Text="插三倍（帧数 ×4，30→120）" />
+                        x:Name="FrameInterpolationX4Item"
+                        Text="插三倍（×4，已按 60 帧上限停用）" />
                 </MenuFlyoutSubItem>
             </MenuFlyoutSubItem>
             <MenuFlyoutSubItem Style="{StaticResource ContextMenuFlyoutSubItemStyle}" Text="{ext:Locale Name=Shaders}">
