@@ -37,10 +37,14 @@ if ($SourceDir) {
 
 $missing = @()
 foreach ($f in $required) { if (-not (Test-Path (Join-Path $LibMpvDir $f))) { $missing += $f } }
-foreach ($f in $optional) { if (-not (Test-Path (Join-Path $LibMpvDir $f))) { $missing += "$f (可选，缺了零拷贝/推理会退化)" } }
+$warn = @()
+foreach ($f in $optional) { if (-not (Test-Path (Join-Path $LibMpvDir $f))) { $warn += $f } }
 
+if ($warn.Count -gt 0) {
+    Write-Host ("可选依赖缺失（会退化成非零拷贝/纯 CPU 推理）: " + ($warn -join ", ")) -ForegroundColor Yellow
+}
 if ($missing.Count -eq 0) {
-    Write-Host "资产齐全" -ForegroundColor Green
+    Write-Host "必需资产齐全" -ForegroundColor Green
 } else {
     Write-Host "缺以下文件:" -ForegroundColor Yellow
     $missing | ForEach-Object { Write-Host "  - $_" }
@@ -54,3 +58,4 @@ $text = [System.Text.Encoding]::ASCII.GetString($bytes)
 $hasRife = $text.Contains('RIFE frame interpolation (DirectML)')
 Write-Host ("libmpv vf_rife: " + $(if ($hasRife) { '有' } else { '没有（原生补帧不可用）' })) -ForegroundColor $(if ($hasRife) { 'Green' } else { 'Red' })
 if (-not $hasRife) { exit 2 }
+

@@ -140,6 +140,7 @@ internal static class FrameInterpolationService
     /// </summary>
     /// <summary>每次应用递增的世代号，用于让旧 Lua 定时器自行失效.</summary>
     private static int _generation;
+    private static bool LastUsedNative;
 
     /// <summary>
     /// 最近几条补帧事件（新的在前）.
@@ -285,8 +286,8 @@ internal static class FrameInterpolationService
 
         var lua = mode switch
         {
-            FrameInterpolationMode.Off => BuildOffScript(),
-            FrameInterpolationMode.Mpv => BuildMpvInterpolationScript(),
+            FrameInterpolationMode.Off => BuildOffScript(generation),
+            FrameInterpolationMode.Mpv => BuildMpvInterpolationScript(generation),
             _ => BuildRifeScriptCore(factor, model, gpuId, preScaleHeight, generation, statusPath, logger),
         };
 
@@ -296,16 +297,25 @@ internal static class FrameInterpolationService
         await File.WriteAllTextAsync(path, lua, Encoding.UTF8).ConfigureAwait(false);
         await client.LoadScriptAsync(path).ConfigureAwait(false);
 
-        if (mode == FrameInterpolationMode.Rife && NativeRifeSupport.IsAvailable)
+        if (mode == FrameInterpolationMode.Rife && LastUsedNative)
         {
             var receipt = await WaitForReceiptAsync(statusPath, TimeSpan.FromSeconds(14), logger).ConfigureAwait(false);
             if (receipt is null || !receipt.Ok)
             {
+                // 有更新的应用进来了：本次结果作废，别去动别人刚建立的链路和状态.
+                if (generation != Volatile.Read(ref _generation))
+                {
+                    logger?.LogInformation("帧插值：gen={Gen} 的结果已过期（当前 {Cur}），忽略", generation, _generation);
+                    return LastMode;
+                }
+
                 var detail = receipt?.Reason ?? "无回执（Lua 没跑完或脚本没加载）";
                 // 真清理：摘掉滤镜、把帧同步复位，而不是只在 UI 上写 Off.
-                await ApplyAsyncCore(client, BuildOffScript(), logger).ConfigureAwait(false);
+                await ApplyAsyncCore(client, BuildOffScript(Interlocked.Increment(ref _generation)), logger).ConfigureAwait(false);
                 RuntimeState = "原生滤镜未生效：" + detail;
                 LastEngine = "原生 vf_rife（未生效）";
+                LastMode = FrameInterpolationMode.Off;
+                LastMultiplier = 1;
                 Note("原生补帧未生效：" + detail);
                 logger?.LogWarning("帧插值：原生 vf_rife 未生效（{Detail}），已摘除滤镜", detail);
                 return FrameInterpolationMode.Off;
@@ -336,8 +346,24 @@ internal static class FrameInterpolationService
                     gpuId = 0;
                     LastGpuId = 0;
                 }
+                else
+                {
+                    // 重挂脚本会先 remove 再 add：失败后链上已经空了，不能继续拿旧回执报成功.
+                    await ApplyAsyncCore(client, BuildOffScript(Interlocked.Increment(ref _generation)), logger).ConfigureAwait(false);
+                    RuntimeState = "换独显重挂失败：" + (retryReceipt?.Reason ?? "无回执");
+                    LastEngine = "原生 vf_rife（未生效）";
+                    LastMode = FrameInterpolationMode.Off;
+                    logger?.LogWarning("帧插值：换 0 号适配器后仍失败（{Reason}），已摘除滤镜", retryReceipt?.Reason);
+                    return FrameInterpolationMode.Off;
+                }
             }
 
+            // first 快照是「刚挂上还没吃帧」的读数：再等几秒读 late 快照，拿真实吞吐与推理耗时.
+            var late = await TryReadLateAsync(statusPath, TimeSpan.FromSeconds(4.5), logger).ConfigureAwait(false);
+            if (late is { Ok: true })
+            {
+                receipt = late;
+            }
             LogAdapterConsistency(receipt, logger);
             RuntimeState = DescribeRuntimeState(receipt);
             LastEngine = "原生 vf_rife（ONNX/DirectML）";
@@ -383,8 +409,9 @@ internal static class FrameInterpolationService
     private static bool IsIntegratedGpu(IReadOnlyDictionary<string, string> meta)
     {
         var name = meta.GetValueOrDefault("gpu-name") ?? string.Empty;
-        return name.Contains("Radeon", StringComparison.OrdinalIgnoreCase)
-            && name.Contains("Graphics", StringComparison.OrdinalIgnoreCase);
+        var amd = name.Contains("Radeon", StringComparison.OrdinalIgnoreCase) && name.Contains("Graphics", StringComparison.OrdinalIgnoreCase);
+        var intel = name.Contains("Intel", StringComparison.OrdinalIgnoreCase) && name.Contains("Graphics", StringComparison.OrdinalIgnoreCase);
+        return amd || intel;
     }
 
     private static void LogAdapterConsistency(Receipt receipt, ILogger? logger)
@@ -623,6 +650,7 @@ internal static class FrameInterpolationService
         string statusPath,
         ILogger? logger)
     {
+        LastUsedNative = false;
         var multiplier = ToMultiplier(factor);
 
         // 原生优先：libmpv 里带 vf_rife（Richasy fork）且配好 .onnx 模型时，不再起 VapourSynth/Python ——
@@ -633,6 +661,7 @@ internal static class FrameInterpolationService
         {
             if (!string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
             {
+                LastUsedNative = true;
                 LastEngine = "原生 vf_rife（ONNX/DirectML）";
                 logger?.LogInformation("帧插值：走原生 vf_rife 路径（D3D11 帧直通，不经 VapourSynth）");
                 Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier}");
@@ -712,6 +741,35 @@ internal static class FrameInterpolationService
         return null;
     }
 
+    /// <summary>等 Lua 的 late 快照（+3 秒那份），拿真实 fps/推理耗时.</summary>
+    private static async Task<Receipt?> TryReadLateAsync(string statusPath, TimeSpan timeout, ILogger? logger)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(250).ConfigureAwait(false);
+            try
+            {
+                if (!File.Exists(statusPath))
+                {
+                    continue;
+                }
+
+                var text = await File.ReadAllTextAsync(statusPath).ConfigureAwait(false);
+                if (text.Contains("\"late\"", StringComparison.Ordinal)
+                    && Receipt.TryParse(text, out var late) && late is { Ok: true })
+                {
+                    logger?.LogInformation("帧插值：读到 late 快照（{Infer}ms / {Out}fps）", late.Meta.GetValueOrDefault("last-infer-ms"), late.Meta.GetValueOrDefault("output-fps"));
+                    return late;
+                }
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        return null;
+    }
     /// <summary>把预处理高度换算成推理缩放比例（之前 720/540 都写死成 0.5）.</summary>
 
     private static string MapPreScale(int preScaleHeight)
@@ -862,17 +920,17 @@ internal static class FrameInterpolationService
         string statusPath,
         ILogger? logger)
     {
-        // 路径不能带盘符冒号：mpv 的滤镜参数用 ':' 分隔，Windows 绝对路径里的 "E:" 无论怎么
-        // 转义（"E\:" 也不行，实测滤镜会被静默丢弃）都会让整条 vf 规格解析失败.
+        // 路径不能带盘符冒号：mpv 的滤镜参数用 ':' 分隔，绝对路径里的 "E:" 会让整条 vf 规格失效.
         var staged = StageModelForMpv(onnxPath);
         logger?.LogInformation(
-            "帧插值：原生 cwd={Cwd} 源模型={Source} 传给 mpv 的 model-path={Staged} gen={Gen}",
+            "帧插值：原生 cwd={Cwd} 源模型={Source} model-path={Staged} gen={Gen} gpu={Gpu} pre={Pre}",
             Environment.CurrentDirectory,
             onnxPath,
             staged,
-            generation);
+            generation,
+            gpuId,
+            preScaleHeight);
         var escapedStatus = statusPath.Replace("\\", "\\\\");
-        var scale = MapPreScale(preScaleHeight);
         return string.Create(
             CultureInfo.InvariantCulture,
             $$"""
@@ -881,19 +939,20 @@ internal static class FrameInterpolationService
             local utils = require 'mp.utils'
             local GEN = {{generation}}
             local STATUS = '{{escapedStatus}}'
-            local SPEC = '@bili-rife:rife=enabled=yes'
-                .. ':model-path={{staged}}'
-                .. ':multiplier={{multiplier}}'
-                .. ':gpu={{gpuId}}'
-                .. ':scale={{scale}}'
-                .. ':scene-threshold=0.35'
-                .. ':static-threshold=0.01'
-                .. ':hdr-passthrough=yes'
-                .. ':nv12-input=yes'
+            local TARGET_H = {{preScaleHeight}}
+            local GPU_ID = {{gpuId}}
+            local MULT = {{multiplier}}
+            local MODEL = '{{staged}}'
 
             -- 世代令牌：切模式/切 GPU/切模型/关播放器后，旧脚本的定时器靠它认出自己过期.
             mp.set_property('user-data/bili-rife-gen', tostring(GEN))
+            -- 写不进去（老构建可能不支持 user-data）时不能把自己锁死：退化成「不做世代校验」.
+            local GUARD = tostring(mp.get_property('user-data/bili-rife-gen')) == tostring(GEN)
+            if not GUARD then
+                mp.log('warn', 'bili-rife: user-data 不可用，世代校验关闭')
+            end
             local function alive()
+                if not GUARD then return true end
                 return tostring(mp.get_property('user-data/bili-rife-gen')) == tostring(GEN)
             end
 
@@ -936,6 +995,24 @@ internal static class FrameInterpolationService
                 pcall(function() mp.set_property('video-sync', 'audio') end)
             end
 
+            -- 推理缩放按「目标高度 / 源高度」算，4K 源和 720p 源都能得到正确比例.
+            local function buildSpec()
+                local h = mp.get_property_number('video-params/h') or 0
+                local scale = 1.0
+                if TARGET_H > 0 and h > TARGET_H then
+                    scale = TARGET_H / h
+                end
+                return '@bili-rife:rife=enabled=yes'
+                    .. ':model-path=' .. MODEL
+                    .. ':multiplier=' .. MULT
+                    .. ':gpu=' .. GPU_ID
+                    .. ':scale=' .. string.format('%.3f', scale)
+                    .. ':scene-threshold=0.35'
+                    .. ':static-threshold=0.01'
+                    .. ':hdr-passthrough=yes'
+                    .. ':nv12-input=yes'
+            end
+
             pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
             pcall(function() mp.set_property('video-sync', 'display-resample') end)
             pcall(function() mp.set_property('interpolation', 'no') end)
@@ -944,20 +1021,22 @@ internal static class FrameInterpolationService
             local function attempt()
                 if not alive() then return end
                 attempts = attempts + 1
-                pcall(function() mp.commandv('vf', 'add', SPEC) end)
+                -- 重试前先摘掉同名滤镜，避免 label 叠加导致一帧被补多次.
+                pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
+                pcall(function() mp.commandv('vf', 'add', buildSpec()) end)
                 mp.add_timeout(2.0, function()
                     if not alive() then return end
                     local md = mp.get_property_native('vf-metadata/bili-rife')
                     if md then
                         write(snapshot('first'))
-                        -- 刚挂上还没吃到帧时 source/output-fps 是 0，3 秒后再写一次真实吞吐.
+                        -- 刚挂上还没吃到帧时 source/output-fps 是 0，3 秒后再补一份真实吞吐.
                         mp.add_timeout(3.0, function()
                             if not alive() then return end
                             if mp.get_property_native('vf-metadata/bili-rife') then
                                 write(snapshot('late'))
                             end
                         end)
-                        mp.osd_message('帧插值：原生 RIFE ×{{multiplier}}', 2)
+                        mp.osd_message('帧插值：原生 RIFE ×' .. MULT, 2)
                         return
                     end
                     if attempts < maxAttempts then
@@ -972,9 +1051,11 @@ internal static class FrameInterpolationService
             attempt()
             """);
     }
-    private static string BuildOffScript() => """
+    private static string BuildOffScript(int generation) => $$"""
         -- Bili.Copilot 帧插值：关闭
         local mp = require 'mp'
+        -- 推进世代：让上一条 RIFE 脚本里还没跑完的重试定时器失效，否则它会把滤镜又挂回来.
+        mp.set_property('user-data/bili-rife-gen', tostring({{generation}}))
         pcall(function() mp.set_property('interpolation', 'no') end)
         pcall(function() mp.set_property('video-sync', 'audio') end)
         pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
@@ -982,12 +1063,13 @@ internal static class FrameInterpolationService
 
         """;
 
-    private static string BuildMpvInterpolationScript() => """
+    private static string BuildMpvInterpolationScript(int generation) => $$"""
         -- Bili.Copilot 帧插值：mpv 内置补帧
         -- display-resample 让视频按显示刷新率重采样，interpolation=yes 打开时间轴插值，
         -- tscale 决定中间帧怎么算（oversample 最锐、mitchell 最柔）.
         -- 这一档没有「倍数」概念：输出帧率由显示器刷新率决定.
         local mp = require 'mp'
+        mp.set_property('user-data/bili-rife-gen', tostring({{generation}}))
         pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
         pcall(function() mp.set_property('video-sync', 'display-resample') end)
         pcall(function() mp.set_property('interpolation', 'yes') end)
