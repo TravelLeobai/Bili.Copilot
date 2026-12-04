@@ -31,6 +31,17 @@ public sealed partial class PlayerViewModel
     public ObservableCollection<PlayerStatisticItem> StatisticsLines { get; } = new();
 
     /// <summary>
+    /// 统计浮层的分组视图：每个分组自带标题，面板按组摆成两列.
+    /// </summary>
+    public ObservableCollection<PlayerStatisticSection> StatisticsSections { get; } = new();
+
+    /// <summary>左列分组（按行数均衡后的一半）.</summary>
+    public ObservableCollection<PlayerStatisticSection> StatisticsLeft { get; } = new();
+
+    /// <summary>右列分组.</summary>
+    public ObservableCollection<PlayerStatisticSection> StatisticsRight { get; } = new();
+
+    /// <summary>
     /// 诊断区下面那行提示：导出结果或目录情况.
     /// </summary>
     [ObservableProperty]
@@ -180,6 +191,7 @@ public sealed partial class PlayerViewModel
             var cacheSpeed = Player?.CacheSpeed ?? 0;
             lines.Add(new("网络活动", cacheSpeed < 1 ? "—" : $"{cacheSpeed / 1024d:F0} KB/s"));
 
+            AppendGpuStatistics(lines);
             AppendSponsorStatistics(lines);
             AppendFrameInterpolationStatistics(lines);
             AppendDiagnosticsStatistics(lines);
@@ -190,11 +202,16 @@ public sealed partial class PlayerViewModel
             lines.Add(new("状态", "读取统计信息失败"));
         }
 
+        // 分好组再落到 UI：面板按组摆两列，组内顺序保持不变.
+        lines = lines.Select(x => x with { Section = SectionFor(x.Label) }).ToList();
+
         StatisticsLines.Clear();
         foreach (var line in lines)
         {
             StatisticsLines.Add(line);
         }
+
+        RebuildStatisticsSections(lines);
     }
 
     private void StartStatisticsTimer()
@@ -487,5 +504,117 @@ public sealed partial class PlayerViewModel
             "" => "未知来源",
             _ => source!,
         };
-}
+    /// <summary>
+    /// 显卡与占用：名字来自 DXGI（LUID 与解码/DirectML 对齐），占用来 PDH 的 GPU Engine 计数器.
+    /// 补帧在跑时优先显示补帧真正用的那块卡，否则显示全系统最忙的那块.
+    /// </summary>
+    private void AppendGpuStatistics(List<PlayerStatisticItem> lines)
+    {
+        var sample = Services.GpuMonitor.Sample(Services.FrameInterpolationService.LastGpuLuid);
+        if (sample is null)
+        {
+            lines.Add(new("GPU", "读取失败（PDH 计数器不可用）"));
+            return;
+        }
 
+        var adapter = Services.GpuMonitor.FindByLuid(sample.Luid);
+        var name = adapter?.Name ?? sample.AdapterName;
+        lines.Add(new("GPU", string.IsNullOrEmpty(name) ? "未知适配器" : name));
+
+        if (adapter is not null)
+        {
+            lines.Add(new("GPU 显存", $"{adapter.MemoryText}（{adapter.VendorName}）"));
+            lines.Add(new("GPU LUID", adapter.LuidText));
+        }
+
+        lines.Add(new("GPU 占用", $"{sample.Busiest:F1}%（{sample.BusiestEngine}）"));
+
+        foreach (var engine in new[] { "3D", "Compute", "VideoDecode", "VideoEncode", "VideoProcessing", "Copy" })
+        {
+            if (sample.Engines.TryGetValue(engine, out var value) && value > 0.05)
+            {
+                lines.Add(new($"　{engine}", $"{value:F1}%"));
+            }
+        }
+    }
+
+    /// <summary>按标签归类到面板分组.</summary>
+    private static string SectionFor(string label)
+    {
+        if (label.Contains("补帧") || label.Contains("RIFE") || label.Contains("输出帧率") || label.Contains("丢帧") || label.Contains("帧插值"))
+        {
+            return "补帧";
+        }
+
+        if (label.Contains("GPU"))
+        {
+            return "显卡";
+        }
+
+        if (label.Contains("缓存") || label.Contains("网络") || label.Contains("缓冲") || label.Contains("下载"))
+        {
+            return "网络与缓存";
+        }
+
+        if (label.Contains("分辨率") || label.Contains("编码") || label.Contains("色") || label.Contains("HDR") || label.Contains("帧率") || label.Contains("视频"))
+        {
+            return "视频";
+        }
+
+        if (label.Contains("dump") || label.Contains("日志") || label.Contains("诊断"))
+        {
+            return "诊断";
+        }
+
+        return "播放";
+    }
+    /// <summary>
+    /// 按 Section 分组，并左右均衡（两侧行数尽量接近），供两列面板绑定.
+    /// </summary>
+    private void RebuildStatisticsSections(IReadOnlyList<PlayerStatisticItem> lines)
+    {
+        StatisticsSections.Clear();
+        StatisticsLeft.Clear();
+        StatisticsRight.Clear();
+
+        var order = new List<string>();
+        var buckets = new Dictionary<string, List<PlayerStatisticItem>>(StringComparer.Ordinal);
+        foreach (var line in lines)
+        {
+            var key = string.IsNullOrEmpty(line.Section) ? "其它" : line.Section;
+            if (!buckets.TryGetValue(key, out var bucket))
+            {
+                bucket = new List<PlayerStatisticItem>();
+                buckets[key] = bucket;
+                order.Add(key);
+            }
+
+            bucket.Add(line);
+        }
+
+        var sections = new List<PlayerStatisticSection>();
+        foreach (var key in order)
+        {
+            sections.Add(new PlayerStatisticSection(key, buckets[key]));
+            StatisticsSections.Add(new PlayerStatisticSection(key, buckets[key]));
+        }
+
+        var total = lines.Count;
+        var leftCount = 0;
+        foreach (var section in sections)
+        {
+            if (leftCount < total / 2 || StatisticsRight.Count == 0)
+            {
+                StatisticsLeft.Add(section);
+                leftCount += section.Items.Count;
+            }
+            else
+            {
+                StatisticsRight.Add(section);
+            }
+        }
+
+        // 全塞在左列时（只有一个分组）也要把右列留空，不能重复显示.
+    }
+
+}

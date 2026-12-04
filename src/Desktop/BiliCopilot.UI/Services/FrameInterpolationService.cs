@@ -141,6 +141,9 @@ internal static class FrameInterpolationService
     /// <summary>每次应用递增的世代号，用于让旧 Lua 定时器自行失效.</summary>
     private static int _generation;
     private static bool LastUsedNative;
+    /// <summary>回执里读到的推理适配器（LUID 与名字），属性面板据此显示真实用的哪块卡.</summary>
+    internal static string LastGpuLuid { get; private set; } = string.Empty;
+    internal static string LastGpuName { get; private set; } = string.Empty;
 
     /// <summary>
     /// 最近几条补帧事件（新的在前）.
@@ -364,6 +367,8 @@ internal static class FrameInterpolationService
             {
                 receipt = late;
             }
+            LastGpuLuid = receipt.Meta.GetValueOrDefault("gpu-luid") ?? string.Empty;
+            LastGpuName = receipt.Meta.GetValueOrDefault("gpu-name") ?? string.Empty;
             LogAdapterConsistency(receipt, logger);
             RuntimeState = DescribeRuntimeState(receipt);
             LastEngine = "原生 vf_rife（ONNX/DirectML）";
