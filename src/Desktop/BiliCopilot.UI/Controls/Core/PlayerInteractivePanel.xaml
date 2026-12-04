@@ -146,13 +146,13 @@
                         GroupName="FrameInterpolationPreScaleGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="720"
-                        Text="先缩到 720p 再补帧（约 45% 工作量）" />
+                        Text="先缩到 720p 再补帧（约 45% 工作量，1080p 源约 30ms/对）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationPreScaleItemClick"
                         GroupName="FrameInterpolationPreScaleGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="540"
-                        Text="先缩到 540p 再补帧（约 25% 工作量）" />
+                        Text="先缩到 540p 再补帧（实测 15ms/对，唯一能跑满 60fps 的档位）" />
                 </MenuFlyoutSubItem>
                 <MenuFlyoutSubItem
                     x:Name="FrameInterpolationGpuItem"

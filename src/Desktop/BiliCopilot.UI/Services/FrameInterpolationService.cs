@@ -459,7 +459,38 @@ internal static class FrameInterpolationService
             parts.Add(gpu);
         }
 
+        // 实时预算：×2 时每对源帧的可用时间是 1000/源帧率，不是 16.7ms.
+        // 实测 1080p 原始分辨率约 66ms/对、540p 约 15ms/对，所以这里直接给出「够不够」.
+        var hint = BuildBudgetHint(src, infer);
+        if (hint is not null)
+        {
+            parts.Add(hint);
+        }
+
         return parts.Count == 0 ? "RIFE 运行中（原生 DirectML）" : "RIFE 运行中：" + string.Join("，", parts);
+    }
+
+    /// <summary>按源帧率算每对预算，超了就说清楚差多少、建议哪个档位.</summary>
+    private static string? BuildBudgetHint(string? sourceFps, string? inferMs)
+    {
+        if (!double.TryParse(sourceFps, NumberStyles.Float, CultureInfo.InvariantCulture, out var fps) || fps < 1)
+        {
+            return null;
+        }
+
+        if (!double.TryParse(inferMs, NumberStyles.Float, CultureInfo.InvariantCulture, out var ms) || ms <= 0)
+        {
+            return null;
+        }
+
+        var budget = 1000d / fps;
+        if (ms <= budget)
+        {
+            return $"实时够用（预算 {budget:F0} ms/对）";
+        }
+
+        var suggestion = ms > budget * 1.6 ? "把补帧预处理调到 540p" : "把补帧预处理调到 720p";
+        return $"超预算 {ms - budget:F0} ms（预算 {budget:F0} ms/对），建议{suggestion}";
     }
 
     /// <summary>
