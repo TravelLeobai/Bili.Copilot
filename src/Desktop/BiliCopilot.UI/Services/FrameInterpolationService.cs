@@ -996,13 +996,15 @@ internal static class FrameInterpolationService
             end
 
             -- 推理缩放按「目标高度 / 源高度」算，4K 源和 720p 源都能得到正确比例.
-            local function buildSpec()
+            -- zerocopy 三件套必须一起开：nv12-input 的前提是 use_zc + use_pack_shader，
+            -- 少了它们滤镜只会静默退回 GPU→CPU→GPU 的拷贝路径（实测 58ms/对 vs 41ms）.
+            local function buildSpec(zc)
                 local h = mp.get_property_number('video-params/h') or 0
                 local scale = 1.0
                 if TARGET_H > 0 and h > TARGET_H then
                     scale = TARGET_H / h
                 end
-                return '@bili-rife:rife=enabled=yes'
+                local spec = '@bili-rife:rife=enabled=yes'
                     .. ':model-path=' .. MODEL
                     .. ':multiplier=' .. MULT
                     .. ':gpu=' .. GPU_ID
@@ -1010,7 +1012,15 @@ internal static class FrameInterpolationService
                     .. ':scene-threshold=0.35'
                     .. ':static-threshold=0.01'
                     .. ':hdr-passthrough=yes'
-                    .. ':nv12-input=yes'
+                    .. ':nv12-input=' .. (zc and 'yes' or 'no')
+                if zc then
+                    spec = spec
+                        .. ':zerocopy=yes'
+                        .. ':zerocopy-output=yes'
+                        .. ':pack-shader=yes'
+                        .. ':unpack-shader=yes'
+                end
+                return spec
             end
 
             pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
@@ -1023,7 +1033,8 @@ internal static class FrameInterpolationService
                 attempts = attempts + 1
                 -- 重试前先摘掉同名滤镜，避免 label 叠加导致一帧被补多次.
                 pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
-                pcall(function() mp.commandv('vf', 'add', buildSpec()) end)
+                -- 前两次试零拷贝，挂不上就退回保守规格，避免整条链路起不来.
+                pcall(function() mp.commandv('vf', 'add', buildSpec(attempts <= 2)) end)
                 mp.add_timeout(2.0, function()
                     if not alive() then return end
                     local md = mp.get_property_native('vf-metadata/bili-rife')
