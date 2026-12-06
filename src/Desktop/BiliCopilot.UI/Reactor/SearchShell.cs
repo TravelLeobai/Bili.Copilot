@@ -286,20 +286,28 @@ public sealed class SearchShell : Component
             .Select(section => new SelectorBarItemData(GetSectionName(section.SectionType)))
             .ToArray();
 
-        // 不传 selectedIndex：传了它就是受控模式，用户点击会被立刻改回原值、回调等于不生效
-        // （之前切分类没反应就是这个原因）。用 key 带上当前索引，程序化切换时重建一次即可.
+        // 之前用 Unset 让控件自己管选中：程序化切分区（进页恢复、数据到位后自动选第一个）时
+        // 指示器不动，用户看到的下划线和实际分类对不上。改成受控 + 幂等回调，
+        // 只有索引真的换了才发命令，避免「选中 → 命令 → 再渲染 → 又选中」的回环。
         return SelectorBar(
                 items,
-                Optional<int>.Unset,
+                Optional<int>.Of(selectedIndex),
                 index =>
                 {
-                    if (index >= 0 && index < sections.Count)
+                    if (index < 0 || index >= sections.Count)
                     {
-                        viewModel.SelectSectionCommand.Execute(sections[index]);
+                        return;
                     }
+
+                    if (ReferenceEquals(viewModel.SelectedSection, sections[index]))
+                    {
+                        return;
+                    }
+
+                    viewModel.SelectSectionCommand.Execute(sections[index]);
                 })
             .Padding(16, 0, 16, 0)
-            .WithKey($"search-tabs-{viewModel.Keyword}");
+            .WithKey("search-tabs");
     }
 
     private Element BuildRefreshButton(SearchPageViewModel viewModel)

@@ -152,6 +152,7 @@ public sealed class FavoritesShell : Component
     private readonly Controls.Common.AiInterestBanner _banner = new();
     private VideoFavoriteSectionDetailViewModel? _bannerSection;
     private VideoFavoriteSectionDetailViewModel? _bannerHookedSection;
+
     private readonly Richasy.WinUIKernel.Share.Base.ColumnSplitter _splitter;
 
     /// <summary>
@@ -167,8 +168,13 @@ public sealed class FavoritesShell : Component
         // ColumnSplitter 没有宽度变更事件，拖完用指针释放把结果写回 VM.
         _splitter.PointerReleased += (s, _) =>
             viewModel.NavColumnWidth = ((Richasy.WinUIKernel.Share.Base.ColumnSplitter)s).ColumnWidth;
-    }
 
+        // 收起按钮点下去只改了 ColumnSplitter.IsHide，VM 那边一直是 false —— 面板收起来后
+        // 再进页面又自己展开（分区页早就用回调处理了，这里漏了）。
+        _splitter.RegisterPropertyChangedCallback(
+            Richasy.WinUIKernel.Share.Base.ColumnSplitter.IsHideProperty,
+            (_, _) => viewModel.IsNavColumnManualHide = _splitter.IsHide);
+    }
     /// <inheritdoc/>
     public override Element Render()
     {
