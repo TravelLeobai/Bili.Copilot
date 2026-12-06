@@ -404,6 +404,17 @@ public sealed partial class PlayerViewModel
 
         lines.Add(new("丢帧（vo）", drops));
 
+        // 推理耗时分布：每秒从回执里取一次，攒出 P50/P95/P99。
+        // 单个 last-infer-ms 只说明「最后一次」，判断稳定性要看分位数。
+        Services.FrameInterpolationService.PumpInferenceSample();
+        var pct = Services.FrameInterpolationService.GetInferencePercentiles();
+        if (pct is not null)
+        {
+            lines.Add(new("推理分位", string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"P50 {pct.Value.P50:F1} / P95 {pct.Value.P95:F1} / P99 {pct.Value.P99:F1} ms（{pct.Value.Count} 样本）")));
+        }
+
         // 运行库情况：有没有内置那套、核心插件在不在.
         var bundled = Services.FrameInterpolationService.BundledRuntimePath;
         var runtime = bundled is null

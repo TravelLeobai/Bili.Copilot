@@ -143,6 +143,8 @@ internal static class FrameInterpolationService
     private static bool LastUsedNative;
     /// <summary>回执里读到的推理适配器（LUID 与名字），属性面板据此显示真实用的哪块卡.</summary>
     internal static string LastGpuLuid { get; private set; } = string.Empty;
+    /// <summary>当前世代回执文件路径，统计面板按它轮询真实推理耗时.</summary>
+    internal static string CurrentStatusPath { get; private set; } = string.Empty;
     internal static string LastGpuName { get; private set; } = string.Empty;
 
     /// <summary>
@@ -263,6 +265,7 @@ internal static class FrameInterpolationService
         var statusPath = Path.Combine(ScriptDirectory, string.Create(
             CultureInfo.InvariantCulture,
             $"rife-status-{generation}.json"));
+        CurrentStatusPath = statusPath;
 
         // 原生 vf_rife 在时不依赖 VapourSynth —— 之前这里无条件要求 VS 可用，会在新 dll 上把
         // 「RIFE」静默降级成内置补帧，用户看到勾上了其实没补（假开关之一）.
@@ -471,9 +474,11 @@ internal static class FrameInterpolationService
     }
 
     /// <summary>按源帧率算每对预算，超了就说清楚差多少、建议哪个档位.</summary>
-    private static string? BuildBudgetHint(string? sourceFps, string? inferMs)
+    private static string? BuildBudgetHint(string? processedPairs, string? inferMs)
     {
-        if (!double.TryParse(sourceFps, NumberStyles.Float, CultureInfo.InvariantCulture, out var fps) || fps < 1)
+        // ⚠ 口径：receipt 里的 source-fps 是**每秒实际处理的源帧对数**，不是片源帧率.
+        // 用它反推预算会得到「越慢预算越宽松」的荒谬结论，所以预算必须用探针读到的真实源帧率.
+        if (!double.TryParse(processedPairs, NumberStyles.Float, CultureInfo.InvariantCulture, out var pairs) || pairs <= 0)
         {
             return null;
         }
@@ -483,14 +488,21 @@ internal static class FrameInterpolationService
             return null;
         }
 
-        var budget = 1000d / fps;
-        if (ms <= budget)
+        var sourceFps = VideoFrameRateProbe.ReadSourceFps();
+        if (sourceFps < 1)
         {
-            return $"实时够用（预算 {budget:F0} ms/对）";
+            return $"处理 {pairs:F1} 对/秒，推理 {ms:F1} ms（源帧率未知，无法判断预算）";
         }
 
-        var suggestion = ms > budget * 1.6 ? "把补帧预处理调到 540p" : "把补帧预处理调到 720p";
-        return $"超预算 {ms - budget:F0} ms（预算 {budget:F0} ms/对），建议{suggestion}";
+        var budget = 1000d / sourceFps;
+        var headroom = pairs / sourceFps;
+        if (headroom >= 0.95 && ms <= budget)
+        {
+            return $"处理 {pairs:F1}/{sourceFps:F1} 对每秒，推理 {ms:F1} ms（预算 {budget:F0} ms/对）够用";
+        }
+
+        var suggestion = ms > budget * 1.6 ? "540p" : "720p";
+        return $"只处理 {pairs:F1}/{sourceFps:F1} 对每秒，推理 {ms:F1} ms 超预算 {budget:F0} ms，建议把补帧预处理调到 {suggestion}";
     }
 
     /// <summary>
@@ -1222,4 +1234,81 @@ internal static class FrameInterpolationService
         clip.set_output()
 
         """);
+    // ----- 性能采样：属性面板每秒读一次回执，攒出 P50/P95/P99 -----
+    private static readonly Queue<double> InferSamples = new();
+    private static readonly Lock SampleGate = new();
+
+    /// <summary>记录一次真实推理耗时（毫秒），只保留最近 120 个样本.</summary>
+    internal static void RecordInferenceSample(double inferMs)
+    {
+        if (inferMs <= 0 || double.IsNaN(inferMs) || double.IsInfinity(inferMs))
+        {
+            return;
+        }
+
+        lock (SampleGate)
+        {
+            InferSamples.Enqueue(inferMs);
+            while (InferSamples.Count > 120)
+            {
+                InferSamples.Dequeue();
+            }
+        }
+    }
+
+    /// <summary>取分位数；样本不足时返回 null.</summary>
+    internal static (double P50, double P95, double P99, int Count)? GetInferencePercentiles()
+    {
+        double[] data;
+        lock (SampleGate)
+        {
+            if (InferSamples.Count < 5)
+            {
+                return null;
+            }
+
+            data = InferSamples.ToArray();
+        }
+
+        Array.Sort(data);
+        static double At(double[] arr, double q)
+        {
+            var idx = (int)Math.Round((arr.Length - 1) * q, MidpointRounding.AwayFromZero);
+            return arr[Math.Clamp(idx, 0, arr.Length - 1)];
+        }
+
+        return (At(data, 0.50), At(data, 0.95), At(data, 0.99), data.Length);
+    }
+
+    /// <summary>换片/关闭时清空采样，避免跨媒体世代混统计.</summary>
+    internal static void ResetInferenceSamples()
+    {
+        lock (SampleGate)
+        {
+            InferSamples.Clear();
+        }
+    }
+
+    /// <summary>从当前世代回执里取一次推理耗时喂给采样器；没有回执就跳过.</summary>
+    internal static void PumpInferenceSample()
+    {
+        var path = CurrentStatusPath;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            var json = File.ReadAllText(path);
+            if (Receipt.TryParse(json, out var receipt) && receipt is { Ok: true }
+                && double.TryParse(receipt.Meta.GetValueOrDefault("last-infer-ms"), NumberStyles.Float, CultureInfo.InvariantCulture, out var ms))
+            {
+                RecordInferenceSample(ms);
+            }
+        }
+        catch (IOException)
+        {
+        }
+    }
 }
