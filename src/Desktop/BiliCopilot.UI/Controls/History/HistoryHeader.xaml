@@ -21,7 +21,8 @@
         </Grid.ChildrenTransitions>
         <TextBlock
             VerticalAlignment="Center"
-            Style="{StaticResource BodyStrongTextBlockStyle}"
+            FontSize="18"
+            FontWeight="SemiBold"
             Text="{ext:Locale Name=ViewHistory}" />
         <ScrollViewer
             Grid.Column="1"

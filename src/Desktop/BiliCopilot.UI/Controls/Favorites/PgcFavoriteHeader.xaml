@@ -24,7 +24,8 @@
         </Grid.ColumnDefinitions>
         <local:PgcFavoriteSideItem
             VerticalAlignment="Center"
-            FontWeight="Bold"
+            FontSize="18"
+            FontWeight="SemiBold"
             ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
 
         <StackPanel

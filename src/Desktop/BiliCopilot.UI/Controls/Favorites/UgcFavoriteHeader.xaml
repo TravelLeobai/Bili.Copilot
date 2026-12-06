@@ -20,7 +20,8 @@
         <StackPanel Orientation="Horizontal" Spacing="8">
             <local:UgcFavoriteSideItem
                 VerticalAlignment="Center"
-                FontWeight="Bold"
+                FontSize="18"
+                FontWeight="SemiBold"
                 ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
             <InfoBadge
                 VerticalAlignment="Center"

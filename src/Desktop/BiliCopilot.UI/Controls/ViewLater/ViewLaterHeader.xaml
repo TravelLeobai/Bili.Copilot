@@ -19,7 +19,8 @@
         <StackPanel Orientation="Horizontal" Spacing="12">
             <TextBlock
                 VerticalAlignment="Center"
-                Style="{StaticResource BodyStrongTextBlockStyle}"
+                FontSize="18"
+                FontWeight="SemiBold"
                 Text="{ext:Locale Name=ViewLater}" />
             <InfoBadge
                 VerticalAlignment="Center"
