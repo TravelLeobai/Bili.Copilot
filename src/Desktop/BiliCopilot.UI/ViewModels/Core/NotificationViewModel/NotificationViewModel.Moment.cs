@@ -1,14 +1,12 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Services.Notifications;
 using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
-using Microsoft.Windows.AppNotifications;
-using Microsoft.Windows.AppNotifications.Builder;
 using Richasy.BiliKernel.Models.Media;
 using Richasy.BiliKernel.Models.Moment;
 using System.Security;
-using System.Text.Json;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
 
@@ -22,114 +20,37 @@ public sealed partial class NotificationViewModel
     [RelayCommand]
     private async Task TrySendVideoMomentNotificationsAsync()
     {
+        var isNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsNotificationEnabled, true);
         var isVideoNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsVideoMomentNotificationEnabled, true);
-        if (!isVideoNotifyEnabled)
+        if (!isNotifyEnabled || !isVideoNotifyEnabled)
         {
             return;
         }
 
         try
         {
-            var lastMoments = await _momentService.GetVideoMomentsAsync(default, default, new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token);
-            if (lastMoments is null || lastMoments.Moments.Count == 0)
+            // 去重 / 冷启动 / 一次最多三条 全在引擎和纯策略里，这里只负责「调一次 + 刷磁贴」.
+            var outcome = await VideoMomentNotificationEngine.CheckAndNotifyAsync(
+                _momentService,
+                ensureManagerRegistered: false,
+                CancellationToken.None);
+
+            if (outcome.LatestMoments.Count > 0)
             {
-                return;
+                UpdateMomentTiles([.. outcome.LatestMoments.Take(5)]);
             }
 
-            LoadLastTenMomentIds();
-
-            // 只取最新的三个动态.
-            var newMoments = lastMoments.Moments.Take(3).ToList();
-            foreach (var moment in newMoments)
-            {
-                if (_momentIds.Contains(moment.Id))
-                {
-                    continue;
-                }
-
-                var title = string.Empty;
-                var cover = string.Empty;
-                var avatar = string.Empty;
-                var publisher = string.Empty;
-                var pageType = string.Empty;
-                var arguments = string.Empty;
-                if (moment.Data is VideoInformation vinfo)
-                {
-                    title = vinfo.Identifier.Title;
-                    cover = vinfo.Identifier.Cover.Uri.ToString();
-                    pageType = "video";
-                    arguments = JsonSerializer.Serialize(vinfo.Identifier, GlobalSerializeContext.Default.MediaIdentifier);
-                }
-                else if (moment.Data is EpisodeInformation einfo)
-                {
-                    title = einfo.Identifier.Title;
-                    cover = einfo.Identifier.Cover.Uri.ToString();
-                    pageType = "episode";
-                    var hasEpid = einfo.Identifier.Id != "0";
-                    if (hasEpid)
-                    {
-                        var identifier = new MediaIdentifier(einfo.Identifier.Id, default, default);
-                        arguments = JsonSerializer.Serialize(identifier, GlobalSerializeContext.Default.MediaIdentifier);
-                    }
-                    else
-                    {
-                        arguments = string.Empty;
-                    }
-                }
-
-                avatar = moment.User.Avatar.Uri.ToString();
-                publisher = moment.User.Name;
-                var notification = new AppNotificationBuilder()
-                    .AddArgument("page", pageType)
-                    .AddArgument("args", arguments)
-                    .AddText(title)
-                    .AddText(publisher)
-                    .SetAppLogoOverride(new Uri(avatar), AppNotificationImageCrop.Circle)
-                    .SetHeroImage(new Uri(cover))
-                    .BuildNotification();
-
-                AppNotificationManager.Default.Show(notification);
-                await Task.Delay(1000);
-            }
-
-            // 尝试提取最新的10个动态id，如果不足10个，则从 _momentIds 中补充.
-            var newMomentIds = newMoments.Select(p => p.Id).ToList();
-            var momentIds = new List<string>();
-            momentIds.AddRange(newMomentIds);
-            momentIds.AddRange(_momentIds.Where(p => !newMomentIds.Contains(p)).Take(10 - newMomentIds.Count));
-
-            SaveLastTenMomentIds(momentIds);
-
-            var lastFiveMoments = lastMoments.Moments.Take(5).ToList();
-            UpdateMomentTiles(lastFiveMoments);
+            _logger.LogDebug(
+                "视频动态通知：{Reason}，发出 {Notified} 条，基线 {Seen} 条，冷启动={Seed}",
+                outcome.Reason,
+                outcome.NotifiedCount,
+                outcome.SeenCount,
+                outcome.WasColdSeed);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "尝试发送视频动态通知时发生错误.");
         }
-    }
-
-    /// <summary>
-    /// 这里会读取保存在本地的最近十个动态Id.
-    /// 如果新的动态Id不在这十个Id中,则会触发通知.
-    /// </summary>
-    private void LoadLastTenMomentIds()
-    {
-        var lastTenMomentIds = Services.AppStateStore.GetString(Models.Constants.SettingNames.LastTenMomentIds.ToString());
-        if (string.IsNullOrEmpty(lastTenMomentIds))
-        {
-            _momentIds = new List<string>();
-            return;
-        }
-
-        _momentIds = lastTenMomentIds.Split(',').ToList();
-    }
-
-    private void SaveLastTenMomentIds(List<string> momentIds)
-    {
-        _momentIds = momentIds;
-        var lastTenMomentIds = string.Join(',', momentIds);
-        Services.AppStateStore.Set(Models.Constants.SettingNames.LastTenMomentIds.ToString(), lastTenMomentIds);
     }
 
     private void UpdateMomentTiles(List<MomentInformation> moments)
@@ -186,5 +107,3 @@ public sealed partial class NotificationViewModel
         }
     }
 }
-
-

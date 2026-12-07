@@ -28,6 +28,7 @@ public partial class App : Application
     private const string Id = "Richasy.BiliCopilot";
     private readonly DispatcherQueue _dispatcherQueue;
     private AppNotificationManager _notificationManager;
+    private Mutex? _primaryUiMutex;
 
     /// <summary>
     /// Initializes the singleton application object.  This is the first line of authored code
@@ -174,6 +175,10 @@ public partial class App : Application
             var instance = Microsoft.Windows.AppLifecycle.AppInstance.FindOrRegisterForKey(Id);
             if (instance.IsCurrent)
             {
+                // 主界面存活标记：后台任务靠它判断「前台是不是已经在轮询了」，是就跳过（不重复发通知）.
+                // 用命名 Mutex 而不是「写个时间戳进设置」：进程崩掉时 Mutex 会被系统自动放弃，
+                // 时间戳会一直停在过去，后台从此判定「前台还在」.
+                _primaryUiMutex = new Mutex(initiallyOwned: true, name: Services.Notifications.NotificationIdentity.PrimaryUiMutexName);
                 var rootFolder = Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalFolder;
                 var fullPath = $"{rootFolder.Path}\\Logger";
                 LoggerFolder = fullPath;
@@ -372,6 +377,10 @@ public partial class App : Application
         TrayIcon = null;
         _notificationManager?.Unregister();
         _notificationManager = null;
+
+        // 放掉「主界面存活」标记：不放的话后台任务会一直以为前台还在跑，通知就永远不来了.
+        _primaryUiMutex?.Dispose();
+        _primaryUiMutex = null;
 
         // 应用退出：停掉媒体代理（释放全部登记与缓存租约、断开在飞下载、等后台循环退出）.
         // 不做这一步的话，进程退出阶段还挂着回环监听和缓存租约，只能靠 ProcessExit 兜底.

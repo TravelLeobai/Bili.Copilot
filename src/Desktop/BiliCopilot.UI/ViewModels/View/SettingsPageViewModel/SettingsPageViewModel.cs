@@ -65,6 +65,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         HideWhenCloseWindow = SettingsToolkit.ReadLocalSetting(SettingNames.HideWhenCloseWindow, false);
         IsNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsNotificationEnabled, true);
         IsVideoMomentNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsVideoMomentNotificationEnabled, true);
+        LoadNotificationSettings();
         IsLiveStartNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsLiveStartNotificationEnabled, true);
         IsReplyNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsReplyNotificationEnabled, true);
         IsSeasonUpdateNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsSeasonUpdateNotificationEnabled, true);
@@ -570,12 +571,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     partial void OnHideWhenCloseWindowChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.HideWhenCloseWindow, value);
 
-    partial void OnIsNotificationEnabledChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.IsNotificationEnabled, value);
-
-    partial void OnIsVideoMomentNotificationEnabledChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.IsVideoMomentNotificationEnabled, value);
-
     partial void OnIsLiveStartNotificationEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.IsLiveStartNotificationEnabled, value);
 
@@ -760,6 +755,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
         SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockServer, server);
     }
+
     partial void OnSponsorServerCustomChanged(string value)
     {
         if (SponsorServerIndex == 3 && !string.IsNullOrWhiteSpace(value))

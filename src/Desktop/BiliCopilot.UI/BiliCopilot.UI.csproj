@@ -10,6 +10,17 @@
     <PublishProfile>win-$(Platform).pubxml</PublishProfile>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
+    <!--
+      系统托管后台通知（P2）：
+      1) WindowsAppSDKBackgroundTask=true 让 Foundation 包把
+         Microsoft.Windows.ApplicationModel.Background.UniversalBGTask.dll 带进输出并登记进清单
+         （系统触发时由 backgroundtaskhost 里的这个适配器来激活我们的 COM 类）；
+      2) 自定义 Main 必须关掉 XAML 生成的入口，否则两个 Main 冲突（CS0017），
+         而且生成的那个只会起 Application.Start，没法把后台激活挡在 XAML 之前.
+    -->
+    <WindowsAppSDKBackgroundTask>true</WindowsAppSDKBackgroundTask>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <StartupObject>BiliCopilot.UI.Program</StartupObject>
     <Nullable>enable</Nullable>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <DefaultLanguage>zh-CN</DefaultLanguage>
