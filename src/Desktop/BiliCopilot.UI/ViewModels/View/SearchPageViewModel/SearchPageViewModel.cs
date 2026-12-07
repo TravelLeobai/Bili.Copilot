@@ -85,8 +85,10 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
         }
 
         Keyword = keyword;
-        Sections = default;
-        SelectedSection = default;
+
+        // 换关键词时不立刻把 Sections 清空：清空会让分类栏整条消失一帧（t56 实测），
+        // 而新结果回来又要重建一次。这里保留上一轮的分区，等新结果到了再原子替换；
+        // 请求失败时再清（见 catch 里的 HasError 分支），避免旧分区挂在新关键词下。
         HasError = false;
 
         // 抢一次令牌：连续输入/连续点重试时，后发起的那个才算数.
@@ -123,6 +125,10 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
             // 只有仍然是「当前这次搜索」才允许把错误态点亮，否则旧请求会把新结果的界面写脏.
             if (token == _searchToken)
             {
+                // 这次搜索失败了：上一轮的分区不能再留在栏里（它们属于旧关键词），
+                // 清空后由错误态接管结果区。
+                Sections = default;
+                SelectedSection = default;
                 HasError = true;
             }
 
