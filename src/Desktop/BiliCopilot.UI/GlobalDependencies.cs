@@ -2,6 +2,7 @@
 
 using BiliCopilot.UI.Extensions;
 using BiliCopilot.UI.Resolvers;
+using BiliCopilot.UI.Services.Security;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Core;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Richasy.AgentKernel;
 using Richasy.BiliKernel;
+using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.WinUIKernel.AI;
 using Richasy.WinUIKernel.Share;
 using Richasy.WinUIKernel.Share.Toolkits;
@@ -35,7 +37,7 @@ internal static class GlobalDependencies
             return;
         }
 
-        Kernel = Kernel.CreateBuilder()
+        var builder = Kernel.CreateBuilder()
             .AddSerilog()
             .AddDispatcherQueue()
             .AddShareToolkits()
@@ -44,8 +46,10 @@ internal static class GlobalDependencies
 
             .AddBiliClient()
             .AddBiliAuthenticator()
-            .AddWinUICookiesResolver()
-            .AddWinUITokenResolver()
+
+            // 这里刻意不再挂 BiliKernel 自带的 WinUICookies / WinUIToken 解析器：
+            // 那两个把 Cookie 与令牌明文写进 LocalSettings（settings.dat）。
+            // 改用下面的 Dpapi*Resolver，接口一模一样，只是落盘换成 DPAPI 密文文件。
             .AddWinUIQRCodeResolver(RenderQRCodeAsync)
             .AddTVAuthenticationService()
             .AddMyProfileService()
@@ -133,8 +137,14 @@ internal static class GlobalDependencies
             .AddSingleton<Services.Media.MediaPrefetchScheduler>()
             .AddTransient<PlayerViewModel>()
             .AddTransient<DanmakuSendViewModel>()
-            .AddNotificationViewModel()
-            .Build();
+            .AddNotificationViewModel();
+
+        // 凭据落盘：DPAPI 加密文件（LocalState\credentials.*.dat），接口保持 IBiliCookiesResolver /
+        // IBiliTokenResolver 不变——登录、刷新、注销的业务协议完全不动，只换存储层。
+        builder.Services.AddSingleton<IBiliCookiesResolver>(_ => new DpapiCookiesResolver(CredentialRuntime.Store));
+        builder.Services.AddSingleton<IBiliTokenResolver>(_ => new DpapiTokenResolver(CredentialRuntime.Store));
+
+        Kernel = builder.Build();
 
         Kernel.InitializeShareKernel(Kernel.Get<ILogger<App>>());
         Kernel.InitializeAIKernel();

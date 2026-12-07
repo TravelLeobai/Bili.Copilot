@@ -203,6 +203,9 @@ public partial class App : Application
                 _ = SyncCdnPoolIfNeededAsync();
                 ApplyMomentVideoLayoutPreset(SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.MomentVideoLayoutPreset, 0));
                 Services.Media.NativeRangeMathSelfTest.RunIfRequested();
+                // 凭据存储层自检（DPAPI 往返 / 迁移幂等 / 篡改容错 / 注销清理），默认关闭.
+                Services.Security.CredentialStoreSelfTest.RunIfRequested(
+                    line => Services.StartupTrace.Mark("credential-selftest", line));
                 Services.StartupTrace.Mark("OnLaunched:launch-command");
                 GlobalDependencies.Kernel.GetRequiredService<AppViewModel>().LaunchCommand.Execute(default);
                 Services.StartupTrace.Mark("OnLaunched:launch-command-returned");
