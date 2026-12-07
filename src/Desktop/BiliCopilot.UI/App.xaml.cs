@@ -202,6 +202,7 @@ public partial class App : Application
                 _ = SyncQualityUnlockIfNeededAsync();
                 _ = SyncCdnPoolIfNeededAsync();
                 ApplyMomentVideoLayoutPreset(SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.MomentVideoLayoutPreset, 0));
+                Services.Media.NativeRangeMathSelfTest.RunIfRequested();
                 Services.StartupTrace.Mark("OnLaunched:launch-command");
                 GlobalDependencies.Kernel.GetRequiredService<AppViewModel>().LaunchCommand.Execute(default);
                 Services.StartupTrace.Mark("OnLaunched:launch-command-returned");

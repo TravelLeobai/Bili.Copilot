@@ -224,6 +224,22 @@ public static class MediaByteRanges
     public static IReadOnlyList<MediaByteRange> Merge(IEnumerable<MediaByteRange> ranges)
     {
         ArgumentNullException.ThrowIfNull(ranges);
+
+        // 先问原生层（Rust 实现，语义逐条对齐本方法）：DLL 不在、ABI 不符或被环境变量关掉时返回 false，
+        // 继续走下面的 C# 实现。两条路径的输出必须一致，差异由 NativeRangeMathSelfTest 的差分自检兜住。
+        var materialized = ranges as IReadOnlyList<MediaByteRange> ?? ranges.ToList();
+        return NativeRangeMath.TryMerge(materialized, out var nativeMerged)
+            ? nativeMerged
+            : MergeManagedOnly(materialized);
+    }
+
+    /// <summary>
+    /// C# 侧的合并实现（原生层不可用、或自检要拿它做对照时走这里）.
+    /// </summary>
+    /// <param name="ranges">待合并区间.</param>
+    /// <returns>合并后的区间（按起点升序，互不相接）.</returns>
+    internal static IReadOnlyList<MediaByteRange> MergeManagedOnly(IReadOnlyList<MediaByteRange> ranges)
+    {
         var ordered = ranges.Where(p => !p.IsEmpty).OrderBy(p => p.Start).ThenBy(p => p.Length).ToList();
         if (ordered.Count <= 1)
         {
@@ -265,7 +281,22 @@ public static class MediaByteRanges
             return [];
         }
 
-        var merged = Merge(covered);
+        // 同 Merge：原生层先算，算不了再退回 C#。
+        var materialized = covered as IReadOnlyList<MediaByteRange> ?? covered.ToList();
+        return NativeRangeMath.TrySubtract(materialized, window, out var nativeMissing)
+            ? nativeMissing
+            : SubtractManagedOnly(materialized, window);
+    }
+
+    /// <summary>
+    /// C# 侧的求差实现（原生层不可用、或自检要拿它做对照时走这里）.
+    /// </summary>
+    /// <param name="covered">已覆盖区间.</param>
+    /// <param name="window">目标窗口.</param>
+    /// <returns>缺失区间.</returns>
+    internal static IReadOnlyList<MediaByteRange> SubtractManagedOnly(IReadOnlyList<MediaByteRange> covered, MediaByteRange window)
+    {
+        var merged = MergeManagedOnly(covered);
         var missing = new List<MediaByteRange>();
         var cursor = window.Start;
         foreach (var item in merged)
