@@ -14,10 +14,12 @@
         Background="{ThemeResource SmokeFillColorDefaultBrush}"
         CornerRadius="{StaticResource ControlCornerRadius}"
         RequestedTheme="Dark">
+        <!--  IsActive 必须跟真实加载态走：只改 Visibility 时 Shimmer 仍在跑动画  -->
         <base:Shimmer
             MinWidth="200"
             MinHeight="72"
             CornerRadius="{StaticResource ControlCornerRadius}"
+            IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
             Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
         <Button
             x:Name="WidgetButton"

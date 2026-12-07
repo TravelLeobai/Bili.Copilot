@@ -25,24 +25,24 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             CornerRadius="{StaticResource OverlayCornerRadius}"
-                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
 
                         <StackPanel Grid.Row="1" Spacing="12">
                             <base:Shimmer
                                 Height="40"
                                 HorizontalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Height="40"
                                 HorizontalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Height="40"
                                 HorizontalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                         </StackPanel>
 
                         <base:Shimmer
@@ -50,7 +50,7 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             CornerRadius="{StaticResource OverlayCornerRadius}"
-                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
 
                         <Grid
                             Grid.Row="1"
@@ -72,59 +72,59 @@
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Column="1"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Column="2"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Row="1"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Row="1"
                                 Grid.Column="1"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Row="1"
                                 Grid.Column="2"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Row="2"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Row="2"
                                 Grid.Column="1"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Row="2"
                                 Grid.Column="2"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                         </Grid>
                     </Grid>
                 </ControlTemplate>
@@ -153,7 +153,7 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             CornerRadius="{StaticResource OverlayCornerRadius}"
-                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
 
                         <Grid Grid.Row="1" RowSpacing="20">
                             <Grid.RowDefinitions>
@@ -164,13 +164,13 @@
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                             <base:Shimmer
                                 Grid.Row="1"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"
                                 CornerRadius="{StaticResource OverlayCornerRadius}"
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                         </Grid>
 
                         <base:Shimmer
@@ -178,7 +178,7 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             CornerRadius="{StaticResource OverlayCornerRadius}"
-                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
 
                         <base:Shimmer
                             Grid.Row="1"
@@ -186,7 +186,7 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             CornerRadius="{StaticResource OverlayCornerRadius}"
-                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsActive}" />
+                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=IsAnimating}" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
