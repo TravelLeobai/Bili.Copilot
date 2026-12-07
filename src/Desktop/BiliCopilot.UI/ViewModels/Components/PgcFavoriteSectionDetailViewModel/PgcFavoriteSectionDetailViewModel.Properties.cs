@@ -1,7 +1,5 @@
-// Copyright (c) Bili Copilot. All rights reserved.
+﻿// Copyright (c) Bili Copilot. All rights reserved.
 
-using BiliCopilot.UI.Models.Constants;
-using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
@@ -32,21 +30,6 @@ public sealed partial class PgcFavoriteSectionDetailViewModel
 
     [ObservableProperty]
     private List<PgcFavoriteStatus> _statusList;
-
-    /// <summary>
-    /// 分区稳定标识.
-    /// 追番/追剧这两个分区没有业务 Id，身份就是它们的 <see cref="Type"/>（枚举，前端固定两个），
-    /// 同样不依赖集合索引.
-    /// </summary>
-    public string SectionKey => $"pgc:{Type}";
-
-    /// <summary>
-    /// 分区标题（与侧栏条目上显示的文字同一个来源）.
-    /// </summary>
-    public string SectionTitle
-        => Type == PgcFavoriteType.Cinema
-            ? ResourceToolkit.GetLocalizedString(StringNames.MyFavoriteFilm)
-            : ResourceToolkit.GetLocalizedString(StringNames.MyFavoriteAnime);
 
     /// <summary>
     /// 列表已完成更新.

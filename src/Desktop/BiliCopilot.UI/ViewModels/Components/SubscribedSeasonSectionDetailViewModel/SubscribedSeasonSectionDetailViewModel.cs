@@ -45,18 +45,6 @@ public sealed partial class SubscribedSeasonSectionDetailViewModel : ViewModelBa
     public ObservableCollection<SeasonSubscriptionItemViewModel> Items { get; } = new();
 
     /// <summary>
-    /// 分区稳定标识.
-    /// 「订阅合集」是所有已订阅 UP 主合集汇总成的一个虚拟分区，没有单条业务 Id，
-    /// 身份就是这个分区本身，所以用固定 key（同样不依赖集合索引）.
-    /// </summary>
-    public string SectionKey => "sub:all";
-
-    /// <summary>
-    /// 分区标题.
-    /// </summary>
-    public string SectionTitle => "订阅合集";
-
-    /// <summary>
     /// 没有内容.
     /// </summary>
     [ObservableProperty]

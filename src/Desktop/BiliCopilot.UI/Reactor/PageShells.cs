@@ -146,13 +146,7 @@ public sealed class FavoritesShell : Component
 {
     private readonly FavoritesPageViewModel _viewModel;
     private readonly FavoritesPageSideHeader _sideHeader = new();
-
-    /// <summary>
-    /// 侧栏分区列表改由 Reactor 组件管：行结构与选中态都在 <see cref="FavoritesSectionList"/> 里算，
-    /// 行内容仍然复用原来的三个 XAML 侧栏项。外壳只负责把它放在第 2 行.
-    /// </summary>
-    private readonly FavoritesSectionListProps _sideListProps;
-
+    private readonly FavoritesPageSideBody _sideBody = new();
     private readonly FavoritesPageMainHeader _mainHeader = new();
     private readonly FavoritesPageMainBody _mainBody = new();
     private readonly Controls.Common.AiInterestBanner _banner = new();
@@ -167,7 +161,6 @@ public sealed class FavoritesShell : Component
     public FavoritesShell(FavoritesPageViewModel viewModel)
     {
         _viewModel = viewModel;
-        _sideListProps = new FavoritesSectionListProps(viewModel);
         _splitter = new Richasy.WinUIKernel.Share.Base.ColumnSplitter();
         // 传统 Binding 需要源实现 ICustomProperty，普通 ObservableObject 会抛 NotSupportedException，改成手动同步.
         _splitter.ColumnWidth = viewModel.NavColumnWidth;
@@ -195,7 +188,7 @@ public sealed class FavoritesShell : Component
                 [GridSize.Px(56), GridSize.Px(1), GridSize.Star()],
                 ViewLaterShell.Host(_sideHeader, control => control.ViewModel = vm).Grid(row: 0).Margin(0, 0, -6, 0),
                 ViewLaterShell.Divider().Grid(row: 1),
-                Component<FavoritesSectionList, FavoritesSectionListProps>(_sideListProps).Grid(row: 2).Margin(0, 0, -6, 0))
+                ViewLaterShell.Host(_sideBody, control => control.ViewModel = vm).Grid(row: 2).Margin(0, 0, -6, 0))
             : (Element)TextBlock(string.Empty);
 
         return Grid(

@@ -1,4 +1,4 @@
-// Copyright (c) Bili Copilot. All rights reserved.
+﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using CommunityToolkit.Mvvm.Input;
 using System.ComponentModel;
@@ -10,21 +10,6 @@ namespace BiliCopilot.UI.ViewModels.Items;
 /// </summary>
 public interface IFavoriteSectionDetailViewModel : INotifyPropertyChanged
 {
-    /// <summary>
-    /// 分区的稳定标识（业务身份，不是集合索引）.
-    /// <para>
-    /// Reactor 侧用它做 <c>WithKey</c>：分类刷新是「Sections.Clear() + 重建」，重建后是全新的
-    /// 视图模型实例，只有业务 Id 能让同一个收藏夹在前后两次渲染里认成同一行。
-    /// 用索引会让「插一个新收藏夹 / 删掉一个」把后面所有行的 key 都换掉，整列表重挂。
-    /// </para>
-    /// </summary>
-    string SectionKey { get; }
-
-    /// <summary>
-    /// 分区标题（侧栏显示的那一行文字）.
-    /// </summary>
-    string SectionTitle { get; }
-
     /// <summary>
     /// 首次加载数据.
     /// </summary>

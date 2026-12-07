@@ -1,4 +1,4 @@
-// Copyright (c) Bili Copilot. All rights reserved.
+﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -30,16 +30,6 @@ public sealed partial class UgcSeasonFavoriteSectionDetailViewModel
 
     [ObservableProperty]
     private Uri? _cover;
-
-    /// <summary>
-    /// 分区稳定标识：用合集（收藏夹）Id，不用集合索引.
-    /// </summary>
-    public string SectionKey => $"ugc:{Data.Id}";
-
-    /// <summary>
-    /// 分区标题.
-    /// </summary>
-    public string SectionTitle => Data.Title;
 
     /// <summary>
     /// 列表已完成更新.
