@@ -11,6 +11,8 @@
     xmlns:danmaku="using:BiliCopilot.UI.Controls.Danmaku"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
     xmlns:ic="using:FluentIcons.WinUI"
+    xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
     xmlns:items="using:BiliCopilot.UI.ViewModels.Items"
     xmlns:local="using:BiliCopilot.UI.Controls.Core"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -460,8 +462,21 @@
                                     Command="{x:Bind ViewModel.BackCommand, Mode=OneWay}"
                                     Style="{StaticResource LeftEdgeButtonStyle}"
                                     ToolTipService.ToolTip="{ext:Locale Name=Back}"
-                                    Visibility="{x:Bind ViewModel.UseIntegrationOperation, Mode=OneWay}">
-                                    <ic:SymbolIcon FontSize="14" Symbol="ArrowLeft" />
+                                    Visibility="{x:Bind ViewModel.UseIntegrationOperation, Mode=OneWay}"
+                                    PointerEntered="OnBackButtonPointerEntered"
+                                    PointerExited="OnBackButtonPointerExited">
+                                    <!-- 返回是「离开当前页」的动作，Back 源的 NormalToPointerOver / PointerOverToNormal 正好是这个语义.
+                                         没做系统动画时它会停在 Normal 帧，和原来的静态箭头一致. -->
+                                    <AnimatedIcon
+                                        x:Name="BackAnimatedIcon"
+                                        Width="14"
+                                        Height="14"
+                                        muxc:AnimatedIcon.State="Normal">
+                                        <animatedvisuals:AnimatedBackVisualSource />
+                                        <AnimatedIcon.FallbackIconSource>
+                                            <SymbolIconSource Symbol="Back" />
+                                        </AnimatedIcon.FallbackIconSource>
+                                    </AnimatedIcon>
                                 </Button>
                             </Grid>
                             <Button

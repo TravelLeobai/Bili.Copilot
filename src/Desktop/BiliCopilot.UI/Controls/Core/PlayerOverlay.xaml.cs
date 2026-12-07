@@ -652,6 +652,12 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         StatisticsHeader.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
+
+    private void OnBackButtonPointerEntered(object sender, PointerRoutedEventArgs e)
+        => Microsoft.UI.Xaml.Controls.AnimatedIcon.SetState(BackAnimatedIcon, "PointerOver");
+
+    private void OnBackButtonPointerExited(object sender, PointerRoutedEventArgs e)
+        => Microsoft.UI.Xaml.Controls.AnimatedIcon.SetState(BackAnimatedIcon, "Normal");
 }
 
 
