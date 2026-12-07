@@ -5,6 +5,7 @@ using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Resolvers;
 using BiliCopilot.UI.Services;
+using BiliCopilot.UI.Services.Mpv;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
@@ -98,6 +99,15 @@ public sealed partial class PlayerViewModel
                 configPath = await AppToolkit.EnsureMpvConfigExistAsync();
             }
 
+            // 适配器必须在 client 起来之前定下来：--d3d11-adapter / --vulkan-device 属于 gpu-context 选项，
+            // 等 gpu-api 定完再改就是重建输出链（和「运行期改 hwdec 掀掉 VSR」是同一个坑）.
+            // 解析只走 GpuMonitor 的 LUID 枚举，不另建一套设备选择；没指定或没命中就跟随 mpv 默认.
+            var gpuAdapterPlan = MpvGpuAdapterPolicy.Resolve(
+                decodeType,
+                !string.IsNullOrEmpty(configPath),
+                SettingsToolkit.ReadLocalSetting(SettingNames.D3D11AdapterName, "Auto"),
+                SettingsToolkit.ReadLocalSetting(SettingNames.VulkanDeviceName, "Auto"));
+
             var options = new MpvInitializeOptions
             {
                 UseConfig = false,
@@ -122,6 +132,41 @@ public sealed partial class PlayerViewModel
             // 新 client = 新一代：旧的（已排队/在飞的）调用全部失效，新的调用用新代号.
             BumpClientGeneration("新建 mpv client");
             Services.PlayerLifecycle.End($"PlayerVM#{LifecycleId}", "create-mpv-client", clientWatch);
+
+            // 真实适配器身份下发：值是 DXGI 枚举里读到的描述名（不是用户原始输入），
+            // mpv 用同一个名字就能落到同一块卡；未命中时 Effective* 为 null，保持 mpv 默认.
+            // 这一步只钉渲染/解码设备，gpu-api/hwdec 仍在下面按解码模式下发，两者互不覆盖.
+            // 下发失败只降级成「跟随默认」并留日志：适配器选错不该把整个播放链带崩.
+            try
+            {
+                if (gpuAdapterPlan.EffectiveD3D11Adapter is { Length: > 0 } d3d11Adapter)
+                {
+                    await Client.SetD3D11AdapterAsync(d3d11Adapter);
+                }
+                else if (gpuAdapterPlan.EffectiveVulkanDevice is { Length: > 0 } vulkanDevice)
+                {
+                    await Client.SetVulkanDeviceAsync(vulkanDevice);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "播放器：下发 GPU 适配器失败，本次跟随 mpv 默认");
+            }
+
+            logger.LogInformation(
+                "播放器：GPU 适配器 gpu-api={Api} requested={Requested} matched={Matched} applied={Applied} name={Name} luid={Luid}",
+                gpuAdapterPlan.GpuApi?.ToString().ToLowerInvariant() ?? "custom-config",
+                gpuAdapterPlan.WasPreferredRequested ? "true" : "false",
+                gpuAdapterPlan.AdapterMatched ? "true" : "false",
+                gpuAdapterPlan.AppliedTarget,
+                gpuAdapterPlan.Adapter?.Name ?? "system-default",
+                gpuAdapterPlan.Adapter?.LuidText ?? "-");
+
+            if (gpuAdapterPlan.WasPreferredRequested && !gpuAdapterPlan.AdapterMatched)
+            {
+                logger.LogWarning("播放器：设置里指定的 GPU 适配器没在 DXGI 枚举里找到，本次跟随 mpv 默认（不硬塞名字）");
+            }
+
             // 性能探针（三级）：检查点，进 PERFWM3:layout 的 detail 时间线（区分 mpv client 创建与后面建实例）.
             Services.PerfWidgetMountTrace.Mark("mpv-client-ready");
             Client.ErrorOccurred += OnClientErrorOccurred;

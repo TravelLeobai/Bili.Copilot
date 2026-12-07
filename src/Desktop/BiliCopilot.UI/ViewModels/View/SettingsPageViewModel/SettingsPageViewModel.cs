@@ -218,10 +218,12 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
                 GpuDevices.Add(name);
             }
 
-            var localD3D11Name = SettingsToolkit.ReadLocalSetting(SettingNames.D3D11AdapterName, "Auto");
-            D3D11AdapterName = GpuDevices.Contains(localD3D11Name) ? localD3D11Name : "Auto";
-            var localVulkanName = SettingsToolkit.ReadLocalSetting(SettingNames.VulkanDeviceName, "Auto");
-            VulkanDeviceName = GpuDevices.Contains(localVulkanName) ? localVulkanName : "Auto";
+            // 描述名大小写/首尾空白在驱动之间不统一：按 Ordinal 比会让一个有效名字被重置成 Auto，
+            // 用户看到下拉框「自己跳回去了」，播放器那边也就拿不到要钉的卡.
+            var localD3D11Name = SettingsToolkit.ReadLocalSetting(SettingNames.D3D11AdapterName, "Auto")?.Trim();
+            D3D11AdapterName = GpuDevices.FirstOrDefault(item => string.Equals(item, localD3D11Name, StringComparison.OrdinalIgnoreCase)) ?? "Auto";
+            var localVulkanName = SettingsToolkit.ReadLocalSetting(SettingNames.VulkanDeviceName, "Auto")?.Trim();
+            VulkanDeviceName = GpuDevices.FirstOrDefault(item => string.Equals(item, localVulkanName, StringComparison.OrdinalIgnoreCase)) ?? "Auto";
         }
 
         _isInitialized = true;
@@ -1061,10 +1063,25 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         => SettingsToolkit.WriteLocalSetting(SettingNames.TempPlaybackRate, value);
 
     partial void OnD3D11AdapterNameChanged(string value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.D3D11AdapterName, value);
+    {
+        // 初始化阶段会把读出来的值再赋一次：这时候写回等于把「还没校验的名字」固化进设置.
+        if (!_isInitialized)
+        {
+            return;
+        }
+
+        SettingsToolkit.WriteLocalSetting(SettingNames.D3D11AdapterName, string.IsNullOrWhiteSpace(value) ? "Auto" : value.Trim());
+    }
 
     partial void OnVulkanDeviceNameChanged(string value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.VulkanDeviceName, value);
+    {
+        if (!_isInitialized)
+        {
+            return;
+        }
+
+        SettingsToolkit.WriteLocalSetting(SettingNames.VulkanDeviceName, string.IsNullOrWhiteSpace(value) ? "Auto" : value.Trim());
+    }
 
     partial void OnQualityUnlockEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockEnabled, value);
