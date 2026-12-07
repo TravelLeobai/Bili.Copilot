@@ -57,16 +57,25 @@
             SelectionMode="Single">
             <ItemsView.ItemTemplate>
                 <DataTemplate x:DataType="items:IFavoriteSectionDetailViewModel">
+                    <!-- 行不再是一张浮起的卡片：透明底 + 底部 1px 细线，网格靠线撑住（见 docs/ui-design.md）。
+                         悬停与选中仍由 AppItemContainerStyle 的视觉状态负责，这里不重画。 -->
                     <ItemContainer
                         MinHeight="40"
                         Margin="8,0"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        Background="Transparent"
                         Style="{StaticResource AppItemContainerStyle}">
-                        <ContentControl
-                            Padding="12,0"
-                            VerticalAlignment="Center"
-                            Content="{x:Bind}"
-                            ContentTemplateSelector="{StaticResource Selector}" />
+                        <Grid>
+                            <ContentControl
+                                Padding="12,0"
+                                VerticalAlignment="Center"
+                                Content="{x:Bind}"
+                                ContentTemplateSelector="{StaticResource Selector}" />
+                            <Rectangle
+                                Height="1"
+                                Margin="12,0"
+                                VerticalAlignment="Bottom"
+                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </Grid>
                     </ItemContainer>
                 </DataTemplate>
             </ItemsView.ItemTemplate>
