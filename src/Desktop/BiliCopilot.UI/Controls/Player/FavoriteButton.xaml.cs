@@ -1,5 +1,7 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Controls.AnimatedVisuals;
 using Richasy.WinUIKernel.Share.Base;
 using System.Windows.Input;
 
@@ -10,11 +12,31 @@ namespace BiliCopilot.UI.Controls.Player;
 /// </summary>
 public sealed partial class FavoriteButton : LayoutUserControlBase
 {
+    /// <summary>Accept 源的「未勾选」状态名（不是 <c>Normal</c>，那个 marker 不存在）.</summary>
+    private const string IconStateOff = "NormalOff";
+
+    /// <summary>Accept 源的「已勾选」状态名.</summary>
+    private const string IconStateOn = "NormalOn";
+
+    /// <summary>
+    /// 收藏动画的视觉源：Accept（勾选）是 WinUI 内置的 8 个 AnimatedVisualSource 里语义最贴的一个
+    /// （收藏 = 勾选）。<b>静态只读字段</b>，全进程一份 —— AnimatedIcon.Source 是引用比较的，
+    /// 每帧 / 每个实例 new 一个会在过渡中途重建合成视觉，动画看起来像被掐断。
+    /// </summary>
+    private static readonly AnimatedAcceptVisualSource FavoriteVisualSource = new();
+
+    /// <summary>
+    /// 勾选动画的播放时长（NormalOff→NormalOn 的 Lottie 段大约 300ms，留一点余量再收起）。
+    /// </summary>
+    private static readonly TimeSpan IconAnimationDuration = TimeSpan.FromMilliseconds(420);
+
+    private DispatcherQueueTimer? _iconTimer;
+
     /// <summary>
     /// <see cref="IsFavorited"/> 的依赖属性.
     /// </summary>
     public static readonly DependencyProperty IsFavoritedProperty =
-        DependencyProperty.Register(nameof(IsFavorited), typeof(bool), typeof(FavoriteButton), new PropertyMetadata(default));
+        DependencyProperty.Register(nameof(IsFavorited), typeof(bool), typeof(FavoriteButton), new PropertyMetadata(default, OnIsFavoritedChanged));
 
     /// <summary>
     /// <see cref="Tip"/> 的依赖属性.
@@ -43,7 +65,15 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
     /// <summary>
     /// Initializes a new instance of the <see cref="FavoriteButton"/> class.
     /// </summary>
-    public FavoriteButton() => InitializeComponent();
+    public FavoriteButton()
+    {
+        InitializeComponent();
+        FavoriteAnimatedIcon.Source = FavoriteVisualSource;
+
+        // 起始帧停在不勾的那一帧：这样第一次 NormalOff→NormalOn 才有起点，
+        // 关掉系统动画时也只会静态显示「未勾选」这一帧，不会闪成勾。
+        AnimatedIcon.SetState(FavoriteAnimatedIcon, IconStateOff);
+    }
 
     /// <summary>
     /// 是否已收藏.
@@ -94,6 +124,69 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
     {
         InitializeCommand?.Execute(default);
         FavoriteTip.IsOpen = true;
+    }
+
+    private static void OnIsFavoritedChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (sender is FavoriteButton button && args.NewValue is bool isFavorited && args.OldValue is bool wasFavorited && isFavorited != wasFavorited)
+        {
+            button.PlayIconAnimation(isFavorited);
+        }
+    }
+
+    /// <summary>
+    /// 播一次勾选/取消动画：把 AnimatedIcon 亮起来、写一对真实存在的 marker，播完再收起。
+    /// <para>
+    /// AnimatedAcceptVisualSource 支持的是 <c>NormalOff</c> / <c>NormalOn</c> 这两个状态，
+    /// 以及 <c>NormalOffToNormalOn</c> / <c>NormalOnToNormalOff</c> 这些过渡 marker；
+    /// 没有 <c>Normal</c>、也没有 <c>…ToNormal_End</c>。写一个不存在的状态，AnimatedIcon 什么都不做
+    /// —— 原来的角标就栽在这里。
+    /// </para>
+    /// </summary>
+    private void PlayIconAnimation(bool favorited)
+    {
+        // 还没上树时不播：DP 可能在模板套用前就被绑定赋值，这时候合成视觉还没建好.
+        if (XamlRoot is null)
+        {
+            return;
+        }
+
+        StopIconAnimation();
+
+        // 先把状态摆到「起点帧」，再写终点状态，这样 AnimatedIcon 才认得成对的
+        // {from}To{to} 过渡段（关掉系统动画时它停在终点帧，也就是正确的勾/不勾静态图）.
+        AnimatedIcon.SetState(FavoriteAnimatedIcon, favorited ? IconStateOff : IconStateOn);
+        FavoriteAnimatedIcon.Visibility = Visibility.Visible;
+        AnimatedIcon.SetState(FavoriteAnimatedIcon, favorited ? IconStateOn : IconStateOff);
+
+        _iconTimer = DispatcherQueue.CreateTimer();
+        _iconTimer.Interval = IconAnimationDuration;
+        _iconTimer.IsRepeating = false;
+        _iconTimer.Tick += OnIconTimerTick;
+        _iconTimer.Start();
+    }
+
+    private void OnIconTimerTick(DispatcherQueueTimer sender, object args) => StopIconAnimation();
+
+    /// <summary>
+    /// 收起叠在上面的勾选图标，把星形留给静止状态.
+    /// </summary>
+    private void StopIconAnimation()
+    {
+        if (_iconTimer is not null)
+        {
+            _iconTimer.Stop();
+            _iconTimer.Tick -= OnIconTimerTick;
+            _iconTimer = null;
+        }
+
+        if (FavoriteAnimatedIcon is null)
+        {
+            return;
+        }
+
+        FavoriteAnimatedIcon.Visibility = Visibility.Collapsed;
+        AnimatedIcon.SetState(FavoriteAnimatedIcon, IconStateOff);
     }
 
     private void OnChecked(object sender, RoutedEventArgs e)

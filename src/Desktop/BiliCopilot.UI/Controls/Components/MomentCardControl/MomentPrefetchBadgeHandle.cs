@@ -21,6 +21,18 @@ namespace BiliCopilot.UI.Controls.Components;
 /// </summary>
 public sealed class MomentPrefetchBadgeHandle
 {
+    /// <summary>Accept 源的「未勾选」状态名。原来的 <c>"Normal"</c> 在这个源里根本不存在.</summary>
+    private const string IconStateOff = "NormalOff";
+
+    /// <summary>Accept 源的「已勾选」状态名.</summary>
+    private const string IconStateOn = "NormalOn";
+
+    /// <summary>
+    /// 勾选动画的视觉源。全进程一份：<c>AnimatedIcon.Source</c> 是引用比较的，
+    /// 每张卡都 new 一个会在过渡中途重建合成视觉（看起来像动画被掐断），也白占内存.
+    /// </summary>
+    private static readonly Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedAcceptVisualSource CheckVisualSource = new();
+
     private Border? _root;
     private TextBlock? _text;
     private ProgressRing? _ring;
@@ -76,7 +88,12 @@ public sealed class MomentPrefetchBadgeHandle
             Height = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _checkIcon.Source = new Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedAcceptVisualSource();
+        _checkIcon.Source = CheckVisualSource;
+        _checkIcon.FallbackIconSource = new SymbolIconSource { Symbol = Symbol.Accept };
+
+        // 起始帧停在不勾的那一帧：第一次 NormalOff→NormalOn 才有起点，
+        // 关掉系统动画时也只静态显示「未勾选」，不会先闪一下勾.
+        AnimatedIcon.SetState(_checkIcon, IconStateOff);
         if (accentForeground is not null)
         {
             _checkIcon.Foreground = accentForeground;
@@ -157,16 +174,19 @@ public sealed class MomentPrefetchBadgeHandle
 
         _crossIcon.Visibility = showCross ? Visibility.Visible : Visibility.Collapsed;
 
-        // 动画勾：每次从「空状态」切到 Normal 才会重播，所以先清再置.
+        // 动画勾：从「未勾选」帧切到「已勾选」帧，AnimatedIcon 才会播 NormalOffToNormalOn 那一段.
+        // 注意 Accept 源没有 "Normal" 这个 marker —— 写不存在的状态名时它什么都不做，
+        // 表现就是「勾是直接出现的、根本没动」（这就是修之前的样子）.
+        // 关掉系统动画时它会停在过渡的终点帧，也就是正确的「已勾选」静态图.
         if (showCheck && _checkIcon.Visibility != Visibility.Visible)
         {
-            AnimatedIcon.SetState(_checkIcon, string.Empty);
+            AnimatedIcon.SetState(_checkIcon, IconStateOff);
             _checkIcon.Visibility = Visibility.Visible;
-            AnimatedIcon.SetState(_checkIcon, "Normal");
+            AnimatedIcon.SetState(_checkIcon, IconStateOn);
         }
         else if (!showCheck)
         {
-            AnimatedIcon.SetState(_checkIcon, string.Empty);
+            AnimatedIcon.SetState(_checkIcon, IconStateOff);
             _checkIcon.Visibility = Visibility.Collapsed;
         }
 
