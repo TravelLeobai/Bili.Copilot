@@ -29,6 +29,16 @@ public sealed partial class VideoFavoriteSectionDetailViewModel
     private int _totalCount;
 
     /// <summary>
+    /// 分区稳定标识：用收藏夹 Id，不用集合索引.
+    /// </summary>
+    public string SectionKey => $"video:{Data.Id}";
+
+    /// <summary>
+    /// 分区标题.
+    /// </summary>
+    public string SectionTitle => Data.Title;
+
+    /// <summary>
     /// 是否为默认收藏夹（只有这一栏挂 AI 兴趣分析条）.
     /// </summary>
     public bool IsDefault { get; init; }
