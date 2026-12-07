@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <base:LayoutUserControlBase
     x:Class="BiliCopilot.UI.Controls.Player.FavoriteButton"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -23,6 +23,7 @@
                 HorizontalAlignment="Center"
                 HorizontalContentAlignment="Center"
                 VerticalContentAlignment="Center"
+                AutomationProperties.Name="{ext:Locale Name=Favorite}"
                 Checked="OnChecked"
                 Click="OnFavoriteButtonClick"
                 CornerRadius="24"
@@ -30,10 +31,35 @@
                 IsEnabled="True"
                 ToolTipService.ToolTip="{ext:Locale Name=Favorite}"
                 Unchecked="OnUnchecked">
-                <ic:SymbolIcon
-                    FontSize="16"
-                    IconVariant="{x:Bind IsFavorited, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
-                    Symbol="Star" />
+                <!--
+                    星形保留为常态图形；勾选动画用一个与它同尺寸、同位置的 AnimatedIcon 叠在上面，
+                    只在「收藏状态翻转」的那一小段时间可见（由代码亮起、播完收起），
+                    所以静止时的外观、尺寸、点击区域与改前完全一致。
+                    AnimatedAcceptVisualSource 是 WinUI 内置的 8 个源里语义最贴的一个：收藏 = 勾选。
+                    Source 在构造函数里从静态字段赋值（不在渲染期 new），Fallback 给 SymbolIconSource。
+                -->
+                <Grid
+                    Width="16"
+                    Height="16"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                    <ic:SymbolIcon
+                        x:Name="StarIcon"
+                        FontSize="16"
+                        IconVariant="{x:Bind IsFavorited, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
+                        Symbol="Star" />
+                    <AnimatedIcon
+                        x:Name="FavoriteAnimatedIcon"
+                        Width="16"
+                        Height="16"
+                        AutomationProperties.AccessibilityView="Raw"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed">
+                        <AnimatedIcon.FallbackIconSource>
+                            <SymbolIconSource Symbol="Accept" />
+                        </AnimatedIcon.FallbackIconSource>
+                    </AnimatedIcon>
+                </Grid>
             </ToggleButton>
             <TextBlock
                 HorizontalAlignment="Center"
