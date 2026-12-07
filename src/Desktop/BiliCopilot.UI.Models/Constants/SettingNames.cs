@@ -318,6 +318,14 @@ public enum SettingNames
     /// </para>
     /// </summary>
     PrefetchWhenQualityUnlocked,
+
+    /// <summary>
+    /// 空降助手：是否允许在全部官方 HTTPS 节点失联时，只读回退到官方明文 HTTP 镜像.
+    /// <para>
+    /// 默认关闭。写入（提交/投票）永远不走明文镜像，这个开关只影响读片段。
+    /// </para>
+    /// </summary>
+    SponsorBlockAllowHttpMirror,
 }
 
 

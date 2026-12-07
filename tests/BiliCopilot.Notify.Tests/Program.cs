@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Services.Notifications;
+using BiliCopilot.UI.Services.Sponsor;
 using System.Net;
 
 var checks = 0;
@@ -131,5 +132,267 @@ Check(NotificationPolicy.EvaluateSystemHealth(Health(pauseOnBatterySaver: false,
 Check(NotificationPolicy.EvaluateSystemHealth(Health(alwaysAllowed: true)) == NotificationSystemHealth.ReadyAlwaysAllowed, "始终允许应为 ReadyAlwaysAllowed");
 Check(NotificationPolicy.EvaluateSystemHealth(Health()) == NotificationSystemHealth.ReadySystemManaged, "默认应为 ReadySystemManaged");
 
+// ───────────────────────────── 空降助手节点 ─────────────────────────────
+Section("节点注册表：自定义地址归一化");
+
+Check(SponsorServerRegistry.TryNormalizeServerAddress(null, out var nullUri, out _) && nullUri is null, "空地址合法且归一化为 null");
+Check(SponsorServerRegistry.TryNormalizeServerAddress("   ", out _, out _), "空白地址也按空处理");
+Check(SponsorServerRegistry.TryNormalizeServerAddress("https://Example.COM/api", out var normalizedCustom, out var customIsHttps)
+    && normalizedCustom is not null
+    && normalizedCustom.AbsoluteUri == "https://example.com/api/"
+    && customIsHttps, "应补斜杠、转小写、保留路径");
+Check(SponsorServerRegistry.TryNormalizeServerAddress("https://example.com:8443", out var portUri, out _) && portUri!.AbsoluteUri == "https://example.com:8443/", "非默认端口应保留");
+Check(!SponsorServerRegistry.TryNormalizeServerAddress("ftp://example.com", out _, out _), "非 http(s) 协议应拒");
+Check(!SponsorServerRegistry.TryNormalizeServerAddress("https://user:pw@example.com", out _, out _), "带账号信息应拒");
+Check(!SponsorServerRegistry.TryNormalizeServerAddress("https://example.com/?a=1", out _, out _), "带查询串应拒");
+Check(!SponsorServerRegistry.TryNormalizeServerAddress("https://example.com/#x", out _, out _), "带片段应拒");
+Check(!SponsorServerRegistry.TryNormalizeServerAddress(new string('a', 300), out _, out _), "超长地址应拒");
+Check(!SponsorServerRegistry.TryNormalizeServerAddress("not a url", out _, out _), "非绝对地址应拒");
+Check(SponsorServerRegistry.TryNormalizeServerAddress("http://1.2.3.4:9876", out var httpUri, out var httpIsHttps) && !httpIsHttps && httpUri!.AbsoluteUri == "http://1.2.3.4:9876/", "HTTP 地址应合法但标记为非 HTTPS");
+
+Section("节点注册表：候选顺序与冷却");
+
+var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+var registry = new SponsorServerRegistry(clock);
+
+var healthy = registry.GetReadCandidates(null, allowHttpMirrorFallback: false);
+Check(healthy.Count == 3, "不开明文回退时只有 3 个 HTTPS 节点");
+Check(healthy.All(p => p.Scheme == Uri.UriSchemeHttps), "候选里不能出现明文节点");
+Check(healthy[0].Authority == "bsbsb.top", "第一个应是官方主站");
+
+var withHttp = registry.GetReadCandidates(null, allowHttpMirrorFallback: true);
+Check(withHttp.Count == 4 && withHttp[^1].Scheme == Uri.UriSchemeHttp, "开明文回退时明文节点排最后");
+
+Check(SponsorServerRegistry.ComputeCooldown(1) == TimeSpan.FromMinutes(2), "第一次失败冷却 2 分钟");
+Check(SponsorServerRegistry.ComputeCooldown(2) == TimeSpan.FromMinutes(4), "第二次失败冷却 4 分钟");
+Check(SponsorServerRegistry.ComputeCooldown(3) == TimeSpan.FromMinutes(8), "第三次失败冷却 8 分钟");
+Check(SponsorServerRegistry.ComputeCooldown(4) == TimeSpan.FromMinutes(16), "第四次失败冷却 16 分钟");
+Check(SponsorServerRegistry.ComputeCooldown(5) == TimeSpan.FromMinutes(30), "第五次失败应按上限 30 分钟");
+Check(SponsorServerRegistry.ComputeCooldown(50) == TimeSpan.FromMinutes(30), "次数再多也不超过上限");
+
+var primary = healthy[0];
+Check(registry.MarkNodeFailed(primary) == TimeSpan.FromMinutes(2), "MarkNodeFailed 应返回本次冷却");
+Check(registry.GetCooldownRemaining(primary) == TimeSpan.FromMinutes(2), "冷却剩余时间应可读");
+var afterFail = registry.GetReadCandidates(null, allowHttpMirrorFallback: false);
+Check(afterFail[0].Authority != "bsbsb.top", "失败的节点应被排到后面");
+Check(afterFail.Count == 3, "失败的节点仍留在候选里（兜底用）");
+
+// 冷却到期后应回到队首.
+clock.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1));
+Check(registry.GetCooldownRemaining(primary) == TimeSpan.Zero, "冷却到期后剩余应为 0");
+Check(registry.GetReadCandidates(null, false)[0].Authority == "bsbsb.top", "冷却到期应回到队首");
+
+// 连续失败要翻倍.
+registry.MarkNodeFailed(primary);
+clock.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1));
+registry.MarkNodeFailed(primary);
+Check(registry.GetCooldownRemaining(primary) > TimeSpan.FromMinutes(3), "连续第二次失败冷却应超过 4 分钟量级");
+
+// 成功一次就清空失败计数.
+registry.MarkNodeSucceeded(primary);
+Check(registry.GetCooldownRemaining(primary) == TimeSpan.Zero, "成功后应清掉冷却");
+Check(registry.GetReadCandidates(null, false)[0].Authority == "bsbsb.top", "成功后应回到队首");
+
+Section("节点注册表：写入目标只认 HTTPS");
+
+var writeDefault = registry.GetWriteTarget(null);
+Check(writeDefault.Scheme == Uri.UriSchemeHttps, "默认写入目标必须是 HTTPS");
+
+var writeCustomHttps = registry.GetWriteTarget("https://my.mirror.example");
+Check(writeCustomHttps.AbsoluteUri == "https://my.mirror.example/", "自定义 HTTPS 应作为写入目标");
+
+var writeCustomHttp = registry.GetWriteTarget("http://my.mirror.example");
+Check(writeCustomHttp.Scheme == Uri.UriSchemeHttps, "自定义 HTTP 地址不能当写入目标，必须回落到 HTTPS 节点");
+
+var writeGarbage = registry.GetWriteTarget("not a url");
+Check(writeGarbage.Scheme == Uri.UriSchemeHttps, "非法自定义地址也要回落到 HTTPS 节点");
+
+// 冷却里的 HTTPS 节点仍然是写入目标（写不能因为冷却就不发）。
+var allHttpsCooldown = new SponsorServerRegistry(clock);
+foreach (var node in SponsorServerRegistry.BuiltInNodes.Where(p => p.IsHttps))
+{
+    allHttpsCooldown.MarkNodeFailed(node.Address);
+}
+
+Check(allHttpsCooldown.GetWriteTarget(null).Scheme == Uri.UriSchemeHttps, "全部冷却时写入目标仍是 HTTPS");
+
+Section("节点注册表：OTA 清单解析");
+
+static byte[] Utf8(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+
+var validPayload = """
+    {"servers":{"data":{"version":7,"nodes":[
+      {"id":"a","address":"https://a.example","kind":"primary"},
+      {"id":"b","address":"https://b.example/path","kind":"mirror"},
+      {"id":"c","address":"http://c.example","kind":"mirror"}
+    ]}}}
+    """;
+Check(SponsorServerRegistry.TryParseOtaPayload(Utf8(validPayload), out var parsedOta) && parsedOta is not null, "合法清单应解析成功");
+Check(parsedOta!.Version == 7, "版本应解析正确");
+Check(parsedOta.Nodes.Count == 3, "三个节点都应解析出来");
+
+var barePayload = """{"version":3,"nodes":[{"id":"a","address":"https://a.example","kind":"primary"}]}""";
+Check(SponsorServerRegistry.TryParseOtaPayload(Utf8(barePayload), out var bareOta) && bareOta!.Version == 3, "裸清单（上游 servers.json 形态）也应解析");
+
+Check(!SponsorServerRegistry.TryParseOtaPayload(null, out _), "null 应拒");
+Check(!SponsorServerRegistry.TryParseOtaPayload([], out _), "空体应拒");
+Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("not json"), out _), "非 JSON 应拒");
+Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("[]"), out _), "数组根应拒");
+Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":0,"nodes":[]}"""), out _), "版本 0 应拒");
+Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":1,"nodes":[]}"""), out _), "没有节点应拒");
+Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":1,"nodes":[{"id":"a","address":"http://a.example","kind":"mirror"}]}"""), out _), "没有 HTTPS 节点应拒");
+Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":1,"nodes":[{"id":"a","address":"not a url","kind":"mirror"}]}"""), out _), "地址非法的清单应拒");
+
+var tooManyNodes = "{\"version\":2,\"nodes\":[" +
+    string.Join(',', Enumerable.Range(0, SponsorServerRegistry.MaxOtaNodes + 1).Select(p => $"{{\"id\":\"n{p}\",\"address\":\"https://n{p}.example\",\"kind\":\"mirror\"}}")) +
+    "]}";
+Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8(tooManyNodes), out _), "节点数超上限应整份拒掉");
+
+var oversized = new byte[SponsorServerRegistry.MaxOtaPayloadBytes + 1];
+Check(!SponsorServerRegistry.TryParseOtaPayload(oversized, out _), "超体积应拒");
+
+Section("节点注册表：清单版本单调与状态摘要");
+
+var snapRegistry = new SponsorServerRegistry(clock);
+Check(!snapRegistry.TryApplySnapshot(new SponsorServerSnapshot(SponsorServerRegistry.BuiltInVersion, SponsorServerRegistry.BuiltInNodes)), "同版本不应被采纳（防回滚）");
+Check(snapRegistry.TryApplySnapshot(parsedOta!), "更高版本应被采纳");
+Check(snapRegistry.CurrentSnapshot.Version == 7, "采纳后版本应更新");
+Check(snapRegistry.CurrentSnapshot.Nodes.Count == 3, "采纳后节点应替换");
+Check(!snapRegistry.TryApplySnapshot(new SponsorServerSnapshot(3, SponsorServerRegistry.BuiltInNodes)), "旧版本应拒");
+Check(!snapRegistry.TryApplySnapshot(new SponsorServerSnapshot(99, [new SponsorServerNode("only-http", new Uri("http://x.example/"), "mirror")])), "全是明文的清单应拒");
+
+var summary = snapRegistry.FormatStatusSummary(null, false);
+Check(summary.Contains("v7", StringComparison.Ordinal), "摘要应带清单版本");
+Check(summary.Contains("a.example", StringComparison.Ordinal), "摘要应带节点主机");
+Check(!summary.Contains("c.example", StringComparison.Ordinal), "不开明文回退时摘要不该列明文节点");
+Check(snapRegistry.FormatStatusSummary(null, true).Contains("c.example", StringComparison.Ordinal), "开明文回退时摘要要列明文节点");
+Check(snapRegistry.FormatStatusSummary("https://mine.example", false).Contains("mine.example", StringComparison.Ordinal), "自定义地址应出现在摘要里");
+
+Section("节点注册表：自定义地址独占候选");
+
+var isolatedRegistry = new SponsorServerRegistry(clock);
+var customCandidates = isolatedRegistry.GetReadCandidates("https://mine.example", allowHttpMirrorFallback: true);
+Check(customCandidates.Count == 1 && customCandidates[0].Authority == "mine.example", "自定义地址时只走这一台");
+
+// ───────────────────────────── 凭据隔离 / 写通道 ─────────────────────────────
+Section("凭据闸门");
+
+using (var readRequest = SponsorRequestGuard.CreateReadRequest(new Uri("https://bsbsb.top/api/skipSegments?videoID=BV1"), "UA/1"))
+{
+    Check(SponsorRequestGuard.IsCredentialClean(readRequest, out _), "我们自己造的读请求必须是干净的");
+    readRequest.Headers.TryAddWithoutValidation("Cookie", "SESSDATA=secret");
+    Check(!SponsorRequestGuard.IsCredentialClean(readRequest, out var offending), "偷偷加 Cookie 必须被识别");
+    Check(offending == "Cookie", "违规头名应回填");
+}
+
+using (var writeRequest = SponsorRequestGuard.CreateWriteRequest(new Uri("https://bsbsb.top/api/vote"), "UA/1", Utf8("{}")))
+{
+    Check(SponsorRequestGuard.IsCredentialClean(writeRequest, out _), "我们自己造的写请求必须是干净的");
+    Check(writeRequest.Headers.Authorization is null, "写请求不能带 Authorization");
+}
+
+Section("写通道：单发、不重试、HTTPS 强制");
+
+var writeRegistry = new SponsorServerRegistry(clock);
+var okHandler = new ScriptedHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+var okResult = await SponsorWriteChannel.SendOnceAsync(
+    new HttpClient(okHandler), writeRegistry, null, "api/skipSegments", Utf8("{}"), "UA/1", TimeSpan.FromSeconds(5), CancellationToken.None);
+Check(okResult.Status == SponsorWriteStatus.Sent, "200 应判 Sent");
+Check(okHandler.Calls == 1, "200 只应发一次");
+
+var serverErrorHandler = new ScriptedHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+var serverErrorResult = await SponsorWriteChannel.SendOnceAsync(
+    new HttpClient(serverErrorHandler), writeRegistry, null, "api/skipSegments", Utf8("{}"), "UA/1", TimeSpan.FromSeconds(5), CancellationToken.None);
+Check(serverErrorResult.Status == SponsorWriteStatus.OutcomeUnknown, "500 应判 OutcomeUnknown（不能当失败去重发）");
+Check(serverErrorHandler.Calls == 1, "500 也不能重发");
+
+var rateLimitedHandler = new ScriptedHandler(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+var rateLimitedResult = await SponsorWriteChannel.SendOnceAsync(
+    new HttpClient(rateLimitedHandler), writeRegistry, null, "api/skipSegments", Utf8("{}"), "UA/1", TimeSpan.FromSeconds(5), CancellationToken.None);
+Check(rateLimitedResult.Status == SponsorWriteStatus.OutcomeUnknown, "429 应判 OutcomeUnknown");
+Check(rateLimitedHandler.Calls == 1, "429 也不能重发");
+
+var rejectedHandler = new ScriptedHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest));
+var rejectedResult = await SponsorWriteChannel.SendOnceAsync(
+    new HttpClient(rejectedHandler), writeRegistry, null, "api/skipSegments", Utf8("{}"), "UA/1", TimeSpan.FromSeconds(5), CancellationToken.None);
+Check(rejectedResult.Status == SponsorWriteStatus.Rejected, "400 应判 Rejected");
+Check(rejectedHandler.Calls == 1, "400 只应发一次");
+
+var timeoutHandler = new SlowHandler();
+var timeoutResult = await SponsorWriteChannel.SendOnceAsync(
+    new HttpClient(timeoutHandler), writeRegistry, null, "api/skipSegments", Utf8("{}"), "UA/1", TimeSpan.FromMilliseconds(60), CancellationToken.None);
+Check(timeoutResult.Status == SponsorWriteStatus.OutcomeUnknown, "超时应判 OutcomeUnknown");
+Check(timeoutResult.Detail == "TimedOutAfterDispatch", "超时的原因标记应说明已发出");
+Check(timeoutHandler.Calls == 1, "超时后绝不能自动重发");
+
+var cancelled = new CancellationTokenSource();
+await cancelled.CancelAsync();
+var cancelledResult = await SponsorWriteChannel.SendOnceAsync(
+    new HttpClient(okHandler), writeRegistry, null, "api/skipSegments", Utf8("{}"), "UA/1", TimeSpan.FromSeconds(5), cancelled.Token);
+Check(cancelledResult.Status == SponsorWriteStatus.NotSent, "已取消应判 NotSent");
+
+// 自定义 HTTP 地址：写入仍然必须落到 HTTPS 节点。
+var captureHandler = new CapturingHandler();
+_ = await SponsorWriteChannel.SendOnceAsync(
+    new HttpClient(captureHandler), writeRegistry, "http://plain.example", "api/vote", Utf8("{}"), "UA/1", TimeSpan.FromSeconds(5), CancellationToken.None);
+Check(captureHandler.LastRequestUri is not null, "应真的发出一次");
+Check(captureHandler.LastRequestUri!.Scheme == Uri.UriSchemeHttps, "自定义 HTTP 地址不能让写入走明文");
+Check(captureHandler.LastRequestUri.Host != "plain.example", "写入不该发到用户的明文主机");
+
 Console.WriteLine();
 Console.WriteLine($"全部通过：{checks} 项断言");
+
+/// <summary>
+/// 可控时钟.
+/// </summary>
+internal sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
+{
+    private DateTimeOffset _now = start;
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    public void Advance(TimeSpan delta) => _now += delta;
+}
+
+/// <summary>
+/// 按脚本返回响应，并统计调用次数.
+/// </summary>
+internal sealed class ScriptedHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+{
+    public int Calls { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Calls++;
+        return Task.FromResult(responder(request));
+    }
+}
+
+/// <summary>
+/// 一直拖到被取消的处理器：用来验证「超时不重发」.
+/// </summary>
+internal sealed class SlowHandler : HttpMessageHandler
+{
+    public int Calls { get; private set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Calls++;
+        await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+        return new HttpResponseMessage(HttpStatusCode.OK);
+    }
+}
+
+/// <summary>
+/// 记录目标地址的处理器.
+/// </summary>
+internal sealed class CapturingHandler : HttpMessageHandler
+{
+    public Uri? LastRequestUri { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        LastRequestUri = request.RequestUri;
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+    }
+}

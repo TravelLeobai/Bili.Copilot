@@ -27,19 +27,53 @@
                     OffContent="关"
                     OnContent="开" />
             </base:SettingsCard>
-            <base:SettingsCard Description="SponsorBlock 数据源，可换 B 站专用镜像或自建实例" Header="片段数据服务器">
+            <base:SettingsCard Description="多节点自动故障切换：健康 HTTPS 节点优先，异常节点按指数退避冷却；可换 B 站专用镜像或自建实例" Header="片段数据服务器">
                 <base:SettingsCard.HeaderIcon>
                     <ic:SymbolIcon Symbol="Globe" />
                 </base:SettingsCard.HeaderIcon>
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <ComboBox MinWidth="240" SelectedIndex="{x:Bind ViewModel.SponsorServerIndex, Mode=TwoWay}">
-                        <ComboBoxItem Content="自动（自建镜像 → bsbsb → 官方）" />
-                        <ComboBoxItem Content="赞助官方 sponsor.ajay.app" />
-                        <ComboBoxItem Content="B站镜像 bsbsb.top" />
-                        <ComboBoxItem Content="自定义" />
-                    </ComboBox>
-                    <TextBox Width="260" PlaceholderText="https://example.com" Text="{x:Bind ViewModel.SponsorServerCustom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <ComboBox MinWidth="240" SelectedIndex="{x:Bind ViewModel.SponsorServerIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="自动（官方多节点 + 故障切换）" />
+                            <ComboBoxItem Content="赞助官方 sponsor.ajay.app" />
+                            <ComboBoxItem Content="B站镜像 bsbsb.top" />
+                            <ComboBoxItem Content="自定义" />
+                        </ComboBox>
+                        <TextBox
+                            Width="260"
+                            PlaceholderText="https://example.com"
+                            Text="{x:Bind ViewModel.SponsorServerCustom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <Button Command="{x:Bind ViewModel.ApplyCustomSponsorServerCommand, Mode=OneWay}" Content="应用" />
+                        <Button Command="{x:Bind ViewModel.ResetCustomSponsorServerCommand, Mode=OneWay}" Content="恢复默认" />
+                    </StackPanel>
+                    <TextBlock
+                        FontSize="11"
+                        Opacity="0.7"
+                        Text="{x:Bind ViewModel.SponsorServerStatusText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        FontSize="11"
+                        Opacity="0.7"
+                        Text="{x:Bind ViewModel.SponsorServerFeedbackText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
                 </StackPanel>
+            </base:SettingsCard>
+
+            <base:SettingsCard Description="当全部官方 HTTPS 节点都不可用时，允许只读回退到官方明文 HTTP 镜像（103.236.70.57:9876）；投票、提交等写入操作绝不走明文镜像" Header="允许只读回退官方 HTTP 镜像">
+                <base:SettingsCard.HeaderIcon>
+                    <ic:SymbolIcon Symbol="Warning" />
+                </base:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.AllowHttpMirrorFallback, Mode=TwoWay}" />
+            </base:SettingsCard>
+
+            <base:SettingsCard Description="从官方 /api/ota 拉取最新节点清单（24 小时自动一次、失败 6 小时重试；手动 15 秒限流），全挂时回退上游仓库快照" Header="节点清单">
+                <base:SettingsCard.HeaderIcon>
+                    <ic:SymbolIcon Symbol="ArrowSync" />
+                </base:SettingsCard.HeaderIcon>
+                <Button
+                    Command="{x:Bind ViewModel.RefreshSponsorServerListCommand, Mode=OneWay}"
+                    Content="更新节点清单"
+                    IsEnabled="{x:Bind ViewModel.CanRefreshSponsorServers, Mode=OneWay}" />
             </base:SettingsCard>
 
             <base:SettingsCard Description="开启后只提示不自动跳，由你点按钮决定" Header="手动模式">

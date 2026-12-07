@@ -5,8 +5,8 @@
       dotnet run (project) tests/BiliCopilot.Notify.Tests
 
     直接编译 src 里的**本体**（link），保证测的就是生产代码：
-    通知策略不依赖 WinUI / WinRT / DI 容器，所以能在这台普通 net11 控制台里跑。
-    这也是它被刻意写成「零依赖静态类」的原因。
+    通知策略、空降助手节点注册表、请求凭据闸门、写通道都不依赖 WinUI / WinRT / DI 容器，
+    所以能在这台普通 net11 控制台里跑。这也是它们被刻意写成「零依赖静态类」的原因。
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -23,6 +23,9 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Notifications\NotificationPolicy.cs" Link="Product\NotificationPolicy.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorServerRegistry.cs" Link="Product\SponsorServerRegistry.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorRequestGuard.cs" Link="Product\SponsorRequestGuard.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorWriteChannel.cs" Link="Product\SponsorWriteChannel.cs" />
   </ItemGroup>
 
 </Project>

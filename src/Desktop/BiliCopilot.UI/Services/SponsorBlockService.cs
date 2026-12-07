@@ -1,15 +1,16 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services.Sponsor;
+using BiliCopilot.UI.Toolkits;
+using Microsoft.Extensions.Logging;
+using Richasy.WinUIKernel.Share.Toolkits;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using BiliCopilot.UI.Models.Constants;
-using BiliCopilot.UI.Toolkits;
-using Microsoft.Extensions.Logging;
-using Richasy.WinUIKernel.Share.Toolkits;
 
 namespace BiliCopilot.UI.Services;
 
@@ -24,13 +25,17 @@ namespace BiliCopilot.UI.Services;
 /// 缓存键必须带 cid：上游按 bvid 查（B 站视频的时间点是整条的），
 /// 但仓储侧的「片段表」是按分 P 消费的 —— 只用 bvid 做键时，从第 1 P 换到第 3 P
 /// 会命中第 1 P 那次查询的结果，跳过点就落在错的地方。
+/// <para>
+/// 多节点（P2）：请求顺序、健康判定、冷却与动态清单都在
+/// <see cref="SponsorServerRegistry"/> 里；这里只负责「按候选顺序试、把结果喂回健康状态」。
+/// </para>
 /// </remarks>
 public static class SponsorBlockService
 {
     /// <summary>
     /// 官方实例（只含 YouTube 视频，B 站视频这里查不到，作为兜底）.
     /// </summary>
-    public const string OfficialServer = "https://sponsor.ajay.app";
+    public static readonly string OfficialServer = SponsorServerRegistry.OfficialUrl.TrimEnd('/');
 
     /// <summary>
     /// 小电视空降助手镜像（B 站专用）.
@@ -42,51 +47,65 @@ public static class SponsorBlockService
     /// </summary>
     public const string FallbackServer = "http://103.236.70.57:9876";
 
+    /// <summary>
+    /// 读取请求的重试次数上限（首次之外最多再试 2 次）.
+    /// <para>
+    /// 为什么是 2：一次查询最多 3 个请求位（1 首发 + 2 重试），
+    /// 在 8 秒超时下最坏 24 秒；再放宽就会拖住播放器的首帧取片段流程。
+    /// </para>
+    /// </summary>
+    public const int MaxReadRetries = 2;
+
+    private const string UserAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
     private static readonly HttpClient Client = CreateClient();
     private static readonly ConcurrentDictionary<string, (DateTime Time, IReadOnlyList<SponsorSegment> Segments)> Cache = new();
     private static readonly ConcurrentDictionary<string, string> BvidCache = new();
 
     /// <summary>
-    /// 默认服务器：优先小电视镜像，其次自建兜底，最后官方.
+    /// 全局节点注册表（进程内单例；清单缓存在 LocalState/SponsorBlock/ota-servers.json，
+    /// 路径由 <c>SponsorServerRegistryBootstrap</c> 在模块初始化时注入）.
     /// </summary>
-    public static string DefaultServer => FallbackServer;
+    public static SponsorServerRegistry Registry => SponsorServerRegistry.Shared;
 
     /// <summary>
-    /// 当前配置的服务器.
+    /// 默认服务器：官方主站（<c>bsbsb.top</c>）.
+    /// </summary>
+    public static string DefaultServer => MirrorServer;
+
+    /// <summary>
+    /// 当前配置的服务器（自定义地址优先；留空即自动）.
     /// </summary>
     public static string CurrentServer
     {
         get
         {
-            var server = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockServer, DefaultServer);
-            var normalized = NormalizeServer(server);
-            return string.IsNullOrWhiteSpace(normalized) ? DefaultServer : normalized;
+            var server = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockServer, string.Empty);
+            return SponsorServerRegistry.TryNormalizeServerAddress(server, out var normalized, out _) && normalized is not null
+                ? normalized.AbsoluteUri.TrimEnd('/')
+                : DefaultServer;
         }
     }
 
     /// <summary>
-    /// 依次尝试的服务器列表：配置项优先，其余按镜像顺序补齐.
+    /// 是否允许在 HTTPS 节点全部失联时，只读回退到官方明文镜像（默认关闭，写入永远不走明文）.
+    /// </summary>
+    public static bool AllowHttpMirrorFallback
+        => SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockAllowHttpMirror, false);
+
+    /// <summary>
+    /// 依次尝试的服务器列表（仅供展示/日志；真正的顺序由注册表按健康与冷却算）.
     /// </summary>
     public static IReadOnlyList<string> Servers
+        => new List<string>(
+            Registry.GetReadCandidates(CurrentCustomServer, AllowHttpMirrorFallback).Select(p => p.AbsoluteUri.TrimEnd('/')));
+
+    private static string? CurrentCustomServer
     {
         get
         {
-            var list = new List<string>();
-            void Add(string value)
-            {
-                var normalized = NormalizeServer(value);
-                if (!string.IsNullOrWhiteSpace(normalized) && !list.Contains(normalized, StringComparer.OrdinalIgnoreCase))
-                {
-                    list.Add(normalized);
-                }
-            }
-
-            // 实测可用性排序：自建镜像最稳，其次用户选定的，再往后是已失效的镜像与官方.
-            Add(FallbackServer);
-            Add(CurrentServer);
-            Add(MirrorServer);
-            Add(OfficialServer);
-            return list;
+            var raw = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockServer, string.Empty);
+            return string.IsNullOrWhiteSpace(raw) ? null : raw;
         }
     }
 
@@ -96,6 +115,7 @@ public static class SponsorBlockService
     /// </summary>
     /// <param name="id">aid 或已经拿到的 BV 号.</param>
     /// <param name="logger">日志.</param>
+    /// <returns>BVID；失败为 <c>null</c>.</returns>
     public static async Task<string?> ResolveBvidAsync(string id, ILogger? logger = null)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -157,10 +177,12 @@ public static class SponsorBlockService
         Cache.Clear();
         BvidCache.Clear();
     }
+
     /// <summary>
     /// 取指定视频的跳过片段.
     /// </summary>
     /// <param name="videoId">视频 BVID.</param>
+    /// <returns>片段表.</returns>
     public static Task<IReadOnlyList<SponsorSegment>> GetSegmentsAsync(string videoId)
         => GetSegmentsAsync(videoId, null, null);
 
@@ -169,6 +191,7 @@ public static class SponsorBlockService
     /// </summary>
     /// <param name="videoId">视频 BVID.</param>
     /// <param name="logger">日志.</param>
+    /// <returns>片段表.</returns>
     public static Task<IReadOnlyList<SponsorSegment>> GetSegmentsAsync(string videoId, ILogger? logger)
         => GetSegmentsAsync(videoId, null, logger);
 
@@ -178,11 +201,12 @@ public static class SponsorBlockService
     /// <param name="videoId">视频 BVID.</param>
     /// <param name="cid">分 P 的 cid；拿不到时传 null（此时缓存键退化为只有 bvid）.</param>
     /// <param name="logger">日志.</param>
+    /// <returns>片段表.</returns>
     public static async Task<IReadOnlyList<SponsorSegment>> GetSegmentsAsync(string videoId, string? cid, ILogger? logger)
     {
         if (string.IsNullOrWhiteSpace(videoId))
         {
-            return Array.Empty<SponsorSegment>();
+            return [];
         }
 
         // 缓存键带 cid：换 P 之后不能复用上一 P 的片段表（见类注释）.
@@ -197,8 +221,21 @@ public static class SponsorBlockService
         var categories = BuildCategoryArray();
         var actionTypes = BuildActionTypeArray();
         var prefix = ComputeHashPrefix(videoId);
-        foreach (var server in Servers)
+        var custom = CurrentCustomServer;
+        var allowHttp = AllowHttpMirrorFallback;
+        var candidates = Registry.GetReadCandidates(custom, allowHttp);
+
+        var dispatched = 0;
+        foreach (var server in candidates)
         {
+            // 有界重试：首发 + 最多 MaxReadRetries 次重试（冷却中的节点仍排在后面，是用来「兜底一次」的）.
+            if (dispatched > MaxReadRetries)
+            {
+                break;
+            }
+
+            dispatched++;
+
             // 1. 前缀接口（小电视空降助手的主路径）.
             var byPrefix = await TryQueryPrefixAsync(server, prefix, videoId, categories, actionTypes, logger);
             if (byPrefix is { Count: > 0 })
@@ -216,9 +253,11 @@ public static class SponsorBlockService
             }
         }
 
-        logger?.LogWarning("空降助手：所有服务器都没拿到片段（{VideoId}，cid={Cid}）", videoId, string.IsNullOrEmpty(cid) ? "?" : cid);
-        Cache[cacheKey] = (DateTime.Now, Array.Empty<SponsorSegment>());
-        return Array.Empty<SponsorSegment>();
+        // 所有节点都通了但都没数据，或者全都不通：两种都缓存空结果，5 分钟内不再打网络.
+        // 全都不通时冷却已经各自记过，下一次会从"健康的那些"开始试.
+        logger?.LogWarning("空降助手：所有候选节点都没拿到片段（{VideoId}，cid={Cid}，试了 {Count} 台）", videoId, string.IsNullOrEmpty(cid) ? "?" : cid, dispatched);
+        Cache[cacheKey] = (DateTime.Now, []);
+        return [];
     }
 
     /// <summary>
@@ -236,27 +275,59 @@ public static class SponsorBlockService
     /// 计算 SponsorBlock 用的哈希前缀：sha256(bvid) 的十六进制前 4 位.
     /// </summary>
     /// <param name="videoId">BVID.</param>
+    /// <returns>4 位十六进制前缀.</returns>
     public static string ComputeHashPrefix(string videoId)
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(videoId));
         var builder = new StringBuilder(64);
         foreach (var b in bytes)
         {
-            builder.Append(b.ToString("x2"));
+            _ = builder.Append(b.ToString("x2"));
         }
 
         return builder.ToString(0, 4);
     }
 
+    /// <summary>
+    /// 用户启用的类别集合（读设置；含固定启用的几个类别）.
+    /// <para>
+    /// 对外暴露是为了让合并/校验（<c>SegmentPlanner.Plan</c>）能把「用户关掉的类别」
+    /// 从四路来源的并集里一起剔掉 —— 原来只有 SponsorBlock 那一路在解析时过滤，
+    /// AI / 云端 / Bilijump 的路子绕过了这道闸.
+    /// </para>
+    /// </summary>
+    /// <returns>类别集合（大小写不敏感）.</returns>
+    public static IReadOnlySet<string> GetEnabledCategories() => GetEnabledCategorySet();
+
+    /// <summary>
+    /// 合并/校验阶段用的类别白名单：用户启用的类别 + 那些「没有独立类别开关」的来源类别.
+    /// <para>
+    /// 为什么不直接拿 <see cref="GetEnabledCategories"/> 去过滤四路来源的并集：
+    /// 那张集合只描述 SponsorBlock 的类别词表（sponsor / intro / outro …），
+    /// AI 与云端来源用的是 <c>ai</c> / <c>cloud</c>，它们由各自的总开关控制，
+    /// 拿前者过滤会把这两路整批删掉.
+    /// </para>
+    /// </summary>
+    /// <returns>白名单类别集合.</returns>
+    public static IReadOnlySet<string> GetPlanCategoryAllowList()
+    {
+        var set = new HashSet<string>(GetEnabledCategorySet(), StringComparer.OrdinalIgnoreCase)
+        {
+            "ai",
+            "cloud",
+        };
+        return set;
+    }
+
     private static async Task<IReadOnlyList<SponsorSegment>?> TryQueryPrefixAsync(
-        string server,
+        Uri server,
         string prefix,
         string videoId,
         string categories,
         string actionTypes,
         ILogger? logger)
     {
-        var url = $"{server}/api/skipSegments/{prefix}?categories={WebUtility.UrlEncode(categories)}&actionTypes={WebUtility.UrlEncode(actionTypes)}";
+        var url = new Uri(server, $"api/skipSegments/{prefix}?categories={WebUtility.UrlEncode(categories)}&actionTypes={WebUtility.UrlEncode(actionTypes)}");
         var content = await TryGetAsync(url, logger, server, "prefix");
         if (content is null)
         {
@@ -279,13 +350,13 @@ public static class SponsorBlockService
                     string.Equals(idNode.GetString(), videoId, StringComparison.OrdinalIgnoreCase))
                 {
                     var segments = ParseSegments(entry, logger);
-                    logger?.LogInformation("空降助手（{Server} 前缀接口）拿到 {Count} 段", server, segments.Count);
+                    logger?.LogInformation("空降助手（{Server} 前缀接口）拿到 {Count} 段", server.Authority, segments.Count);
                     return segments;
                 }
             }
 
-            logger?.LogInformation("空降助手（{Server} 前缀接口）没有该视频的记录", server);
-            return Array.Empty<SponsorSegment>();
+            logger?.LogInformation("空降助手（{Server} 前缀接口）没有该视频的记录", server.Authority);
+            return [];
         }
         catch (JsonException)
         {
@@ -294,13 +365,13 @@ public static class SponsorBlockService
     }
 
     private static async Task<IReadOnlyList<SponsorSegment>?> TryQueryVideoAsync(
-        string server,
+        Uri server,
         string videoId,
         string categories,
         string actionTypes,
         ILogger? logger)
     {
-        var url = $"{server}/api/skipSegments?videoID={WebUtility.UrlEncode(videoId)}&categories={WebUtility.UrlEncode(categories)}&actionTypes={WebUtility.UrlEncode(actionTypes)}";
+        var url = new Uri(server, $"api/skipSegments?videoID={WebUtility.UrlEncode(videoId)}&categories={WebUtility.UrlEncode(categories)}&actionTypes={WebUtility.UrlEncode(actionTypes)}");
         var content = await TryGetAsync(url, logger, server, "videoID");
         if (content is null)
         {
@@ -346,10 +417,10 @@ public static class SponsorBlockService
             }
             else
             {
-                segments = Array.Empty<SponsorSegment>();
+                segments = [];
             }
 
-            logger?.LogInformation("空降助手（{Server} videoID 接口）拿到 {Count} 段", server, segments.Count);
+            logger?.LogInformation("空降助手（{Server} videoID 接口）拿到 {Count} 段", server.Authority, segments.Count);
             return segments;
         }
         catch (JsonException)
@@ -358,30 +429,60 @@ public static class SponsorBlockService
         }
     }
 
-    private static async Task<string?> TryGetAsync(string url, ILogger? logger, string server, string mode)
+    /// <summary>
+    /// 发一次只读请求，并把结果喂回节点健康状态.
+    /// <para>
+    /// 哪些结局算「这台坏了」：连接失败 / 超时 / 5xx / 408 / 429。
+    /// 403、404 之类**不算**：那说明主机活着，只是这个路径不该走，换主机也没用.
+    /// </para>
+    /// </summary>
+    private static async Task<string?> TryGetAsync(Uri url, ILogger? logger, Uri server, string mode)
     {
         try
         {
             Debug.WriteLine($"[SponsorBlock] {mode} {url}");
-            using var response = await Client.GetAsync(url);
+            using var request = SponsorRequestGuard.CreateReadRequest(url, UserAgentString);
+            if (!SponsorRequestGuard.IsCredentialClean(request, out var offending))
+            {
+                // 这条不该发生（请求就是本文件造的），真发生说明有人往这里塞了头：拒绝发送.
+                logger?.LogWarning("空降助手请求带了非白名单头 {Header}，已阻止发送", offending);
+                return null;
+            }
+
+            using var response = await Client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                logger?.LogDebug("空降助手 {Server}（{Mode}）返回 404", server, mode);
+                Registry.MarkNodeSucceeded(server);
+                logger?.LogDebug("空降助手 {Server}（{Mode}）返回 404", server.Authority, mode);
                 return null;
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogDebug("空降助手 {Server}（{Mode}）返回 {Status}", server, mode, (int)response.StatusCode);
+                var status = (int)response.StatusCode;
+                if (status is 408 or 429 || status >= 500)
+                {
+                    var cooldown = Registry.MarkNodeFailed(server);
+                    logger?.LogInformation("空降助手 {Server}（{Mode}）返回 {Status}，冷却 {Minutes:F0} 分钟", server.Authority, mode, status, cooldown.TotalMinutes);
+                }
+                else
+                {
+                    // 主机活着：4xx 不是节点故障，别把好节点打进冷却.
+                    Registry.MarkNodeSucceeded(server);
+                    logger?.LogDebug("空降助手 {Server}（{Mode}）返回 {Status}", server.Authority, mode, status);
+                }
+
                 return null;
             }
 
+            Registry.MarkNodeSucceeded(server);
             return await response.Content.ReadAsStringAsync();
         }
         catch (Exception ex)
         {
-            // 这一台不通（镜像掐连接、域名解析不了、TLS 握手失败）就换下一台.
-            logger?.LogDebug(ex, "空降助手 {Server}（{Mode}）请求失败", server, mode);
+            // 这一台不通（镜像掐连接、域名解析不了、TLS 握手失败）就换下一台，并记一次失败.
+            var cooldown = Registry.MarkNodeFailed(server);
+            logger?.LogDebug(ex, "空降助手 {Server}（{Mode}）请求失败，冷却 {Minutes:F0} 分钟", server.Authority, mode, cooldown.TotalMinutes);
             return null;
         }
     }
@@ -449,37 +550,6 @@ public static class SponsorBlockService
         };
     }
 
-    /// <summary>
-    /// 用户启用的类别集合（读设置；含固定启用的几个类别）.
-    /// <para>
-    /// 对外暴露是为了让合并/校验（<c>SegmentPlanner.Plan</c>）能把「用户关掉的类别」
-    /// 从四路来源的并集里一起剔掉 —— 原来只有 SponsorBlock 那一路在解析时过滤，
-    /// AI / 云端 / Bilijump 的路子绕过了这道闸.
-    /// </para>
-    /// </summary>
-    /// <returns>类别集合（大小写不敏感）.</returns>
-    public static IReadOnlySet<string> GetEnabledCategories() => GetEnabledCategorySet();
-
-    /// <summary>
-    /// 合并/校验阶段用的类别白名单：用户启用的类别 + 那些「没有独立类别开关」的来源类别.
-    /// <para>
-    /// 为什么不直接拿 <see cref="GetEnabledCategories"/> 去过滤四路来源的并集：
-    /// 那张集合只描述 SponsorBlock 的类别词表（sponsor / intro / outro …），
-    /// AI 与云端来源用的是 <c>ai</c> / <c>cloud</c>，它们由各自的总开关控制，
-    /// 拿前者过滤会把这两路整批删掉.
-    /// </para>
-    /// </summary>
-    /// <returns>白名单类别集合.</returns>
-    public static IReadOnlySet<string> GetPlanCategoryAllowList()
-    {
-        var set = new HashSet<string>(GetEnabledCategorySet(), StringComparer.OrdinalIgnoreCase)
-        {
-            "ai",
-            "cloud",
-        };
-        return set;
-    }
-
     private static HashSet<string> GetEnabledCategorySet()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sponsor" };
@@ -511,32 +581,24 @@ public static class SponsorBlockService
     /// <summary>
     /// 只跳过真正该跳的动作：skip / mute / full 都要（mute 由播放器按静音处理）.
     /// </summary>
-    private static string BuildActionTypeArray() => ToJsonArray(new HashSet<string> { "skip", "mute", "full" });
+    private static string BuildActionTypeArray() => ToJsonArray(new[] { "skip", "mute", "full" });
 
     private static string ToJsonArray(IEnumerable<string> values)
         => $"[{string.Join(",", values.Select(p => $"\"{p}\""))}]";
 
-    private static string NormalizeServer(string? server)
-    {
-        if (string.IsNullOrWhiteSpace(server))
-        {
-            return string.Empty;
-        }
-
-        var root = server.Trim().TrimEnd('/');
-        if (root.EndsWith("/api", StringComparison.OrdinalIgnoreCase))
-        {
-            root = root[..^4];
-        }
-
-        return root;
-    }
-
     private static HttpClient CreateClient()
     {
-        var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All };
+        // UseCookies = false 是硬要求：默认 handler 会带 CookieContainer，
+        // 一旦复用内核那份 HttpClient，B 站 Cookie 就会被发到第三方节点.
+        var handler = new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+            UseCookies = false,
+            UseDefaultCredentials = false,
+            Credentials = null,
+        };
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgentString);
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
         return client;
     }
