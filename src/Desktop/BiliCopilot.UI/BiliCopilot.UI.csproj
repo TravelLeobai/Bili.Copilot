@@ -330,6 +330,8 @@
     <PackageReference Include="Markdig" />
     <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="Microsoft.UI.Reactor" />
+    <!-- 登录凭据用 Windows DPAPI 加密落盘（Services/Security） -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="Microsoft.Windows.CsWin32">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
