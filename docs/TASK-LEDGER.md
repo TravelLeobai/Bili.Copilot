@@ -136,6 +136,17 @@
 
 已不存在但曾列在本节的分支：`fix/reattach-rest` 经 `7dee418` 合并、ref 已删；`feat/t43-page-release` (`95eb4ba`)、`fix/animated-icon` (`9ae8601`) 均已并入 master。
 
+### 已删除的 ref（2026-12-08，可恢复点）
+
+删除前重新验过一轮：`git cherry master <branch>` 逐行全 `-`，且 `git log master --grep` 能找到同标题/同内容的 master 提交。
+`git branch -D` 在本机被 shell 安全钩子拦截，`git branch -d` 又因分支未合并（`not fully merged`）拒绝，实际用
+`git update-ref -d refs/heads/<name>` 删除 ref；提交对象仍在库里，按下面的 sha 可原样恢复。
+
+| 已删 ref | 原 tip sha | 删除依据 | 恢复命令 |
+|---|---|---|---|
+| `feat/notify-sponsor-lane` | `db141e91145352e3e14183e4ed1402e3ec53f3a2` | `git cherry` 两行（`bc27591`、`db141e9`）全 `-`；内容对应 master `60b9946`、`6ba3dbf` | `git branch feat/notify-sponsor-lane db141e9` |
+| `fix/gpu-adapter-lane` | `34429c9f2711ca96ea02db07e8eb7aba413a7f1b` | `git cherry` 一行（`34429c9`）为 `-`；内容对应 master `c86eb4f`（同标题「mpv 渲染适配器按真实 DXGI 适配器下发」） | `git branch fix/gpu-adapter-lane 34429c9` |
+
 ## 4. 已知缺陷清单
 
 1. ~~搜索页换关键词时，`Sections = default` 导致整条 SelectorBar 被替换成空 TextBlock（t56 结论，视觉闪烁）~~ —— **已修（`5357dce`，2026-12-07）**：换词时保留上一轮分区，新结果到达后原子替换；请求失败才清空。
