@@ -10,15 +10,41 @@
   而且「修复」也会失败（Register 0x80070057：manifest 不在包根/依赖不满足）。
 
   这里只改 Identity 那一行的 Version，别的 Version 一律不碰.
+
+  ⚠ 另一个反复踩过的坑（2026-12-08）：包是「loose layout」注册在**构建输出目录**上。
+  那个目录每构建一次就被改写，Windows 一比对文件哈希就认为包被篡改，
+  状态变成 "Modified, NeedsRemediation"，之后**任何启动都失败（AppModel-Runtime 事件 6 /
+  0x80073CFC）**，看起来就像「应用打不开了」。
+
+  所以现在默认先把构建产物复制到一个**稳定的部署目录**（`src\_build\deploy\<配置>`），
+  再从那里注册。这样重建只动构建目录，不会碰已注册的包。想恢复旧行为用 `-InPlace`.
 #>
 param(
     [string]$BinDir = (Join-Path $PSScriptRoot '..\src\_build\x64\Debug\BiliCopilot.UI\bin'),
     [string]$NewVersion = '',
+    [string]$DeployDir = '',
+    [switch]$InPlace,
     [switch]$NoRegister
 )
 
 $manifest = Join-Path $BinDir 'AppxManifest.xml'
 if (-not (Test-Path $manifest)) { throw "找不到 $manifest，先构建一次" }
+
+# 默认从稳定副本注册；-InPlace 时仍用构建目录（调试用，重建后需要重跑本脚本）
+if (-not $InPlace) {
+    if (-not $DeployDir) {
+        $flavor = if ($BinDir -match '\\Debug\\') { 'Debug' } else { 'Release' }
+        $DeployDir = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\src\_build')).Path "deploy\$flavor"
+    }
+    if (-not (Test-Path $DeployDir)) { New-Item -ItemType Directory -Path $DeployDir -Force | Out-Null }
+    Write-Host "复制到部署目录：$DeployDir"
+    # /MIR 保证删掉构建目录里已不存在的旧文件（否则旧的 xbf/dll 会让包内容对不上）
+    $null = robocopy $BinDir $DeployDir /MIR /NFL /NDL /NJH /NJS /NP
+    if ($LASTEXITCODE -ge 8) { throw "robocopy 失败，退出码 $LASTEXITCODE" }
+    $BinDir = $DeployDir
+    $manifest = Join-Path $BinDir 'AppxManifest.xml'
+    $global:LASTEXITCODE = 0
+}
 
 $text = Get-Content $manifest -Raw
 if ($NewVersion) {
