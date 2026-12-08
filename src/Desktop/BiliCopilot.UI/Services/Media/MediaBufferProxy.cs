@@ -252,7 +252,8 @@ public sealed class MediaProxyRegistration : IDisposable
 /// <param name="Requests">收到的请求数.</param>
 /// <param name="RangeRequests">返回过 206 的请求数.</param>
 /// <param name="UpstreamRequests">打到上游的请求数（含探测与重试）.</param>
-/// <param name="UpstreamRetries">上游重试次数.</param>
+/// <param name="UpstreamRetries">上游重试次数（只记走退避的那条路）.</param>
+/// <param name="DiagnoseAttempts">上游 403 换请求头/换 Range 的诊断尝试次数（与退避重试分开记）.</param>
 /// <param name="UpstreamBytes">从上游拉取的字节数.</param>
 /// <param name="Cache">缓存统计.</param>
 public readonly record struct MediaProxyStatistics(
@@ -262,6 +263,7 @@ public readonly record struct MediaProxyStatistics(
     long RangeRequests,
     long UpstreamRequests,
     long UpstreamRetries,
+    long DiagnoseAttempts,
     long UpstreamBytes,
     MediaCacheStatistics Cache)
 {
@@ -269,7 +271,7 @@ public readonly record struct MediaProxyStatistics(
     public override string ToString()
         => string.Create(
             CultureInfo.InvariantCulture,
-            $"port={Port} regs={ActiveRegistrations} reqs={Requests} 206={RangeRequests} upstream={UpstreamRequests} retries={UpstreamRetries} upBytes={UpstreamBytes / 1024}KiB | {Cache}");
+            $"port={Port} regs={ActiveRegistrations} reqs={Requests} 206={RangeRequests} upstream={UpstreamRequests} retries={UpstreamRetries} diag={DiagnoseAttempts} upBytes={UpstreamBytes / 1024}KiB | {Cache}");
 }
 
 /// <summary>
@@ -320,6 +322,7 @@ public sealed class MediaBufferProxy : IDisposable
     private long _rangeRequestCount;
     private long _upstreamRequests;
     private long _upstreamRetries;
+    private long _upstreamDiagnoseAttempts;
     private long _upstreamBytes;
 
     /// <summary>
@@ -672,6 +675,7 @@ public sealed class MediaBufferProxy : IDisposable
             Interlocked.Read(ref _rangeRequestCount),
             Interlocked.Read(ref _upstreamRequests),
             Interlocked.Read(ref _upstreamRetries),
+            Interlocked.Read(ref _upstreamDiagnoseAttempts),
             Interlocked.Read(ref _upstreamBytes),
             _cache.GetStatistics());
 
@@ -1463,6 +1467,10 @@ public sealed class MediaBufferProxy : IDisposable
             {
                 using var request = CreateUpstreamRequest(registration, range);
                 using var timeout = CreateUpstreamTimeout(ProxyToken);
+
+                // 诊断换头也是一次「打上游的重试」，但它不是退避重试：两条路分开计数，
+                // 才能看出这次 403 是被换头救回来的，还是被退避救回来的。
+                Interlocked.Increment(ref _upstreamDiagnoseAttempts);
                 Interlocked.Increment(ref _upstreamRequests);
                 using var response = await _upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 var status = (int)response.StatusCode;
