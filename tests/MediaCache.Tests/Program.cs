@@ -394,7 +394,12 @@ static void RegisterProxyTests()
         Assert.Equal(1000, body.Length, "响应体长度");
 
         var stats = fixture.Proxy.GetStatistics();
-        Assert.True(stats.UpstreamRetries >= 1, "应记到至少一次重试，实际 " + stats.UpstreamRetries);
+        Assert.True(
+            stats.UpstreamRetries + stats.DiagnoseAttempts >= 1,
+            "应记到至少一次上游重试（退避 " + stats.UpstreamRetries + " + 诊断 " + stats.DiagnoseAttempts + "）");
+
+        // 这条 403 是探测阶段换请求头救回来的，所以诊断计数必须有；只满足「总次数 >= 1」不算过。
+        Assert.True(stats.DiagnoseAttempts >= 1, "403 应由换头诊断救回，应记到诊断尝试，实际 " + stats.DiagnoseAttempts);
     });
 
     TestHost.Add("代理：重复登记同一条源会复用登记（不叠租约）", async () =>
