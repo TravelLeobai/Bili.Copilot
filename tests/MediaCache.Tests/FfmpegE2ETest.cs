@@ -27,6 +27,7 @@ internal static class FfmpegE2ETest
                 return;
             }
 
+            Console.WriteLine($"        ffmpeg 解析到：{ffmpeg}");
             var sample = EnsureSample(ffmpeg);
             if (sample is null)
             {
@@ -100,6 +101,11 @@ internal static class FfmpegE2ETest
         return single.Length <= 240 ? single : single[..240];
     }
 
+    /// <summary>
+    /// 按顺序找 ffmpeg：环境变量 → 源码树 → dist 产物 → 测试输出目录.
+    /// 环境变量指向的文件不存在时不算命中，继续往下找（保持原有行为，不抛异常）.
+    /// 路径全部从 <see cref="AppContext.BaseDirectory"/> 往上推导仓库根，不写死任何绝对路径.
+    /// </summary>
     private static string? ResolveFfmpeg()
     {
         var fromEnv = Environment.GetEnvironmentVariable("FFMPEG_PATH");
@@ -108,11 +114,52 @@ internal static class FfmpegE2ETest
             return fromEnv;
         }
 
-        var candidate = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory,
-            "..", "..", "..", "..", "..",
-            "src", "Desktop", "BiliCopilot.UI", "Assets", "ffmpeg", "x64", "ffmpeg.exe"));
-        return File.Exists(candidate) ? candidate : null;
+        var root = FindRepositoryRoot();
+        if (root is not null)
+        {
+            var sourceTree = Path.Combine(
+                root, "src", "Desktop", "BiliCopilot.UI", "Assets", "ffmpeg", "x64", "ffmpeg.exe");
+            if (File.Exists(sourceTree))
+            {
+                return sourceTree;
+            }
+
+            var distRoot = Path.Combine(root, "dist");
+            if (Directory.Exists(distRoot))
+            {
+                foreach (var folder in Directory.EnumerateDirectories(distRoot).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    var packaged = Path.Combine(folder, "Assets", "ffmpeg", "x64", "ffmpeg.exe");
+                    if (File.Exists(packaged))
+                    {
+                        return packaged;
+                    }
+                }
+            }
+        }
+
+        var bundled = Path.Combine(AppContext.BaseDirectory, "Assets", "ffmpeg", "x64", "ffmpeg.exe");
+        return File.Exists(bundled) ? bundled : null;
+    }
+
+    /// <summary>
+    /// 从测试输出目录往上找仓库根：同时有 src 和 tests 两层目录的那一级.
+    /// </summary>
+    private static string? FindRepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (Directory.Exists(Path.Combine(directory.FullName, "src"))
+                && Directory.Exists(Path.Combine(directory.FullName, "tests")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        return null;
     }
 
     private static string? EnsureSample(string ffmpeg)
