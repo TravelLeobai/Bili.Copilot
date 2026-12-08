@@ -104,3 +104,47 @@ c6c128e fix(app): 自定义入口补单实例重定向，修「连开两次两�
 2. `fix/gpu-adapter-lane` 与 `feat/notify-sponsor-lane` 的内容都已在 master，但 ref 因 cherry-pick/rebase 不构成祖先关系，`-d` 与 `--merged` 都不会放行；未强删，待人工确认。
 3. 测试 6 项通过、1 项（`MediaCache.Tests`）因合并前就存在的 csproj link 白名单缺失而构建失败，与本次三条 lane 无关。
 4. 未 push、未改动 .NET 版本 / NuGet 配置 / 包版本。
+
+## 2026-12-08 13:07 补充：白名单修复与真机验证
+
+### 1. `MediaCache.Tests` 编译白名单（已修）
+
+- 原错误：`MediaByteRange.cs(231,16): error CS0103: 当前上下文中不存在名称"NativeRangeMath"`（1 次）。
+- 原因：该 csproj `EnableDefaultCompileItems=false`，靠 `<Compile Include="..\..\src\..." Link="Product\..." />` 白名单逐个 link 产品源码；12-01 把字节区间运算下沉 Rust 时新增的 `NativeRangeMath.cs`、`MediaUrlFingerprint.cs` 没补进白名单。
+- 修复：只在 `<ItemGroup>` 里补两行，路径/风格与既有行一致（两文件都在 `src\Desktop\BiliCopilot.UI\Services\Media\`）：
+  - `NativeRangeMath.cs` → `Link="Product\NativeRangeMath.cs"`（紧跟 `MediaByteRange.cs`）
+  - `MediaUrlFingerprint.cs` → `Link="Product\MediaUrlFingerprint.cs"`（紧跟 `MediaBufferProxy.cs`；该文件被 `MediaBufferProxy` 的两处日志调用）
+- 未改测试逻辑、未改产品源码。补完这两行即编译通过，**无连锁缺失**（`NativeRangeMathSelfTest.cs` 不需要：它只被产品侧自检引用，测试项目里没有引用点）。
+
+### 2. 全量测试回归
+
+| 项目 | 类型 | 通过 | 失败 | 跳过 | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| `tests\MediaCache.Tests` | Exe 自检 | 68 | 1 | 1 | 白名单修完才跑起来；失败项见下；跳过项是找不到 `ffmpeg.exe` |
+| `tests\BiliCopilot.CommentPoll.Tests` | xunit | 84 | 0 | 0 | |
+| `tests\BiliCopilot.Diagnostics.Tests` | xunit | 23 | 0 | 0 | |
+| `tests\BiliCopilot.MpvCacheOptions.Tests` | xunit | 15 | 0 | 0 | |
+| `tests\BiliCopilot.Moment.Tests` | Exe 自检 | 205 | 0 | 0 | `dotnet run`，输出 “Passed 205 moment playback and timeline checks.” |
+| `tests\BiliCopilot.Notify.Tests` | Exe 自检 | 136 | 0 | 0 | `dotnet run`，输出 “全部通过：136 项断言” |
+| `tests\CredentialStore.Tests` | Exe 自检 | 4 | 0 | 0 | `dotnet run`，输出 “PASS 凭据存储自检 4/4” |
+
+`MediaCache.Tests` 的唯一失败项：
+
+```
+FAIL  代理：上游 403 退避重试后仍能取到数据
+        应记到至少一次重试，实际 0
+```
+
+两轮独立运行结果一致（68 通过 / 1 失败 / 69 项），不是 flaky。响应状态码 206 与 1000 字节的断言都通过，即“403 之后仍然取到数据”这个行为是好的；坏掉的只有 `stats.UpstreamRetries` 这个计数：`22fedd2` 引入「探测 403 换请求头 / 换 Range 诊断」（`DiagnoseHeaderVariantAsync`）之后，单个 403 在探测阶段就被换头重试吃掉并成功，不再走 `DownloadRangeAsync` 里那条会 `Interlocked.Increment(ref _upstreamRetries)` 的退避路径，于是计数器停在 0。属于计数器语义没跟上新恢复路径（或测试预期过时），本轮只补白名单，未动产品代码，如实留在这里。
+
+### 3. 真机验证（单实例）
+
+- 注册包：`Richasy.BiliCopilot.Dev_1.13.1.0_x64__g7ew4fxhv1f46`，`InstallLocation = src\_build\x64\Debug\BiliCopilot.UI\bin`，其中 `BiliCopilot.UI.exe` 时间戳 `2026-12-08 11:19:30`，晚于 master 的合并提交（11:08 / 11:16），跑的就是合并后的产物，故未重复注册。
+- 第一轮（`explorer.exe shell:AppsFolder\...!App` 后等 15s）：`BiliCopilot.UI` 1 个（PID 16876）+ `BiliCopilot.Visor` 1 个（PID 15472）。
+- 第二轮（再发一次同样的 AppsFolder 命令，等 10s）：PID 仍是 16876 / 15472，`UI` 计数 1、`Visor` 计数 1 —— **单实例通过**，第二次启动没有拉起第二个 UI 进程。
+- 窗口标题「哔哩助理」，进程无 WebView2 子进程，本次未做任何账号输入。近 15 分钟 `Application` 日志无 `Application Error` / `.NET Runtime` 事件。
+- 收尾已 `Get-Process BiliCopilot* | Stop-Process -Force`，剩余进程 0。
+
+### 4. worktree 清理
+
+`git worktree remove` 收掉三条已合并 lane 的 worktree：`E:\build-temp-dsh\wt-bm-dpapi`、`wt-bm-sponsor`、`wt-bm-single`（三条均干净删除，未触发 `--force`）。`git branch` 未做任何删除，`fix/notify-single-instance`、`feat/dpapi-credential-lane`、`feat/notify-sponsor-lane` 三个 ref 仍在；`wt-anim`、`wt-scroll-lane`、`wt-anim-lane`、`wt-image-lane`、`wt-rife-lane`、`wt-stab`、`wt-t43` 未动。
