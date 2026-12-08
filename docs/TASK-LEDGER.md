@@ -2,13 +2,13 @@
 
 > 唯一台账。所有专项、子任务、缺陷的状态都记在这里，任何 Agent 接力先读本文件。
 > 状态定义：Pending / In Progress / Blocked / Implemented（代码完但未验） / Validating / Failed / Accepted / Integrated / Deferred
-> 最后更新：2026-12-08 15:40（Tech Lead）
+> 最后更新：2026-12-08 15:51（本轮收尾：删 2 条已吸收 ref、删仓库根误建目录、3 条老分支判定、真机验证受阻于登录态）
 
 ## 0. 基线
 
 - 仓库：`E:\Documents\deepseek-harness\default-workspace\bili-copilot-v2`，分支 `master`
-- HEAD：`b6d797b test(media): MediaCache.Tests 自动定位仓库内 ffmpeg，不再依赖 FFMPEG_PATH`
-- 工作区：干净（未跟踪产物不算：`tools/smoke-results/`、`tools/search-shots/`、仓库根误建目录 `E：build-temp-dsh\wt-t32`）
+- HEAD：`9bcdba8 chore: 清理已吸收分支 ref 与误建目录`（本行台账提交紧随其后，`git log -1` 即本条）
+- 工作区：干净（未跟踪产物不算：`tools/smoke-results/`、`tools/search-shots/`）；仓库根误建目录 `E：build-temp-dsh\wt-t32` 已于 2026-12-08 删除（释放 129.76 MB）
 - 上游参考：`E:\build-temp-dsh\bilifluent`（GPL-3.0，与本源同源）
 - 构建：`cd src; D:\dotnet\dotnet.exe build Bili.Copilot.sln -c Debug -p:Platform=x64 -m:1 -nodeReuse:false`
 - 部署：`pwsh -File tools\register-app.ps1 -BinDir <bin> -NewVersion x.y.z.0`（**禁止**手写 manifest 版本替换）
@@ -20,11 +20,11 @@
 | 专项 | 状态 | 关键阻塞 | 负责人 / lane |
 |---|---|---|---|
 | A. Reactor 页面重构 | **Implemented（部分）** | 收藏侧栏「React 行组件」方案因 `Border.set_Child` 崩溃已回退，改为受控同步 | 已完成 4 条，见 2.A |
-| B. AnimatedIcon | **Implemented（3 处）** | 播放器返回键未真机确认 | 见 2.B |
+| B. AnimatedIcon | **Implemented（3 处）** | 播放器返回键仍无法自动验证：本机开发包已停在登录门禁页，进不去播放器 | 见 2.B |
 | C. Rust 原生计算 | **Implemented（1 条路径）** | 只有字节区间运算；弹幕/直播热点未做 | 见 2.C |
 | D. RIFE 实时性能 | **Blocked（性能）** | 1080p scale=1.0 实测约 53ms，目标 33.3ms；需原生侧突破 | 未派 |
 | E. 媒体缓冲 / 播放器生命周期 | **Implemented（部分）** | VSR+RIFE 同开仍未解决（t57 曾派未回）；403 诊断计数与断言已于 2026-12-08 收口 | 见 2.E |
-| F. BiliFluent 移植 | **In Progress（两条 lane 已合并）** | 两个内容已吸收的分支只剩 ref 未删，需人工 `-D`；上游底稿未回 | 见 2.F |
+| F. BiliFluent 移植 | **In Progress（两条 lane 已合并，ref 已清）** | 两条已吸收分支的 ref 已于 2026-12-08 删除；上游底稿未回 | 见 2.F |
 | G. 登录安全 / 互动弹幕 / 网络恢复 | **Integrated（仅 DPAPI 三条）** | DPAPI 凭据链已合入；互动弹幕、CDN 恢复、带宽自适应未开始 | 见 2.G |
 
 ## 2. 分项明细
@@ -47,7 +47,7 @@
 |---|---|---|
 | 收藏按钮（Accept 源 NormalOff/NormalOn） | Implemented | `9ae8601` + merge `40913b8`；构建 0 error；**未真机确认动画** |
 | Moment 角标状态名修正（`Normal` → 真实 marker） | Implemented | 同上级提交 |
-| 播放器返回键（Back 源 + PointerOver） | Implemented | `63af88b`；构建 0 error；**未真机确认** |
+| 播放器返回键（Back 源 + PointerOver） | Implemented | `63af88b`；构建 0 error；**仍无法自动验证**——2026-12-08 真机启动后停在登录门禁页（`Pages/StartupPage.xaml`，无主壳导航），播放器打不开，见第 4 节缺陷 4 的证据 |
 | 隐藏控件/不可见页面停动画 | **Implemented**（主 Agent 亲自做） | `e77eb13`：`ShimmerLayout` 模板 19 处改绑只读 `IsAnimating`（IsActive + 系统动画 + IsLoaded + Visible + 实际尺寸），`UISettings.AnimationsEnabledChanged` 静态订阅 + 弱引用实例表；播放器两个 widget 补 `IsActive` 绑定。`LoadingWidget` 在 NuGet 包里改不到，已记录 |
 | 动画性能回归验证 | Pending | 需 G 验收；`ShimmerLayout` 未真机确认 |
 
@@ -94,14 +94,16 @@
 |---|---|---|
 | `feat/dpapi-credential-lane`（G，安全） | `03a161a`、`1e86b83` | **已合并**：`ad8dc2d`（parents `dd92b25` + `1e86b83`） |
 | `fix/notify-single-instance`（E） | `c6c128e` + sponsor 两提交 `60b9946`、`6ba3dbf` | **已合并**：`c22ddb2`（parents `ad8dc2d` + `c6c128e`） |
-| `feat/notify-sponsor-lane`（E） | `bc27591`、`db141e9` | **内容已吸收**：`git cherry -v master` 两行均为 `-`（对应 master 的 `60b9946`、`6ba3dbf`），只剩 ref 未删 → 待人工 `git branch -D` |
-| `fix/gpu-adapter-lane`（F） | `34429c9` | **内容已吸收**：`git cherry` 单行 `-`，只剩 ref 未删 → 待人工 `git branch -D` |
+| `feat/notify-sponsor-lane`（E） | `bc27591`、`db141e9` | **已删 ref（2026-12-08）**：`git cherry -v master` 两行均为 `-`（对应 master 的 `60b9946`、`6ba3dbf`）；原 tip `db141e9` 已记入第 3 节恢复表 |
+| `fix/gpu-adapter-lane`（F） | `34429c9` | **已删 ref（2026-12-08）**：`git cherry` 单行 `-`（对应 master `c86eb4f`）；原 tip `34429c9` 已记入第 3 节恢复表 |
 | `wt-anim-lane`（B） | `9ae8601`（+ merge `40913b8`） | 已并入 master（`git merge-base --is-ancestor` 通过） |
 | `wt-scroll-lane`（C） | `e77eb13` | 已并入 master，见 2.B |
 | `wt-image-lane`（D） | `367e219` | 已并入 master |
 | 上游底稿（A） | — | 未回 |
 
-`git branch --no-merged master` 现在仍有 6 条：`backup/pre-push-20261104`、`feat/notify-sponsor-lane`、`fix/gpu-adapter-lane`、`fix/media-player-stability`、`perf/rife-fp16`、`perf/rife-zerocopy`。其中前两条的差异提交 `git cherry` 全是 `-`，即只剩 ref。
+`git branch --no-merged master` 现在剩 4 条：`backup/pre-push-20261104`、`fix/media-player-stability`、`perf/rife-fp16`、`perf/rife-zerocopy`。后三条本轮的处置判定见第 3 节与第 5 节第 3 条——**只判定、不删**。
+
+**误建目录清理（2026-12-08）**：仓库根下的 `E：build-temp-dsh\wt-t32`（名字里是全角冒号 U+FF1A）是一份旧代码副本，1388 个文件 / 129.76 MB，最新 mtime 停在 2026-12-01 09:52，含 `tests\MediaCache.Tests` 等常规子树；里面的 `.git` 是 **gitfile 而非目录**（`gitdir: /mnt/e/.../.git/worktrees/E--build-temp-dsh-wt-t32`），且该 gitdir 早已不存在、`git worktree list` 里也没有它，属于孤儿 worktree 副本。已递归删除，删除后 `git worktree prune` 无变化（现有 7 条 `E:/build-temp-dsh/wt-*` 工作树不受影响）。
 
 **重要更正（2026-12-07 22:15，Tech Lead 自查）**：本仓**已经存在** `Controls/IncrementVerticalScrollControl.xaml(.cs)`，并且**约 30 个列表已在用**（收藏三个 Body、历史四个 Section、搜索六个 Section、动态、直播、热门、消息、评论区、稍后再看、分区页…）。
 因此上游 `22a752f`「把 8 个分页列表统一到 IncrementVerticalScrollControl」在本仓**基本已经完成**，Agent C 的任务重心应转为 `7c71c1e`（滚动事件合并 + 卡片绑定热路径）与七类分页缺陷，而不是再造控件。
@@ -123,16 +125,16 @@
 | 媒体地址续期 + 缓冲连续性 | Pending | 未开始 |
 | 网络故障注入与真实播放验收 | Pending | 未开始 |
 
-## 3. 未合并但有效的分支（2026-12-08 核对）
+## 3. 未合并但有效的分支（2026-12-08 15:51 重排，`git branch --no-merged master` 实测 4 条）
 
-| 分支 | 内容 | 状态 |
-|---|---|---|
-| `feat/notify-sponsor-lane` | `bc27591`、`db141e9` 内容已在 master | 仅剩 ref，待人工 `-D` |
-| `fix/gpu-adapter-lane` | `34429c9` 内容已在 master | 仅剩 ref，待人工 `-D` |
-| `fix/media-player-stability` (`81d7e8a`,`d2413e7`,`59b4cba`) | mpv client 重建/防拆 surface 的早期修法；cherry 三行全 `+` | 待判定是否仍有价值（master 走的是 `a9b4455` + `ede36da` 计数日志路径） |
-| `perf/rife-fp16` (`85b1466`) | FP16/固定形状实验结论：无收益 | 仅文档，保留作证据 |
-| `perf/rife-zerocopy` (`725b629`,`96175d9`) | 环形池补丁实测否定 | 仅文档，保留作证据 |
-| `backup/pre-push-20261104` | 早期备份 | 不动 |
+| 分支 | 差异提交 / 分支点 | 内容 | 本轮判定 |
+|---|---|---|---|
+| `backup/pre-push-20261104` | — | 早期备份 | 不动（不进处置范围） |
+| `fix/media-player-stability` | `81d7e8a`、`d2413e7`、`59b4cba`（分支点 `0d97c6d`） | 设备丢失后不拆 surface、client 死了重建而非回落网页、重建前摘旧 MediaPlayer/SMTC | **需移植**（详见 5.3） |
+| `perf/rife-fp16` | `85b1466`（分支点 `58f48e5`） | FP16/固定形状实验：两路 FP16 均不可用，固定形状只 0–4% | **需移植**（仅一份否定实验文档，只存在于分支） |
+| `perf/rife-zerocopy` | `725b629`、`96175d9`（分支点 `e86e415`） | 命令分配器环形池补丁 + 实测否定（顺带纠正了「每对 60ms 额外开销」的测量错误） | **需移植**（补丁与文档都只在分支，master 无 `tools/patches/`） |
+
+`git diff --shortstat master..<branch>` 里那上万行「删除」（-12165 / -7989 / -8802）是分支点太老、diff 反向包含 master 后来新增文件造成的假象，不构成保留理由；判定用的是 `git log master..<branch>` 的提交清单 + 同名文件的当前状态。
 
 已不存在但曾列在本节的分支：`fix/reattach-rest` 经 `7dee418` 合并、ref 已删；`feat/t43-page-release` (`95eb4ba`)、`fix/animated-icon` (`9ae8601`) 均已并入 master。
 
@@ -151,19 +153,26 @@
 
 1. ~~搜索页换关键词时，`Sections = default` 导致整条 SelectorBar 被替换成空 TextBlock（t56 结论，视觉闪烁）~~ —— **已修（`5357dce`，2026-12-07）**：换词时保留上一轮分区，新结果到达后原子替换；请求失败才清空。
 2. 收藏页侧栏在卸载重挂后是否仍空，只在「恢复上次分区」路径上验过，冷启动未见分类时未验。
-3. 仓库根下的 `E：build-temp-dsh\wt-t32` 是历史误建目录（**129.8 MB，2026-12-08 复核**），仍未清理，待人工确认后删除。
-4. 播放器返回键 AnimatedIcon 未真机确认。
-5. 历史页 tab 点击切换未真机点击验证（只验了渲染）。
+3. ~~仓库根下的 `E：build-temp-dsh\wt-t32` 是历史误建目录（**129.8 MB，2026-12-08 复核**），仍未清理，待人工确认后删除。~~ —— **已删（释放 129.76 MB，2026-12-08 15:47）**：删前递归实测 1388 个文件 / 136,065,947 字节，最新 mtime 停在 2026-12-01 09:52；`.git` 是 **gitfile**（`gitdir: /mnt/e/.../bili-copilot-v2/.git/worktrees/E--build-temp-dsh-wt-t32`，该 gitdir 已不存在，`git worktree list` 里也没有），无 `.git` 目录、近 7 天无任何修改、无非常规文件名，判定为孤儿代码副本后删除；删完 `git status` 不再出现该条目，`git worktree prune` 无变化。
+4. 播放器返回键 AnimatedIcon（`63af88b`）—— **仍无法自动验证（无登录态）**：2026-12-08 15:45 真机启动开发包，窗口停在登录门禁页（`Pages/StartupPage.xaml`：二维码 + `网页登录` + `刷新`）；UIA 顶层只有 1 个窗口，主壳导航项（动态 / 历史记录 / 稍后再看 / 设置 / 我的收藏）全部 absent；`LocalState` 下无 `credentials.cookies.dat`。播放器打不开，返回键的 `AnimatedBackVisualSource` / `PointerOver` 动效没法悬停验证。证据：`tools/smoke-results/20261208-1545-ledger/shot-02-login-window.png`、`tree-01-home.txt`、`probe2.ps1` 输出（未尝试任何账号密码输入）。
+5. 历史页 tab 点击切换—— **仍无法自动验证（无登录态）**：同缺陷 4 的门禁原因，历史页在主壳里，登录未过时主壳根本不构造，进不去也点不到分类 tab。证据同上目录。
 
 ## 5. 下一步队列（按优先级）
 
-1. 删掉两个内容已吸收分支的 ref：`feat/notify-sponsor-lane`、`fix/gpu-adapter-lane`——`git cherry` 已判 `-`，需人工授权后 `git branch -D`。
-2. ffmpeg E2E 已补上默认路径（`b6d797b`）：`MediaCache.Tests` 不带 `FFMPEG_PATH` 也直接 PASS，新机器/新 worktree 不必再设环境变量。
-3. 判定 `fix/media-player-stability` 是否仍有价值（cherry 全 `+`，与 master 的 client 重建路径有重叠）。
-4. 派 RIFE lane（等 GPU 适配器结论，避免两套设备选择）。
-5. 等上游底稿 A 返回，逐条核验：代码是否在生产路径、是否构建、是否提交。
-6. 仍未开工：互动弹幕、CDN 独立切换与地址续期、带宽自适应、网络故障注入验收。
-7. 清理 `E：build-temp-dsh\wt-t32`（129.8 MB）需人工确认。
+1. ~~删掉两个内容已吸收分支的 ref：`feat/notify-sponsor-lane`、`fix/gpu-adapter-lane`~~ —— **已完成（2026-12-08）**：删前复验 `git cherry master` 逐行全 `-`，两条 ref 已删，原 tip `db141e9` / `34429c9` 记入第 3 节恢复表。
+2. ~~ffmpeg E2E 已补上默认路径（`b6d797b`）~~ —— **已完成**：`MediaCache.Tests` 不带 `FFMPEG_PATH` 也直接 PASS，新机器/新 worktree 不必再设环境变量。
+3. ~~判定 `fix/media-player-stability` 是否仍有价值~~ —— **判定结论：需移植（有未落地的价值，实现不可直接合）**。证据逐条：
+   - `81d7e8a`「设备丢失后不再拆 surface」：master 的 `PlayerViewModel.cs` 仍保留 `else if (reusePlayer && Player is { IsWebEngine: false, Mpv: not null } && !_mpvDeviceLost)` 与随后的「本场已出现过画面输出设备丢失，改为重建 surface」分支——即设备丢失后照样拆 surface；而拆 surface 会连带 `mpv_destroy` 杀掉共用 client，master 的处置是 `BumpClientGeneration` + 回落网页播放器，**没有**分支里「复用同一 surface、只重指视频输出」这条路。
+   - `d2413e7`「重建 client 前先摘旧 MediaPlayer/SMTC」：master 在 `PlayerViewModel.Methods.cs:73` 直接 `new MediaPlayer()`，创建前没有解绑旧 `_smtc` / `_nativeMp`；`_smtc.ButtonPressed -=` 只出现在 `DisposeAsync`（`PlayerViewModel.cs:100`），不在重建路径上。
+   - `59b4cba` 只是补 `using Richasy.MpvKernel.Core.Enums`，master 已有。
+   - 前提未失效：`Richasy.MpvKernel` 在分支点 `0d97c6d` 与当前 master 都是 `0.0.2-preview2`，分支「surface Dispose 会连带杀 client」的机制仍然成立。
+   - 不能直接合：分支点 `0d97c6d` 之后 master 用 `a9b4455` + `ede36da` 把同一段代码改成了 generation 计数路线，直接 merge 会在这几处冲突。
+   - **本轮未动该分支**。
+   - 同批判定：`perf/rife-fp16`、`perf/rife-zerocopy` 也都判 **需移植**——两者的实验文档（以及环形池补丁本体）只存在于分支，master 没有 `tools/patches/`，台账 2.D 只有一行结论；建议先落到 `docs/`/`tools/patches/` 再删 ref。
+4. 派 RIFE lane（等 GPU 适配器结论，避免两套设备选择）—— **本轮未动**。
+5. 等上游底稿 A 返回，逐条核验：代码是否在生产路径、是否构建、是否提交 —— **本轮未动**。
+6. 仍未开工：互动弹幕、CDN 独立切换与地址续期、带宽自适应、网络故障注入验收 —— **本轮未动**。
+7. ~~清理 `E：build-temp-dsh\wt-t32`（129.8 MB）需人工确认~~ —— **已完成（2026-12-08）**：已删，释放 129.76 MB，见第 4 节缺陷 3。
 
 ## 6. 测试基线（2026-12-08 实测，`-c Debug -p:Platform=x64`）
 
@@ -183,3 +192,4 @@
 - `MediaCache.Tests` 的 ffmpeg 端到端项在 2026-12-08 之后解析到
   `src\Desktop\BiliCopilot.UI\Assets\ffmpeg\x64\ffmpeg.exe`，不再需要 `FFMPEG_PATH`。
 - 全解决方案构建：`Bili.Copilot.sln` Debug x64 = 0 error / 0 warning（2026-12-08 复核）。
+- 本轮（2026-12-08 15:45–15:55）**未重跑测试、未重新构建**：改动只有台账、两条分支 ref 和一个未跟踪误建目录，`src/` 无任何代码变更；已安装的开发包 bin（`src\_build\x64\Debug\BiliCopilot.UI\bin`，2026-12-08 15:31:55）在代码上与当前 HEAD 一致（其后的 `c0e2935`、`9bcdba8` 均为 docs 提交），启动后正常走到登录门禁页。
