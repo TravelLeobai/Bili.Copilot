@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Services.Notifications;
 using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -30,19 +31,21 @@ public sealed partial class NotificationViewModel : ViewModelBase
     private async Task TryStartAsync()
     {
         var isNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsNotificationEnabled, true);
-        if (!isNotifyEnabled)
+        var isVideoNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsVideoMomentNotificationEnabled, true);
+
+        // 启动时把系统里的后台任务注册与当前设置对齐一次（幂等：间隔没变就原样保留）.
+        // 之所以放在这里而不是设置页：用户可能刚刚在系统设置里禁掉了后台权限，
+        // 只有真的跑一次 RequestAccessAsync 才能把状态刷成「被拒」.
+        _ = BackgroundNotificationRegistrar.SyncRegistrationAsync(isSignedIn: true);
+
+        if (!isNotifyEnabled || !isVideoNotifyEnabled)
         {
+            _timer?.Stop();
             return;
         }
 
-        if (_timer is null)
-        {
-            _timer = new DispatcherTimer();
-            _timer.Interval = TimeSpan.FromMinutes(15);
-            _timer.Tick += OnTimerTick;
-        }
-
-        if (!_timer.IsEnabled)
+        EnsureForegroundTimer();
+        if (!_timer!.IsEnabled)
         {
             _timer.Start();
         }
@@ -89,6 +92,71 @@ public sealed partial class NotificationViewModel : ViewModelBase
         if (_isTileSupport)
         {
             TileUpdateManager.CreateTileUpdaterForApplication().EnableNotificationQueue(true);
+        }
+    }
+
+    /// <summary>
+    /// 开关变化后同步前台轮询（设置页两个老开关走这里）.
+    /// </summary>
+    /// <param name="isEnabled">总开关是否打开.</param>
+    [RelayCommand]
+    private void SetPollingEnabled(bool isEnabled)
+    {
+        var videoEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsVideoMomentNotificationEnabled, true);
+        ApplyPollingState(isEnabled && videoEnabled);
+        _ = BackgroundNotificationRegistrar.SyncRegistrationAsync(isSignedIn: true);
+    }
+
+    /// <summary>
+    /// 间隔/后台开关变化后重新对齐：前台定时器间隔 + 系统后台任务注册.
+    /// </summary>
+    /// <returns>任务.</returns>
+    [RelayCommand]
+    private async Task SyncScheduleAsync()
+    {
+        var isNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsNotificationEnabled, true);
+        var isVideoNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsVideoMomentNotificationEnabled, true);
+
+        var interval = TimeSpan.FromMinutes(NotificationLocalSettings.ReadIntervalMinutes());
+        if (_timer is not null && _timer.Interval != interval)
+        {
+            _timer.Interval = interval;
+        }
+
+        ApplyPollingState(isNotifyEnabled && isVideoNotifyEnabled);
+        _ = await BackgroundNotificationRegistrar.SyncRegistrationAsync(isSignedIn: true);
+    }
+
+    private void ApplyPollingState(bool shouldPoll)
+    {
+        EnsureForegroundTimer();
+        if (shouldPoll)
+        {
+            if (!_timer!.IsEnabled)
+            {
+                _timer.Start();
+            }
+        }
+        else if (_timer is { IsEnabled: true })
+        {
+            _timer.Stop();
+        }
+    }
+
+    private void EnsureForegroundTimer()
+    {
+        var interval = TimeSpan.FromMinutes(NotificationLocalSettings.ReadIntervalMinutes());
+        if (_timer is null)
+        {
+            _timer = new DispatcherTimer
+            {
+                Interval = interval,
+            };
+            _timer.Tick += OnTimerTick;
+        }
+        else if (_timer.Interval != interval)
+        {
+            _timer.Interval = interval;
         }
     }
 

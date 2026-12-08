@@ -32,6 +32,22 @@ public static class AppStateStore
     }
 
     /// <summary>
+    /// 丢掉进程内缓存，下一次读会重新读文件.
+    /// <para>
+    /// 这个文件现在有两类读者：主界面进程，以及「关闭应用后后台通知」的 COM 后台任务进程。
+    /// 两边各自缓存一份字典时，后台写进去的基线/唤醒时间会被前台那份旧缓存覆盖
+    /// （前台下一次 <c>Set</c> 会把整张旧字典写回去）。跨进程读写前先调这里，代价是一次几十字节的读盘.
+    /// </para>
+    /// </summary>
+    public static void Reload()
+    {
+        lock (SyncRoot)
+        {
+            _cache = null;
+        }
+    }
+
+    /// <summary>
     /// 读一个字符串状态.
     /// </summary>
     /// <param name="key">键.</param>

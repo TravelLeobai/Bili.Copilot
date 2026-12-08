@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Pages;
 using BiliCopilot.UI.Pages.Overlay;
@@ -106,6 +106,9 @@ public sealed partial class AccountViewModel : ViewModelBase
     [RelayCommand]
     private async Task SignOutAsync()
     {
+        // 先撤掉系统里的后台任务：登出之后没有「关注的 UP 主」可查，
+        // 留着注册会让系统继续按时唤醒一个必然空转的进程（还会被用户当成"退不干净"）.
+        Services.Notifications.BackgroundNotificationRegistrar.Unregister("sign-out");
         await this.Get<IAuthenticationService>().SignOutAsync().ConfigureAwait(false);
         MyProfile = null;
         this.Get<AppViewModel>().RestartCommand.Execute(default);

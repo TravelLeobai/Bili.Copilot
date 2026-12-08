@@ -65,6 +65,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         HideWhenCloseWindow = SettingsToolkit.ReadLocalSetting(SettingNames.HideWhenCloseWindow, false);
         IsNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsNotificationEnabled, true);
         IsVideoMomentNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsVideoMomentNotificationEnabled, true);
+        LoadNotificationSettings();
         IsLiveStartNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsLiveStartNotificationEnabled, true);
         IsReplyNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsReplyNotificationEnabled, true);
         IsSeasonUpdateNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsSeasonUpdateNotificationEnabled, true);
@@ -78,6 +79,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         SponsorIncludeSelfPromo = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeSelfPromo, true);
         SponsorIncludeIntro = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeIntro, false);
         SponsorIncludeOutro = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeOutro, false);
+        LoadSponsorSettings();
         AdCloudEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AdCloudEnabled, false);
         AdCloudUrl = SettingsToolkit.ReadLocalSetting(SettingNames.AdCloudUrl, string.Empty);
         AiAdEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdEnabled, false);
@@ -570,12 +572,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     partial void OnHideWhenCloseWindowChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.HideWhenCloseWindow, value);
 
-    partial void OnIsNotificationEnabledChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.IsNotificationEnabled, value);
-
-    partial void OnIsVideoMomentNotificationEnabledChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.IsVideoMomentNotificationEnabled, value);
-
     partial void OnIsLiveStartNotificationEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.IsLiveStartNotificationEnabled, value);
 
@@ -737,35 +733,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
         SettingsToolkit.WriteLocalSetting(SettingNames.PlayerCdnServer, value);
         SettingsToolkit.WriteLocalSetting(SettingNames.CdnAutoSelect, false);
-    }
-
-    private static int ResolveSponsorServerIndex(string server)
-        => (server ?? string.Empty).TrimEnd('/') switch
-        {
-            "" or SponsorBlockService.FallbackServer => 0,
-            "https://sponsor.ajay.app" => 1,
-            "https://bsbsb.top" or "https://bsbsb.top/api" => 2,
-            _ => 3,
-        };
-
-    partial void OnSponsorServerIndexChanged(int value)
-    {
-        var server = value switch
-        {
-            0 => SponsorBlockService.DefaultServer,
-            1 => "https://sponsor.ajay.app",
-            2 => "https://bsbsb.top",
-            _ => string.IsNullOrWhiteSpace(SponsorServerCustom) ? SponsorBlockService.DefaultServer : SponsorServerCustom,
-        };
-
-        SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockServer, server);
-    }
-    partial void OnSponsorServerCustomChanged(string value)
-    {
-        if (SponsorServerIndex == 3 && !string.IsNullOrWhiteSpace(value))
-        {
-            SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockServer, value);
-        }
     }
 
     partial void OnSponsorManualModeChanged(bool value)

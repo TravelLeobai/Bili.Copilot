@@ -90,9 +90,13 @@ public sealed partial class SettingsPageViewModel
     private bool _hideWhenCloseWindow;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationToggleEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationDetailEnabled))]
     private bool _isNotificationEnabled;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationToggleEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationDetailEnabled))]
     private bool _isVideoMomentNotificationEnabled;
 
 

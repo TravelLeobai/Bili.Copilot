@@ -43,6 +43,59 @@
                 </base:SettingsCard.HeaderIcon>
                 <ToggleSwitch IsEnabled="{x:Bind ViewModel.IsNotificationEnabled, Mode=OneWay}" IsOn="{x:Bind ViewModel.IsReplyNotificationEnabled, Mode=TwoWay}" />
             </base:SettingsCard>
+
+            <!--
+                关闭应用后后台通知（系统托管）：默认关闭，必须用户显式打开。
+                三项细设置只在「视频动态 + 后台通知」都打开时可点，避免出现「开了间隔但根本没开后台」的错觉。
+            -->
+            <base:SettingsCard
+                Description="由 Windows 系统定时唤醒检查新视频动态，不常驻后台进程、空闲不占内存（默认关闭）"
+                Header="关闭应用后后台通知">
+                <base:SettingsCard.HeaderIcon>
+                    <ic:SymbolIcon Symbol="History" />
+                </base:SettingsCard.HeaderIcon>
+                <ToggleSwitch
+                    IsEnabled="{x:Bind ViewModel.IsBackgroundNotificationToggleEnabled, Mode=OneWay}"
+                    IsOn="{x:Bind ViewModel.IsBackgroundNotificationEnabled, Mode=TwoWay}" />
+            </base:SettingsCard>
+            <base:SettingsCard Description="系统会按省电与网络策略在设定间隔附近调度，并非精确到秒" Header="后台检查间隔">
+                <base:SettingsCard.HeaderIcon>
+                    <ic:SymbolIcon Symbol="Clock" />
+                </base:SettingsCard.HeaderIcon>
+                <ComboBox
+                    MinWidth="136"
+                    IsEnabled="{x:Bind ViewModel.IsBackgroundNotificationDetailEnabled, Mode=OneWay}"
+                    SelectedIndex="{x:Bind ViewModel.BackgroundNotificationIntervalIndex, Mode=TwoWay}">
+                    <ComboBoxItem Content="每 30 分钟" />
+                    <ComboBoxItem Content="每 1 小时" />
+                    <ComboBoxItem Content="每 2 小时" />
+                    <ComboBoxItem Content="每 4 小时" />
+                </ComboBox>
+            </base:SettingsCard>
+            <base:SettingsCard Description="配合 Windows 节能模式与系统后台高开销提示，在省电时自动跳过检查" Header="省电模式时暂停后台检查">
+                <base:SettingsCard.HeaderIcon>
+                    <ic:SymbolIcon Symbol="BatterySaver" />
+                </base:SettingsCard.HeaderIcon>
+                <ToggleSwitch
+                    IsEnabled="{x:Bind ViewModel.IsBackgroundNotificationDetailEnabled, Mode=OneWay}"
+                    IsOn="{x:Bind ViewModel.PauseBackgroundNotificationOnBatterySaver, Mode=TwoWay}" />
+            </base:SettingsCard>
+            <base:SettingsCard Header="系统通知与后台权限">
+                <base:SettingsCard.HeaderIcon>
+                    <ic:SymbolIcon Symbol="Shield" />
+                </base:SettingsCard.HeaderIcon>
+                <base:SettingsCard.Description>
+                    <TextBlock
+                        MaxWidth="520"
+                        AutomationProperties.LiveSetting="Polite"
+                        Text="{x:Bind ViewModel.NotificationSystemStatusText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
+                </base:SettingsCard.Description>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Command="{x:Bind ViewModel.OpenSystemNotificationSettingsCommand, Mode=OneWay}" Content="通知设置" />
+                    <Button Command="{x:Bind ViewModel.OpenSystemBackgroundSettingsCommand, Mode=OneWay}" Content="后台权限" />
+                </StackPanel>
+            </base:SettingsCard>
         </base:SettingsExpander.Items>
     </base:SettingsExpander>
 </local:SettingsPageControlBase>
