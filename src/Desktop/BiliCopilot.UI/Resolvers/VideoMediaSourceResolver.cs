@@ -456,6 +456,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 // mpv 报 Could not resolve hostname、网页播放器报 no supported sources，用户侧就是「转两下报错」。
                 // 验活失败就**不用这次解锁结果**，落到下面常规地址选择（那里会挑到能用的节点）.
                 var unlockUsable = true;
+                var audioFallbackToNormal = false;
                 if (unlockedVideo is not null
                     && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer))
                 {
@@ -478,6 +479,13 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
                 // 音轨也要验：实测视频地址换好节点后，音频那条还挂在被劫持的 mirrorhw 上，
                 // mpv 直接 Could not resolve hostname → 整场回落网页播放器.
+                //
+                // 但**音轨不可用不该连坐视频**：DASH 的视频轨和音频轨是两条独立流，
+                // 视频拿到 4K、音轨退回常规地址（那里本来就有 30280）完全合法。
+                // 2026-12-09 实测：解锁回的音频被 CdnAccelerator 换成 mcdn 的 bound 地址
+                // （`*.mcdn.bilivideo.cn:8082`，签名与主机名绑定，TryRebindAsync 明确排除），
+                // 验活必然失败；原来这里置 unlockUsable=false，于是连已经验活通过的 4K 视频一起丢掉，
+                // 用户看到的就是「画质解锁没生效」。
                 if (unlockUsable && unlockedAudio is not null
                     && !await PlayUrlOptimizer.IsPlayableAsync(unlockedAudio, userAgent, referer))
                 {
@@ -489,17 +497,29 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     }
                     else
                     {
-                        logger.LogWarning("画质解锁音轨不可用，本次改用常规地址：{Host}", unlockedAudio);
-                        LastUnlockSummary = "否（解锁音轨不可用）";
-                        LastUnlockDiagnostic = unlockedAudio;
-                        unlockUsable = false;
+                        logger.LogWarning(
+                            "画质解锁音轨不可用，保留解锁视频、音轨退回常规地址：{Host}",
+                            unlockedAudio);
+                        // null 交给下游：它会用常规 playurl 里的音轨（mpv 侧是独立的 audio track）。
+                        unlockedAudio = null;
+                        audioFallbackToNormal = true;
                     }
                 }
 
                 if (unlockUsable)
                 {
+                if (audioFallbackToNormal && unlockedAudio is null && aSeg is not null)
+                {
+                    // 解锁视频 + 常规音轨：DASH 里视频轨与音频轨是两条独立流，
+                    // mpv 会把它们当两条 track 用，混用合法。
+                    unlockedAudio = await PlayUrlOptimizer.PickPlayableUrlAsync(
+                        aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger);
+                }
+
                 SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality);
-                LastUnlockSummary = $"是（第三方服务器，qn={(unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality)}）";
+                LastUnlockSummary = audioFallbackToNormal
+                    ? $"是（第三方服务器，qn={(unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality)}，音轨走常规）"
+                    : $"是（第三方服务器，qn={(unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality)}）";
                 _unlockedQuality = unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality;
                 _unlockedWidth = unlocked.Width;
                 _unlockedHeight = unlocked.Height;
