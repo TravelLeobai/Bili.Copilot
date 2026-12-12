@@ -1211,6 +1211,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 oldQn,
                 recovery.AudioQualityId,
                 "cancelled");
+            // cancelled（换集/关窗）不计入恢复次数上限，否则三次换集就把 MediaRefreshRecoveryLimit 耗尽，
+            // 真正需要续期时反而不给做了。
+            _mediaRefreshRecoveryCount--;
         }
         catch (Exception ex)
         {
@@ -1225,7 +1228,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         var staged = result.HasAny && _sourceResolver is not null
             && _sourceResolver.TryStageRefreshedAddress(result.VideoUrl, result.AudioUrl);
 
-        // 判据日志（P3）：旧/新 qn 都来自发起播放时的快照，实际必然相等 —— 它的用途是**可自证没降档**.
+        // 判据日志（P3）：旧/新 qn 都取发起播放时的快照，二者必然相等 —— **它不能用来证明没降档**；
+        // 真正的证据是下一行的 结果=ok/fail 与 原因=（quality-signature-changed / segment-missing / stage-rejected）。
         logger.LogInformation(
             "媒体地址续期：原因=read-failure 旧qn={OldQn} 新qn={NewQn} 位置={Position:F1}s 结果={Result}{Extra}",
             oldQn,
