@@ -483,3 +483,22 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 **因此 t92 ④ 的正确验证方法**：用 UIA **真的去点设置页那个开关**（不是外部写存储），再查 `BackgroundTaskRegistration.AllTasks`。外部预置必须写 `app-state.json` 的 `BgNotify.Enabled` 才等效——写 WinRT `LocalSettings` 是另一个容器，当然无效。
 
 **这一条与今晚另外两次误判同类**（`+0x9dbd` 归错到设置页、僵尸归错到「会话恢复」）：**先确认「我写的和产品读的是不是同一处」再下结论**。已写入流程教训。
+
+### 交接快照（2026-12-13 00:30）
+
+**基线**：`master = 27fe835`（含集成四笔 + t108 + A 档脚本 + 台账盘账）；`dist/fc31d2f57a67/msix/BiliCopilot.UI_1.19.0.0_x64.msix` 为发布候选（三层断言全过，**未安装**）。
+**已注册包**：`Richasy.BiliCopilot.Dev = 1.21.0.1`、`Richasy.BiliCopilot.T108 = 9.0.8.1`。
+**崩溃转储**：`%LOCALAPPDATA%\CrashDumps` 仍是 3 份（23:32 / 23:45 / 00:03），**此后无新增** —— t108 四轮实验期间未产生新 dump（该项记为「未复现」，不记为「消失」，因那四轮未真正进播放器）。
+**工作区有 41 项未提交**，归属：`MediaBufferProxy.cs` / `MediaBufferProxyBridge.cs` / `MpvSurfaceService.cs`（media-d 的 t107 WIP）、`tools/*.ps1`（impl-d 的 UIA 收敛）、`docs/reviews/t107-*.md`（audit-d 新审计）、其余为 `tools/smoke-results/*` 与 `.jspace/` 等产物。
+
+**正在跑**：search-review 的 t108 定论实验（Dev 包实例 pid 16316，当前停在播放器窗口）。
+**待接管（按优先级）**：
+1. search-review 两列结论（僵尸 / `+0x9dbd`），并回答「这轮用的是收敛后 UIA 还是整树 FindAll」；
+2. verify-e：t81 30 轮（判据已换「排除 0x9dbd 签名后的 WER + 存活」）→ 互动弹幕（`BV1pAyczKEz7` / cid `44386815006`，判据日志 `解析出 N 条` 且 N>0）→ t92 ④（点真 ToggleSwitch）；
+3. impl-d：t88 解析器侧 `RefreshAddressAsync` 注入；
+4. release-d：payload 瘦身（`vapoursynth\wheel\*.whl` 22.6MB + 重复 `plugins\models` 20.6MB，各保留一份）；
+5. media-d：t107 第二层（`WS_EX_TRANSPARENT`）；
+6. feat-d：t69（灯箱 + 稍后再看批量，接口签名已核实：`RemoveAsync(string[])` / `CleanAsync(ViewCleanType)`）；
+7. audit-d：新合入五笔的独立审查。
+
+**唯一外部阻塞**：MSIX 安装验证需要导入证书 `B1F108E7…`（CN=Richasy）——需用户明确授权，未擅自导入。
