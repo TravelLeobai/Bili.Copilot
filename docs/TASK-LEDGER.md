@@ -305,3 +305,21 @@ SettingsToolkit.ReadLocalSetting 内部走 GlobalDependencies.Kernel.GetRequired
 **验证**：wt-hotfix @ 7b0e70e 构建 0 error → 注册 **1.17.0.0**（Status=Ok，Identity/依赖字段由 	ools/register-app.ps1 结构化写入）→ shell:AppsFolder 单实例启动 → 进程存活、窗口标题「哔哩助理」、WS 425MB、主壳渲染出真实推荐流与分区列表（截图 	ools/smoke-results/20261212-2247-t53-117/117-launch.png）；Logger 无新增 crash-*.txt。
 
 **同时发现（未修，记缺陷）**：AppViewModel.StartVisorService()（AppViewModel.cs:295）Process.Start 抛异常 —— 隔离 worktree 的 Debug 部署里没有 Visor 可执行文件。不阻断启动（catch 后记日志），但 **t64 发布工程必须保证 Visor 产物随包部署**，否则 AI/GPU 监视相关功能在正式包里缺失。
+
+### 第三波收口（2026-12-13 凌晨，实测 + 派工）
+
+| 项 | 提交 | 结论 |
+|---|---|---|
+| 启动 NRE（P0） | `7b0e70e` | AddSerilog 不在 Kernel 建好前读 SettingsToolkit；1.17/1.18 真机均能出窗口 |
+| 番剧播放三处空引用 | `5a5db94` | `GetCurrentFormat`/`GetPlayUrlsAsync`/`GetSourcesAsync` 三处 null 防护；无回放信息（大会员/地区）改为可读错误，不再崩 |
+| t94 mpv 悬空句柄 | `dc5c6cc` | 关闸→排空(≤2s)→等被放弃初始化(≤1.5s)→拆；控件层 7 处直连 `Client!` 收进守卫。**未覆盖内核自带 Timers 回调**（只发 Get*），需上游改 MpvClient 或进程隔离 |
+| t73 高刷弹幕 | `2676964` + `0ee5160` | TargetElapsedTime 跟显示器刷新率；**按用户 §12.1 加封顶 120Hz**（60/120 屏不变，165/240 降到 120 控 CPU）。真机待看 `DANMAKU | frame-rate hz=` |
+| t88 CDN 四阶段 | `bb230c4`/`f67600b`/`6e1479e`/`17aff3b` | 吞吐只观测不决策、内容/地址身份分离、代理内换址+续期优先、A/V 独立；MediaCache.Tests 96 项全绿。缺口：解析器未注入 RefreshAddressAsync（续期退化为换节点）、预取两处未接备用地址 |
+| t64 发布管线 | `ef32741` | Release publish + 原生依赖归集 + MSIX 候选（结构化清单）。**待补**：payload 必须断言含 `bilicopilot_native.dll`（实测注册包 deploy 目录**没有**它 → Rust 加速在装的包里一直没生效）、Visor exe、RIFE 模型、onnxruntime/DirectML |
+| Rust 互操作层 | `6723075` | DllImport→LibraryImport；长度 usize→`nuint`、返回 i64→`long`、ABI u32→`uint`；缓冲区改 ArrayPool |
+| 表情正则热路径 | `2d5227c` | `EmoteTokenRegex` static readonly + Compiled，去掉每次渲染的 new Regex 与两数组 |
+| t100 Rust 第二波 | `357c37a` | 结论「不做 Rust」，理由结构性（解析成本在 STJ 的 JsonElement 遍历 + 每条一个对象，Brotli 已在原生，弹幕 4.24ms/20k 占比小，DASH/SIDX 干净）。数字因机器满载不可引用，已如实标注 |
+| t102 .NET 11 批次 | 采样结论 | 四个原候选**都不该做**（STJ 仅 6 处且不在热路径 / 图片枚举已是 FileSystemEnumerable / SearchValues 无处可换 / ArrayPool 落点被 t88 占用）；翻出的真热点 A 已由队长落地（`2d5227c`），B（高级弹幕 O(n²) + 缺 InvariantCulture）待派 |
+| t74 互动弹幕 | 样本已抓 | **推翻原失败理由**：值域实测 4 种 `#ATTENTION#`×6 / `#VOTE#`×2 / `#UP#`×1 / `#GRADE#`×1（9 个视频 10 条，热门 20 个里 9 个有）。改派 feat-d 按「六种只读卡片 + 先 curl 验字段号」实施，写入路径一律不做 |
+
+**自动化验收现状**：t53（1.17 基线）a/c/f 与选中态全 PASS，>32 分区因账号只有 13 个分区**无法覆盖**；d/e 因番剧崩溃未验，1.18 已修，待复跑。
