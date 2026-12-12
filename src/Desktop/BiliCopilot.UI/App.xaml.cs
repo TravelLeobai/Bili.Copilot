@@ -225,7 +225,11 @@ public partial class App : Application
             {
                 Services.StartupTrace.Mark("OnLaunched:redirect-to-primary");
                 var activatedArgs = instance.GetActivatedEventArgs();
-                _ = instance.RedirectActivationToAsync(activatedArgs).AsTask().ContinueWith(_ => Current.Exit());
+                // 被重定向后必须**硬退出**：Current.Exit() 在没有窗口时不起作用
+                // （microsoft/microsoft-ui-xaml#5931），进程会一直挂着，形成「活着但零可见窗口」的僵尸，
+                // 之后每次启动都被它接走激活，用户看到的就是「没有主壳」。官方单实例样例统一改用 Kill。
+                _ = instance.RedirectActivationToAsync(activatedArgs).AsTask()
+                    .ContinueWith(_ => System.Diagnostics.Process.GetCurrentProcess().Kill());
             }
         }
         catch (Exception ex)
@@ -340,7 +344,28 @@ public partial class App : Application
 
     private void OnInstanceActivated(object? sender, AppActivationArguments e)
     {
-        _dispatcherQueue.TryEnqueue(() => GetMainWindow()?.Activate());
+        // 本回调不在 UI 线程（官方指南：This event is NOT on the UI thread），必须 marshal 回 UI 线程
+        // 才能碰窗口；这里也**不能**依赖 GetMainWindow()?.Activate()：
+        //  · 主壳被 HideMainWindowOnPlay / HideAllWindows 藏起来时，Activate() 作用在不可见窗口上，
+        //    用户看到的就是「只有播放器窗口」；
+        //  · 主壳被集成模式 Close 掉时 Find 返回 null，整句变成空操作，同样什么都不会出现。
+        // 两种都要兜：有壳就先恢复可见再激活，没壳就按启动路径重建一个。
+        _dispatcherQueue.TryEnqueue(() =>
+        {
+            var viewModel = GlobalDependencies.Kernel.GetRequiredService<AppViewModel>();
+            if (viewModel.Windows.Find(p => p is MainWindow) is MainWindow main)
+            {
+                if (!main.AppWindow.IsVisible)
+                {
+                    main.Show();
+                }
+
+                main.Activate();
+                return;
+            }
+
+            viewModel.LaunchCommand.Execute(default);
+        });
     }
 
     /// <summary>
