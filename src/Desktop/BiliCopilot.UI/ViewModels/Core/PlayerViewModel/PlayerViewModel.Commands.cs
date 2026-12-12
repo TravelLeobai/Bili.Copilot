@@ -1,4 +1,4 @@
-// Copyright (c) Bili Copilot. All rights reserved.
+﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Danmaku;
 using BiliCopilot.UI.Models.Constants;
@@ -952,6 +952,14 @@ public sealed partial class PlayerViewModel
                     // 只有真挂上才记账：失败时不写签名，否则下次点同一个档位会被
                     // 「参数未变」直接跳过 —— 那就是按了没反应的假开关.
                     _lastInterpolationSignature = signature;
+
+                    // RIFE 的 vf add 是「追加」，所以它刚挂上时位于链尾；如果此时 VSR 正在生效，
+                    // 顺序就变成了 VSR → RIFE，RIFE 要吃放大后的帧（x2 = 4 倍像素），推理耗时暴涨并丢帧.
+                    // 这里复用内核的 SetNvidiaVsrAsync（remove + append）把 VSR 顶回链尾.
+                    if (applied == FrameInterpolationMode.Rife)
+                    {
+                        await PushVsrBehindRifeAsync("RIFE 挂载/重挂");
+                    }
                 }
                 else
                 {
