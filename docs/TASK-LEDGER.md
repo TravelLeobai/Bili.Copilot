@@ -1099,3 +1099,33 @@ payload 1012 文件 / 612.4 MB；原生 DLL **128512 B / `14B266474119`**，work
 **修正后的 RIFE 状态**：读数通道本来就有；t77 拿不到 1080p 数字的真实原因是**无头宿主 `hwdec-current=nil`**
 （d3d11va 未真正激活、零拷贝退化为 CPU），而非缺读取点。
 ⇒ 剩余工作只需 **一次真实 1080p 播放** 并读属性面板/日志里的 `infer_ms`，然后按数据判断改哪里；不需要先加插桩。
+
+### 更正二：通知激活**已支持** `page=video` / `page=episode`（再次推翻上一则）
+
+上一则写「`OnAppNotificationInvoked` 只处理 `page=live`，无 video 分支，需改生产代码」——**错误**（我只读到 `:478` 就收手）。
+
+实际 `App.xaml.cs:484-495`：
+```csharp
+_dispatcherQueue.TryEnqueue(() =>
+{
+    var identifier = JsonSerializer.Deserialize(argsStr, GlobalSerializeContext.Default.MediaIdentifier);
+    if (type == "video")
+    {
+        this.Get<AppViewModel>().OpenPlayerCommand.Execute(new MediaSnapshot(new VideoInformation(identifier, default)));
+    }
+    else if (type == "episode")
+    {
+        this.Get<AppViewModel>().OpenPlayerCommand.Execute(new MediaSnapshot(default, new EpisodeInformation(identifier)));
+    }
+});
+```
+即 `args` 是 **`MediaIdentifier` 的 JSON**（`GlobalSerializeContext` 反序列化），不是裸 BV 号。
+
+**结论**：免点击直达视频的正式通路**本来就存在，无需改代码**。
+可用于：RIFE `infer_ms` 取数、互动弹幕卡片渲染、空降节点、画质解锁等所有「必须打开指定视频」的验收，
+从而绕开今晚三个卡点（flyout 点不进、列表滚不动、Alt+F4 带走进程）。
+
+**前提**：机器上只能有一个实例（`InstanceKey` 全局单例），否则会劫持他人会话（audit-d t92 事故即此）。
+
+**错误链记录（第九次）**：读代码只读到相邻几行就下结论 ⇒ 断言"分支不存在"。
+前八次分别是搜索词错、路径错、不递归、归因错。**统一教训：证实"不存在"时，必须读完整函数/搜完整仓，而不是读一段就否定。**
