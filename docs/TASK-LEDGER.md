@@ -764,3 +764,27 @@ Failed to load image from  total=1114   unique=36
 
 **验收判据（量化，防「靠过滤日志假装修好」）**：同一页滚 30 秒，`Failed to load image` **总条数 ≤ 唯一 URL 数 × 2**。
 当前比值 1114/36 ≈ **31**。
+
+### 图片重试风暴：根因缺口定位到「赋值侧没有闸门」（2026-12-13 01:40，读码定位）
+
+**已排除的两个假设（都是我先提出的，都错了）**
+1. ~~「闸门没覆盖动态页路径」~~ —— 查源码：动态页图片同样走 `BasicCoverImage`（`MomentImageGallery.xaml:24` 等 7 处）。
+2. ~~「DecodeWidth 抬档抖动循环」~~ —— 算 `DecodeBuckets` 上限：`[64…1280]` 共 13 档、且只在 `needed > DecodeWidth + 1` 时抬，**最多 13 次重设，产生不了 160 次**。
+
+**真正的缺口（读 `BasicCoverImage.cs:87-110` 得出）**
+现有闸门只在**失败侧**：`ImageFailed` → `ImageFailureGuard.NoteFailure` → 达阈值 → `SetValue(SourceProperty, null)`。
+但**赋值侧没有任何闸门**，于是形成跨实例循环：
+
+`
+清空 Source → 回落占位 → 父级（ItemRepeater 回收/重渲/DecodeWidth 抬档）
+         → 重新赋同一个坏 URL → 又一轮 ImageFailed → …
+`
+这与实测吻合：1114 条失败只对应 **36 个 URL**（平均每 URL 30 次、最高 160 次）。
+
+**修法（已派，最小改动）**：在 `NormalizeSource()` 的 `SetValue` 之前、以及 `SourceProperty` 变更回调里，查询闸门冷却状态，
+命中则 **不设 Source、保持占位**；给 `ImageFailureGuard` 只加一个 `IsBlocked(url)` 查询，**不复制第二套冷却逻辑**。
+
+**验收判据**：同一页滚 30 秒，`Failed to load image` **总条数 ≤ 唯一 URL 数 × 2**（当前 1114/36 ≈ 31）。
+
+**方法教训（本晚第三次同类）**：修复无效时，**先读被改的那段代码，再读它的调用方**；
+不要拿「看起来合理的机制」推断（前两次分别是「路径不同」和「抖动循环」，都不是）。
