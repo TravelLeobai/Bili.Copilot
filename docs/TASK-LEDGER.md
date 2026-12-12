@@ -502,3 +502,32 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 7. audit-d：新合入五笔的独立审查。
 
 **唯一外部阻塞**：MSIX 安装验证需要导入证书 `B1F108E7…`（CN=Richasy）——需用户明确授权，未擅自导入。
+
+### 第五波：字段号修复 + 右键穿透落地 + `+0x9dbd` 归因撤回（2026-12-13 00:45）
+
+**1. 互动弹幕解析器字段号（独立审查 high 项，已修）**
+- `0169cd8`：`extra` 7→**9**、`idStr` 8→**10**（官方 `dm.proto`：ctime=7 mtime=8 extra=9 idStr=10），注释写死完整字段号表；
+- 同笔修 medium：`TryReadLengthDelimited` 的 `length <= 0` 判废取消——`length==0` 在 protobuf 合法，原实现会在长度 varint 已消费后再被调用方当长度读，导致整条消息错位；
+- `9616308`：长度判废改有符号比较（`ReadVarint` 返回 `long`，与 `ulong` 比较触发 CS0034 二义性）。
+- 构建：`9616308` 整解 0 error。
+- 原缺陷后果（审查原文）：卡片「能显示但核心信息全丢」——投票无选项/票数、链接无标题、UP 无头像、评分无均分、关注卡无坐标，`Id` 变 `mtime`；且 `tests/` 对该解析器零覆盖，所以构建绿、真机也「看起来有东西」，全程无声。
+
+**2. t107 右键不弹菜单（第二层修法已落地，未真机）**
+- `b5dd0de`：`MpvSurfaceService.cs` +81 / `PlayerViewModel.cs` +49，给 mpv 子窗口设 `WS_EX_TRANSPARENT`（CsWin32 `GetWindowLongPtr`/`SetWindowLongPtr`，幂等、client 换代后重设、2 次有界重试）。
+- **代价**：mpv 收不到任何鼠标事件，自带 `--input-default-bindings`（左键 cycle-pause / 右键菜单 / 滚轮音量）全部失效，交互改走 XAML 面板。
+- **未验证（不得当已修好）**：左键播放/暂停改走面板 tap（面板 `:283` 的 `!IsControlsVisible || 点击在中段` 条件意味着控制条可见时点下半部分不暂停，与 mpv cycle-pause 不同）、双击全屏、右键三态护栏、滚轮、拖拽、client 换代后穿透。
+- 注释里已钉死「为什么不用 `WM_NCHITTEST` 返回 `HTTRANSPARENT`」：那只在同线程窗口链往下递，mpv 子窗口在 mpv 自己的线程。
+
+**3. `+0x9dbd` 归因撤回（重要）**
+- t106 曾定性「UIA 枚举触发」（依据：不做 UIA → 0 dump；做 UIA → 出 dump，**单次相关**）。
+- search-review 反证：**老式整树 `FindAll(Descendants, TrueCondition)` + 真进播放器 + 3 轮 = 0 dump、WER 1000 = 0**（T108 包，含 `0653de8`）。单次相关不成立为因果。
+- 现状如实记：**历史上 3 次 dump（23:32:21 / 23:45:15 / 00:03:24），此后 7 轮未复现**。
+- 待跑的单变量对照（两组差异只有 `0653de8` 一处）：基线 = T108；对照 = `1afcc6c` 出包（其余修复全在、只缺 `App.xaml.cs` 两处）。对照组出 dump → 与僵尸同源（同出重定向/激活路径）；对照组也 0 dump → `App.xaml.cs` 无罪，记「未能稳定重现」，不再猜原因。
+
+**4. t108 僵尸进程：已修（7 轮取证）**
+- `0653de8`：`Exit()`→`Kill()` + 激活不可见先 `Show()` 再 `Activate()`、无壳则重建。
+- T108 包 4+3 轮：每轮单进程、`hwnd≠0`、关播放窗后进程整体退出、再启动是新 pid + 主壳；**无 32MB 级 `hwnd=0` 僵尸**。对照修前 Dev 1.21.0.0 抓到过 `pid=15932`。
+
+**5. 环境教训（写死）**
+- **多包并存时用 AUMID 启动无法保证测的是哪个进程**：一次基线跑出现「两个 `BiliCopilot.UI` + 一个 `hwnd=0`」，而机器上同时注册着 `Dev 1.21.0.1` / `T108 9.0.8.1` / `T68 1.21.0.68` 三个包 → 该轮数据作废。**开跑前先清空全部 `BiliCopilot.UI` 并确认 `Get-Process` 为空，再起单一身份。**
+- 该轮的作废数据没有进任何结论——这条比多跑三轮更值。
