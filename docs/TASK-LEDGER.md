@@ -1181,3 +1181,13 @@ _dispatcherQueue.TryEnqueue(() =>
 ⇒ 多源（AI/音频识别/云端）+ 分类过滤 + 复位，**接入层达成**；缺独立验收。
 
 **结论**：这四项**没有「实现了但没接上」**。当前短板只在第 5 层（独立验收）与第 6 层（产品可用，需证书）。
+
+### 最终候选包 2.1.2.0（sourceSha = e59bd36 = master tip）
+
+`dist/e59bd367c70a/msix/BiliCopilot.UI_2.1.2.0_x64.msix` / 290 MB / SHA256 `D60E685A6F9CEAC745B62492F9E3AB3A402E8D6446AD0FE331E97CD144E15916`。
+独立解 zip 核验：条目 1016 / native `128512 B ` 包内 sha8 `14b26647` / `.onnx` 2 个 / 反向断言 `vapoursynth/wheel/` 命中 0。
+payload 1012 文件 / 612.4 MB，收集补齐 52 项，警告 0；原生 DLL 与主检出同源。
+清单仅改 Identity.Version 1.1.1.0→2.1.2.0 与 WindowsAppRuntime.2 MinVersion 2.6.5→2.7.0，TDF 17763/19041 原样。
+含最后两笔审查修复（判据注释纠正、cancelled 不耗尽恢复次数上限）与 t114 投票、t116 续期 P1。
+**证书未信任，未做任何安装/信任操作。**
+
