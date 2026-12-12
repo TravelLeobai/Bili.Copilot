@@ -967,3 +967,29 @@ HasAny 任一 URL 非空即 true。视频轨丢了、音频拿到了 → 照样 
 已改为：它是快照、不是命中段 id；「旧qn/新qn」必然相等、**不能证明没降档**；防降档由
 `IsSameQualitySignature` + `SelectVideoUrl` 两道闸保证，真正能证伪的是失败分支的 `quality-signature-changed` / `segment-missing`。
 理由：false evidence 的危害在于「让人相信验证过」，改文案即消除；回传命中段 id 需改 `SelectVideoUrl` 返回值契约，留作后续可选项。
+
+### 第十一波：候选包 2.1.0.0 完成 + 「属性无界面」性质改变 + cargo 环境阻塞（2026-12-13）
+
+**候选包（从 `b146840`，已全项校验）**
+`dist/b14684028ea7/msix/BiliCopilot.UI_2.1.0.0_x64.msix` —— 1016 项 / **304,484,080 B（290.4 MB）** / SHA256 `2e9e6fc1…37ad`；
+`manifest.json.sourceSha` = `msix-report.json.sourceSha` = `b14684028ea7754661f014cb51dfa11ce2112750`。
+原生 DLL 包内实测 **128512 B / `14B26647…`**（从 .msix zip 条目解出算的），payload/构建/主检出三方哈希相同。
+必备 34 文件 + 8 前缀全 YES；反向断言 `vaporsynth/wheel/` 与 `site-packages/vaporsynth/models/` **0 命中**；
+负例抽掉 native dll → 断言 throw + fail-closed 删除，磁盘 **0 个 .msix**。
+**缺口**：该包不含 `b146840..HEAD` 的 12 个 src 文件（t114 投票、t116 续期 P1）；发最终版必须按 tip 重出。
+
+**「属性无界面」性质改变：不是产品缺陷证据，是验证手段够不到**
+verify-d 对照实验：点「属性」与点「发送弹幕」**同样毫无反应**；Win32 顶层窗口列表中**没有与菜单矩形（831..1221 × 323..968）对应的窗口**。
+⇒ **合成鼠标点不进这个 flyout**。该条既不能判 PASS 也不能判 FAIL，标记 **待人工确认（脚本无法取证）**。
+需要一次真实指针点击：播放器内右键 → 点「属性」→ 若浮层出现则产品正常、此前为工具限制；若仍无反应，再查命令链路。
+
+**零 UIA = 稳定（今晚最大环境结论）**
+pid 21932 从 01:34 活到 02:20（40 分钟），全程只用 Win32 工具 → 零崩溃。
+配合 A/B：`RootElement.FindAll(Children, ProcessId)` → 1–2 分钟内应用消失、`Microsoft.UI.Xaml.Controls.dll +0x9dbd`。
+⇒ 今晚多次「应用自己没了」绝大多数是本机 UIA 脚本造成，**不是产品缺陷**。操作规则：真机验收一律 Win32 `EnumWindows` + 坐标点击，不碰 `AutomationElement`。
+
+**cargo 环境阻塞（发布流水线在 tip 上跑不通的原因）**
+`build-native.ps1 -Configuration Release` → `error: failed to extract package: 磁盘空间不足。(os error 112)`。
+原因：rustup 的 cargo 是代理，找不到 `RUSTUP_HOME` 时试图下载新工具链通道，C 盘仅剩 0.4 GB 即失败。
+修法（脚本自带三种）：设 `RUSTUP_HOME=D:\rust\rustup` / 传 `-RustupHome <工具链根>` / 用 `-CargoPath <toolchains\...\cargo.exe>`。
+**注意**：这不妨碍出包——`target\release\bilicopilot_native.dll` 已是 `128512 B / 14B26647`，可用 `-NativeArtifact` 指它。
