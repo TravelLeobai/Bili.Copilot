@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.ViewModels.Core;
@@ -103,6 +103,29 @@ public sealed partial class ViewLaterPageViewModel : ViewModelBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "清除稍后再看时出错");
+        }
+    }
+
+    /// <summary>
+    /// 清除已看：只删掉已经看完的那些，没看完的原样留着.
+    /// <para>
+    /// 「哪些算看完」由服务端的 <see cref="Richasy.BiliKernel.Models.ViewLaterCleanType.Completed"/>
+    /// 判定（它读的就是观看进度），本地不另做过滤 —— 本地只能用「历史记录里有没有这条」去猜，
+    /// 猜错的后果是把没看完的也删了。
+    /// </para>
+    /// </summary>
+    [RelayCommand]
+    private async Task ClearWatchedAsync()
+    {
+        try
+        {
+            await _service.CleanAsync(Richasy.BiliKernel.Models.ViewLaterCleanType.Completed);
+            await Task.Delay(500);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "清除稍后再看里已观看的视频时出错");
         }
     }
 

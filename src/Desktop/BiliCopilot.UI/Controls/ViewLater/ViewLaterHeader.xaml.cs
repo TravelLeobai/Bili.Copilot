@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 namespace BiliCopilot.UI.Controls.ViewLater;
 
@@ -14,4 +14,7 @@ public sealed partial class ViewLaterHeader : ViewLaterPageControlBase
 
     private void OnCleanButtonClick(object sender, RoutedEventArgs e)
         => CleanTip.IsOpen = true;
+
+    private void OnClearWatchedButtonClick(object sender, RoutedEventArgs e)
+        => ClearWatchedTip.IsOpen = true;
 }

@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <local:ViewLaterPageControlBase
     x:Class="BiliCopilot.UI.Controls.ViewLater.ViewLaterHeader"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -64,6 +64,21 @@
                 </StackPanel>
             </Button>
             <Button
+                x:Name="ClearWatchedButton"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{ext:Locale Name=ClearWatched}"
+                Click="OnClearWatchedButtonClick"
+                IsEnabled="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ic:SymbolIcon
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Symbol="CheckmarkCircle" />
+                    <TextBlock VerticalAlignment="Center" Text="{ext:Locale Name=ClearWatched}" />
+                </StackPanel>
+            </Button>
+            <Button
                 x:Name="CleanButton"
                 VerticalAlignment="Center"
                 AutomationProperties.Name="{ext:Locale Name=ClearViewLater}"
@@ -88,5 +103,13 @@
             PreferredPlacement="BottomLeft"
             Subtitle="{ext:Locale Name=ClearViewLaterWarning}"
             Target="{x:Bind CleanButton}" />
+        <TeachingTip
+            x:Name="ClearWatchedTip"
+            ActionButtonCommand="{x:Bind ViewModel.ClearWatchedCommand}"
+            ActionButtonContent="{ext:Locale Name=Clean}"
+            IsLightDismissEnabled="True"
+            PreferredPlacement="BottomLeft"
+            Subtitle="{ext:Locale Name=ClearWatchedWarning}"
+            Target="{x:Bind ClearWatchedButton}" />
     </Grid>
 </local:ViewLaterPageControlBase>

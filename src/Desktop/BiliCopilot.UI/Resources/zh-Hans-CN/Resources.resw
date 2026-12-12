@@ -3048,6 +3048,12 @@
   <data name="Debug" xml:space="preserve">
     <value>调试</value>
   </data>
+  <data name="ClearWatched" xml:space="preserve">
+    <value>清除已看</value>
+  </data>
+  <data name="ClearWatchedWarning" xml:space="preserve">
+    <value>是否要清除稍后再看里已经看完的视频？</value>
+  </data>
   <data name="Warn" xml:space="preserve">
     <value>警告</value>
   </data>
