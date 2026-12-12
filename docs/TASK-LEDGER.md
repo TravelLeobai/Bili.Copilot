@@ -1014,3 +1014,27 @@ payload 1012 文件 / 612.4 MB；原生 DLL **128512 B / `14B266474119`**，work
 1. `mouse_event` 滚轮与 `{PGDN}` **都驱动不了列表滚动**（10 张截图 sha256 全等）→ 「滚 N 屏」类判据当前无法自动化；
 2. **对播放器句柄发 Alt+F4 会带走整个进程**（复现两次）→ 真机验收应「先回主窗口再导航」，不要在会话中途开播放器。
 有效证据：动态页首屏封面/头像正常渲染 + 同时段 `Failed to load image from` = 0 条 → 「闸门没掐死能加载的图」在该屏成立。
+
+### 候选包 2.1.1.0 独立核验（2026-12-13，直接解 zip，不读 payload/不采信构建日志）
+
+| 项 | 结果 |
+|---|---|
+| 条目数 | **1016** |
+| `bilicopilot_native.dll` | **OK 128512 B / 包内 sha `14b26647`** —— 与 cargo 产物逐字节一致 |
+| `Assets/libmpv/x64/models/rife.onnx` | OK 22,719,799 B |
+| `Assets/libmpv/x64/models/rife_lite.onnx` | OK 10,514,618 B |
+| `Assets/libmpv/x64/libmpv-2.dll` | OK 79,759,872 B |
+| `Assets/ffmpeg/x64/ffmpeg.exe` | OK 108,253,184 B |
+| `Assets/bbdown/x64/BBDown.exe` | OK 21,521,408 B |
+| `Assets/visor/x64/BiliCopilot.Visor.exe` | OK |
+| `onnxruntime.dll` / `onnxruntime_providers_shared.dll` | OK（根 + `Assets/libmpv/x64/` 各一份） |
+| 反向断言 `vapoursynth/wheel/` | **0 命中** |
+| `AppxManifest.xml` | OK 19,249 B |
+
+**过程记录（第七次同类纠错）**：第一次按 `models/rife.onnx` / `visor/x64/…` 路径查，三项显示「缺」；
+真实路径是 `Assets/libmpv/x64/models/rife.onnx` 与 `Assets/visor/x64/BiliCopilot.Visor.exe`。
+⇒ 与「`Select-String -Path "**\*.cs"` 不递归」「在 `MediaAddressRefresher` 里查解锁去重（实际在 `QualityUnlockService`）」同源：
+**用臆想的路径去查存在性，查不到就当成缺失**。本次在同一回合内自行复核，未把「包缺 RIFE 模型」写进结论。
+
+**发布工程状态**：`sourceSha` = `0ec1d0fedfee` = master tip，包内容已独立核验完整，**未签名未安装**。
+唯一外部阻塞：证书授权（`B1F108E7…` / `CN=Richasy`）。
