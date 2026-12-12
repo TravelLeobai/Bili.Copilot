@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Bili.Copilot .appinstaller 模板（专项 §16.4 自动更新）。
+
+  用途：把一个**已签名**的 MSIX 候选挂到 .appinstaller 后面，让客户端走
+  「启动时自动检查更新」这条路（OnLaunch）。**本模板不启用任何公开地址**：
+  默认 BaseUri 是保留域名 `https://example.invalid/`，只够做本地结构校验。
+
+  占位符（由 tools/make-appinstaller.ps1 填）：
+    {{BASE_URI}}      更新根地址，必须以 / 结尾；默认 https://example.invalid/
+    {{VERSION}}       四段版本号，必须与 msix 清单 Identity.Version 逐字相同
+    {{NAME}}          包身份 Name（Richasy.BiliCopilot.Dev）
+    {{PUBLISHER}}     包身份 Publisher，必须与签名证书 Subject 完全一致
+    {{ARCH}}          处理器架构（x64）
+    {{MSIX_FILENAME}} MSIX 文件名
+    {{MSIX_SHA256}}   MSIX 的 SHA256（小写十六进制），供下载侧比对
+
+  上线前必须替换的：BASE_URI（改成真实 HTTPS 根）与 MSIX 托管位置；
+  签名不做「自签占位」——MSIX 本身由 SignTool 签（见 msix-report.json），
+  .appinstaller 引用的是那个已签名的包，不额外引入证书信任。
+-->
+<AppInstaller
+    Uri="{{BASE_URI}}BiliCopilot.appinstaller"
+    Version="{{VERSION}}"
+    xmlns="http://schemas.microsoft.com/appx/appinstaller/2018">
+
+  <MainPackage
+      Name="{{NAME}}"
+      Version="{{VERSION}}"
+      Publisher="{{PUBLISHER}}"
+      ProcessorArchitecture="{{ARCH}}"
+      Uri="{{BASE_URI}}{{MSIX_FILENAME}}" />
+
+  <UpdateSettings>
+    <!-- 每天最多查 8 次；有新版本时提示，不阻断启动。 -->
+    <OnLaunch HoursBetweenUpdateChecks="8" ShowPrompt="true" UpdateBlocksActivation="false" />
+  </UpdateSettings>
+</AppInstaller>

@@ -55,10 +55,15 @@ param(
     [Parameter(Mandatory)][string]$MsixPath,
     [string[]]$DependencyPath = @(),
     [switch]$AllowLooseTransition,
-    [string]$ReportPath = ''
+    [string]$ReportPath = '',
+    # 只跑预检：把「证书未信任」「loose→MSIX 需要过渡」这类会拦下安装的前置，
+    # 降级成「记录 + 打印计划动作」，然后**绝不**调用 Add-/Remove-AppxPackage。
+    # 用途：在没有授权导证书的窗口里验证这条脚本的判断链本身是否走通。
+    [switch]$PreflightOnly
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PreflightOnly) { $WhatIfPreference = $true }
 $MsixPath = (Resolve-Path $MsixPath).Path
 if (-not $ReportPath) { $ReportPath = Join-Path (Split-Path $MsixPath -Parent) 'install-report.json' }
 $report = [ordered]@{
@@ -67,13 +72,22 @@ $report = [ordered]@{
     msix = $MsixPath
     preState = $null
     actions = [System.Collections.Generic.List[string]]::new()
+    plannedActions = [System.Collections.Generic.List[string]]::new()
+    prerequisites = [System.Collections.Generic.List[string]]::new()
     postState = $null
     result = 'pending'
     blockers = [System.Collections.Generic.List[string]]::new()
+    mode = $(if ($PreflightOnly) { 'preflight-only' } else { 'apply-or-whatif' })
 }
-# 报告文件本身不是系统变更：-WhatIf 下也要写出来，否则「预检被拦」这条证据不会落盘。
+# 报告文件本身不是系统变更：-WhatIf / -PreflightOnly 下也要写出来，否则「预检被拦」这条证据不会落盘。
 function Save-Report { $report | ConvertTo-Json -Depth 8 | Set-Content $ReportPath -Encoding utf8 -WhatIf:$false }
 function Stop-Blocked([string]$why) {
+    if ($PreflightOnly) {
+        # 预检模式：不中断，只记一条前置条件（脚本随后照样不安装）。
+        $report.prerequisites.Add($why)
+        Write-Warning $why
+        return
+    }
     $report.blockers.Add($why); $report.result = 'blocked'; Save-Report
     throw "预检未通过：$why（报告：$ReportPath）"
 }
@@ -144,10 +158,14 @@ try {
             if (-not $AllowLooseTransition) {
                 Stop-Blocked '当前是 loose-layout 开发包（register-app.ps1 注册）。过渡到 MSIX 需先保留数据卸载；确认后加 -AllowLooseTransition 重跑。'
             }
+            $report.plannedActions.Add("Remove-AppxPackage -PreserveApplicationData：$($cur.PackageFullName)（卸载 loose 包、保留 LocalState）")
             if ($PSCmdlet.ShouldProcess($cur.PackageFullName, 'Remove-AppxPackage -PreserveApplicationData（保留 LocalState）')) {
                 Remove-AppxPackage -Package $cur.PackageFullName -PreserveApplicationData
                 $report.actions.Add("Remove-AppxPackage -PreserveApplicationData: $($cur.PackageFullName)")
             }
+        }
+        elseif ([version]$pkgVersion -le [version]$cur.Version) {
+            $report.prerequisites.Add("候选版本 $pkgVersion 不高于已装 $($cur.Version)：走 ForceUpdateFromAnyVersion 等于重装/降级（数据保留，但不算升级验证）。")
         }
     }
     else { Write-Host '未安装同名包：全新安装。' }
@@ -155,6 +173,7 @@ try {
     # ---------- 5. 安装/升级 ----------
     $addArgs = @{ Path = $MsixPath; ForceUpdateFromAnyVersion = $true; ForceApplicationShutdown = $true }
     if ($DependencyPath.Count -gt 0) { $addArgs.DependencyPath = $DependencyPath }
+    $report.plannedActions.Add("Add-AppxPackage -ForceUpdateFromAnyVersion -ForceApplicationShutdown：$MsixPath")
     if ($PSCmdlet.ShouldProcess($MsixPath, 'Add-AppxPackage -ForceUpdateFromAnyVersion -ForceApplicationShutdown')) {
         Add-AppxPackage @addArgs
         $report.actions.Add("Add-AppxPackage -ForceUpdateFromAnyVersion -ForceApplicationShutdown: $MsixPath")
@@ -182,7 +201,15 @@ try {
         $report.result = 'ok'
         Write-Host "安装成功：$($new.PackageFullName)，LocalState 保留=$($report.postState.localStateExists)"
     }
-    else { $report.result = 'whatif'; Write-Host 'WhatIf：未执行任何安装/卸载。' }
+    else {
+        $report.result = $(if ($PreflightOnly) { 'preflight' } else { 'whatif' })
+        Write-Host $(if ($PreflightOnly) { 'PreflightOnly：未执行任何安装/卸载。计划动作：' } else { 'WhatIf：未执行任何安装/卸载。' })
+        foreach ($a in $report.plannedActions) { Write-Host "  - $a" }
+        if ($report.prerequisites.Count -gt 0) {
+            Write-Host '  装之前必须满足：'
+            foreach ($p in $report.prerequisites) { Write-Host "  ! $p" }
+        }
+    }
     $report.rollback = @(
         "回滚到旧 MSIX：Add-AppxPackage -Path <旧.msix> -ForceUpdateFromAnyVersion -ForceApplicationShutdown",
         "回滚到开发 loose 包：Remove-AppxPackage $($report.postState.packageFullName ?? '<PackageFullName>') -PreserveApplicationData；然后 pwsh -File tools/register-app.ps1",
