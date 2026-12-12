@@ -25,7 +25,17 @@ namespace BiliCopilot.UI.Reactor;
 public sealed class SettingsShell : Component
 {
     /// <summary>首次进入设置页先铺出来的条目数（含分组标题）。</summary>
-    private const int InitialRealized = 8;
+    /// <remarks>
+    /// 默认 8 条渐进铺；设环境变量 <c>BILICOPILOT_SETTINGS_FULL=1</c> 时一次铺满。
+    /// <para>
+    /// 加这个开关是因为 UIA 实测发现：渐进铺法下「通知」等后半页的条目**根本不在可访问树里**
+    /// （深度 9 遍历零命中），且列表没有暴露 <c>ScrollPattern</c>，自动化与屏幕阅读器都到达不了。
+    /// 这既是验证障碍也是可访问性缺陷，正式修法是暴露滚动入口；在此之前先给验证留一个入口，
+    /// 产品默认行为保持不变。
+    /// </para>
+    /// </remarks>
+    private static readonly int InitialRealized =
+        Environment.GetEnvironmentVariable("BILICOPILOT_SETTINGS_FULL") == "1" ? int.MaxValue : 8;
 
     /// <summary>每次补铺的条目数。</summary>
     private const int GrowBatch = 6;
