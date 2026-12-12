@@ -822,3 +822,32 @@ Failed to load image from  total=1114   unique=36
 
 **环境教训（本轮新增）**：UIA 脚本里的 `Root.FindFirst(Descendants)` 会把被测应用打死（`cd331aa` 已禁，只留限深 TreeWalker 上限 7）。
 这意味着此前几次「应用自己没了」的观测里掺了工具自身的副作用 —— 不能当产品缺陷。
+
+### t104 基线：判据零命中（正确不动代码）+ 两条方法论修正（2026-12-13 02:10）
+
+**实测（R104 私有包 + 临时派生 InstanceKey + 坐标点击，每动作 3 次，`renders/elements`）**
+| 页面/动作 | run1 | run2 | run3 |
+|---|---|---|---|
+| Favorites 进我的收藏 | 25/360 | 1/25 | 1/25 |
+| Favorites 重进我的收藏 | 6/179 | 4/157 | 4/157 |
+| Favorites 切稍后再看 | 4/40 | 1/25 | 1/25 |
+| History 进历史记录 | 5/49 | 1/25 | 1/25 |
+| History 重进历史记录 | 3/56 | 3/56 | 3/56 |
+
+**判据 `renders>0 && elements=0` 一条未命中** —— 所有 `renders>0` 的窗口 `elements` 都 ≥25（MainShell 自身 reconcile）。
+按红线**一行修复代码未提交**，这是正确执行而非未完成。
+
+**副产品：两条确定性回归锚点**（三次完全一致）
+- `History 重进历史记录 = 3 renders / 56 elements`
+- `Favorites 重进我的收藏 = 4 renders / 157 elements`
+将来谁引入无意义重渲染，这两个数字会变 —— 比"看渲染次数多少"可靠，已写入 `docs/perf/reactor-render-budget.md`。
+
+**方法论修正 1：`+0x9dbd` 的定性改回「深度相关」**
+此前因 search-review 的反证（老式整树 `FindAll` 三轮 0 dump）撤回了「UIA 枚举触发 AV」。
+impl-d 本轮用**深度 9 的 `Get-UiaElementsSafe` 直接把实例打崩**，签名 `Microsoft.UI.Xaml.Controls.dll+0x9dbd / 0xc0000005` 与 t106 完全一致；
+verify-d 也在同一位置翻过车。⇒ **不是「枚举必然触发」也不是「枚举无关」，而是「深于某个深度才触发」**。
+操作规则：UIA 一律 ≤7 层（`uia-safe.ps1` 已把上限收到 7，且删掉了 `Root.FindFirst(Descendants)`），超过就改坐标点击 + 截图。
+
+**方法论修正 2：本轮真正的瓶颈是「注册权与实例生命周期没人管」**
+t105 / t106 / t104 三次任务全部卡在同一处：私有包被别人卸载（**两次是我做包收敛时卸的**）、单实例键 `Program.cs:32` 硬编码导致私有包互相重定向。
+⇒ **流程规则**：谁要私有身份，先报预期时长；收敛/卸载动作必须等无人验证时做。已给 impl-d 一个 8 分钟独占窗口补测设置页/直播页与 alloc-rate 对比。
