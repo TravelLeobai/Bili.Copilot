@@ -10,7 +10,7 @@
 
 ## 0. 结论
 
-1. **能算受控 A/B 的只有构建产物那一组**：runtime-async 开/关（`-p:Features=` 单变量）下 UI 程序集状态机 592 → 86、async 状态机 585 → 79、dll 5,057,536 → 4,489,728 B（−554 KB，−11.2%）；Visor 3 → 0（NET11_BUILD_AUDIT.md §4）。这是本文唯一可以称为"收益"的数字。
+1. **能算受控 A/B 的只有构建产物那一组**：runtime-async 开/关（`-p:Features=` 单变量）下 UI 程序集状态机 592 → 86、async 状态机 585 → 79、dll 5,057,536 → 4,489,728 B（−554 KB，−11.2%）；Visor 3 → 0（NET11_BUILD_AUDIT.md §4）。这是本文唯一可以称为"收益"的数字 —— **而且只是产物体积/类型计数的收益，不是耗时收益**：这组 A/B 一个运行期指标都没测（冷启动、首帧、搜索往返、alloc-rate、CPU 时间全没有对照），所以它不能支撑任何"更快"的说法。运行期 A/B 的现状、阻塞原因与判定阈值见 `docs/perf/runtimeasync-ab.md`（t105）。
 2. **播放期 UiLag 只能算非受控对照**：改后 p50 0.12–0.19 ms / p95 1.10–2.16 ms，改前 p50 0.35–2.07 ms / p95 2.05–9.07 ms（另有 519.79 / 238.68 / 617.61 ms 的起步尖峰）。两次会话相隔 1 小时 20 分、视频不同、机器负载不同（NET11_P0_TICKPATH.md §4；NET11_VERIFY_RAW.md §8.2）。t13 复测（p50 0.08–0.09 / p95 0.18–0.26）没有同期基线，标"无法对照"。
 3. **播放已在 HEAD 上成立（t19）**：同一构建、同一台机，t14 在 21:56–21:59 连续 3 次 `player-init-timeout`，t19 在 22:34 一次跑通——attempt1 `no-player-window`、attempt2 `player-init-timeout`、**attempt3 成功**（startup 2448 ms、open 1840 ms、`playerInitState=ready`、`playerInitMs=8721 ms`、`create-player:end elapsed=7871 ms`）。播放 **75 秒**、15 个 Responding 采样（t=0…70 s）**全 true**、`propWarnCount=0`、工作集 415.7→574 MB、关闭 293 ms（NET11_P0_TICKPATH.md §5.5，提交 `4e7f539`）。t14 的三次超时因此判为**环境抖动，不是代码态**——同一构建同一脚本，隔了 38 分钟就通了。
 4. **t14 的失败形态仍然成立过一次**：同一窗口 `[WRN]` 363 条、其中 360 条是播放器属性回调的 `NullReferenceException`（Position 332），根因是超时后 `Player` 被置空而旧 surface 继续以 ~60 Hz 推事件。这条由 `19d5d1d`（t17）修掉，t19 实测 `propWarnCount=0`；改动前的对照是同一窗口 116 秒 6,438 条（`19d5d1d` 提交说明）。
@@ -38,6 +38,8 @@
 - `-p:BuildOutDir` 对测试工程不生效——`tests\` 不在 `src\` 下、不继承 `src/Directory.Build.props`，产物落 `tests\<proj>\bin\Debug\net11.0\`（NET11_VERIFY_RAW.md §3.2、附·A3）。
 
 ## 2. 构建产物与状态机计数
+
+> 本节**全部是产物体积与类型计数**，不含任何耗时读数。状态机少 506 个、dll 小 554 KB，与"跑得更快"是两件事，不能用本节支撑后者。
 
 | 指标 | ON | OFF | 变化 | 等级 | 出处 |
 |---|---|---|---|---|---|
@@ -220,6 +222,7 @@ t11 对应用进程三次采集（30 s / 10 s / 6 s）都只得到 CSV 表头，
 | 开关循环的失败率对照 | t13 30/30、t14 29/30，脚本与判据不同（§6） | 固定一个脚本与判据，在旧/新产物上各跑 30 轮 | 受控 A/B |
 | 长时播放观察 | 只覆盖 10/10（约 2 分钟）与 6/6（107 秒）两个窗口（§4.2） | ≥30 分钟连续播放 + 每 10 s 采样 | 仍为单边，但覆盖更长 |
 | 多架构数据 | 只在 x64 上测（NET11_BUILD_AUDIT.md 附录 C） | ARM64 / x86 各一次构建与冒烟 | 无法对照（补齐覆盖面，不是对照） |
+| runtime-async 的**运行期** A/B | 现有一切数据都是产物体积与状态机计数（§2），耗时与分配一次都没测 | 独占应用注册（两个配置各注册一次）+ 安静机器（无并发构建、无其他 agent 在用同包）+ 每配置 3 轮；脚本与判据见 `docs/perf/runtimeasync-ab.md` | 受控 A/B |
 | 与 `PublishAot` 前产物的功能对拍 | 28 条裁剪开关的功能影响没逐条验（附录 C） | AOT=True 产物 + 关键路径清单（JSON 无 source-gen、`System.Management`、EventSource 诊断、Reactor devtools） | 受控 A/B（功能面） |
 
 ## 9. 已知限制（用户能遇到的形态）
