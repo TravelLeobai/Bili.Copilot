@@ -7,8 +7,9 @@
 #   UIAutomationCore/combase 吃掉，客户端拿到 RPC_E_SERVERFAULT）。
 #   同构建同实例的对照：不做 UIA → 0 条 dump；做 FindAll(Descendants, TrueCondition) → 出 dump。
 #
-# 所以自动化脚本一律走本文件的三个函数，不再自己写整树 FindAll：
-#   ① Find-UiaFirst      —— 先用**属性条件**找（FindFirst + AndCondition），不物化整棵树；
+# 所以自动化脚本一律走本文件的三个函数，不再自己写整树 FindAll / FindFirst：
+#   ① Find-UiaFirst      —— **只走限深 TreeWalker**（2026-12-13 起连 FindFirst(Descendants) 也禁用，
+#                           详见该函数上方注释：属性条件同样会触发整树遍历）；
 #   ② Get-UiaElementsSafe —— 需要遍历时用 TreeWalker **限深**（默认 5 层，够到导航项），
 #                            NavigationViewItem 之下不再下钻（页面内容永远不碰）；
 #   ③ 所有 UIA 调用都包 try/catch，吞掉 RPC_E_SERVERFAULT / InvalidOperationException。
@@ -98,7 +99,15 @@ function Get-UiaElementsSafe {
     return $out.ToArray()
 }
 
-# 找第一个匹配元素：先用属性条件（不物化整棵树），命中不到再退回限深遍历。
+# 找第一个匹配元素：**只走限深 TreeWalker**，绝不调用 FindFirst/FindAll(Descendants)。
+#
+# 为什么不许用 FindFirst(Descendants, condition)（2026-12-13 实测）：
+#   即使条件只是 AutomationId/Name 属性，WinUI 的 UIA 提供程序在解析 Descendants 作用域时
+#   仍然要遍历整棵子树 —— 和 t106 定性的 +0x9DBD 是同一族崩溃。
+#   verify-d 真机取证：Dev 1.25.0.0 在「按名字找 MenuItem / 按名字找属性」的那一分钟，
+#   事件日志出现 `出错模块 Microsoft.UI.Xaml.Controls.dll 异常代码 0xc0000005`
+#   + 两条 `MoAppCrash P1=Richasy.BiliCopilot.Dev_1.25.0.0`。
+#   所以这里连 FindFirst 一起禁掉：要么限深遍历，要么干脆用坐标 + 截图判读。
 function Find-UiaFirst {
     param(
         [Parameter(Mandatory)]$Root,
@@ -107,14 +116,9 @@ function Find-UiaFirst {
         [string]$ControlTypeName,
         [int]$MaxDepth = 5
     )
-    if ($AutomationId -or $Name -or $ControlTypeName) {
-        try {
-            $cond = New-UiaCondition -AutomationId $AutomationId -Name $Name -ControlTypeName $ControlTypeName
-            $hit = $Root.FindFirst($script:UiaTS::Descendants, $cond)
-            if ($hit) { return $hit }
-        }
-        catch { }
-    }
+    # 深度硬上限：再深的就不是导航/工具条这一层了，继续下钻只会撞上 Reactor 列表
+    if ($MaxDepth -gt 7) { $MaxDepth = 7 }
+
     $types = @()
     if ($ControlTypeName) { $types = @($ControlTypeName) }
     foreach ($el in (Get-UiaElementsSafe -Root $Root -MaxDepth $MaxDepth -ControlTypeNames $types)) {
