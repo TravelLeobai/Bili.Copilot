@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
@@ -13,6 +14,11 @@ namespace BiliCopilot.UI.Services.Media;
 /// 跨边界只有 <see cref="RangeNative"/>（两个 i64）与调用方提供的数组，没有字符串、没有分配权转移。
 /// </para>
 /// <para>
+/// <b>ABI 一致性</b>：Rust 侧长度参数是 <c>usize</c>、返回值是 <c>i64</c>、ABI 版本是 <c>u32</c>，
+/// 这里必须一一对应成 <c>nuint</c> / <c>long</c> / <c>uint</c>。此前用 <c>int</c> 声明在 x64 上
+/// 靠寄存器低位「碰巧能用」，但 arm64 与 x86 上都不是同一份 ABI —— 改这里时不要退回 <c>int</c>。
+/// </para>
+/// <para>
 /// 可用性判断（任一不满足就退回 C# 实现，不影响功能）：
 /// <list type="number">
 /// <item>DLL 能加载；</item>
@@ -21,10 +27,10 @@ namespace BiliCopilot.UI.Services.Media;
 /// </list>
 /// </para>
 /// </summary>
-internal static class NativeRangeMath
+internal static partial class NativeRangeMath
 {
     private const string LibraryName = "bilicopilot_native";
-    private const int ExpectedAbiVersion = 1;
+    private const uint ExpectedAbiVersion = 1;
 
     /// <summary>
     /// 关闭原生加速的开关。诊断用：设成 1 就完全走 C# 路径。
@@ -52,47 +58,49 @@ internal static class NativeRangeMath
             return false;
         }
 
-        // 空区间在托底实现里会被丢掉，这里先过一遍：既少传数据，也让输出上界可算。
-        var payload = new RangeNative[input.Count];
-        var count = 0;
-        foreach (var item in input)
-        {
-            if (item.IsEmpty)
-            {
-                continue;
-            }
-
-            payload[count++] = new RangeNative(item.Start, item.Length);
-        }
-
-        if (count == 0)
-        {
-            merged = Array.Empty<MediaByteRange>();
-            return true;
-        }
-
-        if (count != payload.Length)
-        {
-            Array.Resize(ref payload, count);
-        }
-
-        // 合并结果最多等于输入条数（全都互不相接的极端情况）。
-        var buffer = new RangeNative[count];
+        // 调用方缓冲区：从共享池借，避免每次合并都新分配两个数组（本方法是媒体读路径上的高频调用）。
+        var pool = ArrayPool<RangeNative>.Shared;
+        var payload = pool.Rent(input.Count);
+        var buffer = pool.Rent(input.Count);
         try
         {
-            var written = NativeMerge(payload, count, buffer, buffer.Length);
+            // 空区间在托底实现里会被丢掉，这里先过一遍：既少传数据，也让输出上界可算。
+            var count = 0;
+            foreach (var item in input)
+            {
+                if (item.IsEmpty)
+                {
+                    continue;
+                }
+
+                payload[count++] = new RangeNative(item.Start, item.Length);
+            }
+
+            if (count == 0)
+            {
+                merged = Array.Empty<MediaByteRange>();
+                return true;
+            }
+
+            // 合并结果最多等于输入条数（全都互不相接的极端情况）。
+            var written = NativeMerge(payload, (nuint)count, buffer, (nuint)buffer.Length);
             if (written < 0)
             {
                 return false;
             }
 
-            merged = Materialize(buffer, written);
+            merged = Materialize(buffer, (int)Math.Min(written, buffer.Length));
             return true;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
             // 运行期才发现 DLL 不匹配：继续走 C# 实现，不把异常抛给调用链。
             return false;
+        }
+        finally
+        {
+            pool.Return(payload);
+            pool.Return(buffer);
         }
     }
 
@@ -119,50 +127,58 @@ internal static class NativeRangeMath
             return true;
         }
 
-        var payload = new RangeNative[Math.Max(covered.Count, 1)];
-        var count = 0;
-        foreach (var item in covered)
-        {
-            if (item.IsEmpty)
-            {
-                continue;
-            }
-
-            if (count == payload.Length)
-            {
-                Array.Resize(ref payload, payload.Length * 2);
-            }
-
-            payload[count++] = new RangeNative(item.Start, item.Length);
-        }
-
-        if (count == 0)
-        {
-            // 什么都没覆盖：整段窗口都是缺的，不必进原生层。
-            missing = new[] { window };
-            return true;
-        }
-
-        var buffer = new RangeNative[count + 2];
+        var pool = ArrayPool<RangeNative>.Shared;
+        var payload = pool.Rent(Math.Max(covered.Count, 1));
+        // 求差最多把每个覆盖区间切成两段，再加窗口本身，上界是 count + 2。
+        var buffer = pool.Rent(covered.Count + 2);
         try
         {
+            var count = 0;
+            foreach (var item in covered)
+            {
+                if (item.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (count == payload.Length)
+                {
+                    // Rent 回来的长度已 >= covered.Count，正常走不到；留着防御，不抛。
+                    break;
+                }
+
+                payload[count++] = new RangeNative(item.Start, item.Length);
+            }
+
+            if (count == 0)
+            {
+                // 什么都没覆盖：整段窗口都是缺的，不必进原生层。
+                missing = new[] { window };
+                return true;
+            }
+
             var written = NativeSubtract(
                 payload,
-                count,
+                (nuint)count,
                 new RangeNative(window.Start, window.Length),
                 buffer,
-                buffer.Length);
+                (nuint)buffer.Length);
             if (written < 0)
             {
                 return false;
             }
 
-            missing = Materialize(buffer, written);
+            missing = Materialize(buffer, (int)Math.Min(written, buffer.Length));
             return true;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
             return false;
+        }
+        finally
+        {
+            pool.Return(payload);
+            pool.Return(buffer);
         }
     }
 
@@ -202,23 +218,24 @@ internal static class NativeRangeMath
         }
     }
 
-    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "bili_range_merge")]
-    private static extern int NativeMerge(
+    // LibraryImport（源生成）而不是 DllImport：签名的 ABI 转换在编译期生成，类型不匹配时不再依赖运行期碰运气。
+    [LibraryImport(LibraryName, EntryPoint = "bili_range_merge")]
+    private static partial long NativeMerge(
         [In] RangeNative[] input,
-        int inputLength,
+        nuint inputLength,
         [Out] RangeNative[] output,
-        int outputCapacity);
+        nuint outputCapacity);
 
-    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "bili_range_subtract")]
-    private static extern int NativeSubtract(
+    [LibraryImport(LibraryName, EntryPoint = "bili_range_subtract")]
+    private static partial long NativeSubtract(
         [In] RangeNative[] covered,
-        int coveredLength,
+        nuint coveredLength,
         RangeNative window,
         [Out] RangeNative[] output,
-        int outputCapacity);
+        nuint outputCapacity);
 
-    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "bili_native_abi_version")]
-    private static extern int NativeAbiVersion();
+    [LibraryImport(LibraryName, EntryPoint = "bili_native_abi_version")]
+    private static partial uint NativeAbiVersion();
 
     /// <summary>
     /// 跨边界结构，与 Rust 侧 <c>BRange</c> 逐字段一致（i64 + i64，16 字节，8 字节对齐）。
