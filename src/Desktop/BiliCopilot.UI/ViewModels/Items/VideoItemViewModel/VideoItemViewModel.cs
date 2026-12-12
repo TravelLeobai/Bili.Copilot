@@ -30,6 +30,12 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
     private readonly Action<VideoItemViewModel>? _playAction;
     private readonly Action<VideoItemViewModel>? _openedAction;
 
+    // 每张卡片构造时都 new CultureInfo 是稳定的分配 + 文化表查找开销（推荐流一屏几十张卡）。
+    // zh-CN 是固定常量，主语言按进程首次取值缓存（上游 7c71c1e 的静态文化缓存）；
+    // CultureInfo 构造后只读共享是线程安全的，Humanize 仅读取它.
+    private static readonly CultureInfo ZhCnCulture = new("zh-CN");
+    private static readonly Lazy<CultureInfo> PrimaryLanguageCulture = new(() => new CultureInfo(ApplicationLanguages.Languages[0]));
+
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoItemViewModel"/> class.
     /// </summary>
@@ -46,21 +52,20 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         _favFolder = favFolder;
         _playAction = playAction;
         _openedAction = openedAction;
-        var primaryLan = ApplicationLanguages.Languages[0];
         Style = style;
         Title = info.Identifier.Title;
         Cover = info.Identifier.Cover?.Uri;
         Author = info.Publisher?.User?.Name;
         Avatar = info.Publisher?.User?.Avatar?.Uri;
         Duration = AppToolkit.FormatDuration(TimeSpan.FromSeconds(info.Duration ?? 0));
-        PublishRelativeTime = info.PublishTime?.Humanize(culture: new CultureInfo(primaryLan));
+        PublishRelativeTime = info.PublishTime?.Humanize(culture: PrimaryLanguageCulture.Value);
         PlayCount = info.CommunityInformation?.PlayCount;
         DanmakuCount = info.CommunityInformation?.DanmakuCount;
         LikeCount = info.CommunityInformation?.LikeCount;
         TagName = info.GetExtensionIfNotNull<string?>(VideoExtensionDataId.TagName);
         RecommendReason = info.GetExtensionIfNotNull<string?>(VideoExtensionDataId.RecommendReason);
         Subtitle = info.GetExtensionIfNotNull<string?>(VideoExtensionDataId.Subtitle);
-        CollectTime = info.GetExtensionIfNotNull<DateTimeOffset>(VideoExtensionDataId.CollectTime).Humanize(default, new CultureInfo("zh-CN"));
+        CollectTime = info.GetExtensionIfNotNull<DateTimeOffset>(VideoExtensionDataId.CollectTime).Humanize(default, ZhCnCulture);
         IsUserValid = info.Publisher?.User is not null;
         var progress = info.GetExtensionIfNotNull<int?>(VideoExtensionDataId.Progress);
         if (progress is not null)

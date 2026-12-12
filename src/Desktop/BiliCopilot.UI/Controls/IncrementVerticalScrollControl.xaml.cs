@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Richasy.WinUIKernel.Share.Base;
 using System.Windows.Input;
 
@@ -6,6 +7,10 @@ namespace BiliCopilot.UI.Controls;
 public sealed partial class IncrementVerticalScrollControl : LayoutUserControlBase
 {
     private bool _loadCheckQueued;
+
+    // 合并回调复用同一个委托实例：滚动/尺寸事件高频触发 CheckItemsCount，
+    // 原来每次排队都 new 一个捕获 this 的闭包，回收复用列表里这是稳定的小分配源.
+    private readonly DispatcherQueueHandler _executePendingItemsCheck;
 
     /// <summary>
     /// 临时暂停自动加载，避免调整分栏时发起新请求.
@@ -21,6 +26,7 @@ public sealed partial class IncrementVerticalScrollControl : LayoutUserControlBa
     public IncrementVerticalScrollControl()
     {
         InitializeComponent();
+        _executePendingItemsCheck = ExecutePendingItemsCheck;
 
         // 页面被隐藏（Overlay 页是把子元素 Visibility 切掉，不是卸载）时 IsLoaded 仍为 true，
         // 原来只靠 IsLoaded 判断，隐藏页会在每次 SizeChanged 时继续分页。这里跟踪可见性，
@@ -87,6 +93,10 @@ public sealed partial class IncrementVerticalScrollControl : LayoutUserControlBa
     {
         View.ViewChanged -= OnViewChanged;
         View.SizeChanged -= OnViewSizeChanged;
+
+        // 卸载时把合并标志清零：若有一拍检查正排在 dispatcher 里没跑，重新加载后
+        // 不该被一个永远不会复位的旧标志挡住（与上游 7c71c1e 的卸载复位一致）.
+        _loadCheckQueued = false;
     }
 
     private void OnViewChanged(ScrollView sender, object e)
@@ -111,16 +121,24 @@ public sealed partial class IncrementVerticalScrollControl : LayoutUserControlBa
         }
 
         _loadCheckQueued = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+
+        // TryEnqueue 在 dispatcher 已关闭时返回 false。不复位标志的话 _loadCheckQueued
+        // 会永远停在 true，这个实例之后再也排不进检查 —— 分页彻底卡死.
+        if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, _executePendingItemsCheck))
         {
             _loadCheckQueued = false;
+        }
+    }
 
-            // 排队期间页面可能被隐藏/卸载，执行前再判一次。
-            if (CanPaginate && View.ExtentHeight - View.ViewportHeight - View.VerticalOffset <= 800)
-            {
-                LoadMoreCommand?.Execute(default);
-            }
-        });
+    private void ExecutePendingItemsCheck()
+    {
+        _loadCheckQueued = false;
+
+        // 排队期间页面可能被隐藏/卸载，执行前再判一次。
+        if (CanPaginate && View.ExtentHeight - View.ViewportHeight - View.VerticalOffset <= 800)
+        {
+            LoadMoreCommand?.Execute(default);
+        }
     }
 
     /// <summary>
