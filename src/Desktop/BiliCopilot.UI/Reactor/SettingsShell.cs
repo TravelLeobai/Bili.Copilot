@@ -166,7 +166,14 @@ public sealed class SettingsShell : Component
     }
 
     private void OnScrollViewChanged(ScrollView sender, object args)
-        => TryGrow();
+    {
+        // 绝不能在 ViewChanged 里同步改状态：那会在 WinUI 自己的布局回调栈里触发 Reactor 重渲，
+        // 等于在布局过程中重写视觉树（还要把 _controlCache 里的控件在新旧 VStack 之间搬），
+        // 实测直接把进程打进 native AV —— Microsoft.UI.Xaml.Controls 3.3.0.0 / 0xc0000005 / +0x9dbd，
+        // 1.16.0→1.18 全部复现，且只有设置页会崩（全仓只有这里在布局回调里改树）。
+        // 延迟通道（QueueGrowTick，Low 优先级 + 去重）本来就是为这条路写的，之前没接上。
+        QueueGrowTick();
+    }
 
     private void QueueGrowTick()
     {
