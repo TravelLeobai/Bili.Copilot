@@ -393,7 +393,8 @@ internal static class CommandDanmakuParser
             // length == 0 在 protobuf 里是合法的（空嵌入消息 / 空字符串），必须当成“成功但内容为空”。
             // 早先写成 length <= 0 就 return false：那时长度 varint 已经被消费掉，
             // 调用方随后会把它后面的数据当成新的长度去读 —— 整条消息从此错位。
-            if (length > (ulong)(_span.Length - _position))
+            // 只有负数（varint 溢出到符号位）和超出剩余长度才判废。
+            if (length < 0 || length > _span.Length - _position)
             {
                 return false;
             }
