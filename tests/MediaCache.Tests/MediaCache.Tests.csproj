@@ -16,6 +16,11 @@
     <AssemblyName>MediaCache.Tests</AssemblyName>
     <RootNamespace>MediaCache.Tests</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!--
+      NativeRangeMath.cs 里有 LibraryImport（源生成器会吐出 unsafe 代码），
+      链接进来的那一刻这个工程就需要 /unsafe；此前一直没在这条路径上构建过。
+    -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

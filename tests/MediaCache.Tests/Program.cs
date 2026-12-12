@@ -19,6 +19,7 @@ MediaIdentityTests.Register();
 MediaRecoveryTests.Register();
 SponsorMuteTests.Register();
 FfmpegE2ETest.Register();
+NativeRangeMathBench.Register();
 
 var filter = args.Length > 0 ? args[0] : null;
 return await TestHost.RunAsync(filter);

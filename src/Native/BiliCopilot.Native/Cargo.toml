@@ -14,4 +14,7 @@ crate-type = ["cdylib", "rlib"]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-panic = "abort"
+# 第二波把它从 "abort" 改成 "unwind"：只有 unwind 才能让 catch_unwind 在 FFI 边界兜住
+# 实现 bug（越界 / 算术 / unwrap）。"abort" 下 catch_unwind 永远抓不到，panic 直接杀进程。
+# 代价是多了 unwind 表（几百字节），热路径没有分支变化。
+panic = "unwind"
