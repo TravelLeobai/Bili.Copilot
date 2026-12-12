@@ -18,6 +18,11 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 public sealed class CommandDanmakuPanel : Panel
 {
     private readonly List<CommandDanmakuCard> _cards = [];
+
+    /// <summary>
+    /// 用户点了某个投票选项（只由真实点击触发）.
+    /// </summary>
+    public event EventHandler<VoteOptionClickedEventArgs>? VoteOptionClicked;
     private double _topReserved;
     private double _bottomReserved;
 
@@ -53,6 +58,7 @@ public sealed class CommandDanmakuPanel : Panel
             var card = _cards[index];
             if (!ContainsItem(items, card.Item))
             {
+                card.OptionClicked -= OnCardOptionClicked;
                 Children.Remove(card);
                 _cards.RemoveAt(index);
                 changed = true;
@@ -67,6 +73,7 @@ public sealed class CommandDanmakuPanel : Panel
             }
 
             var card = new CommandDanmakuCard(item);
+            card.OptionClicked += OnCardOptionClicked;
             _cards.Add(card);
             Children.Add(card);
             changed = true;
@@ -76,6 +83,45 @@ public sealed class CommandDanmakuPanel : Panel
         {
             InvalidateMeasure();
         }
+    }
+
+    /// <summary>
+    /// 打开/关闭投票卡片的命中（只有落在 [progress-2s, progress+8s] 窗内的那张才可点）.
+    /// <para>其余卡片、其余时间里图层整层穿透，播放器的点击/双击/滚轮不受影响.</para>
+    /// </summary>
+    /// <param name="interactiveItem">当前可交互的那条互动弹幕，null 表示全部不可交互.</param>
+    public void SetInteractive(CommandDanmakuItem? interactiveItem)
+    {
+        foreach (var card in _cards)
+        {
+            card.SetInteractive(interactiveItem is not null && ReferenceEquals(card.Item, interactiveItem));
+        }
+    }
+
+    /// <summary>
+    /// 把「已参与」回填到对应卡片（投票成功后立刻反映，不用等下一次进度刷新）.
+    /// </summary>
+    /// <param name="voteId">投票 id.</param>
+    /// <param name="optionIndex">已投选项下标.</param>
+    public void ApplyParticipated(string voteId, int optionIndex)
+    {
+        foreach (var card in _cards)
+        {
+            if (card.Item.Vote?.VoteId is { } id && string.Equals(id, voteId, StringComparison.Ordinal))
+            {
+                card.ApplyParticipated(optionIndex);
+            }
+        }
+    }
+
+    private void OnCardOptionClicked(object? sender, int optionIndex)
+    {
+        if (sender is not CommandDanmakuCard { Item.Vote.VoteId: { Length: > 0 } voteId } card)
+        {
+            return;
+        }
+
+        VoteOptionClicked?.Invoke(this, new VoteOptionClickedEventArgs(voteId, optionIndex, card.Item));
     }
 
     /// <inheritdoc/>
@@ -175,4 +221,32 @@ public sealed class CommandDanmakuPanel : Panel
 
         return false;
     }
+}
+
+/// <summary>
+/// 投票选项被点击的事件参数.
+/// </summary>
+public sealed class VoteOptionClickedEventArgs : EventArgs
+{
+    /// <summary>
+    /// Initializes a new instance of the <see cref="VoteOptionClickedEventArgs"/> class.
+    /// </summary>
+    /// <param name="voteId">投票 id.</param>
+    /// <param name="optionIndex">选项下标.</param>
+    /// <param name="item">对应的互动弹幕.</param>
+    public VoteOptionClickedEventArgs(string voteId, int optionIndex, CommandDanmakuItem item)
+    {
+        VoteId = voteId;
+        OptionIndex = optionIndex;
+        Item = item;
+    }
+
+    /// <summary>Gets 投票 id.</summary>
+    public string VoteId { get; }
+
+    /// <summary>Gets 选项下标.</summary>
+    public int OptionIndex { get; }
+
+    /// <summary>Gets 对应的互动弹幕.</summary>
+    public CommandDanmakuItem Item { get; }
 }
