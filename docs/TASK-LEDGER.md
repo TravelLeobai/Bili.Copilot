@@ -612,3 +612,15 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 **三条已并成一项任务（t111）派给 media-d**，要求每条给改前/改后证据。
 
 **同时纠正一条归因（防照着错前提改）**：verify-e 观测到「启动后主壳消失」，实为**共享 Dev 包被别人的通知激活灌入**（日志里打开了它没碰过的 `BV14AyNzQE8d`）+ `HideMainWindowOnPlay` 的**设计行为**叠加；t108 修的是另一件事（`Exit()` 不退的 32MB 零窗口僵尸，已 4+3 轮 PASS）。**结论：共享包不能用于真机验收，并行验收一律私有身份，用完即卸。**
+
+### 图片重试风暴的边界（2026-12-13 01:15，队长核查）
+
+**重试逻辑在 NuGet 包里，本仓改不到内部**，这条决定了修法只能落在应用层：
+- `Controls/BasicCoverImage.cs:11`、`Controls/BlurCoverImage.cs:11` 均为 `: ImageExBase`，基类来自 `Richasy.WinUIKernel.Share`（`App.xaml.cs:193` 设 `ImageExBase.EnableBackgroundDecoding`；`Services/ImageCacheCleaner.cs:11` 注释写明封面缓存写路径在该包内）；
+- `Failed to load image from …` 这条英文日志**全仓零命中**，是包内打印 → 重试链也在包内。
+
+**因此修法只有两条（都已写进 t111）：**
+1. **止血**：查谁在反复重新赋 `Source`（ItemRepeater 回收/重挂、Reactor 重渲都可能重新赋值），加「同一 URL 失败后短期不再赋」的记忆（`_lastFailedUri` + 失败时刻 → 命中直接占位图）；
+2. **兜底**：在 `ImageFailed`（`BasicCoverImage.cs:76` 现仅记诊断）里主动把 `Source` 置空并显示占位，**主动断掉包内重试链**。
+
+**明确不做**：不改 NuGet 包、不 vendor `Richasy.WinUIKernel.Share` —— 与 §8 弹幕那条同一原则：没有本仓收益数据前不做结构性替换。
