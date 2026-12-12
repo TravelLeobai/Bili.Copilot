@@ -56,7 +56,8 @@ param(
     [string]$Configuration = 'Release',
     [string]$DotnetPath = 'D:\dotnet\dotnet.exe',
     [string]$DistRoot = '',
-    [string]$WorktreeRoot = 'E:\build-temp-dsh'
+    [string]$WorktreeRoot = 'E:\build-temp-dsh',
+    [string]$RustupHome = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -162,11 +163,21 @@ try {
     if (-not (Test-Path $libmpv)) { throw "worktree 缺少 $libmpv" }
 
     # ---------- 3. Rust 原生库 ----------
+    # RUSTUP_HOME 只透传调用方显式给的值：脚本自己不猜盘符（t101 评审第 1 条）。
+    $nativeArgs = @{ Configuration = $Configuration }
+    if ($RustupHome) { $nativeArgs['RustupHome'] = $RustupHome }
     Invoke-Logged 'build-native (cargo)' (Join-Path $logDir 'native.log') {
-        & (Join-Path $wt 'tools\build-native.ps1') -Configuration $Configuration
+        & (Join-Path $wt 'tools\build-native.ps1') @nativeArgs
     }
     $nativeDll = Join-Path $wt "src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
     if (-not (Test-Path $nativeDll)) { throw "cargo 产物缺失：$nativeDll" }
+
+    # 工具链身份由 build-native.ps1 落盘（cargo 路径/来源、cargo·rustc 版本、target triple、
+    # dll 大小与 sha256）。发布脚本不再自己探测工具链 —— 两处探测正是「一边改了另一边没改」的来源。
+    $nativeIdentityPath = Join-Path $wt 'src\Native\BiliCopilot.Native\target\native-build.json'
+    if (-not (Test-Path $nativeIdentityPath)) { throw "缺少工具链身份文件（build-native.ps1 未产出）：$nativeIdentityPath" }
+    $nativeIdentity = Get-Content $nativeIdentityPath -Raw | ConvertFrom-Json
+    if (-not $nativeIdentity.cargoVersion) { throw "工具链身份文件缺少 cargoVersion：$nativeIdentityPath" }
 
     # ---------- 4. 解决方案构建 ----------
     $srcDir = Join-Path $wt 'src'
@@ -298,7 +309,9 @@ try {
             $count = @(Get-ChildItem $dirPath -File -Recurse | Where-Object { $_.Name -like $d.pattern }).Count
         }
         $ok = $count -ge $d.min
-        $inventory.Add([pscustomobject]@{ kind = 'dir'; path = $d.dir; group = 'assets'; present = $ok; source = $(if (Test-Path $dirPath) { 'publish' } else { 'missing' }); count = $count; min = $d.min; note = $d.note })
+        # optional 一起写进清单：make-msix.ps1 读这份清单断言 MSIX 内容时，
+        # 可选资产（vapoursynth）缺了只记警告、必带项缺了直接失败 —— 两边口径一致。
+        $inventory.Add([pscustomobject]@{ kind = 'dir'; path = $d.dir; group = 'assets'; present = $ok; source = $(if (Test-Path $dirPath) { 'publish' } else { 'missing' }); count = $count; min = $d.min; optional = [bool]$d.optional; note = $d.note })
         if (-not $ok) {
             if ($d.optional) { $warnings.Add("可选资产缺少：$($d.dir)（需要时跑 tools/fetch-vapoursynth.ps1）") }
             else { throw "payload 缺少必带着色器/资产：$($d.dir)（$($d.pattern) 只有 $count 个，要求 ≥ $($d.min)）" }
@@ -327,12 +340,32 @@ try {
             sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
         })
     }
-    $cargoExe = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
-    $rustcExe = Join-Path $env:USERPROFILE '.cargo\bin\rustc.exe'
-    if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = 'D:\rust\rustup' }
-    $cargoVer = 'n/a'; $rustcVer = 'n/a'
-    if (Test-Path $cargoExe) { $cargoVer = (& $cargoExe --version | Select-Object -First 1) }
-    if (Test-Path $rustcExe) { $rustcVer = (& $rustcExe --version | Select-Object -First 1) }
+    # 工具链字段全部来自 build-native.ps1 的落盘身份（t101）：发布脚本不再探测第二次，
+    # 也就不会出现「build-native 用 D 盘工具链、manifest 记了另一套」的错位。
+    $cargoVer = $nativeIdentity.cargoVersion
+    $rustcVer = $nativeIdentity.rustcVersion
+    $toolchain = [ordered]@{
+        cargoPath = $nativeIdentity.cargoPath
+        cargoSource = $nativeIdentity.cargoSource
+        cargoVersion = $nativeIdentity.cargoVersion
+        rustcPath = $nativeIdentity.rustcPath
+        rustcVersion = $nativeIdentity.rustcVersion
+        targetTriple = $nativeIdentity.targetTriple
+        cargoProfile = $nativeIdentity.cargoProfile
+        rustupHome = $nativeIdentity.rustupHome
+        rustupHomeSource = $nativeIdentity.rustupHomeSource
+        cargoHome = $nativeIdentity.cargoHome
+        nativeDllBytes = $nativeIdentity.dllBytes
+        nativeDllSha256 = $nativeIdentity.dllSha256
+        identityFile = 'src/Native/BiliCopilot.Native/target/native-build.json'
+    }
+    # payload 里那份 dll 的实际指纹必须和 cargo 产物一致（防「编了一份、装进包的是另一份」）。
+    $payloadNative = Join-Path $payload 'bilicopilot_native.dll'
+    if (-not (Test-Path $payloadNative)) { throw 'payload 缺少 bilicopilot_native.dll（Rust 加速会静默失效）' }
+    $payloadNativeSha = (Get-FileHash $payloadNative -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($payloadNativeSha -ne $nativeIdentity.dllSha256) {
+        throw "payload 里的 bilicopilot_native.dll 与 cargo 产物指纹不一致（payload=$payloadNativeSha / cargo=$($nativeIdentity.dllSha256)）"
+    }
     $manifest = [ordered]@{
         schemaVersion = 1
         status = 'ok'
@@ -349,6 +382,7 @@ try {
         dotnetSdk = (& $DotnetPath --version).Trim()
         rustc = $rustcVer
         cargo = $cargoVer
+        toolchain = $toolchain
         packageVersions = $packages
         nativeAssets = $nativeAssets
         collected = $collected

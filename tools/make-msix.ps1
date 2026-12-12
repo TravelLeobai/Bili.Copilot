@@ -207,7 +207,7 @@ $cerPath = Join-Path $outDir "BiliCopilot.UI_${finalVersion}_x64.cer"
 # （bilicopilot_native.dll 少了 = Rust 区间加速不生效；RIFE 模型少了 = 帧插值没模型；
 #   ffmpeg / visor / vapoursynth 少了 = 下载、滚动加速、超分静默降级）。
 # 这一层直接读 .msix 的 zip 条目，不看 payload 目录，防「拷贝完又漏进包」。
-$requiredEntries = @(
+$requiredEntriesBase = @(
     'BiliCopilot.UI.exe'
     'BiliCopilot.UI.dll'
     'AppxManifest.xml'
@@ -235,15 +235,51 @@ $requiredEntries = @(
     'Assets/WebPlayer/index.html'
     'Assets/Logo/Square44x44Logo.scale-100.png'
 )
-$requiredPrefixes = @(
-    @{ prefix = 'vapoursynth/'; note = '帧插值便携运行时（VapourSynth + core.rife 插件 + 模型）' }
+# 前缀/目录类硬底线；manifest 里的目录项会并进来（见下）。
+$requiredPrefixesBase = @(
+    @{ prefix = 'vapoursynth/'; note = '帧插值便携运行时（VapourSynth + core.rife 插件 + 模型）'; optional = $true }
 )
+
+# 清单来源 = 硬底线 ∪ build-release.ps1 写进 manifest.json 的 requiredInventory。
+# 为什么并集而不是各写一份：两边各维护一份清单，改了一边忘了另一边，就会出现
+# 「build-release 认为必带、make-msix 不检查」的缝（t101 评审第 4 条要的正是全覆盖）。
+# 硬底线保留，是为了 manifest 缺字段/被改小的时候不至于把检查悄悄放宽。
+$requiredEntries = [System.Collections.Generic.List[string]]::new()
+foreach ($e in $requiredEntriesBase) { $requiredEntries.Add($e) }
+$requiredPrefixes = [System.Collections.Generic.List[object]]::new()
+foreach ($e in $requiredPrefixesBase) { $requiredPrefixes.Add($e) }
+$inventorySource = 'hardcoded-floor-only'
+if ($rel.requiredInventory) {
+    foreach ($i in $rel.requiredInventory) {
+        if ($i.kind -eq 'file' -and $i.path -and -not $requiredEntries.Contains([string]$i.path)) {
+            $requiredEntries.Add([string]$i.path)
+        }
+        elseif ($i.kind -eq 'dir' -and $i.path) {
+            $prefix = ([string]$i.path).TrimEnd('/') + '/'
+            if (-not (@($requiredPrefixes | Where-Object { $_.prefix -eq $prefix }).Count)) {
+                $requiredPrefixes.Add([pscustomobject]@{
+                        prefix = $prefix
+                        note = [string]$i.note
+                        min = $(if ($i.min) { [int]$i.min } else { 1 })
+                        optional = [bool]$i.optional
+                    })
+            }
+        }
+    }
+    $inventorySource = "manifest.requiredInventory（$($rel.requiredInventory.Count) 项）+ 硬底线"
+}
+if (-not (@($requiredEntries) | Where-Object { $_ -eq 'bilicopilot_native.dll' })) {
+    # Rust cdylib 是「开发机能跑、装了没有」最典型的一项，硬底线里必须有它。
+    $requiredEntries.Add('bilicopilot_native.dll')
+}
+Write-Host "  MSIX 必备项来源：$inventorySource（文件 $($requiredEntries.Count) 项 / 目录前缀 $($requiredPrefixes.Count) 项）"
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead($msixPath)
 $entryResults = [System.Collections.Generic.List[object]]::new()
 $prefixResults = [System.Collections.Generic.List[object]]::new()
 $missing = [System.Collections.Generic.List[string]]::new()
+$missingOptional = [System.Collections.Generic.List[string]]::new()
 try {
     $entry = $zip.GetEntry('AppxManifest.xml')
     $reader = New-Object System.IO.StreamReader($entry.Open())
@@ -272,10 +308,18 @@ try {
         if (-not $present) { $missing.Add($p) }
     }
     foreach ($r in $requiredPrefixes) {
-        $hits = @($zip.Entries | Where-Object { $_.FullName -like "$($r.prefix)*" -and $_.Length -gt 0 })
+        $hits = @($zip.Entries | Where-Object { $_.FullName.StartsWith($r.prefix, 'Ordinal') -and $_.Length -gt 0 })
         $bytes = ($hits | Measure-Object -Property Length -Sum).Sum
-        $prefixResults.Add([pscustomobject]@{ prefix = $r.prefix; entries = $hits.Count; bytes = [long]$bytes; note = $r.note })
-        if ($hits.Count -eq 0) { $missing.Add("$($r.prefix)*（$($r.note)）") }
+        $min = $(if ($r.min) { [int]$r.min } else { 1 })
+        $ok = $hits.Count -ge $min
+        $prefixResults.Add([pscustomobject]@{
+                prefix = $r.prefix; entries = $hits.Count; min = $min; bytes = [long]$bytes
+                present = $ok; optional = [bool]$r.optional; note = $r.note
+            })
+        if (-not $ok) {
+            if ($r.optional) { $missingOptional.Add("$($r.prefix)*（$($r.note)：$($hits.Count)/$min）") }
+            else { $missing.Add("$($r.prefix)*（$($r.note)：$($hits.Count)/$min）") }
+        }
     }
     if ($missing.Count -gt 0) {
         throw "MSIX 缺以下必备条目（装完会静默失效）：$($missing -join '; ')"
@@ -307,8 +351,10 @@ $report = [ordered]@{
     requiredEntries = $entryResults
     requiredPrefixes = $prefixResults
     nativeDependencyCheck = [ordered]@{
+        inventorySource = $inventorySource
         allPresent = ($missing.Count -eq 0)
         missing = @($missing)
+        missingOptional = @($missingOptional)
     }
     targetDeviceFamilies = @(
         foreach ($t in $deps.Elements($nsA + 'TargetDeviceFamily')) {
