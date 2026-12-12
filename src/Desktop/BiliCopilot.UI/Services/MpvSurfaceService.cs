@@ -204,5 +204,8 @@ internal static class MpvSurfaceService
     private static extern bool GetClientRect(IntPtr hWnd, out Rect rect);
 
     [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int width, int height, int flags);
 }
