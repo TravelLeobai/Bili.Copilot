@@ -942,3 +942,28 @@ HasAny 任一 URL 非空即 true。视频轨丢了、音频拿到了 → 照样 
 边界写明「做不到只换音频」、staged 地址取出即清、**「用暂存地址而非重解析」判断正确**（重解析会重排 CDN 候选、可能触发画质解锁 = 把续期变成换档）。
 
 **方法教训**：我加的判据日志本身可能是**伪证据**——日志出现了 ≠ 日志证明了。以后设计判据时，先确认「这个数字的变化空间存在」。
+
+### 第十波：投票落地 + F1/F2 收口（2026-12-13，master `83ad852` 已推）
+
+**t114 互动弹幕投票：代码完整、真机未验、协议缺可信抓包**
+三笔进主线：`1986d10`（VoteService）/`6cc2b61`（卡片与面板 UI）/`cf00495`（overlay 接线）。整解构建 0 warning 0 error。
+五条评审全部对齐：`finally` 清理、`ResetForCid` 先比 `_cid`、mock 日志 + 用户级环境变量注释、
+在途表**按值匹配移除**（`ICollection<KVP>.Remove`）、**取消只取消等待**（共享任务不接调用方 token，`shared.WaitAsync(ct)`）。
+已投缓存键改为 `cid|voteId`（voteId 是否全局唯一未证实，带 cid 防串号）。
+
+**两处事实纠正（我任务书写错的）**
+- 解析层实际字段是 `vote_id / vote_type / question / options[].idx|desc|cnt|my_vote|join_num|duration`，
+  **没有 `votes[]`、没有 `status`**；UI 按 `cnt` 求占比、按 `my_vote` 判已投。解析层未改。
+- **提交协议不存在**：只有直播 `xlive/.../votePanel`（只读面板）与动态 `vote_svr`（形态不同）。
+  真实路径返回 `Unsupported` + WARNING，UI 提示「暂时无法提交投票」。
+  ⇒ 该链状态：**可点 + 本地已投 + mock 可验，不能真投票**；要真能投需一份可信抓包，**不猜接口**。
+
+**F2（只出声不出画）经核实不存在**
+`CreatePlaybackRefresh` 里视频段挑不到时直接 `return (null, null, …, "segment-missing")`，
+不会把「音频单独续期成功」交给 stage —— 该缺陷在 impl-d 的 P1 结构里已天然规避。结案。
+
+**F1（伪证据）按文案修正收口**，未加字段
+`MediaRefreshResult.VideoQualityId` 注释原写「实际匹配到的视频 qn（等于快照值）」——**不成立**，回传的就是入参快照。
+已改为：它是快照、不是命中段 id；「旧qn/新qn」必然相等、**不能证明没降档**；防降档由
+`IsSameQualitySignature` + `SelectVideoUrl` 两道闸保证，真正能证伪的是失败分支的 `quality-signature-changed` / `segment-missing`。
+理由：false evidence 的危害在于「让人相信验证过」，改文案即消除；回传命中段 id 需改 `SelectVideoUrl` 返回值契约，留作后续可选项。
