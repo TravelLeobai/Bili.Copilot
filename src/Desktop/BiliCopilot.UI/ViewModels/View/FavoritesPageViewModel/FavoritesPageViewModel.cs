@@ -55,8 +55,34 @@ public sealed partial class FavoritesPageViewModel : LayoutPageViewModelBase
     {
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, async () =>
         {
+            // 先把「刷新前选的是哪个分区」按业务 key 记下来。
+            // 不能靠 SettingsToolkit 里那条持久化的 last selected：它只在用户点选时写，
+            // 而且可能是上一次会话留下的、指向已经不存在的收藏夹.
+            var lastSectionKey = CurrentSection?.SectionKey;
+
+            // 重建期间先断开选中：Sections 被清空的那一帧侧栏渲染成「全不选中」的稳定状态，
+            // 避免拿一个已经被清出集合的旧实例做 ReferenceEquals（那一刻高亮会闪一下又回来）.
+            CurrentSection = null;
             Sections.Clear();
             await InitializeAsync();
+
+            // InitializeAsync 里的 RestoreSelection 会按持久化设置选一次；这里再用本次刷新前的
+            // 业务 key 校正，保证「刷新前停在哪，刷新后还在哪」，即使设置那条已经过期或缺失.
+            if (string.IsNullOrEmpty(lastSectionKey))
+            {
+                return;
+            }
+
+            var restored = Sections.FirstOrDefault(p => string.Equals(p.SectionKey, lastSectionKey, StringComparison.Ordinal));
+            if (restored is not null && !ReferenceEquals(CurrentSection, restored))
+            {
+                SelectSection(restored);
+            }
+            else if (restored is null && CurrentSection is null && Sections.Count > 0)
+            {
+                // 原来选的那个分区已经不存在了（被删/被取消收藏）：按原规则落到第一个可用分区.
+                SelectSection(Sections[0]);
+            }
         });
     }
 

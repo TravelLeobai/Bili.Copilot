@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.Specialized;
+using System.ComponentModel;
 using BiliCopilot.UI.Controls.Components;
 using BiliCopilot.UI.Controls.Favorites;
 using BiliCopilot.UI.Models.Constants;
@@ -13,6 +14,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace BiliCopilot.UI.Reactor;
@@ -35,14 +37,56 @@ public sealed record FavoritesSectionListProps(FavoritesPageViewModel ViewModel)
 /// <see cref="IFavoriteSectionDetailViewModel.SectionKey"/> 缓存复用，
 /// 分类刷新（Sections.Clear + 重建）时既不整列表重建控件，也不丢选中。
 /// </para>
+/// <para>
+/// 【生命周期契约】根元素类型永远不变：外层恒为两行 <c>Grid</c>（列表 + 加载条），
+/// 加载只切加载条的可见性。之前是「加载中返回 Grid、否则返回 ScrollView」，根元素类型一变
+/// Reactor 就会把整棵子树 unmount/remount，行里的 Border 与 XAML 卡片一起被回收；
+/// 而元素池只在 <c>Count &lt; 32</c> 时才会把 Child 置空，池满/合成器脏/强制脱离抛 COMException
+/// 三条路径都会静默跳过清理，孤儿 Parent 留着，下次 <c>Border.Child = row</c> 抛
+/// <c>E_INVALIDARG</c>（0x80070057）。分区数一多就必然踩到，所以根元素不许换类型。
+/// </para>
+/// <para>
+/// 【VM 契约】<see cref="FavoritesSectionListProps.ViewModel"/> 在整个组件生命周期内不更换
+/// （由 FavoritesShell 构造一次传进来）；下面的订阅依赖都按「VM 实例」登记，
+/// 若将来要支持换 VM，需要把依赖改成 <c>Props.ViewModel</c> 并重新订阅。
+/// </para>
 /// </summary>
 public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
 {
+    /// <summary>行与行之间的竖向间距.</summary>
     private const double RowSpacing = 8d;
+
+    /// <summary>行左右外缩进（与旧侧栏 ItemsView 的 Padding 对齐）.</summary>
     private const double RowInset = 8d;
+
+    /// <summary>行内左右内边距（与旧模板 ContentControl Padding="12,0" 对齐）.</summary>
     private const double RowPadding = 12d;
+
+    /// <summary>行最小高度（与旧模板 ItemContainer MinHeight="40" 对齐）.</summary>
+    private const double RowMinHeight = 40d;
+
+    /// <summary>选中描边厚度.</summary>
     private const double SelectionBorderThickness = 2d;
+
+    /// <summary>行底部分隔线厚度.</summary>
+    private const double DividerThickness = 1d;
+
+    /// <summary>圆角兜底值（取不到 ControlCornerRadius 时用）.</summary>
     private const double DefaultCornerRadius = 4d;
+
+    /// <summary>
+    /// 侧栏真正渲染到的视图模型属性白名单.
+    /// <para>
+    /// 原来用 <c>UseObservableTree</c> 整树订阅：Sections 里每加一条、每个分区 VM 的
+    /// IsLoading/IsEmpty 抖动都会把侧栏整棵重跑一遍（几十行 Border + XAML 宿主）。
+    /// 现在只认这两个：选中态与加载条。集合的增删另有 CollectionChanged 订阅。
+    /// </para>
+    /// </summary>
+    private static readonly HashSet<string> SectionListPropertyNames = new(StringComparer.Ordinal)
+    {
+        nameof(FavoritesPageViewModel.CurrentSection),
+        nameof(FavoritesPageViewModel.IsLoading),
+    };
 
     /// <summary>
     /// 行控件缓存：SectionKey → 该分区的 XAML 侧栏项。
@@ -52,6 +96,7 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
 
     /// <summary>
     /// 底部「正在加载」条，与原来 XAML 里的 SideBottomLoadingWidget 是同一个控件.
+    /// 它常驻在树的固定位置，只切可见性（见类注释里的根元素契约）.
     /// </summary>
     private readonly SideBottomLoadingWidget _loadingWidget = new()
     {
@@ -64,30 +109,48 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
     /// <inheritdoc/>
     public override Element Render()
     {
-        var vm = UseObservableTree(Props.ViewModel);
-
-        // UseObservableTree 只订 PropertyChanged：Sections 是 ObservableCollection，
-        // Clear/Add 走的是 CollectionChanged。不订这一条，「刷新分类」之后列表不会重画.
+        // 只取实例、不整树订阅：重渲染一律由下面两条白名单订阅触发（同 SearchShell 的做法）.
+        var viewModel = Props.ViewModel;
         var (version, setVersion) = UseState(0);
         _ = version;
 
         UseEffect(
             () =>
             {
-                void OnSectionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
-                vm.Sections.CollectionChanged += OnSectionsChanged;
-                return () => vm.Sections.CollectionChanged -= OnSectionsChanged;
+                void OnProperty(object? sender, PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName) || SectionListPropertyNames.Contains(e.PropertyName))
+                    {
+                        setVersion(++_version);
+                    }
+                }
+
+                viewModel.PropertyChanged += OnProperty;
+                return () => viewModel.PropertyChanged -= OnProperty;
             },
-            Array.Empty<object>());
+
+            // 依赖是 VM 实例本身：VM 不换就不重订（见类注释的 VM 契约）.
+            viewModel);
+
+        // 集合增删走 CollectionChanged（PropertyChanged 覆盖不到 ObservableCollection）.
+        // 依赖同样是 VM 实例：Sections 是 get-only 集合，生命周期跟 VM 一致.
+        UseEffect(
+            () =>
+            {
+                void OnSectionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
+                viewModel.Sections.CollectionChanged += OnSectionsChanged;
+                return () => viewModel.Sections.CollectionChanged -= OnSectionsChanged;
+            },
+            viewModel);
 
         // 悬停是纯视觉的局部状态，不进视图模型：选中态才是唯一真相，来自 CurrentSection.
         var (hoveredKey, setHoveredKey) = UseState<string?>(null);
 
-        var current = vm.CurrentSection;
-        var rows = new List<Element>(vm.Sections.Count);
+        var current = viewModel.CurrentSection;
+        var rows = new List<Element>(viewModel.Sections.Count);
         var alive = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var section in vm.Sections)
+        foreach (var section in viewModel.Sections)
         {
             var key = section.SectionKey;
             if (!alive.Add(key))
@@ -101,10 +164,21 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
             var isSelected = ReferenceEquals(current, section);
             var isHovered = string.Equals(hoveredKey, key, StringComparison.Ordinal);
 
+            // 行底 1px 细线：ui-design.md 的「细线撑网格」——列表行用分隔线，不是每行一张卡.
+            // 细线在 Border 内底对齐，跟着行一起被点击/悬停覆盖.
+            var rowContent = Grid(
+                [GridSize.Star()],
+                [GridSize.Auto, GridSize.Px(DividerThickness)],
+                ViewLaterShell.Host(control, target => ApplyRow(target, section)).Grid(row: 0, column: 0),
+                Rectangle()
+                    .Fill(ViewLaterShell.ResolveBrush("DividerStrokeColorDefaultBrush"))
+                    .Grid(row: 1, column: 0));
+
             rows.Add(
-                Border(ViewLaterShell.Host(control, target => ApplyRow(target, section)))
+                Border(rowContent)
                     .Padding(RowPadding, 0, RowPadding, 0)
                     .Margin(RowInset, 0, RowInset, 0)
+                    .MinHeight(RowMinHeight)
                     .CornerRadius(ResolveCornerRadius())
                     .Background(ResolveRowBrush(isSelected, isHovered))
 
@@ -120,11 +194,11 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
                     {
                         if (e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
                         {
-                            vm.SelectSectionCommand.Execute(section);
+                            viewModel.SelectSectionCommand.Execute(section);
                             e.Handled = true;
                         }
                     })
-                    .OnTapped((_, _) => vm.SelectSectionCommand.Execute(section))
+                    .OnTapped((_, _) => viewModel.SelectSectionCommand.Execute(section))
                     .OnPointerEntered((_, _) => setHoveredKey(key))
                     .OnPointerExited((_, _) =>
                     {
@@ -143,16 +217,14 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
                 .Padding(2, 8, 8, 8))
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
-        if (!vm.IsLoading)
-        {
-            return list;
-        }
-
+        // 根元素恒为这个 Grid：加载中只改第二行的可见性，不换根类型、不 unmount 列表.
         return Grid(
             [GridSize.Star()],
             [GridSize.Star(), GridSize.Auto],
             list.Grid(row: 0, column: 0),
-            ViewLaterShell.Host(_loadingWidget, _ => { }).Grid(row: 1, column: 0));
+            ViewLaterShell.Host(_loadingWidget, control => control.Visibility = Visibility.Visible)
+                .Grid(row: 1, column: 0)
+                .IsVisible(viewModel.IsLoading));
     }
 
     /// <summary>
@@ -167,9 +239,39 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
             return existing;
         }
 
+        // 类型变了（同 key 换了分区类型，理论上不该发生）：把旧控件从父级摘掉再换新的，
+        // 免得它被 Reactor 回收后仍挂着 Parent，下次谁再把它塞进 Border 就抛 E_INVALIDARG.
+        if (existing is not null)
+        {
+            DetachFromParent(existing);
+        }
+
         var control = CreateRow(section) ?? new Grid();
         _rows[key] = control;
         return control;
+    }
+
+    /// <summary>
+    /// 显式把控件从当前父级摘下来.
+    /// <para>
+    /// Reactor 的元素池只在池未满（&lt; 32）时才把 <c>Border.Child</c> 置空，池满 / 合成器脏 /
+    /// 强制脱离抛 COMException 三条路径都会静默跳过；残留的 Parent 会让下一次
+    /// <c>Border.Child = control</c> 抛 0x80070057。这里在接进新父级之前自己摘一次.
+    /// </para>
+    /// </summary>
+    private static void DetachFromParent(FrameworkElement control)
+    {
+        switch (control.Parent)
+        {
+            case Border { } border when ReferenceEquals(border.Child, control):
+                border.Child = null;
+                break;
+            case Panel panel:
+                panel.Children.Remove(control);
+                break;
+            default:
+                break;
+        }
     }
 
     private static FrameworkElement? CreateRow(IFavoriteSectionDetailViewModel section)
@@ -239,27 +341,24 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
     }
 
     /// <summary>
-    /// 丢掉已经不在 Sections 里的行控件，避免反复刷新后缓存无限增长.
+    /// 丢掉已经不在 Sections 里的行控件，避免反复刷新后缓存无限增长。
+    /// 分区只有几十个，直接遍历全部 key 比「按数量早退」更简单也不会漏.
     /// </summary>
     private void PruneRows(HashSet<string> alive)
     {
-        if (_rows.Count <= alive.Count)
-        {
-            return;
-        }
-
         foreach (var key in _rows.Keys.ToList())
         {
             if (!alive.Contains(key))
             {
+                DetachFromParent(_rows[key]);
                 _rows.Remove(key);
             }
         }
     }
 
     /// <summary>
-    /// 行背景：正常 / 悬停 / 选中三档，全部复用 ItemContainer 那套主题资源，
-    /// 与 AppItemContainerStyle 里的 ItemContainerBackground / PointerOver / Selected 一一对应.
+    /// 行背景：正常态透明（细线撑网格）、悬停淡底、选中用强调底色，
+    /// 与 AppItemContainerStyle 里的 PointerOver / Selected 一一对应；正常态不再铺卡片底色.
     /// </summary>
     private static Brush ResolveRowBrush(bool isSelected, bool isHovered)
     {
@@ -270,7 +369,7 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
 
         return isHovered
             ? ViewLaterShell.ResolveBrush("ItemContainerPointerOverBackground")
-            : ViewLaterShell.ResolveBrush("CardBackgroundFillColorDefaultBrush");
+            : TransparentBrush();
     }
 
     private static Brush ResolveSelectionBorder(bool isSelected)

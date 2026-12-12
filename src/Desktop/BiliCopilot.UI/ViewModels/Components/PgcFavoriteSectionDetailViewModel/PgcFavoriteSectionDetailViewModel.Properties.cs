@@ -37,6 +37,10 @@ public sealed partial class PgcFavoriteSectionDetailViewModel
     /// 分区稳定标识.
     /// 追番/追剧没有业务 Id，身份就是 <see cref="Type"/> 这个枚举（前端固定两个分区），
     /// 同样不依赖集合索引.
+    /// <para>
+    /// 给 <see cref="PgcFavoriteType"/> 加新枚举值时必须同时评估这里的 key：
+    /// 新值会直接变成一个新的 <c>pgc:{Type}</c>，Reactor 侧会当成一个新行（旧行的选中态不会跟过去）.
+    /// </para>
     /// </summary>
     public string SectionKey => $"pgc:{Type}";
 

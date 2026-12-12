@@ -47,7 +47,11 @@ public sealed partial class SubscribedSeasonSectionDetailViewModel : ViewModelBa
     /// <summary>
     /// 分区稳定标识.
     /// 「订阅合集」是所有已订阅 UP 主合集汇总成的一个虚拟分区，没有单条业务 Id，
-    /// 身份就是这个分区本身，所以用固定 key（同样不依赖集合索引）.
+    /// 身份就是这个分区本身，所以用固定 key（同样不依赖集合索引）。
+    /// <para>
+    /// 将来若按 UP 主细分（一个主一个分区），形状要改成 <c>sub:{ownerId}</c>，
+    /// 保持 <c>sub:</c> 前缀不变——Reactor 侧按前缀判断分区类型.
+    /// </para>
     /// </summary>
     public string SectionKey => "sub:all";
 
