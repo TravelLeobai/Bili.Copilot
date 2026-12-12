@@ -103,6 +103,24 @@ public sealed class MediaStreamSourceDescriptor
     /// 换集 / 换视频时用它做批量清理，避免缓存条目一直被租约钉住.
     /// </summary>
     public string OwnerKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 同一媒体实体的备用地址（服务端给的 backup url，或同一路径换节点的地址）.
+    /// <para>
+    /// 换地址时只接受路径与当前地址相同的候选（见 <see cref="MediaUpstreamAddress.TryReplace"/>）：
+    /// 路径不同就不是同一份字节，拼起来会毁掉缓存正确性（§5.6）.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<string> BackupUrls { get; set; } = [];
+
+    /// <summary>
+    /// 续期回调：签名到期后请上层重新要一个同实体的新地址；返回 null 表示续期不可用.
+    /// <para>
+    /// 由解析器/门面注入。<b>续期只换地址，不许换画质/音轨</b>（§5.3）：
+    /// 实现方必须按当前 BVID/CID/画质/编码去取，不能顺手改档.
+    /// </para>
+    /// </summary>
+    public Func<CancellationToken, Task<string?>>? RefreshAddressAsync { get; set; }
 }
 
 /// <summary>
@@ -159,6 +177,11 @@ public sealed class MediaProxyOptions
     /// 上游 403 / 412 / 429 的最大重试次数（指数退避），默认 2.
     /// </summary>
     public int MaxUpstreamRetries { get; set; } = 2;
+
+    /// <summary>
+    /// 上游异常恢复策略（换地址 / 续期 / 退避的次数与阈值，见 <see cref="MediaUpstreamRecoveryOptions"/>）.
+    /// </summary>
+    public MediaUpstreamRecoveryOptions Recovery { get; set; } = new();
 }
 
 /// <summary>
@@ -170,6 +193,10 @@ public sealed class MediaProxyRegistration : IDisposable
     private readonly MediaBufferProxy _proxy;
     private int _disposed;
     private long _lastAccessTicks;
+    private int _addressRotations;
+    private int _addressRefreshes;
+    private int _lastRecoveryAttempts = 1;
+    private int _recoveryLogged;
 
     internal MediaProxyRegistration(MediaBufferProxy proxy, string id, string proxyUrl, MediaStreamSourceDescriptor source, MediaCacheLease lease)
     {
@@ -245,6 +272,47 @@ public sealed class MediaProxyRegistration : IDisposable
     /// </para>
     /// </summary>
     public RelayThroughputMeter Throughput { get; } = new();
+
+    /// <summary>
+    /// 这条登记换过几次地址（诊断用；只换地址，不换画质/音轨）.
+    /// </summary>
+    public int AddressRotations => Volatile.Read(ref _addressRotations);
+
+    /// <summary>
+    /// 这条登记续期过几次.
+    /// </summary>
+    public int AddressRefreshes => Volatile.Read(ref _addressRefreshes);
+
+    /// <summary>
+    /// 最近一次成功取块用了几次尝试（1 = 一次就成，没有触发恢复）.
+    /// </summary>
+    public int LastRecoveryAttempts => Volatile.Read(ref _lastRecoveryAttempts);
+
+    /// <summary>
+    /// 下次从哪个备用地址开始试（换地址的轮换游标，避免在两个节点之间来回跳）.
+    /// </summary>
+    internal int AlternateCursor { get; set; }
+
+    internal void NoteAddressRotation() => Interlocked.Increment(ref _addressRotations);
+
+    internal void NoteAddressRefresh() => Interlocked.Increment(ref _addressRefreshes);
+
+    /// <summary>
+    /// 记一次「取块最终成功」：把这次用到的尝试次数与恢复动作留下来，供诊断判断
+    /// 「这次成功是恢复换来的，还是本来就好」.
+    /// </summary>
+    /// <param name="recovery">这一块的恢复状态.</param>
+    internal void NoteUpstreamRecovered(MediaUpstreamRecoveryState recovery)
+    {
+        Volatile.Write(ref _lastRecoveryAttempts, recovery.Attempts);
+        if ((recovery.Rotations > 0 || recovery.Refreshes > 0) && _recoveryLogged == 0)
+        {
+            Volatile.Write(ref _recoveryLogged, 1);
+            _proxy.LogMessage(
+                MediaProxyLogLevel.Information,
+                $"上游恢复成功（{Id[..6]}）：{recovery} → {Source.Address.ToDiagnosticString()}");
+        }
+    }
 
     internal long LastAccessTicks => Volatile.Read(ref _lastAccessTicks);
 
@@ -762,7 +830,7 @@ public sealed class MediaBufferProxy : IDisposable
         return uri.Host + shortPath;
     }
 
-    private void LogMessage(MediaProxyLogLevel level, string message)
+    internal void LogMessage(MediaProxyLogLevel level, string message)
     {
         try
         {
@@ -1276,16 +1344,22 @@ public sealed class MediaBufferProxy : IDisposable
     private async Task<byte[]?> DownloadRangeAsync(MediaProxyRegistration registration, long start, int length, CancellationToken ct)
     {
         var rangeValue = string.Create(CultureInfo.InvariantCulture, $"bytes={start}-{start + length - 1}");
-        var maxAttempts = Math.Max(0, _options.MaxUpstreamRetries) + 1;
-        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        var recovery = new MediaUpstreamRecoveryState(_options.Recovery);
+        while (true)
         {
-            if (attempt > 0)
+            if (recovery.Attempts > 0)
             {
-                Interlocked.Increment(ref _upstreamRetries);
-                var delay = TimeSpan.FromMilliseconds(200 * (1 << (attempt - 1)));
-                await Task.Delay(delay, ct);
+                // 只有「原地重试」这一段才退避；换地址 / 续期之后立刻再打，
+                // 别把恢复时间浪费在等待上（播放器那边正在等这一块）.
+                var delay = recovery.NextDelay();
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, ct);
+                }
             }
 
+            recovery.NoteAttempt();
+            var failure = MediaUpstreamFailureKind.None;
             try
             {
                 using var request = CreateUpstreamRequest(registration, rangeValue);
@@ -1294,22 +1368,25 @@ public sealed class MediaBufferProxy : IDisposable
                 using var response = await _upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (IsRetryable(response.StatusCode))
                 {
-                    LogMessage(MediaProxyLogLevel.Warning, string.Create(CultureInfo.InvariantCulture, $"上游 {(int)response.StatusCode}，退避后重试（第 {attempt + 1} 次）"));
-                    continue;
+                    failure = MediaUpstreamFailureKind.Retryable;
+                    LogMessage(
+                        MediaProxyLogLevel.Warning,
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"上游 {(int)response.StatusCode}（{MediaUrlFingerprint.Describe(registration.Source.Url)}），按恢复策略处置"));
                 }
-
-                if (response.StatusCode == HttpStatusCode.PartialContent)
+                else if (response.StatusCode == HttpStatusCode.PartialContent)
                 {
                     var payload = await ReadExactAsync(response, length, timeout.Token);
                     if (payload is not null)
                     {
                         Interlocked.Add(ref _upstreamBytes, payload.Length);
+                        registration.NoteUpstreamRecovered(recovery);
                     }
 
                     return payload;
                 }
-
-                if (response.StatusCode == HttpStatusCode.OK)
+                else if (response.StatusCode == HttpStatusCode.OK)
                 {
                     // 上游忽略了 Range：如果请求的就是文件开头，可以读前 length 字节；否则不能用.
                     if (start == 0)
@@ -1318,17 +1395,21 @@ public sealed class MediaBufferProxy : IDisposable
                         if (payload is not null)
                         {
                             Interlocked.Add(ref _upstreamBytes, payload.Length);
+                            registration.NoteUpstreamRecovered(recovery);
                         }
 
                         return payload;
                     }
 
+                    // 忽略 Range 又不在开头 = 这块字节拿不到：这是确定性错误，换地址也没用（§5.4 不伪造）.
                     LogMessage(MediaProxyLogLevel.Warning, "上游忽略了 Range 请求，放弃该块");
                     return null;
                 }
-
-                LogMessage(MediaProxyLogLevel.Warning, "上游返回非预期状态：" + (int)response.StatusCode);
-                return null;
+                else
+                {
+                    LogMessage(MediaProxyLogLevel.Warning, "上游返回非预期状态：" + (int)response.StatusCode);
+                    return null;
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -1336,20 +1417,179 @@ public sealed class MediaBufferProxy : IDisposable
             }
             catch (OperationCanceledException)
             {
-                // 单次上游超时：算一次失败，继续退避重试.
+                // 单次上游超时：算一次短时故障，按恢复策略处置.
+                failure = MediaUpstreamFailureKind.Transient;
                 LogMessage(MediaProxyLogLevel.Warning, "上游请求超时");
             }
             catch (HttpRequestException ex)
             {
+                failure = MediaUpstreamFailureKind.Transient;
                 LogMessage(MediaProxyLogLevel.Warning, "上游请求失败：" + ex.HttpRequestError);
             }
             catch (IOException ex)
             {
+                failure = MediaUpstreamFailureKind.Transient;
                 LogMessage(MediaProxyLogLevel.Warning, "上游读取中断：" + ex.GetType().Name);
+            }
+
+            if (failure == MediaUpstreamFailureKind.None)
+            {
+                return null;
+            }
+
+            var action = recovery.NoteFailure(
+                failure,
+                registration.Source.Address,
+                HasSameEntityAlternate(registration),
+                registration.Source.RefreshAddressAsync is not null);
+
+            switch (action)
+            {
+                case MediaUpstreamRecoveryAction.RetrySameAddress:
+                    Interlocked.Increment(ref _upstreamRetries);
+                    continue;
+                case MediaUpstreamRecoveryAction.RotateAddress:
+                    if (!TryRotateAddress(registration))
+                    {
+                        LogMessage(MediaProxyLogLevel.Warning, $"没有可用的同实体备用地址，放弃该块（{recovery}）");
+                        return null;
+                    }
+
+                    continue;
+                case MediaUpstreamRecoveryAction.RefreshAddress:
+                    if (!await TryRefreshAddressAsync(registration, ct))
+                    {
+                        LogMessage(MediaProxyLogLevel.Warning, $"续期没有拿到可用地址，放弃该块（{recovery}）");
+                        return null;
+                    }
+
+                    continue;
+                default:
+                    LogMessage(MediaProxyLogLevel.Warning, $"上游恢复已用尽（{recovery}），放弃该块");
+                    return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 判断这条登记有没有「同一媒体实体」的备用地址可换（只比路径，见 <see cref="MediaUpstreamAddress.IsSameEntityAs"/>）.
+    /// </summary>
+    private static bool HasSameEntityAlternate(MediaProxyRegistration registration)
+    {
+        var candidates = registration.Source.BackupUrls;
+        if (candidates is null || candidates.Count == 0)
+        {
+            return false;
+        }
+
+        var current = registration.Source.Address;
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)
+                || string.Equals(candidate, current.Url, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (new MediaUpstreamAddress(candidate).IsSameEntityAs(current))
+            {
+                return true;
             }
         }
 
-        return null;
+        return false;
+    }
+
+    /// <summary>
+    /// 换成同一实体的备用地址（换节点/换镜像）。缓存按内容身份走，所以换地址不丢缓存.
+    /// </summary>
+    private bool TryRotateAddress(MediaProxyRegistration registration)
+    {
+        var candidates = registration.Source.BackupUrls;
+        if (candidates is null || candidates.Count == 0)
+        {
+            return false;
+        }
+
+        var current = registration.Source.Address;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var index = (registration.AlternateCursor + i) % candidates.Count;
+            var candidate = candidates[index];
+            if (string.IsNullOrWhiteSpace(candidate)
+                || string.Equals(candidate, current.Url, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!new MediaUpstreamAddress(candidate).IsSameEntityAs(current))
+            {
+                // 路径不同就不是同一份字节：拒绝拼接，继续看下一个候选.
+                LogMessage(MediaProxyLogLevel.Warning, "备用地址与当前地址不是同一媒体实体（路径不同），拒绝使用");
+                continue;
+            }
+
+            if (!current.TryReplace(candidate))
+            {
+                continue;
+            }
+
+            registration.AlternateCursor = (index + 1) % candidates.Count;
+            registration.NoteAddressRotation();
+            LogMessage(MediaProxyLogLevel.Information, $"上游换地址：{current.ToDiagnosticString()}");
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 续期：让上层重新要一个同实体的地址（签名到期时的正解）。
+    /// 没有续期能力、续期失败、或拿回来的不是同一实体，都按失败处置 —— 不硬凑.
+    /// </summary>
+    private async Task<bool> TryRefreshAddressAsync(MediaProxyRegistration registration, CancellationToken ct)
+    {
+        var refresh = registration.Source.RefreshAddressAsync;
+        if (refresh is null)
+        {
+            return false;
+        }
+
+        string? url;
+        try
+        {
+            url = await refresh(ct).WaitAsync(_options.UpstreamTimeout, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            LogMessage(MediaProxyLogLevel.Warning, "地址续期超时");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            LogMessage(MediaProxyLogLevel.Warning, "地址续期失败：" + ex.GetType().Name);
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            LogMessage(MediaProxyLogLevel.Information, "地址续期没有拿到新地址（上层暂无续期能力）");
+            return false;
+        }
+
+        if (!registration.Source.Address.TryReplace(url))
+        {
+            LogMessage(MediaProxyLogLevel.Warning, "续期返回的地址不是同一媒体实体（路径不同），拒绝使用");
+            return false;
+        }
+
+        registration.NoteAddressRefresh();
+        LogMessage(MediaProxyLogLevel.Information, $"上游地址已续期：{registration.Source.Address.ToDiagnosticString()}");
+        return true;
     }
 
     private static bool IsRetryable(HttpStatusCode status)

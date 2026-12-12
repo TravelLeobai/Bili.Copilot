@@ -332,6 +332,10 @@ internal static class MediaBufferProxyBridge
                 UserAgent = InternalHttpExtensions.VideoUserAgent,
                 DisplayName = request.DisplayName,
                 OwnerKey = request.OwnerKey,
+
+                // 同一媒体实体的备用地址（只换 host，路径与签名不动）：代理在 403/超时后
+                // 原地换节点恢复，不用 loadfile、不重挂 RIFE/VSR、缓存也还在（§5.6）.
+                BackupUrls = PlayUrlOptimizer.GetSameEntityAlternates(request.VideoUrl),
             });
 
             string? audioProxyUrl = null;
@@ -357,6 +361,10 @@ internal static class MediaBufferProxyBridge
                         UserAgent = InternalHttpExtensions.VideoUserAgent,
                         DisplayName = request.DisplayName + " · 音频",
                         OwnerKey = request.OwnerKey,
+
+                        // 音频走自己那条登记的备用地址：音频故障只恢复音频，
+                        // 不碰视频登记、不降视频画质（§5.5）.
+                        BackupUrls = PlayUrlOptimizer.GetSameEntityAlternates(request.AudioUrl),
                     });
                     audioProxyUrl = audioRegistration.ProxyUrl;
                 }

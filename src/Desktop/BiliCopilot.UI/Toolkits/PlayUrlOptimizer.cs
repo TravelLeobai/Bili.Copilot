@@ -125,6 +125,48 @@ internal static class PlayUrlOptimizer
         return fallback;
     }
 
+    /// <summary>
+    /// 给出「同一媒体实体的备用地址」候选：只换 host，路径与签名原样保留.
+    /// <para>
+    /// 为什么只换 host 就敢用：B 站 upos 镜像之间同一份对象的路径相同、签名通用
+    /// （换成 mcdn 那类与主机名绑定的地址必然 403，这里按 <see cref="MediaCdnSignature.IsBoundToHost"/>
+    /// 排除）。代理里换地址只接受「路径相同」的候选，所以这些候选一定是同一份字节；
+    /// 且这里<b>不做任何验活</b> —— 恢复路径上不允许用探测拖住播放（§5.4），
+    /// 由代理真正发 Range 请求，成了就用，不成再换下一个.
+    /// </para>
+    /// </summary>
+    /// <param name="url">当前地址.</param>
+    /// <returns>备用地址列表（不含当前 host，不含绑主机签名的地址）；无法生成时为空表.</returns>
+    public static IReadOnlyList<string> GetSameEntityAlternates(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || MediaCdnSignature.IsBoundToHost(url))
+        {
+            return [];
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return [];
+        }
+
+        var result = new List<string>(4);
+        foreach (var host in GetCdnHosts())
+        {
+            if (string.Equals(host, uri.Host, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var replaced = ReplaceHost(url, host);
+            if (!string.IsNullOrEmpty(replaced) && !result.Contains(replaced))
+            {
+                result.Add(replaced);
+            }
+        }
+
+        return result;
+    }
+
     private static List<string> GetCdnHosts()
     {
         var customHost = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerCdnServer, DefaultCdnHost);

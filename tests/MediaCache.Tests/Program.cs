@@ -16,6 +16,7 @@ MediaCancelTests.Register();
 SegmentPlannerTests.Register();
 ThroughputMeterTests.Register();
 MediaIdentityTests.Register();
+MediaRecoveryTests.Register();
 SponsorMuteTests.Register();
 FfmpegE2ETest.Register();
 
