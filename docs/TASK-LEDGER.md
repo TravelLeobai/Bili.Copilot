@@ -2,13 +2,13 @@
 
 > 唯一台账。所有专项、子任务、缺陷的状态都记在这里，任何 Agent 接力先读本文件。
 > 状态定义：Pending / In Progress / Blocked / Implemented（代码完但未验） / Validating / Failed / Accepted / Integrated / Deferred
-> 最后更新：2026-12-08 15:51（本轮收尾：删 2 条已吸收 ref、删仓库根误建目录、3 条老分支判定、真机验证受阻于登录态）
+> 最后更新：2026-12-12 21:10（接力波次：t50/t52 已提交，t51 核实早已并入；8 名成员满负荷，任务池扩到 t81；C 盘 ENOSPC 危机已解除）
 
 ## 0. 基线
 
 - 仓库：`E:\Documents\deepseek-harness\default-workspace\bili-copilot-v2`，分支 `master`
-- HEAD：`9bcdba8 chore: 清理已吸收分支 ref 与误建目录`（本行台账提交紧随其后，`git log -1` 即本条）
-- 工作区：干净（未跟踪产物不算：`tools/smoke-results/`、`tools/search-shots/`）；仓库根误建目录 `E：build-temp-dsh\wt-t32` 已于 2026-12-08 删除（释放 129.76 MB）
+- HEAD：`40c19e3 refactor(history): 分区栏统一到搜索页那套 Reactor 受控实现`（2026-12-12；其前 `82a1842` t50 收藏侧栏 Reactor 化、`1ae3e46` 4K 解锁修复）
+- 工作区：src 干净（未跟踪产物不算：`tools/smoke-results/`、`tools/search-shots/`）；C 盘空间危机已解除（NuGet 缓存迁 E:\nuget-packages + junction，缓存清理，8.8GB 可用）
 - 上游参考：`E:\build-temp-dsh\bilifluent`（GPL-3.0，与本源同源）
 - 构建：`cd src; D:\dotnet\dotnet.exe build Bili.Copilot.sln -c Debug -p:Platform=x64 -m:1 -nodeReuse:false`
 - 部署：`pwsh -File tools\register-app.ps1 -BinDir <bin> -NewVersion x.y.z.0`（**禁止**手写 manifest 版本替换）
@@ -193,3 +193,42 @@
   `src\Desktop\BiliCopilot.UI\Assets\ffmpeg\x64\ffmpeg.exe`，不再需要 `FFMPEG_PATH`。
 - 全解决方案构建：`Bili.Copilot.sln` Debug x64 = 0 error / 0 warning（2026-12-08 复核）。
 - 本轮（2026-12-08 15:45–15:55）**未重跑测试、未重新构建**：改动只有台账、两条分支 ref 和一个未跟踪误建目录，`src/` 无任何代码变更；已安装的开发包 bin（`src\_build\x64\Debug\BiliCopilot.UI\bin`，2026-12-08 15:31:55）在代码上与当前 HEAD 一致（其后的 `c0e2935`、`9bcdba8` 均为 docs 提交），启动后正常走到登录门禁页。
+
+## 7. 2026-12-12 接力波次（用户指令：完成台账全部任务直至功能确认实现）
+
+> 8 名成员满负荷（队长 + impl-a/b/c + audit-c + req-verifier + search-review + release-eng + feat-eng）。
+> 登录态已恢复（t55 真机能开播放器，12-08 的门禁阻塞不再成立）。
+> 历史失败任务 t14/t23/t30/t33/t37/t39 已追记被后续修复链取代的证据注；t31 取消重建为 t81（挂 t60）。
+
+| 任务 | 内容 | 负责 | 依赖 | 对应台账/总指令 |
+|---|---|---|---|---|
+| t52 | 历史分区栏核对（impl-a 已提交 40c19e3，impl-c 核对契约） | impl-c | t50✓ | 2.A |
+| t53 | 真机验收：收藏侧栏/历史/AnimatedIcon/排版 + VSR 默认档/骨架屏/空降预缓冲追加项 | req-verifier | t50✓ t51✓ t52 | 2.A/2.B/2.E |
+| t54 | 独立审查 t51/t52（t50 部分由 t65 覆盖） | search-review | t50✓ t51✓ t52 | 2.A/2.B |
+| t57 | VSR+RIFE 同开（无头复现链顺序/丢帧→改代码） | impl-a | — | 2.D/§9 |
+| t58 | 分支吸收盘点 + fix/media-player-stability 对照 t29 + 台账核对 | audit-c | — | §3/§23 |
+| t59 | BiliFluent fetch 最新基线 + 3abb0b2..HEAD 提交清单对照 | impl-b | — | 2.F/§4 |
+| t60 | 移植 media-player-stability 两条核心改动（不拆 surface/摘 SMTC） | impl-a | t57 | 5.3/§9 |
+| t61✓ | 空降节点调查：旧站全死，prts.cc/mugendaimewtype.com 活，OTA 503→GitHub raw | req-verifier | — | §15.2 |
+| t62 | 媒体恢复/带宽自适应设计调查（代理架构+上游做法+落点提案） | audit-c | t58 | 2.G/§9/§10 |
+| t63 | RIFE 否定实验文档+环形池补丁移植到 master | impl-c | t52 | §3 |
+| t64 | 发布工程一阶段：Release publish 管线+原生依赖核对+MSIX 候选脚本 | release-eng | — | §16 |
+| t65 | 独立审查 t50（Border.set_Child 崩溃模式重点） | search-review | t50✓ | 2.A |
+| t66 | 修属性面板：两列真分布+纵向可滚+宽度随窗口（t55 判定部分可用） | impl-c | t52 | 2.D/§11 |
+| t67 | 性能移植：滚动事件合并/设置延迟加载/封面缓存清理/卡片去重 | feat-eng | — | §8 |
+| t68 | 高能进度条 + 观看进度 | feat-eng | t67 | §13 |
+| t69 | 图片灯箱 + 稍后再看批量 | feat-eng | t68 | §13 |
+| t70 | 侧栏导航对照移植 + 失效收藏恢复 | feat-eng | t69 | §13 |
+| t71 | 稍后再看 Reactor 化收尾 | feat-eng | t70 | 2.A |
+| t72 | 空降节点迁移 v2（t61 八条缺口逐条修） | impl-c | t63 | §15.2 |
+| t73 | 高刷新率弹幕（ea18e16 移植） | impl-c | t72 | §12 |
+| t74 | 画面内互动弹幕（commandDanmaku 投票/评分） | impl-c | t73 | 2.G |
+| t75 | 媒体恢复实施：独立 A/V CDN 切换+地址续期+字节一致性 | impl-b | t62 | 2.G/§9 |
+| t76 | 带宽自适应实施：真实吞吐采样+估计+迟滞画质切换 | impl-b | t75 | 2.G/§10 |
+| t77 | RIFE 1080p 突破：ORT/DirectML 调优实验（否定路线不重试） | impl-a | t60 | 2.D/§11 |
+| t78 | 后台通知真机验收（COM 激活/单实例/导航/开关） | req-verifier | t53 | §15.1 |
+| t79 | DPAPI 剩余边界验证（多账户/刷新/损坏恢复/日志脱敏） | req-verifier | t78 | 2.G/§14 |
+| t80 | fast-anything 研究 + 直播解析热点静态分析与测量方案 | audit-c | t62 | 2.C/§7 |
+| t81 | 30 轮播放器重建 + 内存句柄趋势（原 t31 重建） | req-verifier | t60 | §12.1 |
+
+后续待派（依赖前置结果）：媒体故障注入真机验收（t75/t76 后）、发布工程二阶段安装/升级真机（t64 后）、直播热点实施（t80 判定后）、最终产品验收矩阵与台账收口（队长）。
