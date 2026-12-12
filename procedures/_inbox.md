@@ -2,5 +2,5 @@
 - [2026-12-13] 验证：外部 PowerShell 读 BackgroundTaskRegistration.AllTasks 恒 0（包内 API 按调用方包身份枚举）；外部写 WinRT LocalSettings 也影响不到读 app-state.json 的产品。解法：改用产品自己写的日志判注册态；先确认「我写的」和「产品读的」是不是同一处。
 - [2026-12-13] git：共享树并发时 git add -- <文件> 会把别人未提交的在制改动一起 staged（t106 踩过）。解法：提交前 git diff --cached --stat 看文件数与预期一致，或在隔离 worktree 里做。
 - 2026-12-13 现象：grep 全仓只找到 1 处命中、结论是「功能完全没接」｜解法：PowerShell `Select-String -Path "**\*.cs"` **不递归**（通配只匹配一层），会漏掉深层文件；递归搜索一律用 `rg`。本次因此漏了 `MediaBufferProxyBridge.cs` 里 8 处命中，差点把「已接入但被开关挡着」误判成「完全没接」。
-- 2026-12-13 现象：私有包实例的 UIA 坐标总在漂、点击落到错误页面｜解法：`Program.cs:32` 的 `InstanceKey` 是硬编码常量，私有包实例会被**重定向到先起的实例**；你拿到的窗口位置属于另一个实例。并行验证必须临时改 `InstanceKey`，否则坐标不可信。
+- 2026-12-13 现象：UIA 坐标总在漂、点击落到错误页面｜解法：**每批动作前重读 `GetWindowRect`，不要沿用旧坐标**——窗口会因 `SetForegroundWindow`/截图/重新布局自己移动（实测同一实例两次读数 (284,150) → (224,152)）。另注：`Program.cs:32` 的 `InstanceKey` 硬编码会导致**私有包实例被重定向**到先起的实例，那是另一个独立的坑，两者别混。
 - 2026-12-13 现象：给 AppX 设环境变量开关不生效｜解法：`Start-Process shell:AppsFolder\…` **不继承调用方环境变量**，必须用**用户级** `[Environment]::SetEnvironmentVariable(...,'User')`；进程级无效。已验证两次（`SETTINGS_FULL`、`REACTOR_METER`、`NATIVE_SELFTEST`）。
