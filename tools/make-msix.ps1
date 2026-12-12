@@ -308,7 +308,7 @@ try {
         if (-not $present) { $missing.Add($p) }
     }
     foreach ($r in $requiredPrefixes) {
-        $hits = @($zip.Entries | Where-Object { $_.FullName.StartsWith($r.prefix, 'Ordinal') -and $_.Length -gt 0 })
+        $hits = @($zip.Entries | Where-Object { $_.FullName.StartsWith($r.prefix, [System.StringComparison]::Ordinal) -and $_.Length -gt 0 })
         $bytes = ($hits | Measure-Object -Property Length -Sum).Sum
         $min = $(if ($r.min) { [int]$r.min } else { 1 })
         $ok = $hits.Count -ge $min
@@ -394,7 +394,10 @@ Write-Host '  必备原生/资产条目（读 .msix 条目本身）：'
 foreach ($e in $entryResults) {
     Write-Host ("    {0,-3} {1}" -f $(if ($e.present) { 'OK' } else { 'MISS' }), $e.path)
 }
-foreach ($p in $prefixResults) { Write-Host ("    {0,-3} {1}*（{2} 项 / {3} MB）" -f $(if ($p.entries -gt 0) { 'OK' } else { 'MISS' }), $p.prefix, $p.entries, [math]::Round($p.bytes / 1MB, 1)) }
+foreach ($p in $prefixResults) {
+    $mark = if ($p.present) { 'OK' } elseif ($p.optional) { 'SKIP' } else { 'MISS' }
+    Write-Host ("    {0,-4} {1}*（{2} 项 / ≥{3} / {4} MB）" -f $mark, $p.prefix, $p.entries, $p.min, [math]::Round($p.bytes / 1MB, 1))
+}
 foreach ($c in $changes) { Write-Host "  清单变更 $($c.field): $($c.old) -> $($c.new)" }
 foreach ($t in $tdfPreserved) { Write-Host "  清单保留 $($t.name).MinVersion = $($t.minVersion)（地板以上，原样不动）" }
 if (-not $trusted) { Write-Warning '证书未被信任：安装需要先授权导入 .cer（见 msix-report.json）。本脚本未做任何安装/信任操作。' }
