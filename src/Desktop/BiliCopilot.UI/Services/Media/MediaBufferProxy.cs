@@ -729,6 +729,23 @@ public sealed class MediaBufferProxy : IDisposable
     /// <param name="exceptIds">要保留的登记 id；为 null 表示不排除.</param>
     /// <returns>释放条数.</returns>
     public int ReleaseAllOwnedBy(string ownerKey, IReadOnlyCollection<string>? exceptIds)
+        => ReleaseAllOwnedBy(ownerKey, exceptIds, null);
+
+    /// <summary>
+    /// 释放归属键下的登记，但保留「最近还在被读」的那些.
+    /// <para>
+    /// 用途是「换集 / 换源时清理上一路」这个动作：同一个 bvid 可能同时被两个播放窗口在用
+    /// （应用允许多窗口），而归属键 <c>player:{bvid}:{cid}</c> 里没有窗口身份，
+    /// 无条件按归属键释放会把另一个正在播放的窗口的登记一起摘掉（症状：切窗口后那一路 Range 直接 404）。
+    /// 这里以「最近是否被读过」区分：还在播的那一路最后一次读取就在秒级以内，被保下来；
+    /// 真正没人用的旧路由等 Janitor（RegistrationIdleTimeout，默认 3 分钟）回收，租约也不会漏.
+    /// </para>
+    /// </summary>
+    /// <param name="ownerKey">归属键.</param>
+    /// <param name="exceptIds">要保留的登记 id；为 null 表示不排除.</param>
+    /// <param name="preserveRecent">最近这么久内被读过的登记保留；为 null 表示不按时间过滤.</param>
+    /// <returns>释放条数.</returns>
+    public int ReleaseAllOwnedBy(string ownerKey, IReadOnlyCollection<string>? exceptIds, TimeSpan? preserveRecent)
     {
         if (string.IsNullOrEmpty(ownerKey))
         {
@@ -736,7 +753,10 @@ public sealed class MediaBufferProxy : IDisposable
         }
 
         var keep = exceptIds is { Count: > 0 } ? new HashSet<string>(exceptIds, StringComparer.Ordinal) : null;
+        var preserveTicks = preserveRecent is { Ticks: > 0 } window ? window.Ticks : 0L;
+        var now = NowTicks;
         var count = 0;
+        var preserved = 0;
         foreach (var pair in _registrations)
         {
             if (!string.Equals(pair.Value.Source.OwnerKey, ownerKey, StringComparison.Ordinal))
@@ -749,16 +769,48 @@ public sealed class MediaBufferProxy : IDisposable
                 continue;
             }
 
+            if (preserveTicks > 0 && now - pair.Value.LastAccessTicks < preserveTicks)
+            {
+                // 另一个窗口正在读这条：留着，别把活着的播放打断.
+                preserved++;
+                continue;
+            }
+
             Release(pair.Key);
             count++;
         }
 
-        if (count > 0)
+        if (count > 0 || preserved > 0)
         {
-            LogMessage(MediaProxyLogLevel.Debug, $"按归属键释放 {count} 条登记");
+            LogMessage(MediaProxyLogLevel.Debug, $"按归属键释放 {count} 条登记（保留活跃 {preserved} 条）");
         }
 
         return count;
+    }
+
+    /// <summary>
+    /// 归属键下是否有「最近还在被读」的登记（诊断 / 判定另一个窗口是否在播时用）.
+    /// </summary>
+    /// <param name="ownerKey">归属键.</param>
+    /// <param name="window">时间窗口.</param>
+    internal bool HasRecentAccess(string ownerKey, TimeSpan window)
+    {
+        if (string.IsNullOrEmpty(ownerKey) || window <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        var now = NowTicks;
+        foreach (var pair in _registrations)
+        {
+            if (string.Equals(pair.Value.Source.OwnerKey, ownerKey, StringComparison.Ordinal)
+                && now - pair.Value.LastAccessTicks < window.Ticks)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

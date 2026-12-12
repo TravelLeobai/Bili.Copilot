@@ -331,6 +331,24 @@ try {
             else { $missing.Add("$($r.prefix)*（$($r.note)：$($hits.Count)/$min）") }
         }
     }
+    # 反向断言（t83 瘦身）：这两条路径必须不在包里。
+    # 只加「必须有」不加「必须没有」的话，排除规则哪天被改回去/被绕过，包会悄悄胖回 43 MB 而断言全绿。
+    $forbiddenPrefixes = @(
+        @{ prefix = 'vapoursynth/wheel/'; note = 'pip 安装轮子，运行期不用（已排除）' }
+        @{ prefix = 'vapoursynth/Lib/site-packages/vapoursynth/models/'; note = '与 plugins/models 逐字节相同的重复副本（已排除，保留 plugins/models）' }
+    )
+    $forbiddenHits = [System.Collections.Generic.List[object]]::new()
+    foreach ($f in $forbiddenPrefixes) {
+        $hits = @($zip.Entries | Where-Object { $_.FullName.StartsWith($f.prefix, [System.StringComparison]::Ordinal) })
+        if ($hits.Count -gt 0) {
+            $bytes = ($hits | Measure-Object -Property Length -Sum).Sum
+            $forbiddenHits.Add([pscustomobject]@{ prefix = $f.prefix; entries = $hits.Count; bytes = [long]$bytes; note = $f.note })
+        }
+    }
+    if ($forbiddenHits.Count -gt 0) {
+        throw ("MSIX 里出现了应当被排除的路径（瘦身规则失效）：" + (($forbiddenHits | ForEach-Object { "$($_.prefix)* $($_.entries) 项 / $([math]::Round($_.bytes / 1MB, 1)) MB" }) -join '; '))
+    }
+
     if ($missing.Count -gt 0) {
         throw "MSIX 缺以下必备条目（装完会静默失效）：$($missing -join '; ')"
     }
@@ -373,6 +391,7 @@ $report = [ordered]@{
         allPresent = ($missing.Count -eq 0)
         missing = @($missing)
         missingOptional = @($missingOptional)
+        forbiddenPathsFound = @($forbiddenHits)
     }
     targetDeviceFamilies = @(
         foreach ($t in $deps.Elements($nsA + 'TargetDeviceFamily')) {

@@ -137,10 +137,19 @@ internal static class MpvSurfaceService
 
     /// <summary>
     /// 找出播放器窗口里的 mpv 画面子窗口.
+    /// <para>
+    /// 原来取「第一个类名为 mpv 的子窗口」就返回。但 client 重建的那一瞬间可能同时存在两个 mpv core，
+    /// 各自有一个 mpv 子窗口（t60 记录的「两 core 窗口归属未定义」），第一个未必是当前这一路，
+    /// 可能是即将被回收的旧 core 的窗口——那样 SetWindowPos 会把画面摆到错误的窗口上。
+    /// 这里枚举全部匹配项，优先取「可见且客户区非零」的**最后一个**（子窗口按 z 序枚举，新 core 的窗口在后），
+    /// 一个可见的都没有时再退回最后一个匹配项，并把「同时存在多个」这件事记进日志，便于真机复核。
+    /// </para>
     /// </summary>
     private static IntPtr FindChildByClass(IntPtr parent, string className)
     {
-        var result = IntPtr.Zero;
+        var lastAny = IntPtr.Zero;
+        var lastVisible = IntPtr.Zero;
+        var count = 0;
         _ = EnumChildWindows(
             parent,
             (handle, _) =>
@@ -149,14 +158,29 @@ internal static class MpvSurfaceService
                 _ = GetClassName(handle, buffer, buffer.Capacity);
                 if (string.Equals(buffer.ToString(), className, StringComparison.OrdinalIgnoreCase))
                 {
-                    result = handle;
-                    return false;
+                    count++;
+                    lastAny = handle;
+                    if (IsWindowVisible(handle) && GetClientRect(handle, out var rect) && rect.Right > 0 && rect.Bottom > 0)
+                    {
+                        lastVisible = handle;
+                    }
                 }
 
                 return true;
             },
             IntPtr.Zero);
-        return result;
+
+        if (count > 1)
+        {
+            Serilog.Log.Debug(
+                "mpv 子窗口归属：窗口 {Parent:X} 下同时有 {Count} 个 mpv 子窗口，取 {Chosen}（visible={HasVisible}）",
+                parent.ToInt64(),
+                count,
+                (lastVisible != IntPtr.Zero ? lastVisible : lastAny).ToInt64(),
+                lastVisible != IntPtr.Zero);
+        }
+
+        return lastVisible != IntPtr.Zero ? lastVisible : lastAny;
     }
 
     [StructLayout(LayoutKind.Sequential)]

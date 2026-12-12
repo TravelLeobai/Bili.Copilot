@@ -123,6 +123,17 @@ internal static class MediaBufferProxyBridge
     public const string EnvironmentSwitch = "BILICOPILOT_MEDIA_PROXY";
 
     private static readonly object Gate = new();
+
+    /// <summary>
+    /// 「另一路还在播」的判定窗口：换集 / 换源时按归属键清理上一路，但最近这么久内还被读过的登记保留.
+    /// <para>
+    /// 归属键 <c>player:{bvid}:{cid}</c> 里没有窗口身份，而应用允许多个播放窗口同开同一个视频；
+    /// 无条件按归属键释放会把另一个正在播放的窗口的登记一起摘掉（t29 故障3：切窗口后那一路 404）。
+    /// 正常播放时 mpv 对代理的读取是秒级连续的，取 45 秒足够把「在播的那一路」与「刚被换掉的旧路由」分开；
+    /// 真正没人用的旧登记由代理自己的 Janitor（RegistrationIdleTimeout，默认 3 分钟）回收，租约不会漏。
+    /// </para>
+    /// </summary>
+    private static readonly TimeSpan LiveRouteGrace = TimeSpan.FromSeconds(45);
     private static MediaProxy? _state;
 
     /// <summary>
@@ -380,7 +391,7 @@ internal static class MediaBufferProxyBridge
             // 探测本身在代理内部有超时，失败不保留结论，下次换集还会重试接管.
             if (!await proxy.CanServeUpstreamAsync(videoRegistration).ConfigureAwait(false))
             {
-                // 视频探不通：只摘视频这一条登记（不动音频的租约）.
+                // 视频探不通：只摘视频这一条登记（并发的视频登记释放不该动音频的租约）。
                 try
                 {
                     videoRegistration.Dispose();
@@ -439,15 +450,30 @@ internal static class MediaBufferProxyBridge
 
             if (!string.IsNullOrEmpty(previousOwner) && !string.Equals(previousOwner, request.OwnerKey, StringComparison.Ordinal))
             {
-                // 同一视频换了分 P / 换源：上一路的登记和它的缓存租约在这里释放，别让旧条目被租约钉住.
-                // 只释放这一条 bvid 的旧登记——别的播放窗口正在用的登记不动.
-                proxy.ReleaseAllOwnedBy(previousOwner);
-                logger?.LogInformation("媒体代理释放同一视频的上一路登记：{Owner}", previousOwner);
+                // 同一视频换了分 P / 换源：上一路的登记与它的缓存租约在这里释放.
+                // 但同一个 bvid 也可能被**另一个播放窗口**正在播（归属键里没有窗口身份），
+                // 所以只释放「最近没被读过」的那些（见 LiveRouteGrace）：活着的那一路保留，
+                // 真正的旧路由等 Janitor 回收，不会把别人的播放打断.
+                if (proxy.HasRecentAccess(previousOwner, LiveRouteGrace))
+                {
+                    logger?.LogInformation(
+                        "媒体代理：同一视频的另一路（{Previous}）最近仍在读，判定为另一个播放窗口，保留其登记；本次接管记在 {Owner}",
+                        previousOwner,
+                        request.OwnerKey);
+                }
+
+                var released = proxy.ReleaseAllOwnedBy(previousOwner, null, LiveRouteGrace);
+                if (released > 0)
+                {
+                    logger?.LogInformation("媒体代理释放同一视频的上一路登记：{Owner}（{Count} 条）", previousOwner, released);
+                }
             }
             else
             {
                 // 同一归属键重复包装（换画质 / 换播放地址）：旧的那几条已经没有播放器在用，
-                // 只留这次刚登记的两条，避免同一集攒下多份租约.
+                // 只留这次刚登记的两条，避免同一集攒下多份租约。
+                // 同样带 LiveRouteGrace：同 bvid 同 cid 的第二个播放窗口用的就是这个键，
+                // 它刚读过的登记不能被对方摘掉.
                 var keep = new List<string>(2);
                 if (videoRegistration is not null)
                 {
@@ -459,7 +485,7 @@ internal static class MediaBufferProxyBridge
                     keep.Add(audioRegistration.Id);
                 }
 
-                proxy.ReleaseAllOwnedBy(request.OwnerKey, keep);
+                proxy.ReleaseAllOwnedBy(request.OwnerKey, keep, LiveRouteGrace);
             }
 
             if (_state is not null)
@@ -525,7 +551,29 @@ internal static class MediaBufferProxyBridge
             return;
         }
 
-        ReleaseOwner(previous);
+        var proxy = Shared;
+        if (proxy is null)
+        {
+            return;
+        }
+
+        // 同一个 bvid 也可能被另一个播放窗口正在用（归属键里没有窗口身份）：这里只释放「最近没被读过」的
+        // 那一路，正在播的保留（见 LiveRouteGrace）；它自己的窗口关闭时会走 ReleaseOwner 做最终释放.
+        var released = proxy.ReleaseAllOwnedBy(previous, null, LiveRouteGrace);
+        if (released == 0)
+        {
+            return;
+        }
+
+        lock (Gate)
+        {
+            if (_state is not null && bvid is not null
+                && _state.ActiveOwnerKeyByBvid.TryGetValue(bvid, out var active)
+                && string.Equals(active, previous, StringComparison.Ordinal))
+            {
+                _state.ActiveOwnerKeyByBvid.Remove(bvid);
+            }
+        }
     }
 
     /// <summary>
