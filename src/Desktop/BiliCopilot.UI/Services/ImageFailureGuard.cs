@@ -39,12 +39,17 @@ internal static class ImageFailureGuard
     private static readonly ConcurrentDictionary<string, Entry> Failed = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// 这个地址现在还要不要尝试.
+    /// 这个地址现在是不是处于冷却期（= 不许再赋给控件的 Source）.
+    /// <para>
+    /// 唯一的判定入口：不要另写一套冷却逻辑。真机 1114 条 / 36 个 URL 的重试风暴就是因为
+    /// 「清空 Source」之后父级又把同一个坏地址赋回来了，而赋值路径上没人查这里。
+    /// </para>
     /// </summary>
     /// <param name="url">图片地址（可空）.</param>
-    /// <returns>true 表示近期失败过、应当跳过.</returns>
-    internal static bool ShouldSkip(string? url)
+    /// <returns>true 表示冷却中、应当跳过（保持占位）.</returns>
+    internal static bool IsBlocked(string? url)
     {
+        url = NormalizeKey(url);
         if (string.IsNullOrEmpty(url) || !Failed.TryGetValue(url, out var entry))
         {
             return false;
@@ -61,12 +66,20 @@ internal static class ImageFailureGuard
     }
 
     /// <summary>
+    /// <see cref="IsBlocked"/> 的旧名字（保留兼容）.
+    /// </summary>
+    /// <param name="url">图片地址（可空）.</param>
+    /// <returns>同 <see cref="IsBlocked"/>.</returns>
+    internal static bool ShouldSkip(string? url) => IsBlocked(url);
+
+    /// <summary>
     /// 记一次失败，并在达到次数上限时升级冷却时间.
     /// </summary>
     /// <param name="url">图片地址.</param>
     /// <returns>这次失败后应该「彻底放弃该地址」时为 true（调用方据此清空 Source）.</returns>
     internal static bool NoteFailure(string? url)
     {
+        url = NormalizeKey(url);
         if (string.IsNullOrEmpty(url))
         {
             return false;
@@ -91,10 +104,45 @@ internal static class ImageFailureGuard
     /// <param name="url">图片地址.</param>
     internal static void NoteSuccess(string? url)
     {
+        url = NormalizeKey(url);
         if (!string.IsNullOrEmpty(url))
         {
             _ = Failed.TryRemove(url, out _);
         }
+    }
+
+    /// <summary>
+    /// 冷却键：同一张图的不同尺寸变体要算同一个键。
+    /// <para>
+    /// B 站图床的地址形如 <c>…/xxx.png@240w_240h_1c.jpg</c>、<c>…/xxx.png@300w.webp</c>，
+    /// 同一个源图会被不同 DecodeWidth / 不同模板拼出好几个变体。若按完整 URL 记冷却，
+    /// 36 个变体就是 36 个不同的键，冷却永远不命中——这正是真机 1114 条 / 36 个 URL 的另一半原因。
+    /// 这里把 <c>@</c> 之后（服务端处理参数）和 <c>?</c> 之后（签名）都切掉。
+    /// </para>
+    /// </summary>
+    /// <param name="url">原始地址.</param>
+    /// <returns>用于冷却判定的稳定键.</returns>
+    private static string? NormalizeKey(string? url)
+    {
+        if (string.IsNullOrEmpty(url))
+        {
+            return url;
+        }
+
+        var cut = url.Length;
+        var at = url.IndexOf('@', StringComparison.Ordinal);
+        if (at >= 0)
+        {
+            cut = at;
+        }
+
+        var query = url.IndexOf('?', StringComparison.Ordinal);
+        if (query >= 0 && query < cut)
+        {
+            cut = query;
+        }
+
+        return cut == url.Length ? url : url[..cut];
     }
 
     /// <summary>

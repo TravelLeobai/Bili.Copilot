@@ -113,6 +113,28 @@ public sealed partial class BasicCoverImage : ImageExBase
         RegisterPropertyChangedCallback(SourceProperty, (_, _) =>
         {
             _loadStopwatch.Restart();
+
+            // 赋值侧闸门（真机 1114 条 / 36 个 URL 的缺口就在这）：
+            // 父级（ItemRepeater 回收 / 重渲 / 重新绑定）会把同一个坏地址**重新赋回来**，
+            // 而这些地址通常已经带 `@240w_240h_1c.jpg` 之类的参数，NormalizeSource 里那条
+            // 「thumbnail == current 就直接 return」会先命中，导致闸门根本轮不到被查。
+            // 所以必须在最前面查一次：冷却中的地址一律清回 null，保持占位、不发请求。
+            var incoming = (Source as Uri)?.OriginalString ?? Source?.ToString();
+            if (ImageFailureGuard.IsBlocked(incoming))
+            {
+                _isNormalizingSource = true;
+                try
+                {
+                    SetValue(SourceProperty, null);
+                }
+                finally
+                {
+                    _isNormalizingSource = false;
+                }
+
+                return;
+            }
+
             NormalizeSource();
         });
 
@@ -215,6 +237,13 @@ public sealed partial class BasicCoverImage : ImageExBase
 
         var current = Source;
         if (current is null || DecodeWidth <= 0)
+        {
+            return;
+        }
+
+        // 冷却中的地址不再归一化、也不再赋值（DecodeWidth 抬档会直接走到这里）。
+        var currentText = (current as Uri)?.OriginalString ?? current.ToString();
+        if (ImageFailureGuard.IsBlocked(currentText))
         {
             return;
         }

@@ -35,6 +35,17 @@ public sealed partial class BlurCoverImage : ImageExBase
         // 包内 ImageExBase 的重试改不到，只能：失败计数 → 到上限清空 Source（回落到占位）+ 冷却。
         ImageLoaded += (_, _) =>
             ImageFailureGuard.NoteSuccess((Source as Uri)?.OriginalString ?? Source?.ToString());
+
+        // 赋值侧闸门：这个控件没有 NormalizeSource（不改写地址），所以必须在 Source 变化时查。
+        // 真机风暴里背景模糊图属于「每轮渲染都可能重设 Source」的一类，只记失败不查赋值等于没闸门。
+        RegisterPropertyChangedCallback(SourceProperty, (_, _) =>
+        {
+            var incoming = (Source as Uri)?.OriginalString ?? Source?.ToString();
+            if (ImageFailureGuard.IsBlocked(incoming))
+            {
+                SetValue(SourceProperty, null);
+            }
+        });
         ImageFailed += (_, _) =>
         {
             var failed = (Source as Uri)?.OriginalString ?? Source?.ToString();
