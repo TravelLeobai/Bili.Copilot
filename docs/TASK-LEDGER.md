@@ -1147,3 +1147,37 @@ _dispatcherQueue.TryEnqueue(() =>
 | RIFE `infer_ms` 实测 | 一次 1080p 播放（读数通道 `CurrentStatusPath` 已存在） |
 | 互动弹幕投票真提交 | B 站无公开的视频内嵌投票提交接口（**不做猜测实现**） |
 | RIFE 1080p 达标 | 需先准备 mpv 源码 + meson/ninja + MSVC + libplacebo，再进 `vf_rife.c` |
+
+### 六层状态表（静态核对「接入层」，2026-12-13）
+
+用户要求区分六层：子 Agent 完成 / 生产代码实现 / **功能已经接入** / 功能完整实现 / 独立验收通过 / 产品实际可用。
+本轮用静态核对补齐第三层（接入），全部有调用点证据：
+
+**后台通知**
+| 环节 | 位置 |
+|---|---|
+| 写入 | `SettingsPageViewModel.Notifications.cs:92` `WriteIsBackgroundNotificationEnabled` |
+| 读取 | `BackgroundNotificationRegistrar.cs:60` `ReadIsBackgroundNotificationEnabled` |
+| 注册 / 注销 | `:115` `BgNotify | registered interval=…` / `:133 Unregister` → `:137` 日志 |
+| 退出登录注销 | `AccountViewModel.cs:111` `Unregister("sign-out")` |
+| 失败诊断 | `:83 request-access failed` / `:120 register failed` |
+⇒ 写读同源、锚点齐全。**接入层达成**；缺独立验收（UIA 够不到 Toggle）。
+
+**图片灯箱**
+| 入口 | 位置 |
+|---|---|
+| 表情/图文内容点图 | `EmoteTextBlock.xaml.cs:327` |
+| 动态页画廊 | `MomentImageGallery.xaml.cs:455` |
+两处均 `ImageLightboxDialog.ShowAsync(XamlRoot, images, index, element)`，带 `element`（Esc 后焦点归还靠它）。
+⇒ **接入层达成**；缺独立验收。
+
+**稍后再看多选**
+`ViewLaterPageViewModel.cs:168 SetSelectionMode(!IsSelectionMode)`；`Properties.cs:33` 注明「选择态的**唯一来源**在这里」。
+⇒ 单一状态源，**接入层达成**；缺独立验收。
+
+**空降节点 v2**
+`PlayerViewModel.cs` —— `:559` 解析器就绪后再检查（时序有考虑）、`:1638 ResolveBvidAsync`、`:1681 GetSegmentsAsync`、
+`:1695 多源合并`、`:1756 SegmentPlanner.Plan(… enabledCategories)`、`:1696-1697` 日志与 UI 提示、`:431` 换集复位 `_sponsorSegments`。
+⇒ 多源（AI/音频识别/云端）+ 分类过滤 + 复位，**接入层达成**；缺独立验收。
+
+**结论**：这四项**没有「实现了但没接上」**。当前短板只在第 5 层（独立验收）与第 6 层（产品可用，需证书）。
