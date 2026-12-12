@@ -93,7 +93,10 @@ public sealed class CommandDanmakuService
         {
             using var request = new HttpRequestMessage(
                 HttpMethod.Get,
-                $"https://api.bilibili.com/x/v2/dm/web/view?type=1&oid={Uri.EscapeDataString(aid)}&pid={Uri.EscapeDataString(cid)}");
+                // 参数顺序以实测为准（verify-e 三步闭环）：这一族接口是 oid=**cid**、pid=**aid**，不是反过来。
+            // oid={aid}&pid={cid} 会稳定返回 404（实测）；oid={cid}&pid={aid} 返回 200 + 真实 protobuf。
+            // 写反的后果是整条互动弹幕功能永远不生效（只有一行 404 日志，卡片永不出现），且看起来像"样本没有互动弹幕"。
+            $"https://api.bilibili.com/x/v2/dm/web/view?type=1&oid={Uri.EscapeDataString(cid)}&pid={Uri.EscapeDataString(aid)}");
             var cookie = _cookies.GetCookieString();
             if (!string.IsNullOrEmpty(cookie))
             {
