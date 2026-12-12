@@ -102,7 +102,22 @@ L3 的清单来源是 `manifest.json.requiredInventory`（即 L1 同一份清单
   （本机 `C:\Program Files\dotnet` 只有 runtime、没有 SDK），超出 t101 的三条范围，
   单独立项再改，避免顺手把发布管线改坏。
 
-## 五、复现命令
+## 五、实测记录（2026-12-12，源码 `e9bc8e4`）
+
+| 步骤 | 结果 |
+|---|---|
+| 干净 worktree `wt-t101`（`_build` 下无 bin）跑 `build-native -Configuration Release -RustupHome D:\rust\rustup` | exit 0；Debug/Release 两个 bin 目录**自动创建**并复制 dll；`native-build.json` 落盘；日志打印 `cargo 1.100.1 / rustc 1.100.1 / target=x86_64-pc-windows-msvc` |
+| 同目录 `-Configuration Debug` | exit 0；走 `cargo build --profile dev`（旧版 `--debug` 必失败）、产物 `target\debug\bilicopilot_native.dll`（169472 字节） |
+| 不传 `-RustupHome`、`RUSTUP_HOME` 也未设 | exit 1，stderr 原样抛出（本机表现为 rustup 代理去下载新通道 → `os error 112` 磁盘满），并给出三条修法；**不静默回退到任何盘符** |
+| 全链路 `build-release -SourceRef e9bc8e4 -RustupHome D:\rust\rustup` | exit 0；payload **1017 文件 / 655.5 MB / 0 警告**；`manifest.json.toolchain` = cargo 1.100.1 / rustc 1.100.1 / triple x86_64-pc-windows-msvc / `rustupHomeSource=-RustupHome`；`requiredInventory` 33 项（25 文件 + 8 目录），`bilicopilot_native.dll present=true` |
+| `make-msix -DistDir dist\e9bc8e4ae998 -NewVersion 1.20.0.0` | exit 0；**1021 项 / 331.9 MB**；必备项来源打印为 `manifest.requiredInventory（33 项）+ 硬底线（文件 32 项 / 目录前缀 8 项）`；32 个文件条目全 OK，8 个目录前缀全 OK（vapoursynth 335 项 / 128.8 MB、Logo 50 项、Anime4K 39 项…） |
+| 负例：payload 里 `bilicopilot_native.dll` 改名后重跑 make-msix | exit 1，`MSIX 缺以下必备条目（装完会静默失效）：bilicopilot_native.dll`，且**磁盘上不留 .msix**（fail-closed） |
+| 本机 C 盘仅 0.01 GB 时重跑 | exit 1，前置探 TEMP 空间给出可读文案（`0x80070070 = ERROR_DISK_FULL` 不再以裸错误码出现）；`TEMP` 指到 E 盘后同一命令 exit 0 |
+
+> 注：`signtool` 与 `makeappx` 会在 `%TEMP%` 上写中间文件，约需 1 GB。本机 C 盘已满，
+> 跑打包前先把 `TEMP`/`TMP` 指到别的盘。
+
+## 六、复现命令
 
 ```powershell
 # 干净目录里从零编原生层（目标 bin 不存在也会自己建；工具链身份落盘）
