@@ -3,6 +3,9 @@
 $ErrorActionPreference = 'SilentlyContinue'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+# t106 定案：不再对整棵树 FindAll(Descendants, TrueCondition)（会踩 WinUI UIA 提供程序空引用
+# Microsoft.UI.Xaml.Controls.dll+0x9DBD）。统一走 uia-safe.ps1 的限深遍历。
+. (Join-Path $PSScriptRoot 'uia-safe.ps1')
 
 $appId = 'shell:AppsFolder\Richasy.BiliCopilot.Dev_g7ew4fxhv1f46!App'
 $logDir = "$env:LOCALAPPDATA\Packages\Richasy.BiliCopilot.Dev_g7ew4fxhv1f46\LocalState\Logger"
@@ -27,7 +30,9 @@ function Get-AppWindow {
 }
 
 function Get-All($win) {
-    return $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    # 限深遍历（10 层）替代整树 FindAll：设置页卡片在 7~9 层，10 层够用；
+    # 这一层不做类名剪枝（本脚本要靠名字找卡片/开关），靠深度上限收敛 UIA 暴露面。
+    return Get-UiaElementsSafe -Root $win -MaxDepth 10 -StopClasses @()
 }
 
 function Find-ByName($win, [string]$name, [string]$type = '') {
@@ -266,7 +271,8 @@ foreach ($e in (Get-All $win)) {
 Start-Sleep -Seconds 26
 $playerWin = $null
 $playerPid = (Get-Process -Name BiliCopilot.UI | Select-Object -First 1).Id
-foreach ($w in ([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition))) {
+$pidCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $playerPid)
+foreach ($w in ([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pidCond))) {
     try {
         if ($w.Current.ProcessId -eq $playerPid -and $w.Current.BoundingRectangle.Width -gt 800) {
             if ($playerWin -eq $null -or $w.Current.Name -ne '哔哩助理') { $playerWin = $w }

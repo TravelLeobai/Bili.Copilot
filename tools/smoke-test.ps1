@@ -275,6 +275,9 @@ Write-Stage "5/6 UIA 检查（主窗口 / 导航 / 基础交互）"
 try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
+    # t106 定案：整树 FindAll(Descendants, TrueCondition) 会踩 WinUI UIA 提供程序空引用
+    # （Microsoft.UI.Xaml.Controls.dll+0x9DBD），改走 uia-safe.ps1 的限深遍历。
+    . (Join-Path $PSScriptRoot 'uia-safe.ps1')
 
     $proc = Get-AppProcess | Select-Object -First 1
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
@@ -282,11 +285,15 @@ try {
         throw "取不到主窗口自动化根"
     }
 
-    $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    # 导航项在 UIA 树第 6 层（Window → Pane → Pane → Custom → SplitViewPane → ListItem），
+    # 取 7 层：够到导航项，页面内容（第 8 层往下）不碰。
+    $all = Get-UiaElementsSafe -Root $root -MaxDepth 7
     $names = @()
     for ($i = 0; $i -lt $all.Count; $i++) {
-        $n = $all[$i].Current.Name
-        if ($n) { $names += $n }
+        try {
+            $n = $all[$i].Current.Name
+            if ($n) { $names += $n }
+        } catch { }
     }
 
     $navExpected = @("搜索", "动态", "直播", "设置")

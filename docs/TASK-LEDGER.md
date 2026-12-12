@@ -350,6 +350,10 @@ SettingsToolkit.ReadLocalSetting 内部走 GlobalDependencies.Kernel.GetRequired
 
 ### t106 关键更正（2026-12-13 23:47，verify-e 真机时序）
 
+> ⚠ **本节归因已被 t106 受控实验否定（2026-12-13 00:2x，见文末「t106 定性结论」）**：
+> `+0x9dbd` 与「开播提醒上 UI」无关 —— 同构建同实例**跑完开播提醒（187 关注用户 / 4 批）但不做任何 UIA 调用，0 条 dump**；
+> 触发者是**外部 UIA 客户端的枚举动作**。下文保留原文只为留痕，结论以文末一节为准。
+
 **+0x9dbd 的 AV 与设置页无关。** 证据：
 - 1.21：启动 23:44:52 → AV **23:45:11（+19s）**；「导航项被点击：SettingsPage」是 23:45:15，**比 AV 晚 4 秒**。
 - 1.18：启动 23:31:55 → AV 23:32:13（+18s）。两次落在同一窗口。
@@ -365,3 +369,36 @@ SettingsToolkit.ReadLocalSetting 内部走 GlobalDependencies.Kernel.GetRequired
 **真实状态**：AV 仍在，每次启动一条 dmp（`BiliCopilot.UI.exe.<pid>.dmp`），进程存活。要按「无新 dmp」判仍为 FAIL。
 
 **另记（t81 环境坑）**：t81 脚本按「已注册版本 +1」写版本号并从 **bin** 注册；bin 里 `resources.pri` 若与 dll 不同源，应用会**无声退出且 WER 无记录**（不是崩溃签名，是包内容不一致）。跑 t81 前必须把 deploy 整体 robocopy 回 bin。
+
+### t106 定性结论（2026-12-13 00:2x，impl-d；受控实验）
+
+**一句话**：`+0x9dbd` 不是设置页、不是 `374b38a`、也不是开播提醒 —— 是 **WinUI 3 的 UIA 自动化提供程序在「代码里构造的 UI」（本项目 100% 是 Reactor 代码构造）被外部 UIA 客户端枚举时空引用**，上游已知缺陷。
+
+#### 1. 三个 dump 同族（含我自己复现的一个）
+| 项 | 值 |
+|---|---|
+| 故障模块 | `Microsoft.UI.Xaml.Controls.dll`（框架包 WindowsAppRuntime **2.7.0.0**） |
+| 偏移 | **+0x9DBD**（与 WER 1000 逐位一致） |
+| 异常 | `0xC0000005`，**读**，目标地址 **0x0**（纯空引用） |
+| 故障线程托管栈 | 只有 `ABI.Microsoft.UI.Xaml.IApplicationStaticsMethods.Start ← Application.Start ← Program.Main`，**无任何应用帧** |
+| 故障线程栈内存里的返回地址 | `combase`×57、`UIAutomationCore`×18、`Microsoft.UI.Xaml`×36、`Xaml.Controls`×33 |
+dump：`BiliCopilot.UI.exe.43272.dmp`（23:45:15）、`43212.dmp`（23:32:21）、`33296.dmp`（00:03:24，我复现的），三者 `ExceptionAddress` 全等 `0x7FFB2C059DBD`。留在 `%LOCALAPPDATA%\CrashDumps\` 可复核。
+
+#### 2. 受控实验（同一构建 `92c2395`，独立包身份 `Richasy.BiliCopilot.T106`，未动 Dev 包）
+- **对照组**：克隆 Dev 的登录态后启动，`开播提醒：187 用户 / 本批在播 2→5→6→6` 全跑完，**不做任何 UIA 调用** → 75 秒 + 数分钟 **0 条 dump**。
+- **实验组**：同一实例在 t=4/8/12/16/20/24 秒各做一次 `FindAll(Descendants, TrueCondition)`（38 元素）→ **00:03:24 新增 dump，签名同上，进程存活**；随后 `SelectionItemPattern.Select(动态)` 直接回 **`RPC_E_SERVERFAULT 0x80010105`**（UIA provider 服务端崩掉的典型回执），进程仍活。
+- 结论：**触发者 = 外部 UIA 客户端的枚举/操作**；「进程有时存活」也解释得通 —— AV 发生在 UIA 的跨进程 RPC 里，被 UIAutomationCore/combase 边界吃掉，客户端只拿到错误码。
+
+#### 3. 与上游对照
+[microsoft-ui-xaml#11028](https://github.com/microsoft/microsoft-ui-xaml/issues/11028)：UIA 深度枚举「程序化创建的 NavigationView/控件」→ XAML 提供程序空引用，崩溃线程无托管帧、栈上有 UIAutomationCore；同族 [#11226](https://github.com/microsoft/microsoft-ui-xaml/issues/11226)（UIA 遍历死循环，表现为挂死）。本项目界面全由 Reactor 代码构造，正是这个缺陷的靶子。
+
+#### 4. A/B/C 三档与取舍（队长已定：只做 A，B 否决，C 不动）
+| 档 | 内容 | 取舍 |
+|---|---|---|
+| **A（已落地）** | 验证脚本侧限制 UIA 枚举：条件查找优先 + 限深遍历，不再对整棵树 `FindAll(Descendants, TrueCondition)` | 零产品风险。已改 `tools/t81-rebuild30.ps1`、`tools/ui-regression.ps1`、`tools/smoke-test.ps1`，新增 `tools/uia-safe.ps1`；自检：限深 7 层取到 4/4 导航项、180 元素、**0 条 dump**，限深 10 层 408 元素仍 0 条 dump |
+| B（否决） | 对 Reactor 树降 UIA 可达面（`AccessibilityView=Raw` / `IsControlElement=false`） | 用可访问性换测试稳定性，方向错。除非能收窄到「纯装饰性容器」并有前后 UIA 树对比，否则不做 |
+| C（不动） | 换 WindowsAppRuntime / 等上游修 | 属发布/运行时那条线 |
+
+#### 5. 验收口径变更（重要）
+- **删掉**「无新 dmp」这条判据 —— UIA 枚举本身就可能产生一条 `+0x9dbd` 的 dump，与产品行为无关。
+- **改成**「**无 WER 1000（排除 UIA 枚举签名）且进程存活**」。`tools/t81-rebuild30.ps1` 已按此实现：把 `Controls.dll + 0xc0000005 + 偏移 0x9dbd` 的 WER 从判定里剔除、单独落到 `wer-uia-enumeration.txt`，并新增「进程已退出」判定。
