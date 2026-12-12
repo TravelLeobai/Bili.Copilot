@@ -325,7 +325,15 @@ try {
         throw "MSIX 缺以下必备条目（装完会静默失效）：$($missing -join '; ')"
     }
 }
-finally { $zip.Dispose() }
+catch {
+    # 断言失败时，刚才 makeappx 打出来的 .msix 已经落盘了（名字正常、内容缺文件）。
+    # 必须删掉它：否则「构建/打包失败」只剩退出码，谁手滑装上去就是缺 dll 的包。
+    $err = $_
+    try { $zip.Dispose() } catch { }
+    if (Test-Path $msixPath) { Remove-Item $msixPath -Force -ErrorAction SilentlyContinue }
+    throw $err
+}
+finally { try { $zip.Dispose() } catch { } }
 
 # ---------- 9. 报告 ----------
 # 与已装开发包比版本：开发包是 loose 形态（register-app.ps1），本候选是 MSIX，
