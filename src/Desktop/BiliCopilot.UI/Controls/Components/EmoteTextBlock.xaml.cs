@@ -27,6 +27,17 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
         DependencyProperty.Register(nameof(Text), typeof(EmoteText), typeof(EmoteTextBlock), new PropertyMetadata(default, new PropertyChangedCallback(OnTextChanged)));
 
     /// <summary>
+    /// 正文里的可点片段：完整 URL、裸 BV 号、裸 av 号、裸 cv 号（专栏）.
+    /// <para>
+    /// 前后加零宽边界（<c>[0-9A-Za-z]</c> 不算），避免把 <c>abcav123</c>、<c>BV1xx</c> 内部的片段切出来。
+    /// BV 号固定 12 字符（<c>BV</c> + 10 位 base58），av/cv 后面跟数字。
+    /// </para>
+    /// </summary>
+    private static readonly Regex LinkRegex = new(
+        @"(?<url>https?://[^\s]+)|(?<![0-9A-Za-z])(?<bv>BV[0-9A-Za-z]{10})|(?<![0-9A-Za-z])(?<av>[aA][vV]\d+)|(?<![0-9A-Za-z])(?<cv>[cC][vV]\d+)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="EmoteTextBlock"/> class.
     /// </summary>
     public EmoteTextBlock() => InitializeComponent();
@@ -52,6 +63,9 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
     protected override void OnControlUnloaded()
         => Gallery?.ItemsSource = default;
 
+    /// <summary>上一次真正渲染进 RichBlock 的文本（用来挡住同内容重绑时的整段重建）。</summary>
+    private EmoteText? _renderedSource;
+
     private static void OnTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var instance = d as EmoteTextBlock;
@@ -59,45 +73,94 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
         {
             instance.InitializeContent();
         }
-
-        instance.FlyoutRichBlock?.Blocks?.Clear();
+        else
+        {
+            // 文本被清空（卡片回收先解绑）：渲染缓存与浮层段落都要随之作废.
+            instance._renderedSource = null;
+            instance.FlyoutRichBlock?.Blocks?.Clear();
+        }
     }
 
     private void InitializeContent()
     {
         if (RichBlock != null)
         {
-            RichBlock.Blocks.Clear();
-            Paragraph para = null;
-            if (Text != null)
+            // 同一条评论重绑（点赞数变化等触发重渲染）时正文没变就别拆了重建：
+            // ParseText 要跑正则切分、给每个表情建 InlineUIContainer + BitmapImage，
+            // 是评论滚动/刷新热路径上实打实的开销（上游 7c71c1e 的同内容跳过）.
+            if (_renderedSource is null || !IsSameRenderedText(_renderedSource, Text))
             {
-                para = ParseText();
-            }
+                RichBlock.Blocks.Clear();
+                Paragraph para = null;
+                if (Text != null)
+                {
+                    para = ParseText();
+                }
 
-            if (para != null)
-            {
-                RichBlock.Visibility = Visibility.Visible;
-                RichBlock.Blocks.Add(para);
-            }
-            else
-            {
-                RichBlock.Visibility = Visibility.Collapsed;
-            }
+                if (para != null)
+                {
+                    RichBlock.Visibility = Visibility.Visible;
+                    RichBlock.Blocks.Add(para);
+                }
+                else
+                {
+                    RichBlock.Visibility = Visibility.Collapsed;
+                }
 
-            CheckTextTrim();
+                // 正文换了，浮层里缓存的旧段落也要作废，下次展开按新文本重建.
+                FlyoutRichBlock?.Blocks?.Clear();
+                _renderedSource = Text;
+                CheckTextTrim();
+            }
         }
 
-        if (Text.Pictures?.Count > 0)
+        // 画廊与富文本相互独立：只按图片列表引用判断要不要重铺，避免每次重绑都重置 ItemsSource.
+        var pictures = Text?.Pictures;
+        if (pictures?.Count > 0)
         {
-            var gallery = FindName("Gallery") as ItemsRepeater;
-            gallery.ItemsSource = Text.Pictures;
-            gallery.Visibility = Visibility.Visible;
+            if (FindName("Gallery") is ItemsRepeater gallery)
+            {
+                if (!ReferenceEquals(gallery.ItemsSource, pictures))
+                {
+                    gallery.ItemsSource = pictures;
+                }
+
+                gallery.Visibility = Visibility.Visible;
+            }
         }
         else if (Gallery is not null)
         {
             Gallery.ItemsSource = default;
             Gallery.Visibility = Visibility.Collapsed;
         }
+    }
+
+    /// <summary>
+    /// 判断两次渲染的「正文 + 表情」是否等价（图片只影响画廊，不参与富文本判定）.
+    /// 表情表按引用比：内核同一条评论复用同一个字典实例；两个不同的空表也视为等价.
+    /// </summary>
+    private static bool IsSameRenderedText(EmoteText previous, EmoteText current)
+    {
+        if (ReferenceEquals(previous, current))
+        {
+            return true;
+        }
+
+        if (!string.Equals(previous.Text, current.Text, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var left = previous.Emotes;
+        var right = current.Emotes;
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        var leftEmpty = left is null || left.Count == 0;
+        var rightEmpty = right is null || right.Count == 0;
+        return leftEmpty && rightEmpty;
     }
 
     private void OnTextTrimChanged(RichTextBlock sender, IsTextTrimmedChangedEventArgs args)
@@ -150,16 +213,78 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
                 }
                 else
                 {
-                    para.Inlines.Add(new Run { Text = content });
+                    AddTextInlines(para, content);
                 }
             }
         }
         else
         {
-            para.Inlines.Add(new Run { Text = text });
+            AddTextInlines(para, text);
         }
 
         return para;
+    }
+
+    /// <summary>
+    /// 把一段纯文本切成「普通文字 + 可点链接」塞进段落.
+    /// 完整 URL 原样跳转；裸 BV/av 跳视频页、裸 cv 跳专栏页（都走系统默认浏览器，
+    /// 与站内其它外链一致，不在这里自己拼站内导航）.
+    /// </summary>
+    private static void AddTextInlines(Paragraph para, string text)
+    {
+        var cursor = 0;
+        foreach (Match match in LinkRegex.Matches(text))
+        {
+            if (match.Index > cursor)
+            {
+                para.Inlines.Add(new Run { Text = text[cursor..match.Index] });
+            }
+
+            var uri = ResolveLinkUri(match);
+            if (uri is null)
+            {
+                para.Inlines.Add(new Run { Text = match.Value });
+            }
+            else
+            {
+                // Hyperlink 只渲染自己的 Inlines，链接文字要显式放进去.
+                var link = new Hyperlink { NavigateUri = uri };
+                link.Inlines.Add(new Run { Text = match.Value });
+                para.Inlines.Add(link);
+            }
+
+            cursor = match.Index + match.Length;
+        }
+
+        if (cursor < text.Length)
+        {
+            para.Inlines.Add(new Run { Text = text[cursor..] });
+        }
+    }
+
+    private static Uri? ResolveLinkUri(Match match)
+    {
+        if (match.Groups["url"].Success)
+        {
+            return Uri.TryCreate(match.Value, UriKind.Absolute, out var url) ? url : null;
+        }
+
+        if (match.Groups["bv"].Success)
+        {
+            return new Uri($"https://www.bilibili.com/video/{match.Value}");
+        }
+
+        if (match.Groups["av"].Success)
+        {
+            return new Uri($"https://www.bilibili.com/video/{match.Value}");
+        }
+
+        if (match.Groups["cv"].Success)
+        {
+            return new Uri($"https://www.bilibili.com/read/{match.Value}");
+        }
+
+        return null;
     }
 
     private void CheckTextTrim()
