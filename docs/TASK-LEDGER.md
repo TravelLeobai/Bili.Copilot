@@ -288,3 +288,20 @@
 | t14 右键崩溃复现（旧） | Cancelled | 已由 t15 9b4455 + t18 de36da 修复；t81 测到的是另一族（t94） |
 
 **保留未取消**：t53（真机验收，verify-e 执行中）、t69/t70/t71（功能链）、t74（互动弹幕）、t81（30 轮）、t83（依赖安全升级）、t89（双窗口互踢/错误分级）、t93（DPAPI 边界）。
+
+### P0 启动崩溃（2026-12-13 修，队长）
+
+**现象**：master 做出来的包注册 Status=Ok，启动 16 秒后进程消失、无窗口、日志一行不写。WER 1000 记 combase.dll / 0xc00000fd（那是并发双击启动的次生现象，不是主因）。
+
+**真因**（成员 verify-e 独立定位，栈原文在 LocalState\Logger\crash-2026-12-12.txt）：
+`
+System.NullReferenceException
+  SettingsToolkit.cs:23 ← GlobalDependencies.cs:218 AddSerilog ← GlobalDependencies.cs:40 Initialize ← App.xaml.cs:203 OnLaunched
+`
+SettingsToolkit.ReadLocalSetting 内部走 GlobalDependencies.Kernel.GetRequiredService<ISettingsToolkit>()，而 Kernel 要到 Initialize() 末尾 uilder.Build() 才有值；AddSerilog() 是 builder 链第一个（:41），必然 NRE。引入者 3fae69（t82 运行期日志级别，自述未真机验证）。21:41 那版 1.15.0.0 能跑是因为它的二进制在 b3fae69 之前就构建好了。
+
+**修复**：7b0e70e —— AddSerilog 改为直接 Apply(默认 Information)，不碰 SettingsToolkit；用户保存级别挪到 Kernel = builder.Build() 之后读取并 Apply，读失败 catch 后保持默认并记一条 Warning。
+
+**验证**：wt-hotfix @ 7b0e70e 构建 0 error → 注册 **1.17.0.0**（Status=Ok，Identity/依赖字段由 	ools/register-app.ps1 结构化写入）→ shell:AppsFolder 单实例启动 → 进程存活、窗口标题「哔哩助理」、WS 425MB、主壳渲染出真实推荐流与分区列表（截图 	ools/smoke-results/20261212-2247-t53-117/117-launch.png）；Logger 无新增 crash-*.txt。
+
+**同时发现（未修，记缺陷）**：AppViewModel.StartVisorService()（AppViewModel.cs:295）Process.Start 抛异常 —— 隔离 worktree 的 Debug 部署里没有 Visor 可执行文件。不阻断启动（catch 后记日志），但 **t64 发布工程必须保证 Visor 产物随包部署**，否则 AI/GPU 监视相关功能在正式包里缺失。
