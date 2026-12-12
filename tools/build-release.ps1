@@ -1,0 +1,388 @@
+<#
+.SYNOPSIS
+    Release 发布流水线（t64）：快照构建 + dotnet publish + 原生依赖收集 -> dist/<sha12>/。
+
+.DESCRIPTION
+    流程（fail-closed：任何一步失败都不产出可安装候选，只留日志与 FAILED.txt）：
+      1. 在独立 git worktree 里按指定提交（默认 HEAD）检出快照再构建。
+         共享检出里其他波次正在改业务代码（2026-12-12 实测：同一命令十分钟内
+         报错从 CS1574 变 CS0169），直接在主检出构建会把别人改到一半的代码打进包。
+      2. 不在 git 里的原生资产（libmpv / ffmpeg / vapoursynth）由 tools/sync-worktree-assets.ps1
+         从主检出 Assets 复制进 worktree（该脚本也可单独用于任何干净 worktree 的构建前置）；
+         libmpv 的历史备份 dll（*.bak-* / *.rife-*）不进 worktree 也不进包。
+         PRI249 限定符噪声（vapoursynth 的 RIFE-2.x / cpython-313 目录名）口径：
+         不改目录名（内嵌 Python/插件运行时依赖路径）、不加 NoWarn 掩盖、备份 dll 打包排除。
+      3. tools/build-native.ps1 编 Rust cdylib（bilicopilot_native.dll）。
+      4. dotnet build Bili.Copilot.sln -c Release -p:Platform=x64（与团队验证命令一致）。
+      5. dotnet publish UI 工程，走项目自带 win-x64.pubxml（SelfContained、非单文件）。
+         必须传 -p:SolutionDir=<worktree>\src\：工程级构建里 SolutionDir 为空，
+         UI.Models 的 resw AdditionalFiles 失效 -> ResourceGenerator 不生成 StringNames -> CS0246。
+         publish 前必须先有完整 build（XAML MarkupCompilePass2 依赖 build 产出的 LocalAssembly）。
+      6. 收集 publish 漏掉的文件：
+         - Assets\libmpv\x64\models\*.onnx（csproj 的 None glob 不递归子目录，RIFE 模型必漏）
+         - Assets\Logo\*（manifest 视觉资产，build/publish 都不带）
+         - bilicopilot_native.dll（cargo 产物，不是工程项）
+         - AppxManifest.xml / resources.pri / Reactor.pri（publish 若没带则从 build bin 补）
+         - bin 里其余缺失文件按相对路径补齐（排除垃圾与 XML 文档）
+      7. 校验：manifest 引用的文件都在（Logo 允许 scale-/targetsize- 限定变体）、
+         libmpv-2.dll 含 vf_rife 标记、自包含运行时（coreclr.dll）在。
+      8. 写 manifest.json：源码 SHA、依赖版本、逐文件 sha256。status=ok 是唯一可打包标记。
+
+    本脚本不安装、不注册、不碰已注册的 dev 包（里面有真实用户登录态）。
+
+.PARAMETER SourceRef
+    要构建的提交（默认 HEAD）。worktree 以 detached 方式钉在该提交。
+
+.PARAMETER Platform
+    目前只支持 x64：arm64/x86 的 libmpv 资产缺失，EnsureLibMpvExists 会直接报错。
+
+.PARAMETER DotnetPath
+    .NET 11 SDK 的 dotnet.exe（默认 D:\dotnet\dotnet.exe）。
+
+.PARAMETER DistRoot
+    产物根目录（默认 <repo>\dist）。
+
+.PARAMETER WorktreeRoot
+    worktree 存放目录（默认 E:\build-temp-dsh，团队既有约定）。
+
+.EXAMPLE
+    pwsh -NoProfile -File tools\build-release.ps1
+    pwsh -NoProfile -File tools\build-release.ps1 -SourceRef 874b6e9
+#>
+[CmdletBinding()]
+param(
+    [string]$SourceRef = 'HEAD',
+    [ValidateSet('x64')][string]$Platform = 'x64',
+    [string]$Configuration = 'Release',
+    [string]$DotnetPath = 'D:\dotnet\dotnet.exe',
+    [string]$DistRoot = '',
+    [string]$WorktreeRoot = 'E:\build-temp-dsh'
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+if (-not $DistRoot) { $DistRoot = Join-Path $repoRoot 'dist' }
+$rid = "win-$Platform"
+
+# 垃圾文件模式：历史备份 dll、PRI 备份、XML 文档（运行不需要）。
+$junkPatterns = @(
+    'libmpv-2.dll.bak-*', 'libmpv-2.dll.rife-*',
+    'resources.pri.old*', 'resources.pri.bak*', 'resources.pri.prelock*',
+    '*.old2', '*.appxrecipe'
+)
+function Test-Junk([string]$name) {
+    foreach ($p in $junkPatterns) { if ($name -like $p) { return $true } }
+    return $false
+}
+
+# 发布必带清单（结构化）：group 便于按模块核对，note 写清「为什么它必须在包里」。
+# 缺了非 optional 的项直接 fail —— 这是「构建失败不产出可安装候选」的一部分。
+$requiredFiles = @(
+    @{ path = 'BiliCopilot.UI.exe'; group = 'app'; note = '主程序（Windows.FullTrustApplication）' }
+    @{ path = 'BiliCopilot.UI.dll'; group = 'app'; note = '业务程序集' }
+    @{ path = 'BiliCopilot.UI.deps.json'; group = 'app'; note = '依赖图' }
+    @{ path = 'BiliCopilot.UI.runtimeconfig.json'; group = 'app'; note = '运行时配置（含 runtime-async 开关）' }
+    @{ path = 'AppxManifest.xml'; group = 'package'; note = 'MakeAppx 必需，publish 不输出、由 build bin 补' }
+    @{ path = 'resources.pri'; group = 'package'; note = 'MRT 资源索引' }
+    @{ path = 'Reactor.pri'; group = 'package'; note = 'Reactor 控件资源索引' }
+    @{ path = 'coreclr.dll'; group = 'runtime'; note = '自包含 .NET 运行时' }
+    @{ path = 'hostfxr.dll'; group = 'runtime'; note = 'host 解析' }
+    @{ path = 'hostpolicy.dll'; group = 'runtime'; note = 'host 策略' }
+    @{ path = 'System.Private.CoreLib.dll'; group = 'runtime'; note = 'BCL' }
+    @{ path = 'Microsoft.Windows.ApplicationModel.Background.UniversalBGTask.dll'; group = 'winsdk'; note = 'WindowsAppSDKBackgroundTask=true 的 COM 适配器' }
+    @{ path = 'Assets/libmpv/x64/libmpv-2.dll'; group = 'player'; note = 'RIFE 定制版 libmpv（vf_rife）' }
+    @{ path = 'Assets/libmpv/x64/onnxruntime.dll'; group = 'player'; note = 'libmpv 内置 ONNX 运行时' }
+    @{ path = 'Assets/libmpv/x64/DirectML.dll'; group = 'player'; note = 'RIFE DirectML EP' }
+    @{ path = 'Assets/libmpv/x64/models/rife.onnx'; group = 'player'; note = 'RIFE 模型（csproj glob 不递归子目录，脚本补收）' }
+    @{ path = 'Assets/libmpv/x64/models/rife_lite.onnx'; group = 'player'; note = 'RIFE 轻量模型' }
+    @{ path = 'Assets/libmpv/x64/libwhisper.dll'; group = 'player'; note = '字幕/语音模型后端' }
+    @{ path = 'onnxruntime.dll'; group = 'ai'; note = 'Richasy.WinUIKernel.AI contentFiles 资产' }
+    @{ path = 'DirectML.dll'; group = 'ai'; note = 'AI 推理 DirectML EP' }
+    @{ path = 'bilicopilot_native.dll'; group = 'native'; note = 'Rust cdylib（tools/build-native.ps1 产物，非工程项）' }
+    @{ path = 'Assets/ffmpeg/x64/ffmpeg.exe'; group = 'tools'; note = '转码/截图' }
+    @{ path = 'Assets/bbdown/x64/BBDown.exe'; group = 'tools'; note = '下载后端' }
+    @{ path = 'Assets/visor/x64/BiliCopilot.Visor.exe'; group = 'tools'; note = '独立 AOT 进程' }
+    @{ path = 'Assets/basic-mpv.conf'; group = 'player'; note = 'mpv 基础配置' }
+)
+$requiredDirs = @(
+    @{ dir = 'Assets/Anime4K'; pattern = '*.glsl'; min = 30; note = 'Anime4K 着色器（超分/降噪）' }
+    @{ dir = 'Assets/ArtCNN'; pattern = '*.glsl'; min = 8; note = 'ArtCNN 着色器' }
+    @{ dir = 'Assets/nnedi3'; pattern = '*.glsl'; min = 10; note = 'nnedi3 着色器' }
+    @{ dir = 'Assets/igv'; pattern = '*.glsl'; min = 7; note = 'FSRCNNX / SSim 着色器' }
+    @{ dir = 'Assets/Ravu'; pattern = '*.hook'; min = 6; note = 'RAVU 着色器 hook' }
+    @{ dir = 'Assets/Logo'; pattern = '*.png'; min = 45; note = '清单视觉资产（build/publish 都不输出）' }
+    @{ dir = 'Assets/WebPlayer'; pattern = '*'; min = 2; note = 'Web 播放页 + shaka' }
+    @{ dir = 'vapoursynth'; pattern = '*'; min = 1; optional = $true; note = '帧插值便携运行时（tools/fetch-vapoursynth.ps1 可选资产，存在才复制）' }
+)
+
+function Invoke-Logged {
+    param([string]$Label, [string]$LogPath, [scriptblock]$Body)
+    Write-Host "==> $Label"
+    & $Body 2>&1 | Tee-Object -FilePath $LogPath | ForEach-Object { Write-Host "    $_" }
+    if ($LASTEXITCODE -ne 0) { throw "$Label 失败（exit=$LASTEXITCODE），日志：$LogPath" }
+}
+
+$sha = $null; $distDir = $null; $payload = $null
+try {
+    # ---------- 0. 源码快照定位 ----------
+    $sha = (git -C $repoRoot rev-parse "$SourceRef^{commit}").Trim()
+    if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw "无法解析 SourceRef=$SourceRef" }
+    $sha12 = $sha.Substring(0, 12)
+    $dirty = [bool](git -C $repoRoot status --porcelain --untracked-files=no)
+    $distDir = Join-Path $DistRoot $sha12
+    $payload = Join-Path $distDir 'payload'
+    $logDir = Join-Path $distDir 'logs'
+    New-Item -ItemType Directory -Force -Path $distDir, $logDir | Out-Null
+    Remove-Item (Join-Path $distDir 'FAILED.txt') -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $distDir 'manifest.json') -ErrorAction SilentlyContinue
+    if (Test-Path $payload) { Remove-Item $payload -Recurse -Force }
+    Write-Host "源码快照 $sha（主检出 tracked 改动: $dirty；worktree 只构建已提交内容）"
+
+    # ---------- 1. worktree ----------
+    $wt = Join-Path $WorktreeRoot "wt-release-$sha12"
+    if (Test-Path $wt) {
+        $wtHead = (git -C $wt rev-parse HEAD).Trim()
+        if ($wtHead -ne $sha) { throw "worktree $wt 已存在但 HEAD=$wtHead 与目标 $sha 不符；请先 git worktree remove 它" }
+        Write-Host "复用 worktree $wt"
+    }
+    else {
+        New-Item -ItemType Directory -Force -Path $WorktreeRoot | Out-Null
+        Invoke-Logged 'git worktree add' (Join-Path $logDir 'worktree.log') {
+            git -C $repoRoot worktree add --detach $wt $sha
+        }
+    }
+
+    # ---------- 2. 不在 git 里的原生资产（libmpv / ffmpeg / vapoursynth） ----------
+    Invoke-Logged 'sync-worktree-assets' (Join-Path $logDir 'assets.log') {
+        & (Join-Path $PSScriptRoot 'sync-worktree-assets.ps1') -WorktreePath $wt -SourceRepo $repoRoot
+    }
+    $wtAssets = Join-Path $wt 'src\Desktop\BiliCopilot.UI\Assets'
+    $srcAssets = Join-Path $repoRoot 'src\Desktop\BiliCopilot.UI\Assets'
+    $libmpv = Join-Path $wtAssets "libmpv\$Platform\libmpv-2.dll"
+    if (-not (Test-Path $libmpv)) { throw "worktree 缺少 $libmpv" }
+
+    # ---------- 3. Rust 原生库 ----------
+    Invoke-Logged 'build-native (cargo)' (Join-Path $logDir 'native.log') {
+        & (Join-Path $wt 'tools\build-native.ps1') -Configuration $Configuration
+    }
+    $nativeDll = Join-Path $wt "src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
+    if (-not (Test-Path $nativeDll)) { throw "cargo 产物缺失：$nativeDll" }
+
+    # ---------- 4. 解决方案构建 ----------
+    $srcDir = Join-Path $wt 'src'
+    Push-Location $srcDir
+    try {
+        Invoke-Logged "dotnet build sln ($Configuration|$Platform)" (Join-Path $logDir 'build.log') {
+            & $DotnetPath build Bili.Copilot.sln -c $Configuration -p:Platform=$Platform -m:1 -nodeReuse:false
+        }
+
+        # ---------- 5. publish ----------
+        # SolutionDir 必须显式传（见 .DESCRIPTION 第 5 条）；PublishDir 指到主检出 dist。
+        Invoke-Logged 'dotnet publish UI' (Join-Path $logDir 'publish.log') {
+            & $DotnetPath publish Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj `
+                -c $Configuration -p:Platform=$Platform `
+                "-p:SolutionDir=$srcDir\" `
+                "-p:PublishDir=$payload\" `
+                -m:1 -nodeReuse:false
+        }
+    }
+    finally { Pop-Location }
+
+    $bin = Join-Path $srcDir "_build\$Platform\$Configuration\BiliCopilot.UI\bin"
+    if (-not (Test-Path (Join-Path $payload 'BiliCopilot.UI.exe'))) { throw "publish 输出缺少主程序 exe" }
+
+    # ---------- 6. 收集 ----------
+    $collected = [System.Collections.Generic.List[object]]::new()
+    function Copy-IntoPayload {
+        param([string]$Source, [string]$RelPath, [string]$Reason)
+        $dst = Join-Path $payload $RelPath
+        if (Test-Path $dst) { return }
+        if (-not (Test-Path $Source)) { throw "收集失败：$RelPath 缺少来源（$Reason）：$Source" }
+        New-Item -ItemType Directory -Force -Path (Split-Path $dst -Parent) | Out-Null
+        Copy-Item $Source $dst -Force
+        $collected.Add([pscustomobject]@{ path = $RelPath; source = $Source; reason = $Reason })
+    }
+
+    # 6a. bin 兜底：publish 没带的文件按相对路径补（排除垃圾与 XML 文档）。
+    Get-ChildItem $bin -Recurse -File | ForEach-Object {
+        $rel = $_.FullName.Substring($bin.Length + 1)
+        if (Test-Junk $_.Name) { return }
+        if ($_.Extension -eq '.xml' -and $_.Name -ne 'AppxManifest.xml') { return }
+        Copy-IntoPayload $_.FullName $rel 'publish 未携带，从 build bin 补齐'
+    }
+    # 6b. RIFE 模型（csproj glob 不递归，必漏）。
+    foreach ($m in 'rife.onnx', 'rife_lite.onnx') {
+        Copy-IntoPayload (Join-Path $wtAssets "libmpv\$Platform\models\$m") "Assets\libmpv\$Platform\models\$m" 'RIFE 模型：csproj None glob 不递归子目录'
+    }
+    # 6c. Logo（manifest 视觉资产，build/publish 都不带）。
+    Get-ChildItem (Join-Path $srcAssets 'Logo') -File | ForEach-Object {
+        Copy-IntoPayload $_.FullName "Assets\Logo\$($_.Name)" 'manifest 视觉资产，构建不输出'
+    }
+    # 6d. Rust 原生库。
+    Copy-IntoPayload $nativeDll 'bilicopilot_native.dll' 'cargo cdylib，非工程项'
+
+    # 6e. 垃圾清扫（publish 可能把 bin 的备份 dll 带进来）。
+    $excluded = [System.Collections.Generic.List[string]]::new()
+    Get-ChildItem $payload -Recurse -File | Where-Object { Test-Junk $_.Name } | ForEach-Object {
+        $excluded.Add($_.FullName.Substring($payload.Length + 1))
+        Remove-Item $_.FullName -Force
+    }
+
+    # ---------- 7. 校验 ----------
+    $warnings = [System.Collections.Generic.List[string]]::new()
+    [xml]$appx = Get-Content (Join-Path $payload 'AppxManifest.xml') -Raw
+    $ns = New-Object System.Xml.XmlNamespaceManager($appx.NameTable)
+    $ns.AddNamespace('a', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+    $ns.AddNamespace('uap', 'http://schemas.microsoft.com/appx/manifest/uap/windows10')
+    $ns.AddNamespace('com', 'http://schemas.microsoft.com/appx/manifest/com/windows10')
+
+    function Test-PayloadFile([string]$rel) {
+        $p = Join-Path $payload $rel
+        if (Test-Path $p) { return $true }
+        # MRT 限定变体：base.scale-*.png / base.targetsize-* / base.altform-*
+        $dir = Split-Path $p -Parent; $base = [System.IO.Path]::GetFileNameWithoutExtension($p)
+        if (Test-Path $dir) {
+            $hit = Get-ChildItem $dir -File | Where-Object { $_.Name -like "$base.scale-*" -or $_.Name -like "$base.targetsize-*" -or $_.Name -like "$base.altform-*" }
+            if ($hit) { return $true }
+        }
+        return $false
+    }
+
+    $refs = [System.Collections.Generic.List[string]]::new()
+    $refs.Add($appx.SelectSingleNode('//a:Application/@Executable', $ns).Value)
+    foreach ($n in $appx.SelectNodes('//a:Properties/a:Logo', $ns)) { $refs.Add($n.InnerText) }
+    foreach ($n in $appx.SelectNodes('//uap:VisualElements/@*', $ns)) {
+        if ($n.Name -match 'Logo$|Image$') { $refs.Add($n.Value) }
+    }
+    foreach ($n in $appx.SelectNodes('//uap:DefaultTile/@*', $ns)) {
+        if ($n.Name -match 'Logo$') { $refs.Add($n.Value) }
+    }
+    foreach ($n in $appx.SelectNodes('//uap:SplashScreen/@Image', $ns)) { $refs.Add($n.Value) }
+    foreach ($n in $appx.SelectNodes('//a:InProcessServer/a:Path', $ns)) { $refs.Add($n.InnerText) }
+    foreach ($r in ($refs | Sort-Object -Unique)) {
+        if (-not (Test-PayloadFile $r)) { throw "manifest 引用的文件不在 payload：$r" }
+    }
+    # com:ExeServer 路径是源模板遗留问题（指向不存在的子目录），MakeAppx 不校验它；
+    # 只记录警告，不在发布脚本里擅自改激活路径。
+    foreach ($n in $appx.SelectNodes('//com:ExeServer/@Executable', $ns)) {
+        if (-not (Test-PayloadFile $n.Value)) {
+            $warnings.Add("com:ExeServer Executable=$($n.Value) 在包内不存在（源 Package.appxmanifest 模板遗留；影响 toast/后台 COM 激活，需业务侧修源模板）")
+        }
+    }
+
+    $mpv = Join-Path $payload "Assets\libmpv\$Platform\libmpv-2.dll"
+    $bytes = [System.IO.File]::ReadAllBytes($mpv)
+    $marker = [System.Text.Encoding]::ASCII.GetBytes('RIFE frame interpolation (DirectML)')
+    $found = $false
+    for ($i = 0; $i -le $bytes.Length - $marker.Length; $i++) {
+        $ok = $true
+        for ($j = 0; $j -lt $marker.Length; $j++) { if ($bytes[$i + $j] -ne $marker[$j]) { $ok = $false; break } }
+        if ($ok) { $found = $true; break }
+    }
+    if (-not $found) { throw 'libmpv-2.dll 缺少 vf_rife 标记（不是 RIFE 定制版）' }
+    # 必带清单逐项核对，同时产出结构化 inventory（写进 manifest.json，供发布报告/审计用）。
+    $collectedPaths = @($collected | ForEach-Object { ($_.path -replace '\\', '/') })
+    $inventory = [System.Collections.Generic.List[object]]::new()
+    foreach ($r in $requiredFiles) {
+        $present = Test-PayloadFile $r.path
+        $src = if (-not $present) { 'missing' }
+        elseif ($collectedPaths -contains $r.path) { 'collected' }
+        else { 'publish' }
+        $inventory.Add([pscustomobject]@{ kind = 'file'; path = $r.path; group = $r.group; present = $present; source = $src; note = $r.note })
+        if (-not $present) { throw "payload 缺少必带文件：$($r.path)（$($r.group)：$($r.note)）" }
+    }
+    foreach ($d in $requiredDirs) {
+        $dirPath = Join-Path $payload $d.dir
+        $count = 0
+        if (Test-Path $dirPath) {
+            $count = @(Get-ChildItem $dirPath -File -Recurse | Where-Object { $_.Name -like $d.pattern }).Count
+        }
+        $ok = $count -ge $d.min
+        $inventory.Add([pscustomobject]@{ kind = 'dir'; path = $d.dir; group = 'assets'; present = $ok; source = $(if (Test-Path $dirPath) { 'publish' } else { 'missing' }); count = $count; min = $d.min; note = $d.note })
+        if (-not $ok) {
+            if ($d.optional) { $warnings.Add("可选资产缺少：$($d.dir)（需要时跑 tools/fetch-vapoursynth.ps1）") }
+            else { throw "payload 缺少必带着色器/资产：$($d.dir)（$($d.pattern) 只有 $count 个，要求 ≥ $($d.min)）" }
+        }
+    }
+
+    # ---------- 8. manifest.json ----------
+    $packages = @{}
+    [xml]$pkgProps = Get-Content (Join-Path $repoRoot 'src\Directory.Packages.props') -Raw
+    foreach ($n in $pkgProps.SelectNodes('//PackageVersion')) { $packages[$n.Include] = $n.Version }
+    $nativeAssets = @{}
+    foreach ($f in Get-ChildItem (Join-Path $payload "Assets\libmpv\$Platform") -File) {
+        $vi = $f.VersionInfo
+        $nativeAssets[$f.Name] = [pscustomobject]@{
+            size = $f.Length; sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            fileVersion = $vi.FileVersion; productVersion = $vi.ProductVersion
+        }
+    }
+    $files = [System.Collections.Generic.List[object]]::new()
+    $totalBytes = [long]0
+    foreach ($f in (Get-ChildItem $payload -Recurse -File | Sort-Object FullName)) {
+        $totalBytes += $f.Length
+        $files.Add([pscustomobject]@{
+            path = $f.FullName.Substring($payload.Length + 1).Replace('\', '/')
+            size = $f.Length
+            sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+        })
+    }
+    $cargoExe = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+    $rustcExe = Join-Path $env:USERPROFILE '.cargo\bin\rustc.exe'
+    if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = 'D:\rust\rustup' }
+    $cargoVer = 'n/a'; $rustcVer = 'n/a'
+    if (Test-Path $cargoExe) { $cargoVer = (& $cargoExe --version | Select-Object -First 1) }
+    if (Test-Path $rustcExe) { $rustcVer = (& $rustcExe --version | Select-Object -First 1) }
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        status = 'ok'
+        builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        sourceSha = $sha
+        sourceRef = $SourceRef
+        mainCheckoutDirty = $dirty
+        worktree = $wt
+        platform = $Platform
+        runtimeIdentifier = $rid
+        configuration = $Configuration
+        selfContained = $true
+        publishSingleFile = $false
+        dotnetSdk = (& $DotnetPath --version).Trim()
+        rustc = $rustcVer
+        cargo = $cargoVer
+        packageVersions = $packages
+        nativeAssets = $nativeAssets
+        collected = $collected
+        requiredInventory = $inventory
+        excludedJunk = $excluded
+        warnings = $warnings
+        fileCount = $files.Count
+        totalBytes = $totalBytes
+        files = $files
+    }
+    $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $distDir 'manifest.json') -Encoding utf8
+    Write-Host ''
+    Write-Host "完成：$distDir"
+    Write-Host "  payload $($files.Count) 个文件，$([math]::Round($totalBytes / 1MB, 1)) MB"
+    Write-Host "  收集补齐 $($collected.Count) 项；排除垃圾 $($excluded.Count) 项；警告 $($warnings.Count) 条"
+    foreach ($w in $warnings) { Write-Warning $w }
+    Write-Host "  下一步：pwsh -NoProfile -File tools\make-msix.ps1 -DistDir `"$distDir`" -NewVersion <四段版本>"
+    exit 0
+}
+catch {
+    $msg = $_ | Out-String
+    Write-Host "构建失败：$msg" -ForegroundColor Red
+    if ($distDir) {
+        Set-Content (Join-Path $distDir 'FAILED.txt') -Value $msg -Encoding utf8
+        if ($payload -and (Test-Path $payload)) { Remove-Item $payload -Recurse -Force -ErrorAction SilentlyContinue }
+        Remove-Item (Join-Path $distDir 'manifest.json') -ErrorAction SilentlyContinue
+        # 同一个 SHA 重跑失败时，上一轮的 msix/ 会留在原地被误当成「这次」的候选：
+        # 改名挪开（不删，留证据），并在 FAILED.txt 里点名，make-msix 也不会再认它（没有 manifest.json）。
+        $staleMsix = Join-Path $distDir 'msix'
+        if (Test-Path $staleMsix) {
+            $staleTarget = Join-Path $distDir ("msix-stale-" + (Get-Date).ToString('yyyyMMddHHmmss'))
+            Move-Item $staleMsix $staleTarget -Force -ErrorAction SilentlyContinue
+            Add-Content (Join-Path $distDir 'FAILED.txt') -Value "上一轮的 MSIX 候选已改名到 $staleTarget（本次构建失败，禁止当候选用）" -Encoding utf8
+        }
+    }
+    exit 1
+}
