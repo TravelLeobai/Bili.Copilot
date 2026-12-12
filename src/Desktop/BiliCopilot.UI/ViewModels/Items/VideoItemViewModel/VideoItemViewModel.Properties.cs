@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -103,6 +103,13 @@ public sealed partial class VideoItemViewModel
 
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
+
+    /// <summary>
+    /// 所在列表是否处于多选态（由宿主 VM 统一写入，行不持有真相）.
+    /// 只有为 true 且宿主注入了回调时，「点行」才会变成「切换选中」.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsSelectionMode { get; set; }
 
     [ObservableProperty]
     private bool _isLastOpened;

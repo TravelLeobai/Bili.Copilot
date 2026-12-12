@@ -37,8 +37,70 @@
             Spacing="8">
             <Button
                 VerticalAlignment="Center"
+                AutomationProperties.Name="{ext:Locale Name=QuickSelection}"
+                Command="{x:Bind ViewModel.ToggleSelectionModeCommand}"
+                Visibility="{x:Bind ViewModel.IsSelectionMode, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ic:SymbolIcon
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        Symbol="CheckmarkCircle" />
+                    <TextBlock VerticalAlignment="Center" Text="{ext:Locale Name=QuickSelection}" />
+                </StackPanel>
+            </Button>
+            <StackPanel
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="8"
+                Visibility="{x:Bind ViewModel.IsSelectionMode, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="{ext:Locale Name=ViewLaterSelectedCount}" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    FontWeight="SemiBold"
+                    Text="{x:Bind ViewModel.SelectedCount, Mode=OneWay}" />
+                <Button
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{ext:Locale Name=PlayAll}"
+                    Command="{x:Bind ViewModel.PlaySelectedCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ic:SymbolIcon
+                            VerticalAlignment="Center"
+                            FontSize="12"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            Symbol="NavigationPlay" />
+                        <TextBlock VerticalAlignment="Center" Text="{ext:Locale Name=PlayAll}" />
+                    </StackPanel>
+                </Button>
+                <Button
+                    x:Name="RemoveSelectedButton"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{ext:Locale Name=Remove}"
+                    Click="OnRemoveSelectedButtonClick">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ic:SymbolIcon
+                            VerticalAlignment="Center"
+                            FontSize="12"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Symbol="DeleteLines" />
+                        <TextBlock VerticalAlignment="Center" Text="{ext:Locale Name=Remove}" />
+                    </StackPanel>
+                </Button>
+                <Button
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{ext:Locale Name=Cancel}"
+                    Command="{x:Bind ViewModel.CancelSelectionCommand}">
+                    <TextBlock VerticalAlignment="Center" Text="{ext:Locale Name=Cancel}" />
+                </Button>
+            </StackPanel>
+            <Button
+                VerticalAlignment="Center"
                 AutomationProperties.Name="{ext:Locale Name=Refresh}"
                 Command="{x:Bind ViewModel.RefreshCommand}"
+                Visibility="{x:Bind ViewModel.IsSelectionMode, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}"
                 IsEnabled="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <ic:SymbolIcon
@@ -53,7 +115,8 @@
                 VerticalAlignment="Center"
                 AutomationProperties.Name="{ext:Locale Name=PlayAll}"
                 Command="{x:Bind ViewModel.PlayAllCommand}"
-                IsEnabled="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}">
+                IsEnabled="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
+                Visibility="{x:Bind ViewModel.IsSelectionMode, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <ic:SymbolIcon
                         VerticalAlignment="Center"
@@ -68,7 +131,8 @@
                 VerticalAlignment="Center"
                 AutomationProperties.Name="{ext:Locale Name=ClearWatched}"
                 Click="OnClearWatchedButtonClick"
-                IsEnabled="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}">
+                IsEnabled="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
+                Visibility="{x:Bind ViewModel.IsSelectionMode, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <ic:SymbolIcon
                         VerticalAlignment="Center"
@@ -83,7 +147,8 @@
                 VerticalAlignment="Center"
                 AutomationProperties.Name="{ext:Locale Name=ClearViewLater}"
                 Click="OnCleanButtonClick"
-                IsEnabled="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}">
+                IsEnabled="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
+                Visibility="{x:Bind ViewModel.IsSelectionMode, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <ic:SymbolIcon
                         VerticalAlignment="Center"
@@ -111,5 +176,13 @@
             PreferredPlacement="BottomLeft"
             Subtitle="{ext:Locale Name=ClearWatchedWarning}"
             Target="{x:Bind ClearWatchedButton}" />
+        <TeachingTip
+            x:Name="RemoveSelectedTip"
+            ActionButtonCommand="{x:Bind ViewModel.RemoveSelectedCommand}"
+            ActionButtonContent="{ext:Locale Name=Delete}"
+            IsLightDismissEnabled="True"
+            PreferredPlacement="BottomLeft"
+            Subtitle="{ext:Locale Name=RemoveSelectedWarning}"
+            Target="{x:Bind RemoveSelectedButton}" />
     </Grid>
 </local:ViewLaterPageControlBase>

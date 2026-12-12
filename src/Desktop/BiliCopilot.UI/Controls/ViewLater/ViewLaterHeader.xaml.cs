@@ -17,4 +17,11 @@ public sealed partial class ViewLaterHeader : ViewLaterPageControlBase
 
     private void OnClearWatchedButtonClick(object sender, RoutedEventArgs e)
         => ClearWatchedTip.IsOpen = true;
+
+    /// <summary>
+    /// 批量移除前的确认：与「清空 / 清除已看」同一套 TeachingTip 确认方式，
+    /// 点确认才真正发请求.
+    /// </summary>
+    private void OnRemoveSelectedButtonClick(object sender, RoutedEventArgs e)
+        => RemoveSelectedTip.IsOpen = true;
 }

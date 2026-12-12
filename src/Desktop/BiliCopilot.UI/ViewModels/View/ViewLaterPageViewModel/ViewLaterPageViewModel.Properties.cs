@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -26,6 +26,25 @@ public sealed partial class ViewLaterPageViewModel
 
     [ObservableProperty]
     private int _totalCount;
+
+    /// <summary>
+    /// 是否处于多选态.
+    /// <para>
+    /// 选择态的**唯一来源**在这里：行只读 <see cref="VideoItemViewModel.IsSelectionMode"/> 来决定
+    /// 「点了是选中还是播放」，自身不持有真相；页面退出多选时统一把行复位.
+    /// </para>
+    /// </summary>
+    [ObservableProperty]
+    private bool _isSelectionMode;
+
+    /// <summary>已选中的条数（与 <see cref="SelectedItems"/> 同步维护，供按钮可用性绑定）.</summary>
+    [ObservableProperty]
+    private int _selectedCount;
+
+    /// <summary>
+    /// 已经选中的视频（按选中顺序，不代表列表顺序）.
+    /// </summary>
+    public HashSet<VideoItemViewModel> SelectedItems { get; } = [];
 
     /// <summary>
     /// 视频列表已完成更新.

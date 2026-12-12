@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
@@ -30,6 +30,12 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
     private readonly Action<VideoItemViewModel>? _playAction;
     private readonly Action<VideoItemViewModel>? _openedAction;
 
+    /// <summary>
+    /// 多选态下点行时的回调（由宿主页面注入）。为 null 表示这个列表不支持多选，
+    /// 点了照旧播放 —— 其余页面行为完全不变.
+    /// </summary>
+    private readonly Action<VideoItemViewModel>? _selectionToggle;
+
     // 每张卡片构造时都 new CultureInfo 是稳定的分配 + 文化表查找开销（推荐流一屏几十张卡）。
     // zh-CN 是固定常量，主语言按进程首次取值缓存（上游 7c71c1e 的静态文化缓存）；
     // CultureInfo 构造后只读共享是线程安全的，Humanize 仅读取它.
@@ -45,13 +51,15 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         Action<VideoItemViewModel> removeAction = default,
         VideoFavoriteFolder? favFolder = default,
         Action<VideoItemViewModel>? playAction = default,
-        Action<VideoItemViewModel>? openedAction = default)
+        Action<VideoItemViewModel>? openedAction = default,
+        Action<VideoItemViewModel>? selectionToggle = default)
         : base(info)
     {
         _removeAction = removeAction;
         _favFolder = favFolder;
         _playAction = playAction;
         _openedAction = openedAction;
+        _selectionToggle = selectionToggle;
         Style = style;
         Title = info.Identifier.Title;
         Cover = info.Identifier.Cover?.Uri;
@@ -82,6 +90,25 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
 
     [RelayCommand]
     private void Play()
+    {
+        // 多选态下点行 = 切换选中，不播放。真相在宿主 VM（这里只是转一次手），
+        // 没注入回调的列表（收藏/历史/推荐…）行为逐字不变.
+        if (IsSelectionMode && _selectionToggle is not null)
+        {
+            _selectionToggle(this);
+            return;
+        }
+
+        PlayCore();
+    }
+
+    /// <summary>
+    /// 跳过「多选态点行 = 选中」的拦截直接播放：宿主用它接键盘 Enter
+    /// （多选态下 Enter 仍然是播放，Space 才是选中）.
+    /// </summary>
+    internal void PlayFromKeyboard() => PlayCore();
+
+    private void PlayCore()
     {
         _openedAction?.Invoke(this);
         if (_playAction is not null)

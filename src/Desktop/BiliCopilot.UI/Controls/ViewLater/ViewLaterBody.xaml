@@ -24,7 +24,15 @@
                         Layout="{StaticResource VideoLayout}">
                         <repeater:AppRepeater.ItemTemplate>
                             <DataTemplate x:DataType="items:VideoItemViewModel">
-                                <components:VideoCardControl Style="{StaticResource ViewLaterVideoCardStyle}" ViewModel="{x:Bind}" />
+                                <!-- 行外壳只加键盘可达性与可读名字，不加任何视觉（卡片本身一行未动）:
+                                     多选态下 Space 选中、Enter 播放；非多选态 IsTabStop=false，焦点行为与改动前一致. -->
+                                <Grid
+                                    AutomationProperties.HelpText="{ext:Locale Name=QuickSelection}"
+                                    AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                                    IsTabStop="{x:Bind IsSelectionMode, Mode=OneWay}"
+                                    KeyDown="OnViewLaterRowKeyDown">
+                                    <components:VideoCardControl Style="{StaticResource ViewLaterVideoCardStyle}" ViewModel="{x:Bind}" />
+                                </Grid>
                             </DataTemplate>
                         </repeater:AppRepeater.ItemTemplate>
                     </repeater:AppRepeater>
