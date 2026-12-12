@@ -13,7 +13,8 @@ namespace BiliCopilot.UI.Services.Media;
 /// </summary>
 /// <param name="VideoUrl">新的视频地址；null = 这一轨没续期成功.</param>
 /// <param name="AudioUrl">新的音频地址；null = 这一轨没续期成功（或本来就没有音轨）.</param>
-/// <param name="VideoQualityId">实际匹配到的视频 qn（等于快照值）.</param>
+/// <param name="VideoQualityId">**发起播放时定死的 qn 快照**（不是命中段 id；本类型不回传命中段 id）.</param>
+    /// <remarks>诊断日志里的「旧qn / 新qn」在成功分支上取的是同一个快照，**必然相等，不能用来证明没降档**。防降档由两道闸保证：IsSameQualitySignature（段数/清晰度标识与快照不一致即整份作废）与 SelectVideoUrl（只接受 qn + codecid 都对得上的段）；真正能证伪降档的是失败分支的 quality-signature-changed / segment-missing。</remarks>
 /// <param name="AudioQualityId">实际匹配到的音频段 id（等于快照值）.</param>
 /// <param name="Failure">失败原因（成功时为 null）.</param>
 internal readonly record struct MediaRefreshResult(
