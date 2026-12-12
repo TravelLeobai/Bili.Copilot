@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -33,6 +34,49 @@ internal static class QualityUnlockService
     /// 默认用户脚本地址（上游提供的最小化脚本）.
     /// </summary>
     public const string DefaultScriptUrl = "http://mxd.indevs.in/hd2a/assets/min.baidu.user.js";
+
+    /// <summary>成功结果的缓存时长.</summary>
+    private static readonly TimeSpan UnlockSuccessTtl = TimeSpan.FromSeconds(90);
+
+    /// <summary>失败结果的缓存时长（负缓存：避免失败后立刻重试）。.</summary>
+    private static readonly TimeSpan UnlockFailureTtl = TimeSpan.FromSeconds(8);
+
+    /// <summary>同一 bvid+cid 每分钟允许打服务端的次数.</summary>
+    private const int ServerBudgetPerMinute = 6;
+
+    private static readonly ConcurrentDictionary<string, (QualityUnlockResult Result, long Ticks, TimeSpan Ttl)> UnlockCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Task<QualityUnlockResult>> UnlockInFlight = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (int Count, long WindowTicks)> ServerBudget = new(StringComparer.Ordinal);
+
+    private static bool TryTakeServerBudget(string bvid, string cid, ILogger? logger)
+    {
+        var key = string.Concat(bvid, "|", cid);
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var window = ServerBudget.AddOrUpdate(
+            key,
+            _ => (1, now),
+            (_, old) => System.Diagnostics.Stopwatch.GetElapsedTime(old.WindowTicks) >= TimeSpan.FromMinutes(1)
+                ? (1, now)
+                : (old.Count + 1, old.WindowTicks));
+
+        if (window.Count > ServerBudgetPerMinute)
+        {
+            logger?.LogWarning(
+                "画质解锁：同一视频一分钟内已请求 {Count} 次，超过本地上限 {Limit}，本次不再打服务端（保护当日额度）",
+                window.Count,
+                ServerBudgetPerMinute);
+            return false;
+        }
+
+        return true;
+    }
+
+    internal static void ClearUnlockCache()
+    {
+        UnlockCache.Clear();
+        UnlockInFlight.Clear();
+        ServerBudget.Clear();
+    }
 
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
@@ -290,7 +334,7 @@ internal static class QualityUnlockService
     /// <param name="csrf">bili_jct.</param>
     /// <param name="mid">当前用户 mid.</param>
     /// <param name="logger">日志.</param>
-    public static async Task<QualityUnlockResult> GetPlayUrlsAsync(
+    public static Task<QualityUnlockResult> GetPlayUrlsAsync(
         string bvid,
         string cid,
         int qn,
@@ -298,6 +342,82 @@ internal static class QualityUnlockService
         string csrf,
         string mid,
         ILogger? logger = null)
+        => GetPlayUrlsCachedAsync(bvid, cid, qn, cookie, csrf, mid, logger);
+
+    /// <summary>
+    /// 在途去重 + 短 TTL 结果缓存 + 每片源额度保护（t111 问题 2）.
+    /// <para>
+    /// 真机实测：一分钟内同一部视频打了 19 次解锁请求、6 次失败，而**每次尝试都烧服务端额度**
+    /// （服务端 today 计数 62→63）。原因有三层：播放器重建会重跑 <c>GetSourceAsync</c>、
+    /// 同时可能有并发 resolve、失败后立刻重试。这里一次挡住全部三种：
+    /// </para>
+    /// <list type="number">
+    /// <item>同一 <c>bvid+cid+qn</c> 正在请求中就复用同一条 Task（并发不叠加）；</item>
+    /// <item>成功结果缓存 90 秒、失败结果缓存 8 秒（负结果也要缓存，否则失败立刻重试就是烧额度）；</item>
+    /// <item>同一 <c>bvid+cid</c> 每 60 秒最多打 6 次服务端，超了直接回本地失败，**不碰服务端**。</item>
+    /// </list>
+    /// </summary>
+    private static Task<QualityUnlockResult> GetPlayUrlsCachedAsync(
+        string bvid,
+        string cid,
+        int qn,
+        string cookie,
+        string csrf,
+        string mid,
+        ILogger? logger)
+    {
+        var key = string.Concat(bvid, "|", cid, "|", qn.ToString(CultureInfo.InvariantCulture), "|", mid);
+        if (UnlockCache.TryGetValue(key, out var cached)
+            && System.Diagnostics.Stopwatch.GetElapsedTime(cached.Ticks) < cached.Ttl)
+        {
+            logger?.LogDebug("画质解锁命中短缓存（{Key}，结果={Success}）", key, cached.Result.Success);
+            return Task.FromResult(cached.Result);
+        }
+
+        // 同一 key 正在请求中就直接复用那条 Task（并发不叠加）。工厂理论上可能被并发调用两次，
+        // 多出来的那条由「每分钟 6 次」的额度保护兜住，代价有界。
+        return UnlockInFlight.GetOrAdd(key, _ => RunUnlockAsync(key, bvid, cid, qn, cookie, csrf, mid, logger));
+    }
+
+    private static async Task<QualityUnlockResult> RunUnlockAsync(
+        string key,
+        string bvid,
+        string cid,
+        int qn,
+        string cookie,
+        string csrf,
+        string mid,
+        ILogger? logger)
+    {
+        try
+        {
+            // 额度保护：同一 bvid+cid 一分钟最多 6 次服务端请求.
+            if (!TryTakeServerBudget(bvid, cid, logger))
+            {
+                return QualityUnlockResult.Failed(
+                    "本地额度保护（同一视频一分钟内已请求多次，稍后再试）",
+                    "t111: unlock rate limit");
+            }
+
+            var result = await GetPlayUrlsCoreAsync(bvid, cid, qn, cookie, csrf, mid, logger).ConfigureAwait(false);
+            var ttl = result.Success ? UnlockSuccessTtl : UnlockFailureTtl;
+            UnlockCache[key] = (result, System.Diagnostics.Stopwatch.GetTimestamp(), ttl);
+            return result;
+        }
+        finally
+        {
+            _ = UnlockInFlight.TryRemove(key, out _);
+        }
+    }
+
+    private static async Task<QualityUnlockResult> GetPlayUrlsCoreAsync(
+        string bvid,
+        string cid,
+        int qn,
+        string cookie,
+        string csrf,
+        string mid,
+        ILogger? logger)
     {
         // 解锁服务器是拿这个 URL 自己去 B 站取 playurl 的，
         // 所以必须和浏览器发出的一样带 wbi 签名（wts + w_rid）；裸 URL 会被 B 站判风险，
