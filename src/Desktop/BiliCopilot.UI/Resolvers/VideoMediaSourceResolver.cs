@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Globalization;
 using BiliCopilot.UI.Extensions;
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
@@ -192,7 +193,8 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 audioUrl: secondaryUrl,
                 playbackInfo: _playbackInfo,
                 quality: ActualQuality,
-                preferCodec: AppToolkit.GetPreferCodecId());
+                preferCodec: AppToolkit.GetPreferCodecId(),
+                refetchPlaybackInfo: RefreshPlaybackInfoAsync);
             var wrapped = await MediaBufferProxyBridge.TryWrapAsync(proxyRequest, cookies, logger);
             if (wrapped.Proxied)
             {
@@ -223,6 +225,29 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     {
         await LoadMediaInfoAsync();
         return [.. _playbackInfo?.Formats];
+    }
+
+    /// <summary>
+    /// 续期用：按**当前分 P** 重取一次回放信息.
+    /// <para>
+    /// 这里只调正常 playurl（<c>GetVideoPlayDetailAsync</c>）：不走画质解锁、不做 CDN 优选、不写设置。
+    /// 续期要求「同一条媒体表示」，由 <see cref="MediaAddressRefresher"/> 用登记时选中的 qn/codecid 过滤；
+    /// 这里返回的是完整回放信息，挑选与拒绝都在那一层，避免两处各写一套.
+    /// </para>
+    /// </summary>
+    /// <param name="ct">取消令牌（切换视频时由代理侧超时/取消兜住）.</param>
+    /// <returns>回放信息；拿不到时为 null（续期按失败处置）.</returns>
+    private Task<DashMediaInformation?> RefreshPlaybackInfoAsync(CancellationToken ct)
+    {
+        if (_snapshot?.Video is null || _part is null)
+        {
+            return Task.FromResult<DashMediaInformation?>(null);
+        }
+
+        return playerService.GetVideoPlayDetailAsync(
+            _snapshot.Video.Identifier,
+            Convert.ToInt64(_part.Identifier.Id, CultureInfo.InvariantCulture),
+            ct);
     }
 
     internal async Task LoadMediaInfoAsync()

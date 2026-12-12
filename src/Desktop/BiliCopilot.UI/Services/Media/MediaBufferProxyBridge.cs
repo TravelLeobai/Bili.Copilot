@@ -94,6 +94,20 @@ internal sealed class MediaProxySourceRequest
     /// 日志用显示名（不要放 URL）.
     /// </summary>
     public string DisplayName { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 视频轨续期回调：签名临近过期时的正解（t88 缺口补齐）.
+    /// <para>
+    /// 由 <see cref="MediaBufferProxyBridge.CreateRequest"/> 按**登记时选中的那一段**的 qn/codecid 造好，
+    /// 解析器只提供「怎么重取回放信息」。取不到同一条媒体表示时返回 null，代理按续期失败处置.
+    /// </para>
+    /// </summary>
+    public Func<CancellationToken, Task<string?>>? VideoRefreshAddress { get; init; }
+
+    /// <summary>
+    /// 音频轨续期回调（A/V 各自登记、各自续期，音频失效不牵连视频）.
+    /// </summary>
+    public Func<CancellationToken, Task<string?>>? AudioRefreshAddress { get; init; }
 }
 
 /// <summary>
@@ -191,6 +205,10 @@ internal static class MediaBufferProxyBridge
     /// <param name="playbackInfo">dash 信息，可为 null（拿不到时用保守默认值）.</param>
     /// <param name="quality">当前画质 qn.</param>
     /// <param name="preferCodec">偏好编码 id（AppToolkit.GetPreferCodecId）.</param>
+    /// <param name="refetchPlaybackInfo">
+    /// 续期用的「重取回放信息」回调（t88）：解析器传一个**只调正常 playurl** 的 lambda，桥接层用它
+    /// 加上本次选中的 qn/codecid 造出续期回调。传 null = 本次没有续期能力（退化成换节点 / 如实失败）.
+    /// </param>
     /// <returns>代理请求.</returns>
     public static MediaProxySourceRequest CreateRequest(
         string ownerKey,
@@ -201,7 +219,8 @@ internal static class MediaBufferProxyBridge
         string? audioUrl,
         DashMediaInformation? playbackInfo,
         int quality,
-        string preferCodec)
+        string preferCodec,
+        Func<CancellationToken, Task<DashMediaInformation?>>? refetchPlaybackInfo = null)
     {
         var qualityText = quality.ToString(CultureInfo.InvariantCulture);
         var videos = playbackInfo?.Videos?.ToList() ?? [];
@@ -212,6 +231,23 @@ internal static class MediaBufferProxyBridge
         var audioSegment = audios.Count == 0
             ? null
             : audios.OrderByDescending(p => ParseSegmentId(p.Id)).First();
+
+        // 续期身份只从「上面选中的那一段」来，且**在发起请求这一刻快照**：qn / codecid /
+        // 「段数 + 清晰度标识签名」全部定死。续期时只读快照，不再跑一遍选择逻辑 ——
+        // 否则用户中途改了画质偏好，续期就会悄悄换档（§5.4 红线）。
+        // 拿不到同一条媒体表示就返回 null，由代理按「续期失败」处置并保留原地址.
+        var videoQualitySignature = MediaAddressRefresher.BuildQualitySignature(videos.Select(p => p.Id));
+        var audioQualitySignature = MediaAddressRefresher.BuildQualitySignature(audios.Select(p => p.Id));
+        var videoRefresh = refetchPlaybackInfo is not null && videoSegment is not null
+            ? MediaAddressRefresher.Create(
+                videoSegment.Id,
+                videoSegment.CodecId?.ToString(CultureInfo.InvariantCulture),
+                videoQualitySignature,
+                refetchPlaybackInfo)
+            : null;
+        var audioRefresh = refetchPlaybackInfo is not null
+            ? MediaAddressRefresher.CreateForAudio(audioSegment?.Id, audioQualitySignature, refetchPlaybackInfo)
+            : null;
 
         return new MediaProxySourceRequest
         {
@@ -231,6 +267,8 @@ internal static class MediaBufferProxyBridge
             AudioCodecId = audioSegment?.CodecId?.ToString(CultureInfo.InvariantCulture),
             AudioBandwidth = audioSegment?.Bandwidth ?? 0,
             DisplayName = displayName,
+            VideoRefreshAddress = videoRefresh,
+            AudioRefreshAddress = audioRefresh,
         };
     }
 
@@ -347,6 +385,11 @@ internal static class MediaBufferProxyBridge
                 // 同一媒体实体的备用地址（只换 host，路径与签名不动）：代理在 403/超时后
                 // 原地换节点恢复，不用 loadfile、不重挂 RIFE/VSR、缓存也还在（§5.6）.
                 BackupUrls = PlayUrlOptimizer.GetSameEntityAlternates(request.VideoUrl),
+
+                // 续期（t88 缺口）：签名临近过期时先按「同一条媒体表示」重取地址，
+                // 而不是拿已过期的 URL 原地重试、也不是先换节点. 校验在代理侧：
+                // 只有路径相同的地址才会被接受，所以这里拿不回别的画质.
+                RefreshAddressAsync = request.VideoRefreshAddress,
             });
 
             string? audioProxyUrl = null;
@@ -376,6 +419,9 @@ internal static class MediaBufferProxyBridge
                         // 音频走自己那条登记的备用地址：音频故障只恢复音频，
                         // 不碰视频登记、不降视频画质（§5.5）.
                         BackupUrls = PlayUrlOptimizer.GetSameEntityAlternates(request.AudioUrl),
+
+                        // 音频也各自续期：音频轨会随同一份签名一起失效，A/V 两条登记互不牵连.
+                        RefreshAddressAsync = request.AudioRefreshAddress,
                     });
                     audioProxyUrl = audioRegistration.ProxyUrl;
                 }

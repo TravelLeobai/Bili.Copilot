@@ -150,7 +150,8 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 audioUrl: secondaryUrl,
                 playbackInfo: _playbackInfo,
                 quality: GetCurrentFormat()?.Quality ?? 0,
-                preferCodec: AppToolkit.GetPreferCodecId());
+                preferCodec: AppToolkit.GetPreferCodecId(),
+                refetchPlaybackInfo: RefreshPlaybackInfoAsync);
             var wrapped = await MediaBufferProxyBridge.TryWrapAsync(proxyRequest, cookies, logger);
             if (wrapped.Proxied)
             {
@@ -184,6 +185,32 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         // 用 ?.ToList() 而不是集合表达式展开：_playbackInfo 为 null 时
         // `[.. _playbackInfo?.Formats]` 会把 null 传进 Enumerable.ToList 抛 ArgumentNullException('source')。
         return _playbackInfo?.Formats?.ToList() ?? [];
+    }
+
+    /// <summary>
+    /// 续期用：按**当前剧集**重取一次回放信息.
+    /// <para>
+    /// 只调正常 playurl（<c>GetPgcPlayDetailAsync</c>）：不走番剧画质解锁、不做 CDN 优选、不写设置。
+    /// 「同一条媒体表示」的判定（qn/codecid/清晰度签名快照）统一在 <see cref="MediaAddressRefresher"/> 里，
+    /// 这里只负责把信息重新拿一次.
+    /// </para>
+    /// </summary>
+    /// <param name="ct">取消令牌（代理侧还有自己的超时，不额外传下去）. </param>
+    /// <returns>回放信息；拿不到时为 null（续期按失败处置）.</returns>
+    private Task<DashMediaInformation?> RefreshPlaybackInfoAsync(CancellationToken ct)
+    {
+        _ = ct;
+        if (_episode is null)
+        {
+            return Task.FromResult<DashMediaInformation?>(null);
+        }
+
+        var cid = _episode.GetExtensionIfNotNull<long>(EpisodeExtensionDataId.Cid);
+        var seasonType = _episode.GetExtensionIfNotNull<string>(EpisodeExtensionDataId.SeasonType);
+        return playerService.GetPgcPlayDetailAsync(
+            cid.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _episode.Identifier.Id,
+            seasonType);
     }
 
     internal async Task LoadMediaInfoAsync()
