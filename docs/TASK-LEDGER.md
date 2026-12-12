@@ -464,3 +464,22 @@ dump：`BiliCopilot.UI.exe.43272.dmp`（23:45:15）、`43212.dmp`（23:32:21）�
 | 8 | 真机验收与独立审查 | **进行中** | 脚本：`tools/uia-safe.ps1`（限深定点，禁整树 FindAll）、`t81-rebuild30.ps1`、`ui-regression.ps1`、`smoke-test.ps1` | t53 已出（1.17 基线）；t81 30 轮等 t108 定论后开跑；t107 审计已出（`docs/reviews/t107-rclick-hit-test-audit.md`）；新合入五笔的独立审查已派 audit-d |
 
 **结论**：八项里 **3 项 Integrated 且有复审/构建证据**（4/7/8 部分）、**2 项代码已合但缺真机**（1/2）、**1 项如实记录为 Failed**（3）、**1 项 2/4 通过**（5）、**1 项等用户授权**（6）。**没有任何一项被虚报为完成。**
+
+### t92 ④ 归因更正（2026-12-13 00:25，队长查码）
+
+audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没用，`AllTasks` 始终 0」，并据此怀疑「注册器读的是 `Microsoft.Windows.Storage.ApplicationData`，与它写的 `Windows.Storage.ApplicationData` 不是同一份」。**查码后判定：这个怀疑不成立，是测试方法的错，不是产品的错。**
+
+实际链路是自洽的（全部走 `AppStateStore` → `LocalState\app-state.json`，文件存储，跨进程可读）：
+
+| 环节 | 位置 | 存储 |
+|---|---|---|
+| 设置页开关写入 | `SettingsPageViewModel.Notifications.cs:92` → `NotificationLocalSettings.WriteIsBackgroundNotificationEnabled` | `app-state.json` 的 `BgNotify.Enabled` |
+| 注册器读取 | `BackgroundNotificationRegistrar.cs:60` → `NotificationLocalSettings.ReadIsBackgroundNotificationEnabled` | 同一个 `app-state.json` |
+| 后台任务进程读取 | `VideoMomentBackgroundTask.cs:93` | 同一个 `app-state.json` |
+| 日志路径（唯一用 WinAppSDK ApplicationData 的） | `BgNotifyLog.cs:62` | 只用于写 `bg-notify.log`，不参与开关判定 |
+
+`NotificationLocalSettings` 类注释也写明了为什么**故意**不用 `SettingsToolkit`/LocalSettings：后台任务在另一个进程、那里没有 DI 容器，`SettingsToolkit` 会抛；且包设置容器出问题会连累登录令牌。所以这是设计，不是缺陷。
+
+**因此 t92 ④ 的正确验证方法**：用 UIA **真的去点设置页那个开关**（不是外部写存储），再查 `BackgroundTaskRegistration.AllTasks`。外部预置必须写 `app-state.json` 的 `BgNotify.Enabled` 才等效——写 WinRT `LocalSettings` 是另一个容器，当然无效。
+
+**这一条与今晚另外两次误判同类**（`+0x9dbd` 归错到设置页、僵尸归错到「会话恢复」）：**先确认「我写的和产品读的是不是同一处」再下结论**。已写入流程教训。
