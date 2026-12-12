@@ -1,0 +1,115 @@
+--- video/filter/vf_rife.c.bak-preen	2026-12-04 10:22:25.413123485 +0800
++++ video/filter/vf_rife.c	2026-12-04 10:22:25.469080061 +0800
+@@ -345,6 +345,16 @@
+     ID3D12CommandQueue        *zc_queue;
+     ID3D12CommandAllocator    *zc_cmd_alloc;
+     ID3D12GraphicsCommandList *zc_cmd_list;
++
++    // Command allocator/list ring: resetting an allocator while its list is
++    // still executing is undefined behaviour and made D3D12 serialize every
++    // pair behind the previous one (~70ms per pair of pure stall).
++    #define ZC_CMD_RING 8
++    ID3D12CommandAllocator    *zc_alloc_ring[ZC_CMD_RING];
++    ID3D12GraphicsCommandList *zc_list_ring[ZC_CMD_RING];
++    uint64_t                   zc_ring_done[ZC_CMD_RING];
++    int                        zc_ring_idx;
++    HANDLE                     zc_ring_event;
+     ID3D12Fence               *zc_fence;
+     HANDLE                     zc_fence_event;
+     UINT64                     zc_fence_value;
+@@ -821,6 +831,11 @@
+     }
+     SAFE_RELEASE(p->zc_cmd_list);
+     SAFE_RELEASE(p->zc_cmd_alloc);
++    for (int i = 0; i < ZC_CMD_RING; i++) {
++        SAFE_RELEASE(p->zc_list_ring[i]);
++        SAFE_RELEASE(p->zc_alloc_ring[i]);
++    }
++    if (p->zc_ring_event) { CloseHandle(p->zc_ring_event); p->zc_ring_event = NULL; }
+     SAFE_RELEASE(p->zc_queue);
+     SAFE_RELEASE(p->zc_d3d12);
+     p->zc_fence_value = 0;
+@@ -2811,6 +2826,8 @@
+ 
+     uint64_t v = atomic_fetch_add(&p->zc_xfence_value, 1) + 1;
+     hr = ID3D12CommandQueue_Signal(p->zc_queue, p->zc_xfence_d3d12, v);
++            p->zc_ring_done[zc_slot] = v;
++            p->zc_ring_done[zc_slot2 > 0 ? zc_slot2 : zc_slot] = v;
+     if (FAILED(hr)) {
+         MP_ERR(vf, "RIFE cur-only: queue signal hr=0x%08lx\n", (unsigned long)hr);
+         return false;
+@@ -3217,6 +3234,8 @@
+ 
+     uint64_t v = atomic_fetch_add(&p->zc_xfence_value, 1) + 1;
+     hr = ID3D12CommandQueue_Signal(p->zc_queue, p->zc_xfence_d3d12, v);
++            p->zc_ring_done[zc_slot] = v;
++            p->zc_ring_done[zc_slot2 > 0 ? zc_slot2 : zc_slot] = v;
+     if (FAILED(hr)) {
+         MP_ERR(vf, "RIFE zc-out: queue signal hr=0x%08lx\n",
+                (unsigned long)hr);
+@@ -3524,6 +3543,24 @@
+ // Inference
+ // ---------------------------------------------------------------------------
+ 
++// Pick a command allocator/list slot and make sure the GPU is done with the
++// previous use of that slot. Only blocks when the ring is actually exhausted.
++static void zc_ring_slot(struct priv *p, int slot)
++{
++    p->zc_cmd_alloc = p->zc_alloc_ring[slot];
++    p->zc_cmd_list  = p->zc_list_ring[slot];
++    uint64_t done = p->zc_ring_done[slot];
++    if (!done || !p->zc_xfence_d3d12)
++        return;
++    if (ID3D12Fence_GetCompletedValue(p->zc_xfence_d3d12) >= done)
++        return;
++    if (!p->zc_ring_event)
++        return;
++    if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(p->zc_xfence_d3d12, done,
++                                                   p->zc_ring_event)))
++        WaitForSingleObject(p->zc_ring_event, 2000);
++}
++
+ static bool run_inference(struct mp_filter *vf,
+                           struct mp_image *prev, struct mp_image *cur,
+                           float t, struct rife_zc_slot *out_slot,
+@@ -3570,10 +3607,13 @@
+         fill_meta_channels(p, t);
+     }
+ 
++    int zc_slot = 0, zc_slot2 = 0;
+     int64_t t0 = mp_time_ns();
+ 
+     if (p->use_zc) {
+         HRESULT hr;
++        zc_slot = (p->zc_ring_idx++) & (ZC_CMD_RING - 1);
++        zc_ring_slot(p, zc_slot);
+         ID3D12CommandAllocator_Reset(p->zc_cmd_alloc);
+         ID3D12GraphicsCommandList_Reset(p->zc_cmd_list, p->zc_cmd_alloc, NULL);
+ 
+@@ -3823,6 +3863,8 @@
+ 
+             uint64_t v = atomic_fetch_add(&p->zc_xfence_value, 1) + 1;
+             hr = ID3D12CommandQueue_Signal(p->zc_queue, p->zc_xfence_d3d12, v);
++            p->zc_ring_done[zc_slot] = v;
++            p->zc_ring_done[zc_slot2 > 0 ? zc_slot2 : zc_slot] = v;
+             if (FAILED(hr)) {
+                 MP_ERR(vf, "RIFE diff-skip: queue signal hr=0x%08lx\n",
+                        (unsigned long)hr);
+@@ -3847,6 +3889,8 @@
+         st = api->SynchronizeBoundOutputs(p->zc_io_binding);
+         if (!ort_check(vf, st, "SynchronizeBoundOutputs")) return false;
+ 
++        zc_slot2 = (p->zc_ring_idx++) & (ZC_CMD_RING - 1);
++        zc_ring_slot(p, zc_slot2);
+         ID3D12CommandAllocator_Reset(p->zc_cmd_alloc);
+         ID3D12GraphicsCommandList_Reset(p->zc_cmd_list, p->zc_cmd_alloc, NULL);
+ 
+@@ -3882,6 +3926,8 @@
+ 
+             uint64_t v = atomic_fetch_add(&p->zc_xfence_value, 1) + 1;
+             hr = ID3D12CommandQueue_Signal(p->zc_queue, p->zc_xfence_d3d12, v);
++            p->zc_ring_done[zc_slot] = v;
++            p->zc_ring_done[zc_slot2 > 0 ? zc_slot2 : zc_slot] = v;
+             if (FAILED(hr)) {
+                 MP_ERR(vf, "RIFE zc-out: queue signal hr=0x%08lx\n",
+                        (unsigned long)hr);
