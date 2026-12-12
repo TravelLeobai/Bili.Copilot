@@ -1,4 +1,4 @@
-// Copyright (c) Bili Copilot. All rights reserved.
+﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Forms;
 using BiliCopilot.UI.Models;
@@ -70,6 +70,34 @@ public sealed partial class PlayerViewModel
         {
             // 性能探针（三级）：检查点，用来量 Windows.Media.Playback.MediaPlayer + SMTC 这段同步开销.
             Services.PerfWidgetMountTrace.Mark("native-mp-create");
+
+            // 这段在「重建 client」时会再跑一遍（拆 surface 连带销毁 client 后的重建，见 InitializeCoreAsync）。
+            // 旧 MediaPlayer 不先摘掉的话：
+            //   · 旧实例仍挂在系统媒体控制（SMTC）上，两个实例同时响应播放键；
+            //   · 旧实例的 ButtonPressed 仍指着本 VM，对象图不出栈。
+            // 所以先解绑再换新，保证「重入时每个事件只挂一次」。
+            if (_smtc is not null)
+            {
+                _smtc.ButtonPressed -= OnSmtcButtonPressed;
+                _smtc.IsEnabled = false;
+                _smtc = null;
+            }
+
+            if (_nativeMp is not null)
+            {
+                try
+                {
+                    _nativeMp.CommandManager.IsEnabled = false;
+                    _nativeMp.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogDebug(ex, "释放旧的 MediaPlayer 失败（继续换新）");
+                }
+
+                _nativeMp = null;
+            }
+
             _nativeMp = new Windows.Media.Playback.MediaPlayer();
             _nativeMp.CommandManager.IsEnabled = false; // 禁用原生播放器的命令管理器.
             _smtc = _nativeMp.SystemMediaTransportControls;

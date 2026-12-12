@@ -1,4 +1,4 @@
-// Copyright (c) Bili Copilot. All rights reserved.
+﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Globalization;
 using BiliCopilot.UI.Controls.Core;
@@ -19,6 +19,7 @@ using Microsoft.UI.Windowing;
 using Richasy.WinUIKernel.Share.ViewModels;
 using Richasy.BiliKernel.Models.Danmaku;
 using Richasy.MpvKernel.Core;
+using Richasy.MpvKernel.Core.Enums;
 using Richasy.BiliKernel.Models.Media;
 using WinUIEx;
 
@@ -44,6 +45,25 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     // 本进程之后再也建不出播放器（每次都会等满 20 秒再超时）。置上这个标记后，后续初始化
     // 直接快速失败，不再让用户干等。只能重启应用恢复，所以不在任何成功路径里清零.
     private bool _mpvInitPoisoned;
+
+    /// <summary>
+    /// 被毒化的那次媒体身份（<see cref="GetSnapshotMediaId"/>）.
+    /// <para>
+    /// 毒化粒度从「应用级」降到「会话级」：一次 20 秒超时之后，被放弃的 surface 仍占着共用的 mpv client，
+    /// 同一个视频再建就是白等 20 秒，所以对**同一媒体身份**仍然快速失败；但换视频/换集是新的会话，
+    /// 额度还回去、允许重试 —— 用户不必重启应用才能恢复（原来注释写的「只能重启」就是这么来的）。
+    /// </para>
+    /// </summary>
+    private string? _mpvInitPoisonedMediaId;
+
+    /// <summary>
+    /// 当前这条初始化调用链里，已经因为「拆 surface 连带释放了共用 client」重建过几次 client.
+    /// <para>
+    /// 用「调用链深度」而不是持久标志：每次 InitializeCoreAsync 进来深度是 0，链上最多允许重建一次；
+    /// 递归里 finally 会还原，所以既不会被外层抹掉，也不会无限递归。新开一次初始化自然是新的一条链。
+    /// </para>
+    /// </summary>
+    private int _clientRebuildDepth;
 
     // 关闭窗口 / 换视频时先把在飞的初始化取消掉：否则它会在对象已经 teardown 之后
     // 继续做 await 后面的活（改属性、碰 mpv），这正是「关窗即崩」的来源.
@@ -365,15 +385,27 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     private async Task InitializeCoreAsync(MediaSnapshot snapshot, bool reusePlayer, CancellationToken cancellationToken = default, int loadToken = 0)
     {
         // 一次 20 秒的 mpv 初始化超时之后，被放弃的那个 surface 仍然占着共用的 mpv client，
-        // 于是本进程再也建不出播放器：之后每次 create-player 都会等满 20 秒再超时（实测连试 5 次全失败）。
-        // 这里直接快速失败，不再让用户/脚本每次都干等 20 秒；要恢复只能重启应用.
+        // 于是同一个视频再也建不出播放器：之后每次 create-player 都会等满 20 秒再超时（实测连试 5 次全失败）。
+        // 毒化粒度降到「会话」：只对**同一个媒体身份**快速失败；换视频/换分P 算新的会话，额度还回去再试.
         if (_mpvInitPoisoned)
         {
-            logger.LogWarning("mpv 初始化已在本进程内超时过，跳过本次创建：共用的 mpv client 仍被放弃的 surface 占着，只能重启应用");
-            IsConnecting = false;
-            ErrorMessage = "mpv 播放器已在本进程中初始化超时，之后的播放器都建不出来，请重启应用";
-            Services.PlayerLifecycle.Log("create-player:poisoned", $"PlayerVM#{LifecycleId}", "fast-fail (no 20s wait)");
-            return;
+            var poisonedMediaId = GetSnapshotMediaId(snapshot);
+            if (string.IsNullOrEmpty(_mpvInitPoisonedMediaId)
+                || string.Equals(poisonedMediaId, _mpvInitPoisonedMediaId, StringComparison.Ordinal))
+            {
+                logger.LogWarning("mpv 初始化已在本场次超时过（媒体 {Media}），跳过本次创建：共用的 mpv client 仍被放弃的 surface 占着", poisonedMediaId);
+                IsConnecting = false;
+                ErrorMessage = "这个视频的 mpv 播放器初始化超时过，本场次里不再重试；换一个视频或重开播放窗口会重新尝试";
+                Services.PlayerLifecycle.Log("create-player:poisoned", $"PlayerVM#{LifecycleId}", "fast-fail (no 20s wait)");
+                return;
+            }
+
+            logger.LogInformation(
+                "mpv 初始化毒化随新的媒体身份复位（上次 {Old}，本次 {New}），允许重试",
+                _mpvInitPoisonedMediaId,
+                poisonedMediaId);
+            _mpvInitPoisoned = false;
+            _mpvInitPoisonedMediaId = null;
         }
 
         IsLive = snapshot.Type == BiliMediaType.Live;
@@ -586,7 +618,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             await InitializeWebEngineAsync();
             logger.LogInformation("本次播放使用网页播放器（Shaka）");
         }
-        else if (reusePlayer && Player is { IsWebEngine: false, Mpv: not null } && !_mpvDeviceLost)
+        else if (reusePlayer && Player is { IsWebEngine: false, Mpv: not null })
         {
             // 收尾时换视频（结束页点推荐）走这条路：不重建 mpv，只把解析器换成新视频的，
             // 后面再让现有播放器重新加载媒体。重建实例就是白屏卡死的根源，重播按钮能稳
@@ -594,17 +626,27 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             logger.LogInformation("初始化：复用现有 mpv（不重建实例）");
             Services.PlayerLifecycle.Log("reuse", $"PlayerVM#{LifecycleId}", $"mpv stays, surface regenerated? no, id={Player?.GetHashCode():X}");
             Player.Mpv.UpdateResolvers(_sourceResolver, _historyResolver);
+
+            if (_mpvDeviceLost)
+            {
+                // 【关键】设备丢失后也刻意**不** Dispose surface.
+                // 机制（t29 实测 + 反编译）：内核里 MpvPlayer 与 MpvClient 共用同一个 mpv_handle，
+                // PlayerSurface.DisposeAsync 最终走到 libmpv 的 mpv_destroy，而 mpv_destroy 销毁的是
+                // 「最后一个强引用对应的 core」（client.h: If the last mpv_handle is detached, the core
+                // player is destroyed）。所以「拆旧 surface」等于把共用 client 一起判死，日志就是：
+                //   拆旧 surface 完成：Client.IsDisposed=true → 拒绝建 surface → 回落网页播放器
+                // （log-2026-12-01 09:14:08 / 09:14:21 / 09:14:34 连续三次，用户换三集掉三次网页播放器）
+                // 这里改成复用同一 surface，只把视频输出重新指一遍，让 mpv 在活着的 core 上重建 vo。
+                // 顺带省掉一次完整 mpv 初始化（t28 基线 Load.MpvInit p50 4288ms）。
+                logger.LogWarning("初始化：设备丢失后复用现有 surface（不 Dispose，避免连带销毁共用 client）");
+                await TryInvokeClientAsync(c => c.SetVideoOutputAsync(VideoOutputType.GpuNext), nameof(MpvClient.SetVideoOutputAsync));
+            }
         }
         else
         {
-            if (reusePlayer && _mpvDeviceLost)
-            {
-                // 本场已经出现过画面输出设备丢失：这时候还去复用同一个 surface，等于把新视频
-                // 喂给一条死掉的输出链。实测「开超分 → 片尾点另一条视频」就是这条路：
-                // VoInitFailed → 第 2 次设备恢复 → 回落网页播放器（4K 源网页端放不出来）。
-                // 这里改走重建分支，至少换一条新 surface 再试.
-                logger.LogWarning("初始化：本次不复用 mpv —— 本场已出现过画面输出设备丢失，改为重建 surface");
-            }
+            // 注意：设备丢失那条路已经改走「复用 surface」（见上面的分支），不会落到这里。
+            // 能走到这里的是真正的重建（换清晰度/换源/首次创建）：此时拆 surface 会连带销毁共用 client，
+            // 所以下面拆完必须检查 IsDisposed 并重建 client，不能直接拿 Client! 建新 surface.
 
             // 重载时必须先把上一个播放器放掉：MpvPlayer 共用同一个 mpv client，
             // 旧实例留着会和新实例抢同一路视频输出.
@@ -646,10 +688,35 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             {
                 // 共享 client 已经作废：这时再用 Client! 建 Player，InitializeAsync 会在线程池里
                 // 调 mpv_set_option（事件日志 1026 的栈），拿失效句柄直接 c0000005 把进程带走。
-                // 除了不建新 surface，还要把「已经排在这一代 client 上」的调用一并作废：
-                // 换代之后它们进 TryInvokeClientAsync 一律短路，不会再去碰已释放的句柄.
+                // 所以先把这一代的排队调用作废，再决定怎么办.
                 BumpClientGeneration("拆 surface 后发现 client 已释放");
-                logger.LogError("mpv client 已释放，拒绝用它创建新 surface（否则线程池里的 PlayAsync 会撞空句柄崩进程）；本轮改用网页播放器");
+
+                // 认识一下这条链：surface Dispose → MpvPlayer.DisposeAsync → libmpv mpv_destroy →
+                // 「最后一个强引用」被摘掉 → core 销毁 → Client.IsDisposed=true。也就是说
+                // 「拆表面」和「杀 client」在现内核里是同一件事，不可能只杀表面留住 client。
+                // 既然如此就别再回落网页（用户的 mpv 画质/超分/弹幕渲染全丢），重建一次 client 继续.
+                if (_clientRebuildDepth == 0)
+                {
+                    _clientRebuildDepth++;
+                    Client = null;
+                    logger.LogWarning("拆 surface 连带销毁了共用 mpv client：重建 client 后继续本次初始化（不回落网页播放器）");
+                    Services.PlayerLifecycle.Log("rebuild", $"PlayerVM#{LifecycleId}", "client died with surface → recreate");
+
+                    try
+                    {
+                        // 递归一次：InitializeCoreAsync 开头的 `Client?.IsDisposed != false` 分支会重新
+                        // CreateAsync 一个 client。深度计数保证这条链上只重来一次，不会来回拆建.
+                        await InitializeCoreAsync(snapshot, reusePlayer: false, cancellationToken, loadToken);
+                    }
+                    finally
+                    {
+                        _clientRebuildDepth--;
+                    }
+
+                    return;
+                }
+
+                logger.LogError("mpv client 重建后仍然不可用，本轮改用网页播放器（避免撞空句柄崩进程）");
                 _mpvInitFailed = true;
                 ErrorMessage = "mpv 播放器句柄已释放，已切换到网页播放器；如画面异常请重开播放窗口";
                 if (!await TryFallbackToWebEngineAsync())
@@ -682,6 +749,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 // 界面就一直白屏+连接中）。给个上限，超时就走网页播放器，别让用户干等.
                 await Player.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
                 logger.LogInformation("初始化：播放器就绪");
+
+                // 真起来了就说明这条路没毒：把会话级毒化清掉（上次超时可能只是那一个媒体地址的问题）.
+                _mpvInitPoisoned = false;
+                _mpvInitPoisonedMediaId = null;
                 // 常驻帧率探针：补帧菜单要靠源帧率决定给不给 3×、要不要整个隐藏.
                 if (Client is not null)
                 {
@@ -704,8 +775,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 // 现在仍然是「只报错、放弃」，但不再把它说成「mpv 建不起来」——失败原因在媒体地址那一层。
                 Services.PerfProbe.Count(Services.PerfProbe.LoadMpvInitTimeoutCounterName);
                 // 文案里把代价写清楚：放弃之后本进程再也建不出 mpv（client 被占），不是「再点一次就好」。
-                logger.LogWarning("mpv 初始化 20 秒未完成（等的是 PlayAsync 真的开播：媒体地址打不开/403 时必然超时），放弃这轮 mpv；被放弃的 surface 仍占着共用的 mpv client，本进程之后无法再创建 mpv 播放器");
-                Services.PlayerLifecycle.Log("create-player:timeout", $"PlayerVM#{LifecycleId}", "abandoned, no dispose, process poisoned (media address likely dead)");
+                logger.LogWarning("mpv 初始化 20 秒未完成（等的是 PlayAsync 真的开播：媒体地址打不开/403 时必然超时），放弃这轮 mpv；被放弃的 surface 仍占着共用的 mpv client，本场次内同一个视频不再尝试创建 mpv 播放器");
+                Services.PlayerLifecycle.Log("create-player:timeout", $"PlayerVM#{LifecycleId}", "abandoned, no dispose, session poisoned (media address likely dead)");
                 // 这里刻意**不** Dispose 这个 surface（Dispose 会撞原生层，见上面的注释），代价是它仍然连着
                 // mpv、会继续以 ~60Hz 抛 Position/PlaybackState。所以先把订阅摘掉（否则本 VM 会被这个
                 // 被放弃的 surface 一直推事件），并让 OnPlayerPropertyChanged /
@@ -718,6 +789,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
                 Player = null;
                 _mpvInitPoisoned = true;
+
+                // 记下「被毒化的是哪个媒体」：毒化只在这个会话（媒体身份）内生效，换视频/换集自动复位.
+                _mpvInitPoisonedMediaId = GetSnapshotMediaId(_snapshot);
                 IsConnecting = false;
 
                 // 为什么不在这里「换网页播放器重试一次」：TryFallbackToWebEngineAsync 会先
@@ -728,7 +802,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 // 22:46:54 进程报 MoAppCrash（coreclr.dll / Microsoft.UI.Xaml.Controls.dll / combase.dll）。
                 // 所以在超时分支里只报错、不碰那个实例；「重新解析地址」这件事本来每次初始化都会做
                 // （见上面的反编译结论：InitializeAsync 每次都调 GetSourceAsync），不需要在这里补.
-                ErrorMessage = "视频地址打不开（可能是签名过期或版权限制），mpv 没能起播；本进程内无法再建 mpv，请重开播放窗口或重启应用";
+                ErrorMessage = "视频地址打不开（可能是签名过期或版权限制），mpv 没能起播；换一个视频或重开播放窗口会重新尝试";
                 return;
             }
             catch (OperationCanceledException)
