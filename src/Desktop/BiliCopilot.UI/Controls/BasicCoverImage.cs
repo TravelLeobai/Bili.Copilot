@@ -67,6 +67,8 @@ public sealed partial class BasicCoverImage : ImageExBase
         // 诊断开关打开时，解码完成/失败都记一笔，用来判断失败重试风暴和解码开销.
         ImageLoaded += (_, _) =>
         {
+            // 加载成功：把失败闸门里这条地址的记录清掉（网络恢复后不必重启应用）.
+            ImageFailureGuard.NoteSuccess((Source as Uri)?.OriginalString ?? Source?.ToString());
             var decodeMs = _loadStopwatch.Elapsed.TotalMilliseconds;
             ImageDiagnostics.RecordLoaded(
                 Source?.OriginalString,
@@ -94,6 +96,17 @@ public sealed partial class BasicCoverImage : ImageExBase
             // 但每次 Source 变化都会触发它重试，所以只要不再重设就不会有下一轮。
             _lastFailedSource = failed;
             _lastFailedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            // 进程级闸门：同一地址失败多次后**主动清空 Source**。
+            // 光「不重设」不够：包内的 LoadImageInternalAsync 自己会按固定间隔重试同一个 Source
+            // （真机 0.3–0.4 秒一条），只有把 Source 清掉才能让它停手；清空后控件自然回落到占位.
+            if (ImageFailureGuard.NoteFailure(failed))
+            {
+                Serilog.Log.Warning(
+                    "封面加载反复失败，已放弃该地址并清空 Source（10 分钟内不再尝试）：{Target}",
+                    ImageFailureGuard.Describe(failed));
+                SetValue(SourceProperty, null);
+            }
         };
 
         // Source 或解码宽度变化时把地址补成服务端缩略图：列表只下缩略图.
@@ -221,16 +234,19 @@ public sealed partial class BasicCoverImage : ImageExBase
             return;
         }
 
-        // 失败退避：同一地址刚失败过（10 秒内）就不再重设，避免「失败→重设→再失败」的循环。
-        var failedRecently = _lastFailedSource is not null
-            && Equals(thumbnail, _lastFailedSource)
-            && System.Diagnostics.Stopwatch.GetElapsedTime(_lastFailedTicks) < TimeSpan.FromSeconds(10);
+        // 失败退避：同一地址刚失败过就不再重设，避免「失败→重设→再失败」的循环。
+        // 判定交给进程级闸门（60 秒冷却 / 3 次后 10 分钟），本地的 _lastFailed* 只作为兼容保留.
+        var thumbnailText = thumbnail.ToString();
+        var failedRecently = (_lastFailedSource is not null
+                && Equals(thumbnail, _lastFailedSource)
+                && System.Diagnostics.Stopwatch.GetElapsedTime(_lastFailedTicks) < TimeSpan.FromSeconds(60))
+            || ImageFailureGuard.ShouldSkip(thumbnailText);
         if (failedRecently)
         {
             return;
         }
 
-        _lastNormalizedSource = thumbnail;
+        _lastNormalizedSource = thumbnail?.ToString();
 
         _isNormalizingSource = true;
         try

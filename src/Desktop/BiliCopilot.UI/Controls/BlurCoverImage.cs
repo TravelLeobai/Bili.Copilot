@@ -1,6 +1,7 @@
 ﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Extensions;
+using BiliCopilot.UI.Services;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Richasy.WinUI.Share.Effects;
@@ -27,6 +28,24 @@ public sealed partial class BlurCoverImage : ImageExBase
     {
         DecodeWidth = 320;
         DecodeHeight = 420;
+
+        // 失败闸门（t111 问题 3）：这个控件原来**完全没有**失败处理，而它被用在
+        // 「背景模糊图」这类每轮渲染都可能重设 Source 的位置上——真机 0.3–0.4 秒一条的
+        // `Failed to load image from …@300w.webp` 风暴里就有它的份。
+        // 包内 ImageExBase 的重试改不到，只能：失败计数 → 到上限清空 Source（回落到占位）+ 冷却。
+        ImageLoaded += (_, _) =>
+            ImageFailureGuard.NoteSuccess((Source as Uri)?.OriginalString ?? Source?.ToString());
+        ImageFailed += (_, _) =>
+        {
+            var failed = (Source as Uri)?.OriginalString ?? Source?.ToString();
+            if (ImageFailureGuard.NoteFailure(failed))
+            {
+                Serilog.Log.Warning(
+                    "背景模糊图反复失败，已放弃该地址并清空 Source（10 分钟内不再尝试）：{Target}",
+                    ImageFailureGuard.Describe(failed));
+                SetValue(SourceProperty, null);
+            }
+        };
     }
 
     /// <summary>
