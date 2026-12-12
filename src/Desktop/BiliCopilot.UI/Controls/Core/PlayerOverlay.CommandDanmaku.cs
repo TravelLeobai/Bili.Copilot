@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Danmaku;
 using BiliCopilot.UI.Services.Danmaku;
 using BiliCopilot.UI.ViewModels.Core;
 
@@ -27,6 +28,16 @@ public sealed partial class PlayerOverlay
     private string _commandDanmakuLoadedKey = string.Empty;
     private bool _commandDanmakuLoading;
 
+    /// <summary>投票交互窗口的半宽（毫秒）：卡片从出现前 2 秒起可点.</summary>
+    private const int VoteWindowLeadMs = 2000;
+
+    /// <summary>投票交互窗口的尾长（毫秒）：出现后 8 秒内可点.</summary>
+    private const int VoteWindowTailMs = 8000;
+
+    private CancellationTokenSource? _voteCts;
+    private string _voteInteractiveVoteId = string.Empty;
+    private string _voteAccountKey = string.Empty;
+
     /// <summary>
     /// 跟随 <paramref name="viewModel"/> 的互动弹幕；传 null 停止跟随并清空卡片.
     /// </summary>
@@ -38,6 +49,8 @@ public sealed partial class PlayerOverlay
             _observedDanmaku = null;
         }
 
+        CancelVoteRequest();
+        _voteInteractiveVoteId = string.Empty;
         _commandDanmakus = [];
         _activeCommandDanmakus.Clear();
         _commandDanmakuLoadedKey = string.Empty;
@@ -50,6 +63,11 @@ public sealed partial class PlayerOverlay
 
         _observedDanmaku = danmaku;
         danmaku.ProgressChanged += OnCommandDanmakuProgress;
+        if (CommandDanmakuLayer is { } layer)
+        {
+            layer.VoteOptionClicked -= OnVoteOptionClicked;
+            layer.VoteOptionClicked += OnVoteOptionClicked;
+        }
         UpdateCommandDanmakuEnvironment();
     }
 
@@ -73,8 +91,143 @@ public sealed partial class PlayerOverlay
             return;
         }
 
+        InvalidateVotesOnAccountChange(viewModel);
         EnsureCommandDanmakuLoaded(viewModel);
+        VoteService.Instance.ResetForCid(viewModel.CommandDanmakuKey);
         RefreshActiveCommandDanmakus(position);
+        UpdateVoteInteractionWindow(viewModel, position * 1000);
+    }
+
+    /// <summary>
+    /// 投票卡片的可交互时间窗：只有播放进度落在 [progress-2s, progress+8s] 的那一张能点，
+    /// 其余时间图层整层穿透（播放器的点击/双击/滚轮不受影响）。离开窗口即取消在途请求.
+    /// </summary>
+    private void UpdateVoteInteractionWindow(PlayerViewModel viewModel, int nowMs)
+    {
+        var layer = CommandDanmakuLayer;
+        if (layer is null)
+        {
+            return;
+        }
+
+        CommandDanmakuItem? interactive = null;
+        foreach (var item in _activeCommandDanmakus)
+        {
+            if (item.Kind != CommandDanmakuKind.Vote || item.Vote?.Options.Count is not > 0)
+            {
+                continue;
+            }
+
+            var start = item.ProgressMs;
+            if (nowMs >= start - VoteWindowLeadMs && nowMs <= start + VoteWindowTailMs)
+            {
+                interactive = item;
+                break;
+            }
+        }
+
+        var voteId = interactive?.Vote?.VoteId ?? string.Empty;
+        if (!string.Equals(voteId, _voteInteractiveVoteId, StringComparison.Ordinal))
+        {
+            // 窗口换了（或者干脆离开窗口）：上一张的在途请求作废.
+            CancelVoteRequest();
+            _voteInteractiveVoteId = voteId;
+        }
+
+        layer.SetInteractive(interactive);
+
+        // 已经投过的（本进程内）：把状态回填到卡片，别让用户再点一次.
+        if (interactive?.Vote?.VoteId is { Length: > 0 } current
+            && VoteService.Instance.TryGetVoted(current, out var votedOption))
+        {
+            layer.ApplyParticipated(current, votedOption);
+        }
+
+        _ = viewModel;
+    }
+
+    /// <summary>
+    /// 账号切换后清空已投缓存：别人的票不能算在你头上.
+    /// </summary>
+    private void InvalidateVotesOnAccountChange(PlayerViewModel viewModel)
+    {
+        var key = this.Get<BiliCopilot.UI.ViewModels.Components.AccountViewModel>().MyProfile?.User?.Id ?? string.Empty;
+        if (string.Equals(key, _voteAccountKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _voteAccountKey = key;
+        VoteService.Instance.ResetForAccountChange();
+        CancelVoteRequest();
+    }
+
+    private void CancelVoteRequest()
+    {
+        try
+        {
+            _voteCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已经释放：忽略.
+        }
+        finally
+        {
+            _voteCts?.Dispose();
+            _voteCts = null;
+        }
+    }
+
+    /// <summary>
+    /// 真实点击 → 提交一票。**这是唯一的提交入口**：没有任何定时器/进度回调会走到这里，
+    /// 服务端每投一次都记账，自动提交等于替用户花名额.
+    /// </summary>
+    private async void OnVoteOptionClicked(object? sender, VoteOptionClickedEventArgs e)
+    {
+        var viewModel = ViewModel;
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        // 只认窗口内那一张卡片的点击（窗口外已经不允许命中，这里是第二道）.
+        if (!string.Equals(e.VoteId, _voteInteractiveVoteId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        CancelVoteRequest();
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        _voteCts = cts;
+        try
+        {
+            var cid = viewModel.CommandDanmakuKey;
+            var result = await VoteService.Instance.SubmitAsync(e.VoteId, e.OptionIndex, cid, cts.Token);
+            Serilog.Log.Information(
+                "互动弹幕投票：提交 vote_id={VoteId} option={Option} result={Result}",
+                e.VoteId,
+                e.OptionIndex,
+                result.Status);
+
+            if (result.IsParticipated)
+            {
+                CommandDanmakuLayer?.ApplyParticipated(e.VoteId, result.OptionIndex);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Serilog.Log.Information("互动弹幕投票：已取消 vote_id={VoteId}（播放进度离开窗口）", e.VoteId);
+        }
+        finally
+        {
+            if (ReferenceEquals(_voteCts, cts))
+            {
+                _voteCts = null;
+            }
+
+            cts.Dispose();
+        }
     }
 
     /// <summary>
