@@ -146,6 +146,20 @@ internal static class GlobalDependencies
 
         Kernel = builder.Build();
 
+        // 到这里 Kernel 才有值，才能安全读设置。补应用用户在设置页保存的「应用日志级别」。
+        // 读失败一律退回默认 Information —— 设置项读不出来绝不能阻断启动。
+        try
+        {
+            var savedLevel = SettingsToolkit.ReadLocalSetting(
+                Models.Constants.SettingNames.AppLogLevel,
+                Models.Constants.AppLogLevel.Information);
+            Services.AppLogLevelController.Apply(savedLevel);
+        }
+        catch (Exception ex)
+        {
+            Kernel.Get<ILogger<App>>().LogWarning(ex, "读取应用日志级别失败，保持默认 Information");
+        }
+
         Kernel.InitializeShareKernel(Kernel.Get<ILogger<App>>());
         Kernel.InitializeAIKernel();
     }
@@ -215,8 +229,13 @@ internal static class GlobalDependencies
         // Create a logger with current date.
         // MinimumLevel 挂到可切换开关上：设置页改「应用日志级别」时立刻生效，不用重启，
         // 也不会重建 logger（重建会让当前日志文件的 sink 抖动）。默认级别仍是 Information.
-        var initialLevel = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.AppLogLevel, Models.Constants.AppLogLevel.Information);
-        Services.AppLogLevelController.Apply(initialLevel);
+        //
+        // 【启动安全】这里**绝对不能**读 SettingsToolkit：它内部走
+        // GlobalDependencies.Kernel.GetRequiredService<ISettingsToolkit>()，而 Kernel 要到
+        // Initialize() 末尾 builder.Build() 之后才有值 —— 在 AddSerilog 里读设置必然 NRE，
+        // 表现为「装好的包一启动就消失」（b3fae69 引入，t53/verify-e 抓到的启动崩溃）。
+        // 用户保存的级别改在 Kernel 建好之后再应用（见 Initialize 末尾）。
+        Services.AppLogLevelController.Apply(Models.Constants.AppLogLevel.Information);
 
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.ControlledBy(Services.AppLogLevelController.Switch)
