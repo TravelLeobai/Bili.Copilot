@@ -333,7 +333,7 @@ $script:stateShaAfter = ''
 
 function Park-AppState {
     if (-not (Test-Path $appStatePath)) { Write-Log "app-state.json 不存在，跳过备份/暂存" "Yellow"; return }
-    [System.IO.File]::Copy($appStatePath, $appStateBak, $true)   # 用 .NET 复制：Copy-Item 在这台机器上会尝试 EFS 加密并失败
+    [System.IO.File]::WriteAllBytes($appStateBak, [System.IO.File]::ReadAllBytes($appStatePath))   # app-state.json 带 EFS 加密属性；Copy/Copy-Item 会把 EFS 属性带过去、在 E: 上必失败，读写字节才稳
     $script:stateShaBefore = (Get-FileHash $appStatePath -Algorithm SHA256).Hash
     Rename-Item $appStatePath $appStateParked -Force
     Write-Log ("app-state.json 已备份并暂存：sha256={0}" -f $script:stateShaBefore) "Yellow"

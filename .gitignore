@@ -389,3 +389,6 @@ tools/search-shots/
 **/startup-trace/
 *.bak-t53
 procedures/*.bak-*
+
+tools/*-msg.txt
+tools/t68-accept/
