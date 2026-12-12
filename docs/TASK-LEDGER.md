@@ -1081,3 +1081,21 @@ payload 1012 文件 / 612.4 MB；原生 DLL **128512 B / `14B266474119`**，work
    日志锚点形如 `RIFE | infer_ms=… pairs=… drops=… fps=…`；
 2. 一次 1080p 播放即可拿到真实 `infer_ms`，据此判断是「推理段超标」还是「pack/unpack 或固定开销」；
 3. 只有 2 有数据后，才决定是否拉 mpv 源码进 `vf_rife.c`。
+
+### 更正：RIFE 推理耗时**已有**读取通道（推翻上一则结论）
+
+上一则（`537de7f`）写「`vf-metadata/bili-rife` 的统计指标全仓 C# 零读取点」——**错误**。
+
+实际实现（`FrameInterpolationService.cs`）：
+- `:146-147` `internal static string CurrentStatusPath` —— 「当前世代回执文件路径，**统计面板按它轮询真实推理耗时**」；
+- `:792` 「等 Lua 的 `late` 快照（+3 秒那份），拿真实 fps/推理耗时」；
+- `:477 BuildBudgetHint(processedPairs, inferMs)`、`:1241` 「记录一次真实推理耗时（毫秒），只保留最近 120 个样本」。
+
+即：**Lua 把 vf-metadata 写进回执文件 → C# 轮询该文件取 `infer_ms` → 属性面板显示**。
+
+**错在哪**：我用 `rg "vf-metadata|stats_last_infer_ms"` 去搜，命中的是 mpv 的 **property 名**；
+而产品读的是**回执文件里的 JSON 字段**，搜索词选错 → 得出「零读取点」的错误结论。今晚第八次同类错误。
+
+**修正后的 RIFE 状态**：读数通道本来就有；t77 拿不到 1080p 数字的真实原因是**无头宿主 `hwdec-current=nil`**
+（d3d11va 未真正激活、零拷贝退化为 CPU），而非缺读取点。
+⇒ 剩余工作只需 **一次真实 1080p 播放** 并读属性面板/日志里的 `infer_ms`，然后按数据判断改哪里；不需要先加插桩。
