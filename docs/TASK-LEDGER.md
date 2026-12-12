@@ -413,3 +413,20 @@ dump：`BiliCopilot.UI.exe.43272.dmp`（23:45:15）、`43212.dmp`（23:32:21）�
 我做的是：dot-source `uia-safe.ps1`、`Find-SearchBox` / 搜索页导航点击 / `Open-FirstResult` / `Dump-Candidates` 改用条件查找与限深遍历、WER 签名过滤 + `wer_uia_enum` + 进程存活判定。
 **后果与处置**：内容自洽（都是同一脚本的改进，无冲突），但归属混了。若需要纯净历史，可在安静窗口把该文件的归属拆成两个提交；当前不重写 master（共享树并发，重写风险大于收益）。
 
+
+### 集成波次（2026-12-13 00:10，队长）
+
+把此前只存在于隔离分支/工作树里的四笔已实现成果合入 master，并整解构建验证：
+
+| 来源 | 落地提交 | 内容 | 状态 |
+|---|---|---|---|
+| `fix/t72-sponsor-v2` @ `de19d1c` | `434cd79` | 空降助手节点迁 v2（`bsb.prts.cc` 主站 + OTA 快照源 + 空清单容错，t61 八条） | **Integrated**（构建 0 error；140 项断言在原分支跑过） |
+| `feat/t73-danmaku-refresh` @ `2676964` | `eb30f4b` | Win2D 弹幕画布步长跟随显示器刷新率（`DisplayRefreshRateHelper`） | **Integrated**（构建 0 error；真机待看 `DANMAKU | frame-rate hz=`） |
+| 同上 @ `0ee5160` | `6155366` | 弹幕帧步长封顶 120Hz（240Hz 屏不再 ×4 帧换表面流畅度，用户 §12.1 依据） | **Integrated**（同上） |
+| `feat/t74-command-danmaku` @ `ae0e9f3` | `1afcc6c` | 画面内互动弹幕卡片渲染（手写最小 protobuf 取 `DmViewReply.commandDms` 字段 9；六种 command 只读，无提交入口） | **Integrated（代码）/ 未真机**：本机无登录态拿不到真实 `commandDms` 样本，字段号未与真响应比对；失败模式安全（解不出即空列表） |
+
+**整解构建证据**：`E:\build-temp-dsh\wt-hotfix` @ `0653de8`（含上述四笔 + t108 修复）→ `dotnet build Bili.Copilot.sln -c Debug -p:Platform=x64 -m:1 -nodeReuse:false` = **0 error**。四笔 cherry-pick 全部**零冲突**。
+
+**同时收口的判据变更**（详见上一节 t106 结论）：验证脚本全面改用 `tools/uia-safe.ps1` 的限深/定点枚举（`b23585b`），「无新 dmp」判据作废，改「无 WER 1000（排除 `Controls.dll+0x9dbd` 该 UIA 枚举签名）且进程存活」。
+
+**仍未合入且判定为「不吸收」的**：`fix/media-player-stability`（其两条核心改动已由 t60 `6d80dd9` 按 generation 路线移植，剩余部分被 t94 取代）、`perf/rife-fp16` 与 `perf/rife-zerocopy`（纯文档/否定实验，正文已由 t63 `874b6e9` 移入 docs 与 tools/patches）、`fix/t90-review-fixes`（已 cherry-pick 为 `3ddc489`）、`backup/pre-push-20261104`（历史备份，不在范围）。
