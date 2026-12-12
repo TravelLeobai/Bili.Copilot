@@ -54,6 +54,16 @@ $layout = Join-Path $outDir 'layout'
 $rel = Get-Content (Join-Path $DistDir 'manifest.json') -Raw | ConvertFrom-Json
 if ($rel.status -ne 'ok') { throw "manifest.json status=$($rel.status)，不是可打包候选（构建失败产物禁止打包）" }
 if (-not (Test-Path (Join-Path $payload 'AppxManifest.xml'))) { throw 'payload 缺少 AppxManifest.xml' }
+
+# 打包/签名会在 TEMP 上写一份中间文件。实测（本机 C 盘 0 空间）signtool 只回
+# "SignerSign() failed (-2147024784 / 0x80070070)"，完全看不出是磁盘问题，
+# 而 makeappx 那 2 分钟的打包已经白跑了。这里先探一次，给可读的失败与修法。
+$tmpDrive = (Get-Item $env:TEMP).PSDrive
+if ($tmpDrive -and $tmpDrive.Free -lt 1GB) {
+    $freeGB = [math]::Round($tmpDrive.Free / 1GB, 2)
+    throw ("打包/签名要在 TEMP（{0}，{1}: 盘）上临时占约 1 GB，当前只剩 {2} GB。" +
+        "把 TEMP/TMP 指到别的盘再跑，例如：`$env:TEMP='E:\build-temp-dsh\tmp'; `$env:TMP=`$env:TEMP") -f $env:TEMP, $tmpDrive.Name, $freeGB
+}
 if ($NewVersion -and $NewVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "NewVersion 必须是四段数字：$NewVersion" }
 
 # ---------- 1. SDK 工具 ----------
