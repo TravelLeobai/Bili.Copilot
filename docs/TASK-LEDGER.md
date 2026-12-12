@@ -917,3 +917,28 @@ media-d 实测：`Dev 1.28.0.0` 安装后日志新增 **175 行**，`Failed to l
 **结论（对应用户「局部实现完成/未接入/未实现/验收不足」四类批评）**：
 12 项里 **5 项已有真机证据**，**7 项「实现了但没验」**，**没有「没实现」的项**。
 当前主要短板是**验收不足**，不是实现缺失；「接入」那一层由在制的 t114（投票）/ t116（续期）补。
+
+### CDN 续期（t116）独立审查：两个 medium 缺陷（2026-12-13，audit-d 逐行对账）
+
+审查对象是 impl-d 的**在飞**改动（MediaPlaybackRecovery.cs 新建 + MediaAddressRefresher.cs 等 7 文件）。
+audit-d 起草的 patch 因撞车作废（会撞出两个载体类型 + 两套注入钩子），改按 review 收口：docs/perf/cdn-recovery-p1-review.md。
+
+**F1（medium）判据日志的「新qn」是同一快照的复述，证明不了没降档**
+CreatePlaybackRefresh 成功时 
+ew MediaRefreshResult(videoUrl, audioUrl, videoQualityId, audioQualityId, null) —— 第三个参数即入参；
+VM 里 旧qn=recovery.VideoQualityId、新qn=result.VideoQualityId 是**同一快照读两次，必然相等**。
+⇒ 我要求加的「自证没降档」日志在当前实现下**永远打印相同值**，看起来像证据，其实什么都没证明。
+真正能证伪的只有失败分支的 quality-signature-changed / segment-missing。
+修法：回传 SelectVideoUrl 命中段 id 作 MatchedVideoQualityId；或按事实改文案。MediaPlaybackRecovery.cs:16「实际匹配到的视频 qn（等于快照值）」这句不成立。
+
+**F2（medium）只有音频续期成功也当成功 → 只出声不出画**
+HasAny 任一 URL 非空即 true。视频轨丢了、音频拿到了 → 照样 stage + reload → TakeStagedUrls() 返回 (null, audioUrl) → 解析器走 lse fileUrl = audioUrl。
+修法：有视频轨时 VideoUrl 必须非空，否则 Failure="video-track-lost" 退回全量重载。
+
+**F3（low）**注入计数器 s_faultInjectCalls 是进程级静态，同进程第二场注入已耗尽 → 拿到「没注入」的假象。
+**F4（low）**8 秒 CTS 的 OCE 被 catch (Exception) 吞成失败 → 换集/关窗白打失败日志 + 多走一次全量重载。
+
+**核对通过、不要动的**：解耦代理（CreatePlaybackRecovery:285 不查 IsEnabled）、_mediaReadRecovered 复位 + MediaRefreshRecoveryLimit=3 封循环、
+边界写明「做不到只换音频」、staged 地址取出即清、**「用暂存地址而非重解析」判断正确**（重解析会重排 CDN 候选、可能触发画质解锁 = 把续期变成换档）。
+
+**方法教训**：我加的判据日志本身可能是**伪证据**——日志出现了 ≠ 日志证明了。以后设计判据时，先确认「这个数字的变化空间存在」。
