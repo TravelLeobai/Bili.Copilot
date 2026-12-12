@@ -245,3 +245,23 @@
 | t91 | review r2：复审 t90 | search-review | t90 | — |
 
 后续待派（依赖前置结果）：媒体故障注入真机验收（t88 后）、发布工程二阶段安装/升级真机（t64 后）、直播热点实施（t86）、最终产品验收矩阵与台账收口（队长）。自动画质（原 t76）已取消，不再安排。
+---
+
+## 附录 · 2026-12-12 夜间 · 队长接管记录（provider 配额中断）
+
+**触发**：全队成员路由 qianwentoken/* 于 22:0x 返回 429 insufficient_quota（token-plan 1 个月额度耗尽，01-03 16:00 UTC 重置）。当时 12 个在跑/待跑任务被批量标记 failed，包括 t88/t89/t92/t93/t94/t64/t73/t66/t68…t71。
+
+**队长自行完成并合入 master 的三项**（原 assignee 已无法完成）：
+| 任务 | 提交 | 内容 | 状态 |
+|---|---|---|---|
+| t90（repair） | 3ddc489 | cherry-pick 97beaa2（S1 收藏按钮一次性动画标记 / S2 历史分区栏独立行 / low1 HistoryTabs 注释 / low2 FallbackIconSource static readonly） | completed，构建 0 error |
+| t96（repair） | 7f95c09 | t85 复审 F2 残留：行首行 Auto→Star 吸收 MinHeight(40) 余量、1px 分隔线贴行底、宿主 VAlign(Center)；加载条可见性单一来源；low2 取舍注释 | completed，构建 0 error |
+| t95（work） | 7e11cfa | Package.appxmanifest 两处 com:ExeServer Executable 由 BiliCopilot.UI\BiliCopilot.UI.exe → 裸 BiliCopilot.UI.exe（否则装机后 toast/后台 COM 激活找不到 exe） | completed |
+
+**构建取证**：隔离 worktree E:\build-temp-dsh\wt-t96 @ 7e11cfa，dotnet build -c Debug -p:Platform=x64 -m:1 -nodeReuse:false → **0 error / 10 warning（全部 PRI249 CPYTHON-313 既有资源限定符噪声）**，2m53s。
+
+**仍未完成（阻塞=配额，非代码问题）**：t89（播放器稳定性故障 3/4）、t94（内核闭包持已释放句柄 native 崩溃，t81 实测第 5~6 轮必崩）、t88（CDN 恢复四阶段）、t73/t74（高刷弹幕、commandDanmaku）、t66（属性面板两列+纵向可滚）、t68~t71（BiliFluent 功能批次）、t64/t83（发布工程）、t92/t93（通知与 DPAPI 真机验收）、t97（t96 复审）。
+
+**恢复后建议顺序**：① t97 复审 t96 → ② t53 真机（收藏侧栏连刷 10 次 / >32 分区 / 细线贴边文字居中、AnimatedIcon、历史 SelectorBar、标题排版）→ ③ t94（最高产品风险：播放器开关循环崩溃）→ ④ t88 → ⑤ 其余。
+
+**真机验收的前置限制（诚实记录）**：≥32 个收藏分区、双窗口同 bvid 等用例需要用户真实账号数据；队长依既有约束不触碰真实账号数据，故该类验收只能由用户或配额恢复后的 verifier 执行。
