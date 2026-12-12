@@ -82,7 +82,15 @@ public sealed class SettingsShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        UseObservableTree(_viewModel);
+        // 【不要在这里 UseObservableTree(_viewModel)】
+        // 本壳的条目表是构造时静态建好的（分组标题 + 控件工厂），Render 不读视图模型任何一个属性。
+        // 而 UseObservableTree 按官方文档「订阅每层嵌套属性、每次渲染遍历整个对象图」，
+        // 于是任意设置 VM 的属性变化都会把整页重渲一遍。实测代价很实在：
+        // 首次进设置页时某个控件初始化会同步写一次设置（日志同秒出现「CDN 设置已保存」），
+        // 该写入 → PropertyChanged → 整页重渲 → 正好在布局过程中重建视觉树 →
+        // native AV（Microsoft.UI.Xaml.Controls 3.3.0.0 / 0xc0000005 / +0x9dbd）。
+        // 这与搜索页 SearchShell 的做法一致：只订阅真正参与渲染的属性；本组件参与渲染的属性是零个。
+        // 各设置控件自己绑定各自的 VM，不依赖外壳的订阅。
         var (realizedCount, setRealizedCount) = UseState(InitialRealized);
 
         // 滚动回调与补铺 tick 都在 Render 之外跑，读字段拿最新值；setter 每轮同步.
