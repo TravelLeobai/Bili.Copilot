@@ -61,8 +61,8 @@ REACTOR | renders=<n> elements=<n> top=<ComponentA:12,ComponentB:8>
 | `HistoryTabs` 重进历史记录 | 3 / 56 | 3 / 56 | 3 / 56 | **否** |
 | `SearchShell` 进搜索页 | 1 / 25 | 实例被清 | — | 数据不足 |
 | `SearchShell` 重进搜索页 | 实例被清 | — | — | 未测 |
-| `SettingsShell` 开/关/重开 | — | — | — | 未测（导轨上无入口，需另找） |
-| `LiveSidePanel` 进/重进 | — | — | — | 未测 |
+| `SettingsShell` 开/关/重开 | — | — | — | **未验证**（结项口径，见 §2.2） |
+| `LiveSidePanel` 进/重进 | 0/0 | 0/0 | 1/21（`LiveSidePanel:1`） | **无法判定**（见 §2.1） |
 
 **判据（队长口径）**：同一动作第 2、3 次 `renders>0` 且 `elements=0` ⇒ 无意义重渲染，才允许改代码。
 上表所有有 `renders>0` 的窗口，`elements` 都不为 0（最小 25，来自 `MainShell` 自身的 reconcile），
@@ -71,6 +71,16 @@ REACTOR | renders=<n> elements=<n> top=<ComponentA:12,ComponentB:8>
 补充观察（不进结论，供下一步取样参考）：`History:重进历史记录` 三次都是 `3 / 56`，非常稳定；
 `Favorites:重进我的收藏` 也有 `4 / 157` 的稳定台阶，说明这两条路径的渲染量是**确定性的**，
 一旦将来引入无意义重渲染，这里的 `elements` 会明显掉到 0/极低 —— 是很好的回归锚点。
+
+### 2.1 `LiveSidePanel`：**无法判定 ≠ 没有无意义重渲染**
+第二次窗口（8 分钟）里测直播页时，窗口已从 (284,150) 移到 (224,152)，我仍用旧坐标 x=350
+（实际导轨 x≈290），6 次点击只有 1 次真的落到直播页。表里那两行 `0/0` 是**点击没命中**的产物。
+所以正确表述是「**无法判定**」；把它读成「0 渲染 ⇒ 没有无意义重渲染」就是拿失败当结论。
+
+### 2.2 结项口径（2026-12-13，队长拍板）
+t104 结在「**插桩已合入且生产可用 + 两页有据、三页无据**」，不再开验证窗口。理由：今晚验证资源的争用
+（两次清场、坐标三次漂移、实例生命周期不一致）本身在制造废数据，再测很可能只是产出第四组作废数字。
+`SettingsShell` / `LiveSidePanel` 记为**未验证**，不写进任何性能结论。
 
 ## 3. 怎么把剩下的补完
 
@@ -83,11 +93,19 @@ REACTOR | renders=<n> elements=<n> top=<ComponentA:12,ComponentB:8>
      动漫 796 / 影视 897 / 文章 996 / 我的收藏 1090 / 稍后再看 1189 / 历史记录 1256。
    - 点击节奏 ≥ 3~4 s：WinUI 有「快速连续导航」崩溃（upstream microsoft-ui-xaml#10920），
      本任务实测同一实例在 ~15 次点击内被清掉过一次。
-4. 插桩开销（未做）：同一构建只翻开关，各 30 s：
-   `dotnet-counters collect --counters System.Runtime[alloc-rate,gc-heap-size,gen-0-gc-count] --interval 1 --duration 00:00:32 -p <pid> -o meter-<on|off>.csv --format csv`
-   各 3 次取中位；alloc-rate 差须大于两组极差较大者才算「插桩有可测开销」。
-   注意：DEBUG 构建默认开，关掉要么用**用户级**环境变量 `BILICOPILOT_REACTOR_METER=0`（进程级不生效，
-   AppX 激活走的是新进程环境块），要么另编一个开关默认关的变体。
+4. 插桩开销（**本文档未提供可比较结论**）：
+   - 实测过两组（30 s，中位）：开 `394,224 B/s`（堆 41 MB、Gen0 119）/ 关 `24,600 B/s`（堆 15 MB、Gen0 0）。
+   - **这两组不能比**：开的那次是已运行数分钟的实例，关的那次刚启动 26 秒 —— **实验设计错误**（不是数据错误），
+     差异来自实例生命周期，不来自插桩。重测须「同样 90 s 预热 → 各 30 s × 3 次」。
+   - 可保留的是**结构性推理（不是测量）**：每次渲染事件 = 1 次字典查找 + 1~2 次 `Interlocked`，
+     按 ≤10 渲染/秒算不可能产生 370 KB/s 差值；此外每秒 1 次 flush 拼一个字符串。
+   - **开关翻转方式已验证**：用户级 `BILICOPILOT_REACTOR_METER=0` **能传进 AppX 激活的进程**
+     （重启后 enable 行 0 条、`REACTOR |` 行 0 条）；**进程级环境变量不行**（AppX 激活用新进程环境块）。
+     命令：
+     `dotnet-counters collect --counters "System.Runtime[alloc-rate,gc-heap-size,gen-0-gc-count,time-in-gc]" --interval 1 --duration 00:00:30 -p <pid> -o meter-<on|off>.csv --format csv`
+5. **坐标系必须先量再点**：`GetWindowRect` 每次动作批次重读一次。实测同一台机两次窗口原点
+   (284,150) → (224,152)，沿用旧 x 会让点击整体落到内容区（直播页 6 次点击只命中 1 次），
+   而 8 分钟窗内来不及发现，直接产出无效数据。
 
 ## 4. 为什么只测到 2.5 页（两条硬阻塞，都有证据）
 
