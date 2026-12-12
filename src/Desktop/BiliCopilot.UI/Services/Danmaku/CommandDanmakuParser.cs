@@ -101,10 +101,15 @@ internal static class CommandDanmakuParser
                 case 6 when wireType == 0:
                     progress = (int)Math.Min(reader.ReadVarint(), int.MaxValue);
                     break;
-                case 7 when wireType == 2:
+                // CommandDm 的字段号以官方 dm.proto 为准：
+                // id=1 oid=2 mid=3 command=4 content=5 progress=6 **ctime=7 mtime=8 extra=9 idStr=10**。
+                // 早先这里把 extra/idStr 写成 7/8（= ctime/mtime），结果解析器拿日期串当 JSON 解、
+                // 全部静默返回 null：投票没选项、链接没标题、UP 没头像、评分没均分、关注卡没坐标。
+                // 改字段号时请对着 proto 改，不要按“看起来像”的位置改。
+                case 9 when wireType == 2:
                     extra = reader.ReadString();
                     break;
-                case 8 when wireType == 2:
+                case 10 when wireType == 2:
                     idStr = reader.ReadString();
                     break;
                 default:
@@ -384,7 +389,11 @@ internal static class CommandDanmakuParser
         {
             value = default;
             var length = ReadVarint();
-            if (length <= 0 || length > _span.Length - _position)
+
+            // length == 0 在 protobuf 里是合法的（空嵌入消息 / 空字符串），必须当成“成功但内容为空”。
+            // 早先写成 length <= 0 就 return false：那时长度 varint 已经被消费掉，
+            // 调用方随后会把它后面的数据当成新的长度去读 —— 整条消息从此错位。
+            if (length > (ulong)(_span.Length - _position))
             {
                 return false;
             }
