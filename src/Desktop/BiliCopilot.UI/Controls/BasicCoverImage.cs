@@ -31,6 +31,15 @@ public sealed partial class BasicCoverImage : ImageExBase
 
     private bool _isNormalizingSource;
 
+    /// <summary>上一次由本类生成的缩略图地址；再次进来时若与当前相同就直接返回，避免自我循环.</summary>
+    private string? _lastNormalizedSource;
+
+    /// <summary>最近一次失败的地址.</summary>
+    private string? _lastFailedSource;
+
+    /// <summary>最近一次失败的时刻（UTC ticks）.</summary>
+    private long _lastFailedTicks;
+
     /// <summary>
     /// 是否保留原图长宽比.
     /// </summary>
@@ -73,7 +82,18 @@ public sealed partial class BasicCoverImage : ImageExBase
             }
         };
 
-        ImageFailed += (_, _) => ImageDiagnostics.RecordFailed(Source?.OriginalString, null);
+        ImageFailed += (_, _) =>
+        {
+            var failed = Source?.OriginalString;
+            ImageDiagnostics.RecordFailed(failed, null);
+
+            // 记下失败地址：同一个地址短期内不再重新赋值。
+            // 这是「失败 → 重设 Source → 再失败」风暴的应用层止血点 —— 重试逻辑本身在
+            // Richasy.WinUIKernel.Share 的 ImageExBase 里（NuGet，改不到），
+            // 但每次 Source 变化都会触发它重试，所以只要不再重设就不会有下一轮。
+            _lastFailedSource = failed;
+            _lastFailedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        };
 
         // Source 或解码宽度变化时把地址补成服务端缩略图：列表只下缩略图.
         RegisterPropertyChangedCallback(SourceProperty, (_, _) =>
@@ -192,6 +212,24 @@ public sealed partial class BasicCoverImage : ImageExBase
         {
             return;
         }
+
+        // 幂等：这个缩略图地址就是本类上一次生成的，说明当前 Source 已经是它 ——
+        // 再设一次只会让 ImageExBase 重新拉一遍（失败时就是 0.3~0.4 秒一条的重试风暴）。
+        if (Equals(thumbnail, _lastNormalizedSource))
+        {
+            return;
+        }
+
+        // 失败退避：同一地址刚失败过（10 秒内）就不再重设，避免「失败→重设→再失败」的循环。
+        var failedRecently = _lastFailedSource is not null
+            && Equals(thumbnail, _lastFailedSource)
+            && System.Diagnostics.Stopwatch.GetElapsedTime(_lastFailedTicks) < TimeSpan.FromSeconds(10);
+        if (failedRecently)
+        {
+            return;
+        }
+
+        _lastNormalizedSource = thumbnail;
 
         _isNormalizingSource = true;
         try
