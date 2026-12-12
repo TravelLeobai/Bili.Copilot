@@ -323,3 +323,27 @@ SettingsToolkit.ReadLocalSetting 内部走 GlobalDependencies.Kernel.GetRequired
 | t74 互动弹幕 | 样本已抓 | **推翻原失败理由**：值域实测 4 种 `#ATTENTION#`×6 / `#VOTE#`×2 / `#UP#`×1 / `#GRADE#`×1（9 个视频 10 条，热门 20 个里 9 个有）。改派 feat-d 按「六种只读卡片 + 先 curl 验字段号」实施，写入路径一律不做 |
 
 **自动化验收现状**：t53（1.17 基线）a/c/f 与选中态全 PASS，>32 分区因账号只有 13 个分区**无法覆盖**；d/e 因番剧崩溃未验，1.18 已修，待复跑。
+
+### 第四波：发布候选 + 三条实测纠正 + 一个 P0（2026-12-13 凌晨）
+
+**发布工程（t64 完成，f32741 +  786a0e）**
+- MSIX 候选：`dist/fc31d2f57a67/msix/BiliCopilot.UI_1.19.0.0_x64.msix`，**1021 项 / 331.9 MB / SHA256 dc76a39c…**；payload 1017 文件 / 655.4 MB。
+- 包内 26 项必备条目逐项断言全 OK（bilicopilot_native、libmpv、onnxruntime+DirectML+providers、两档 rife 模型、ffmpeg/BBDown、Visor、vapoursynth 335 项）。负例验证：抽掉 native dll → 断言 throw、不产出候选。
+- 清单只用 System.Xml.Linq 结构化改 `Identity.Version` 与 `WindowsAppRuntime.2 MinVersion→2.7.0.0`；TDF 17763/19041 原样（地板策略）。
+- **未做**：安装/升级真机 —— 证书 `B1F108E7…` 本机未信任（需用户授权导入），loose→MSIX 需 `-AllowLooseTransition`。
+
+**开发/loose 部署缺件（队长修，`6b08964`）**
+根因两条：①`Assets\libmpv\x64\*` glob 不递归 → `models\rife*.onnx` 从未进输出，deploy/publish/MSIX 都没模型；②cargo 产物 `bilicopilot_native.dll` 不是工程项，worktree 里没人跑 build-native。已补模型递归项 + `sync-worktree-assets.ps1` 同步 native dll（缺失时 Warning 不静默）。实测重建后 bin 里有 `rife.onnx/rife_lite.onnx` 与 native dll，构建 0 error。
+
+**三条实测纠正（都推翻了任务原文前提）**
+1. **t83 CVE-2026-128145 与 9.0.1 无关**：受影响 `10.0.0–10.0.15` 与 `=11.0.0`，修 `10.0.16`/`11.0.1`。本仓 `Directory.Packages.props:104` 那行是死配置（全仓无 `PackageReference` 引用且未开传递钉）。真正暴露面是机器运行时 `Microsoft.NETCore.App 11.0.0`。**「升到 11.x」若落到 11.0.0 正好是漏洞版本**。另：可裁 43.2MB（vapoursynth wheel 22.6MB + 重复 plugins/models 20.6MB，flownet.bin SHA256 逐字节相同）。
+2. **t104 Reactor 计数器不用自写**：Reactor 是 NuGet 包（`RootRenderDiagnostics.TraceRendered` / `ReactorDiagnostics.ReallyRecentKeyedListWarnings` 都是 public），接线即可，比自写稳定。未开工原因是「要启应用 + 机器满载」。
+3. **t92 后台通知**：①COM 激活 **成立**（两个 CLSID 真机 COCREATE_OK，含 t95 缺陷/修复的独立复现）②单实例 **成立**；③通知点击导航、④设置开关 未取证——④被下面这个 P0 挡住。
+
+**新 P0：进设置页必崩（已开 t106）**
+`Microsoft.UI.Xaml.Controls.dll` 3.3.0.0 / `0xc0000005` / 偏移 `+0x9dbd`，在 1.16.0/1.16.1/1.16.2/1.17/1.18 全部复现，WER 出错进程 ID = 主实例本身（进程有时存活）。重点怀疑 `374b38a`（t67 设置页渐进铺条目）。**它会挡住所有设置页真机验收。**
+
+**其它实测**
+- t53-118：1.18 起得来、GTA6 UGC 视频真播了（弹幕/字幕在走），上轮 `Failed to get media source` 未再出现；番剧那条现在应是可读提示而非崩溃。
+- 播放器窗口里**没有星形收藏按钮**（在 `VideoOperationControl.xaml`，独立播放器窗口没挂），故 d 项需换路径；画面右键**不弹菜单**——mpv 子窗口 1898×1129 几乎铺满客户区吃掉右键，与 t13/t55 时不一致，待单开。
+- t81 30 轮仍缺安静窗口（开跑前有 4 MSBuild + 3 dotnet，脚本门禁直接 exit 10）。
