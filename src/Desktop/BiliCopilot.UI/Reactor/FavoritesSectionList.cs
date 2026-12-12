@@ -166,10 +166,16 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
 
             // 行底 1px 细线：ui-design.md 的「细线撑网格」——列表行用分隔线，不是每行一张卡.
             // 细线在 Border 内底对齐，跟着行一起被点击/悬停覆盖.
+            // 列：[Star]；行：[Star, Px(1)]——首行必须是 Star，才能吸收 MinHeight(40) 多出来的高度、
+            // 把 1px 分隔线压到行底；用 Auto 的话细线会紧贴文字下方、行底留一大块空白（t85 R1）.
             var rowContent = Grid(
                 [GridSize.Star()],
-                [GridSize.Auto, GridSize.Px(DividerThickness)],
-                ViewLaterShell.Host(control, target => ApplyRow(target, section)).Grid(row: 0, column: 0),
+                [GridSize.Star(), GridSize.Px(DividerThickness)],
+                // 行内容在 Star 行里垂直居中，与旧模板 ContentControl VerticalAlignment="Center" 对齐；
+                // UserControl 默认 Stretch 会把文字顶到行上沿.
+                ViewLaterShell.Host(control, target => ApplyRow(target, section))
+                    .Grid(row: 0, column: 0)
+                    .VAlign(VerticalAlignment.Center),
                 Rectangle()
                     .Fill(ViewLaterShell.ResolveBrush("DividerStrokeColorDefaultBrush"))
                     .Grid(row: 1, column: 0));
@@ -222,7 +228,9 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
             [GridSize.Star()],
             [GridSize.Star(), GridSize.Auto],
             list.Grid(row: 0, column: 0),
-            ViewLaterShell.Host(_loadingWidget, control => control.Visibility = Visibility.Visible)
+            // 可见性只由 IsVisible 一处决定：宿主 updater 再写一次 Visible 会与 IsVisible(IsLoading)
+            // 打架（结果虽对，但白写一次、也容易误导读代码的人），所以这里保持空 updater（t85 low1）.
+            ViewLaterShell.Host(_loadingWidget, _ => { })
                 .Grid(row: 1, column: 0)
                 .IsVisible(viewModel.IsLoading));
     }
@@ -350,6 +358,12 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
         {
             if (!alive.Contains(key))
             {
+                // 【已知取舍 · t85 low2】这里在 Reactor 卸载该行之前先手动摘父级：目的是封掉
+                // 「行 Border 回收进池 → 池跳过 Child 清理 → Border 复用到别的 key → Border.Child=新控件
+                // 抛 0x80070057」那条硬崩路径（0x80070057 一旦命中就是整页不可用）。
+                // 代价是该行的 XAML 宿主在 Reactor 侧会留下一个陈旧 ReactorState（GetCurrentChild 已为 null，
+                // 旧子控件走不到正常 unmount）——它不崩、可被 GC 回收，属可接受的视觉/内存噪声。
+                // 两者相权取「不崩」：宁留陈旧状态，也不放开那道崩溃保险.
                 DetachFromParent(_rows[key]);
                 _rows.Remove(key);
             }
