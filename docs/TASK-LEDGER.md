@@ -430,3 +430,20 @@ dump：`BiliCopilot.UI.exe.43272.dmp`（23:45:15）、`43212.dmp`（23:32:21）�
 **同时收口的判据变更**（详见上一节 t106 结论）：验证脚本全面改用 `tools/uia-safe.ps1` 的限深/定点枚举（`b23585b`），「无新 dmp」判据作废，改「无 WER 1000（排除 `Controls.dll+0x9dbd` 该 UIA 枚举签名）且进程存活」。
 
 **仍未合入且判定为「不吸收」的**：`fix/media-player-stability`（其两条核心改动已由 t60 `6d80dd9` 按 generation 路线移植，剩余部分被 t94 取代）、`perf/rife-fp16` 与 `perf/rife-zerocopy`（纯文档/否定实验，正文已由 t63 `874b6e9` 移入 docs 与 tools/patches）、`fix/t90-review-fixes`（已 cherry-pick 为 `3ddc489`）、`backup/pre-push-20261104`（历史备份，不在范围）。
+
+### t108 收口（2026-12-13 00:15）——僵尸进程已修，AV 待一次真实验
+
+**修复**：`0653de8`（`App.xaml.cs`）
+- `:228` 被重定向进程的 `Current.Exit()` → `Process.GetCurrentProcess().Kill()`（依据 microsoft-ui-xaml#5931：**无可见窗口时 `Exit()` 不生效**，进程挂成 32MB、`MainWindowHandle=0` 的僵尸）；
+- `OnInstanceActivated`（`TryEnqueue` 内）：找到 MainWindow 时 `!AppWindow.IsVisible` 先 `Show()` 再 `Activate()`；找不到就 `LaunchCommand.Execute(default)` 重建壳（依据 WindowsAppSDK#1439：重定向不自动转前台权）。
+- 未改 `Program.cs` 单实例语义，未动 `app-state.json` 字段。
+
+**真机证据（T108 隔离包 `Richasy.BiliCopilot.T108` / 9.0.8.1，Dev 包未动）**
+| 列 | 结果 | 依据 |
+|---|---|---|
+| 僵尸进程 | **PASS** | 4 轮（3 轮空 LocalState + 1 轮灌入已登录凭据）每轮只有 1 个进程、`hwnd≠0`、WS 216–381MB；再启动走重定向后仍是同一 pid 且主窗句柄更新（补丁第二条生效）。对照修前 Dev 1.21.0.0 抓到 `pid=15932`（32MB、UIA 零窗口） |
+| `+0x9dbd` AV | **未复现，但不计为证据** | 4 轮各留 6 分钟窗口、CrashDumps 新增 0 条；但本轮**没真正进播放器**（`verify.ps1` 的 OpenVideo 缺「点侧边栏搜索再找 Edit」回退，4 次均 1 秒内返回 False），18–19 秒开播提醒路径未走过 |
+
+**下一步定论实验**：补导航回退 + 等「初始化：播放器就绪」再算 opened + 每轮停 ≥60 秒，跑 3 轮。判据：僵尸 0 且 AV 0 → 两条同源；僵尸 0 但 AV 每次一条 → 独立。**附带要回答**：这三轮若用收敛后的 UIA（`uia-safe.ps1` 限深定点）仍出现 AV，则 t106「UIA 枚举触发」的定性本身也要推翻。
+
+**整解构建**：master `26a22a4`（含集成四笔 + t108 + A 档脚本 + 台账）→ 0 error。
