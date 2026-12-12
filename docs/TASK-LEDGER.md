@@ -35,10 +35,10 @@
 |---|---|---|
 | 搜索页 Reactor 化（保留 XAML 搜索框/热榜/历史弹层） | Integrated | 提交 `bc56a0e`、`0d7c4c1`、`5dc339e`；D 审查 t23 needs_revision 后由 t40/t41 修复 |
 | 搜索页 SelectorBar 受控 | Integrated | `7badc4e`；边界核对 t56 五条结论（连点不覆盖/空集合/无回环/返回保留）；遗留「换词时栏闪一次」已由 `5357dce` 修（2026-12-07） |
-| 收藏页 Reactor 化（左侧分类栏） | **Deferred（方案回退）** | 尝试 `FavoritesSectionList` 后真机 `Render error: ArgumentException 0x80070057 @ Border.set_Child`，已 `67a0452` revert；改为 `3e2a38d` 受控同步（ItemsView + 身份 IndexOf + `_syncingSelection`），功能可用但**不是** Reactor 结构 |
-| 历史页 Reactor 化（分类栏） | Implemented | `3e2a38d` 幂等同步 + 真机截图（三栏渲染正常）；Reactor 版本尝试后回退，原因同上 |
-| 稍后再看 Reactor 化 | Pending | 未开始 |
-| 页面重挂 / 控件复用 / 生命周期 | Implemented（部分） | `ReattachAwareControlBase` 20 个基类 + `40ea8b3` 13 个页面壳；分支 `fix/reattach-rest` 已经 `7dee418` 合入 master（ref 已删），后续 `dd92b25` 继续补齐 |
+| 收藏页 Reactor 化（左侧分类栏） | **Needs revision（t84 修复中）** | t50 重做 `82a1842` 构建 0/0，但 t65 审查判定崩溃模式复发：与已 revert 的 `a97182f` 崩溃相关代码逐字相同，分区>32 每次刷新必崩（ElementPool 池满/污染/COMException 三处静默跳过 → 孤儿 Parent → `Border.set_Child 0x80070057`）；另有 F3 刷新闪高亮、F2 行外壳外观回归。t84（impl-b）按方案(a)常驻 Grid 修根结构 + F3/F2/F7，t85 复审，t53 真机加「连续刷新10次 + >32分区刷新」两用例 |
+| 历史页 Reactor 化（分类栏） | **Implemented（Reactor 受控）** | `40c19e3` HistoryTabs 95 行 + PageShells:128，与搜索页同构受控 SelectorBar（impl-a 实现，t52 impl-c 契约核对中）；t53 真机验收待跑 |
+| 稍后再看 Reactor 化 | In progress | t71（feat-eng，依赖 t70）；ViewLaterShell 已在，收尾主体列表/选中态/分页 |
+| 页面重挂 / 控件复用 / 生命周期 | Implemented（部分） | `ReattachAwareControlBase` 基类族（t58 实测共 **34** 个基类，此前记 33 有误）+ `40ea8b3` 13 个页面壳；分支 `fix/reattach-rest` 已经 `7dee418` 合入 master（ref 已删），后续 `dd92b25` 继续补齐 |
 | 视觉一致性验收 | Validating | 标题字号 18/SemiBold 已统一（`a61e200`）；收藏/历史已截图；播放器返回键动效未确认 |
 
 ### 2.B AnimatedIcon
@@ -49,16 +49,16 @@
 | Moment 角标状态名修正（`Normal` → 真实 marker） | Implemented | 同上级提交 |
 | 播放器返回键（Back 源 + PointerOver） | Implemented | `63af88b`；构建 0 error；**仍无法自动验证**——2026-12-08 真机启动后停在登录门禁页（`Pages/StartupPage.xaml`，无主壳导航），播放器打不开，见第 4 节缺陷 4 的证据 |
 | 隐藏控件/不可见页面停动画 | **Implemented**（主 Agent 亲自做） | `e77eb13`：`ShimmerLayout` 模板 19 处改绑只读 `IsAnimating`（IsActive + 系统动画 + IsLoaded + Visible + 实际尺寸），`UISettings.AnimationsEnabledChanged` 静态订阅 + 弱引用实例表；播放器两个 widget 补 `IsActive` 绑定。`LoadingWidget` 在 NuGet 包里改不到，已记录 |
-| 动画性能回归验证 | Pending | 需 G 验收；`ShimmerLayout` 未真机确认 |
+| 动画性能回归验证 | In progress | 已并入 t53 追加项（Shimmer 真机 + 系统关动画静止态）；req-verifier 已收到队长消息 |
 
 ### 2.C Rust 原生计算
 
 | 子任务 | 状态 | 证据 |
 |---|---|---|
-| fast-anything 研究 | Pending | 未读该仓库 |
+| fast-anything 研究 | In progress | t80（audit-c，依赖 t62）：仓库定位 + Rust 加速模式对照 |
 | 全仓真实热点定位 | Implemented（部分） | dotnet-trace 已建立可用采样方式；滚动路径 99.99% 在原生层（无 C# 热点） |
 | 弹幕计算热点 | **Deferred** | 实测最坏 4.24ms（20k 条），改二分后行为不等价 → 已回退 |
-| 直播二进制/JSON 处理 | Pending | `LiveDanmakuClient` 429 行 + `LiveMessageParser` 305 行，未采样 |
+| 直播二进制/JSON 处理 | In progress | t80（audit-c）：`LiveDanmakuClient` 429 行 + `LiveMessageParser` 305 行静态热点分析 + 测量方案；实施待判定 |
 | 媒体索引 / 缓存区间计算 | **Integrated** | `d4eee3a`：Rust cdylib `bili_range_merge/subtract`，差分自检 2000 例 0 差异，原生 0.52ms vs 托管 1.35ms |
 | Rust DLL 构建与部署 | Implemented | `tools/build-native.ps1`，DLL 不入库，119 KB |
 | 无收益回退机制 | Implemented | `BILICOPILOT_DISABLE_NATIVE_ACCELERATION=1` 一键回退 |
@@ -168,6 +168,7 @@
    - 前提未失效：`Richasy.MpvKernel` 在分支点 `0d97c6d` 与当前 master 都是 `0.0.2-preview2`，分支「surface Dispose 会连带杀 client」的机制仍然成立。
    - 不能直接合：分支点 `0d97c6d` 之后 master 用 `a9b4455` + `ede36da` 把同一段代码改成了 generation 计数路线，直接 merge 会在这几处冲突。
    - **本轮未动该分支**。
+   - **2026-12-12 t58 复核**：分支是半成品——t29 点名四条里三条没做（毒化降会话级 `_mpvInitPoisoned` 仍「只能重启应用恢复」、安全释放顺序用「不拆」绕过、错误分级），t29 故障3/4（双窗口同 bvid 互踢、core 泄漏）完全没碰；分支从没绿构建。**t60 范围已扩**（队长消息 5a57b624）：先单独摘 `d2413e7`（摘旧 MediaPlayer/SMTC，低风险）；主改动在 master generation 路线（a9b4455/ede36da）上重写而非 merge；补毒化降会话级；错误分级与故障3/4 先评估给结论，量大另派。真机三场景（换集/设备丢失/双窗口同 bvid）归 verifier。
    - 同批判定：`perf/rife-fp16`、`perf/rife-zerocopy` 也都判 **需移植**——两者的实验文档（以及环形池补丁本体）只存在于分支，master 没有 `tools/patches/`，台账 2.D 只有一行结论；建议先落到 `docs/`/`tools/patches/` 再删 ref。
 4. 派 RIFE lane（等 GPU 适配器结论，避免两套设备选择）—— **本轮未动**。
 5. 等上游底稿 A 返回，逐条核验：代码是否在生产路径、是否构建、是否提交 —— **本轮未动**。
@@ -193,6 +194,7 @@
   `src\Desktop\BiliCopilot.UI\Assets\ffmpeg\x64\ffmpeg.exe`，不再需要 `FFMPEG_PATH`。
 - 全解决方案构建：`Bili.Copilot.sln` Debug x64 = 0 error / 0 warning（2026-12-08 复核）。
 - 本轮（2026-12-08 15:45–15:55）**未重跑测试、未重新构建**：改动只有台账、两条分支 ref 和一个未跟踪误建目录，`src/` 无任何代码变更；已安装的开发包 bin（`src\_build\x64\Debug\BiliCopilot.UI\bin`，2026-12-08 15:31:55）在代码上与当前 HEAD 一致（其后的 `c0e2935`、`9bcdba8` 均为 docs 提交），启动后正常走到登录门禁页。
+- **2026-12-12 注（t58）**：536/0 是 12-08 快照；其后 master 新增 `1ae3e46`/`82a1842`/`40c19e3`/`3c04062` 等代码提交**未重跑全量测试**。各实施任务自带构建 0/0 + 相关测试要求；全量七套重跑安排在最终验收窗口（t81 前后），届时更新本表。
 
 ## 7. 2026-12-12 接力波次（用户指令：完成台账全部任务直至功能确认实现）
 
@@ -208,12 +210,12 @@
 | t57 | VSR+RIFE 同开（无头复现链顺序/丢帧→改代码） | impl-a | — | 2.D/§9 |
 | t58 | 分支吸收盘点 + fix/media-player-stability 对照 t29 + 台账核对 | audit-c | — | §3/§23 |
 | t59 | BiliFluent fetch 最新基线 + 3abb0b2..HEAD 提交清单对照 | impl-b | — | 2.F/§4 |
-| t60 | 移植 media-player-stability 两条核心改动（不拆 surface/摘 SMTC） | impl-a | t57 | 5.3/§9 |
+| t60 | 移植 media-player-stability（范围已扩：先摘 d2413e7，主改动在 generation 路线重写，补毒化降会话级；错误分级/故障3/4 评估另派） | impl-a | t57 | 5.3 t58 复核注 |
 | t61✓ | 空降节点调查：旧站全死，prts.cc/mugendaimewtype.com 活，OTA 503→GitHub raw | req-verifier | — | §15.2 |
-| t62 | 媒体恢复/带宽自适应设计调查（代理架构+上游做法+落点提案） | audit-c | t58 | 2.G/§9/§10 |
+| t62✓ | 媒体恢复/带宽自适应设计调查 | audit-c | t58 | **Completed**：采样切在 CopyRangeAsync socket 写路径（写阻塞>25ms 切段）；A/V 两登记一条恢复路；**换 CDN 丢缓存是 P1 前置阻塞**（MediaStreamIdentity Fingerprint 含 URL，须先拆内容/地址两级身份）；续期完全没有（403 重试同一过期 URL）；上游四条可搬（relay 内换地址/音频独立判定/连续交付字节证据/续期优先于换节点）；F1–F8 验收含 pts 硬断言。t75/t76 契约已按此细化 |
 | t63 | RIFE 否定实验文档+环形池补丁移植到 master | impl-c | t52 | §3 |
 | t64 | 发布工程一阶段：Release publish 管线+原生依赖核对+MSIX 候选脚本 | release-eng | — | §16 |
-| t65 | 独立审查 t50（Border.set_Child 崩溃模式重点） | search-review | t50✓ | 2.A |
+| t65 | 独立审查 t50 | search-review | t50✓ | **needs_revision**：F1 崩溃模式复发（与 a97182f 逐字相同，>32 分区刷新必崩）+ F3 刷新闪高亮 + F2 行外壳外观回归 + F7 整树订阅；t84 修复 / t85 复审 |
 | t66 | 修属性面板：两列真分布+纵向可滚+宽度随窗口（t55 判定部分可用） | impl-c | t52 | 2.D/§11 |
 | t67 | 性能移植：滚动事件合并/设置延迟加载/封面缓存清理/卡片去重 | feat-eng | — | §8 |
 | t68 | 高能进度条 + 观看进度 | feat-eng | t67 | §13 |
@@ -223,12 +225,16 @@
 | t72 | 空降节点迁移 v2（t61 八条缺口逐条修） | impl-c | t63 | §15.2 |
 | t73 | 高刷新率弹幕（ea18e16 移植） | impl-c | t72 | §12 |
 | t74 | 画面内互动弹幕（commandDanmaku 投票/评分） | impl-c | t73 | 2.G |
-| t75 | 媒体恢复实施：独立 A/V CDN 切换+地址续期+字节一致性 | impl-b | t62 | 2.G/§9 |
-| t76 | 带宽自适应实施：真实吞吐采样+估计+迟滞画质切换 | impl-b | t75 | 2.G/§10 |
+| t75 | 媒体恢复实施（四阶段：P0 吞吐观测→P1 身份两级拆分→P2 视频原地换地址+续期优先→P3 音频独立；F1–F8 pts 硬断言） | impl-b | t62✓ | 2.G/§9 |
+| t76 | 带宽自适应实施（消费 P0 采样；迟滞参数抄 t62；GPU 掉帧不进判据） | impl-b | t75 | 2.G/§10 |
 | t77 | RIFE 1080p 突破：ORT/DirectML 调优实验（否定路线不重试） | impl-a | t60 | 2.D/§11 |
 | t78 | 后台通知真机验收（COM 激活/单实例/导航/开关） | req-verifier | t53 | §15.1 |
 | t79 | DPAPI 剩余边界验证（多账户/刷新/损坏恢复/日志脱敏） | req-verifier | t78 | 2.G/§14 |
 | t80 | fast-anything 研究 + 直播解析热点静态分析与测量方案 | audit-c | t62 | 2.C/§7 |
 | t81 | 30 轮播放器重建 + 内存句柄趋势（原 t31 重建） | req-verifier | t60 | §12.1 |
+| t82 | 小项批次：动态日志级别 + 裸 ID 可点 + 稍后再看清除已看（t59 Top10 ⑥⑧⑨） | impl-b | — | t59 清单 |
+| t83 | System.Text.Json 9.0.1→11.x（CVE-2026-128145）+ 发布瘦身评估 | release-eng | t64 | t59 清单①⑩ |
+| t84 | repair r2：修 t65 F1（常驻 Grid 根不切换）+ F3 + F2 外观 + F7 | impl-b | t50✓ | t65 findings |
+| t85 | review r2：复审 t84 | search-review | t84 | — |
 
 后续待派（依赖前置结果）：媒体故障注入真机验收（t75/t76 后）、发布工程二阶段安装/升级真机（t64 后）、直播热点实施（t80 判定后）、最终产品验收矩阵与台账收口（队长）。
