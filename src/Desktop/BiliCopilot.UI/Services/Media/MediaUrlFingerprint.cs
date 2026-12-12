@@ -74,7 +74,7 @@ internal static class MediaUrlFingerprint
             }
         }
 
-        var deadline = ReadQueryNumber(query, "deadline");
+        var deadline = TryGetDeadline(url, out var deadlineValue) ? deadlineValue : (long?)null;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var ttlText = deadline is { } value
             ? string.Create(CultureInfo.InvariantCulture, $"{value - now}s")
@@ -83,6 +83,33 @@ internal static class MediaUrlFingerprint
         return string.Create(
             CultureInfo.InvariantCulture,
             $"host={host} flags=[{(flags.Count == 0 ? "none" : string.Join(',', flags))}] deadline={ttlText}");
+    }
+
+    /// <summary>
+    /// 读签名里的 deadline（Unix 秒）.
+    /// <para>
+    /// 单独暴露出来，是因为「地址还剩多久过期」除了写日志，还要参与地址续期判定：
+    /// 只剩不到一分钟的签名，重试同一个地址没有意义，得先去换地址（§5.3/§5.4）.
+    /// </para>
+    /// </summary>
+    /// <param name="url">上游地址.</param>
+    /// <param name="deadlineUnixSeconds">deadline（Unix 秒）.</param>
+    /// <returns>地址可解析且带 deadline 时为 true.</returns>
+    public static bool TryGetDeadline(string url, out long deadlineUnixSeconds)
+    {
+        deadlineUnixSeconds = 0;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (ReadQueryNumber(uri.Query, "deadline") is not { } value)
+        {
+            return false;
+        }
+
+        deadlineUnixSeconds = value;
+        return true;
     }
 
     private static bool HasQueryKey(string query, string key)

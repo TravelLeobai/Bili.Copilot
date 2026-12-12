@@ -55,14 +55,23 @@ public sealed class MediaStreamSourceDescriptor
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         ArgumentNullException.ThrowIfNull(identity);
-        Url = url;
+        Address = new MediaUpstreamAddress(url);
         Identity = identity;
     }
 
     /// <summary>
     /// 真实播放地址（绝不出现在日志里）.
+    /// <para>
+    /// 这是<b>当前</b>地址：换节点 / 续期会改 <see cref="Address"/>，这里跟着变，
+    /// 缓存 key（<see cref="Identity"/>）不变 —— 两级身份就是为此拆开的.
+    /// </para>
     /// </summary>
-    public string Url { get; }
+    public string Url => Address.Url;
+
+    /// <summary>
+    /// 地址身份：host / 路径 / 签名到期时间 / 轮换代次.
+    /// </summary>
+    public MediaUpstreamAddress Address { get; }
 
     /// <summary>
     /// 逻辑媒体身份.
