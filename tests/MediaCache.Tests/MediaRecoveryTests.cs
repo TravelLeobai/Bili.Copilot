@@ -22,6 +22,7 @@ internal static class MediaRecoveryTests
     {
         RegisterPlannerTests();
         RegisterProxyTests();
+        RegisterTrackIndependenceTests();
     }
 
     private static void RegisterPlannerTests()
@@ -275,6 +276,76 @@ internal static class MediaRecoveryTests
         });
     }
 
+    private static void RegisterTrackIndependenceTests()
+    {
+        TestHost.Add("轨道：没取过块也没失败过 → 没有上游证据，不能据此下结论", () =>
+        {
+            using var cdn = new FakeCdn(FakeCdn.CreatePayload(BlockSize), "/media/audio.m4s");
+            using var proxy = CreateProxy();
+            proxy.Start();
+
+            var audio = proxy.Register(new MediaStreamSourceDescriptor(cdn.Url, AudioIdentityOf()) { OwnerKey = "player:BV1evidence:1" });
+
+            Assert.True(audio.IsAudioTrack, "MimeType 为 audio/mp4 应识别成音频轨");
+            Assert.False(audio.HasUpstreamEvidence, "既没取到字节也没失败过，就是没有证据");
+            Assert.Equal(MediaUpstreamFailureKind.None, audio.LastFailureKind, "没失败过就是 None");
+            Assert.True(audio.DescribeRecovery().Contains("evidence=none", StringComparison.Ordinal), "诊断行应写明没有证据");
+        });
+
+        TestHost.Add("轨道：成功取块后才算有证据，失败分类仍是 None", async () =>
+        {
+            using var cdn = new FakeCdn(FakeCdn.CreatePayload(BlockSize), "/media/audio.m4s");
+            using var proxy = CreateProxy();
+            proxy.Start();
+
+            var audio = proxy.Register(new MediaStreamSourceDescriptor(cdn.Url, AudioIdentityOf()) { OwnerKey = "player:BV1evidence2:1" });
+            audio.Lease.Length = BlockSize;
+
+            using var client = ProxyLifecycleTests.CreateClient();
+            var (response, body) = await ProxyLifecycleTests.GetRangeAsync(client, audio.ProxyUrl, 0, 1023);
+
+            Assert.True(response.IsSuccessStatusCode, "取块应成功");
+            Assert.Equal(1024, body.Length, "字节数");
+            Assert.True(audio.HasUpstreamEvidence, "取到字节就算有证据");
+            Assert.Equal(MediaUpstreamFailureKind.None, audio.LastFailureKind, "这次没失败");
+            Assert.Equal(1, audio.LastRecoveryAttempts, "一次就成，不该触发恢复");
+        });
+
+        TestHost.Add("轨道：视频路失败/换地址不写进音频轨，音频仍无证据", async () =>
+        {
+            using var videoPrimary = new FakeCdn(FakeCdn.CreatePayload(2 * BlockSize), EntityPath);
+            using var videoBackup = new FakeCdn(FakeCdn.CreatePayload(2 * BlockSize), EntityPath);
+            using var audioCdn = new FakeCdn(FakeCdn.CreatePayload(BlockSize), "/media/audio.m4s");
+            videoPrimary.FailNextRequests(1000);
+
+            using var proxy = CreateProxy();
+            proxy.Start();
+
+            var video = proxy.Register(new MediaStreamSourceDescriptor(videoPrimary.Url, IdentityOf("track-video"))
+            {
+                OwnerKey = "player:BV1track:1",
+                BackupUrls = [videoBackup.Url],
+            });
+            video.Lease.Length = 2 * BlockSize;
+
+            var audio = proxy.Register(new MediaStreamSourceDescriptor(audioCdn.Url, AudioIdentityOf()) { OwnerKey = "player:BV1track:1" });
+            audio.Lease.Length = BlockSize;
+
+            using var client = ProxyLifecycleTests.CreateClient();
+            var (videoResponse, _) = await ProxyLifecycleTests.GetRangeAsync(client, video.ProxyUrl, 0, 1023);
+
+            Assert.True(videoResponse.IsSuccessStatusCode, "视频应恢复到备用节点");
+            Assert.Equal(MediaUpstreamFailureKind.Retryable, video.LastFailureKind, "视频这条记录了 403 分类");
+            Assert.Equal(1, video.AddressRotations, "视频换过一次地址");
+
+            Assert.Equal(MediaUpstreamFailureKind.None, audio.LastFailureKind, "音频这条没失败过");
+            Assert.Equal(0, audio.AddressRotations, "音频不该被视频的恢复牵连");
+            Assert.Equal(0, audio.AddressRefreshes, "音频也不该续期");
+            Assert.False(audio.HasUpstreamEvidence, "音频一次都没读，仍然没有证据");
+            Assert.True(audio.DescribeRecovery().StartsWith("audio", StringComparison.Ordinal), "诊断行要标出这是音频轨");
+        });
+    }
+
     private static string UrlFor(DateTimeOffset deadline)
         => string.Create(
             CultureInfo.InvariantCulture,
@@ -291,6 +362,18 @@ internal static class MediaRecoveryTests
             null,
             null,
             $"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/cc/dd/{tag}.m4s?deadline=1&upsig=x");
+
+    private static MediaStreamIdentity AudioIdentityOf()
+        => MediaStreamIdentity.Create(
+            "BV1recover",
+            "4004",
+            "30280",
+            "mp4a",
+            "audio/mp4",
+            320_000,
+            null,
+            null,
+            "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/cc/dd/audio.m4s?deadline=1&upsig=x");
 
     private static MediaBufferProxy CreateProxy()
         => new(new MediaProxyOptions

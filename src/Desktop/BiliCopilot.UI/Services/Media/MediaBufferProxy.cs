@@ -197,6 +197,8 @@ public sealed class MediaProxyRegistration : IDisposable
     private int _addressRefreshes;
     private int _lastRecoveryAttempts = 1;
     private int _recoveryLogged;
+    private int _lastFailureKind;
+    private int _upstreamSuccesses;
 
     internal MediaProxyRegistration(MediaBufferProxy proxy, string id, string proxyUrl, MediaStreamSourceDescriptor source, MediaCacheLease lease)
     {
@@ -289,6 +291,29 @@ public sealed class MediaProxyRegistration : IDisposable
     public int LastRecoveryAttempts => Volatile.Read(ref _lastRecoveryAttempts);
 
     /// <summary>
+    /// 这条登记是不是音频轨（按内容身份的 MimeType 判，不靠调用方标）.
+    /// </summary>
+    public bool IsAudioTrack
+        => Identity.MimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 最近一次上游失败分类（诊断用；没失败过为 <see cref="MediaUpstreamFailureKind.None"/>）.
+    /// </summary>
+    public MediaUpstreamFailureKind LastFailureKind
+        => (MediaUpstreamFailureKind)Volatile.Read(ref _lastFailureKind);
+
+    /// <summary>
+    /// 这条登记到底有没有「上游样本」：成功取过块，或真的打过上游并失败过.
+    /// <para>
+    /// §5.5 的判定纪律：「没有音频缓存数据不下结论」—— 一条登记如果既没取到过字节、
+    /// 也没发生过上游失败，那就<b>没有证据</b>说它好坏，任何「音频有问题」的结论都不能从它得出.
+    /// 视频与音频是两条独立登记，这个判据天然分开，不会因为视频慢就判音频坏.
+    /// </para>
+    /// </summary>
+    public bool HasUpstreamEvidence
+        => Volatile.Read(ref _upstreamSuccesses) > 0 || LastFailureKind != MediaUpstreamFailureKind.None;
+
+    /// <summary>
     /// 下次从哪个备用地址开始试（换地址的轮换游标，避免在两个节点之间来回跳）.
     /// </summary>
     internal int AlternateCursor { get; set; }
@@ -298,6 +323,22 @@ public sealed class MediaProxyRegistration : IDisposable
     internal void NoteAddressRefresh() => Interlocked.Increment(ref _addressRefreshes);
 
     /// <summary>
+    /// 记一次上游失败（只记在这条轨道自己的登记上，绝不跨轨道）.
+    /// </summary>
+    /// <param name="kind">失败分类.</param>
+    internal void NoteUpstreamFailure(MediaUpstreamFailureKind kind)
+        => Volatile.Write(ref _lastFailureKind, (int)kind);
+
+    /// <summary>
+    /// 一条轨道的一句话恢复状态（日志/诊断用）：每行只讲自己这一路，不聚合另一路.
+    /// </summary>
+    /// <returns>形如 <c>audio attempts=2 rot=1 refresh=0 last=Retryable evidence=yes</c>.</returns>
+    public string DescribeRecovery()
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{(IsAudioTrack ? "audio" : "video")} attempts={LastRecoveryAttempts} rot={AddressRotations} refresh={AddressRefreshes} last={LastFailureKind} evidence={(HasUpstreamEvidence ? "yes" : "none")} addr={Source.Address.ToDiagnosticString()}");
+
+    /// <summary>
     /// 记一次「取块最终成功」：把这次用到的尝试次数与恢复动作留下来，供诊断判断
     /// 「这次成功是恢复换来的，还是本来就好」.
     /// </summary>
@@ -305,6 +346,7 @@ public sealed class MediaProxyRegistration : IDisposable
     internal void NoteUpstreamRecovered(MediaUpstreamRecoveryState recovery)
     {
         Volatile.Write(ref _lastRecoveryAttempts, recovery.Attempts);
+        _ = Interlocked.Increment(ref _upstreamSuccesses);
         if ((recovery.Rotations > 0 || recovery.Refreshes > 0) && _recoveryLogged == 0)
         {
             Volatile.Write(ref _recoveryLogged, 1);
@@ -1436,6 +1478,9 @@ public sealed class MediaBufferProxy : IDisposable
             {
                 return null;
             }
+
+            // 失败只记在这条轨道自己的登记上（视频/音频各一条），跨轨判定在这里不可能发生.
+            registration.NoteUpstreamFailure(failure);
 
             var action = recovery.NoteFailure(
                 failure,

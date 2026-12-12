@@ -325,7 +325,7 @@ internal static class MediaBufferProxyBridge
                 request.IndexRange,
                 request.VideoUrl);
 
-            var videoRegistration = proxy.Register(new MediaStreamSourceDescriptor(request.VideoUrl, videoIdentity)
+            MediaProxyRegistration? videoRegistration = proxy.Register(new MediaStreamSourceDescriptor(request.VideoUrl, videoIdentity)
             {
                 Cookie = cookie,
                 Referer = InternalHttpExtensions.VideoReferer,
@@ -375,26 +375,60 @@ internal static class MediaBufferProxyBridge
                 }
             }
 
-            // 登记成功 ≠ 上游连得上。这里先探一次：探不通就整条回退直连，
-            // 否则 mpv 会收到 502 并直接放弃（用户侧症状「点开视频转两下报错」）。
+            // 登记成功 ≠ 上游连得上。这里按**轨道各自**探一次（§5.5 A/V 独立）：
+            // 探不通只是这一路回退直连，不牵连另一路；两路都探不通才整条回退。
             // 探测本身在代理内部有超时，失败不保留结论，下次换集还会重试接管.
             if (!await proxy.CanServeUpstreamAsync(videoRegistration).ConfigureAwait(false))
             {
+                // 视频探不通：只摘视频这一条登记（不动音频的租约）.
                 try
                 {
-                    audioRegistration?.Dispose();
                     videoRegistration.Dispose();
-                    proxy.ReleaseAllOwnedBy(request.OwnerKey);
                 }
                 catch (Exception ex)
                 {
-                    logger?.LogDebug(ex, "媒体代理回退时清理登记出错（可忽略）");
+                    logger?.LogDebug(ex, "媒体代理回退视频登记时清理出错（可忽略）");
                 }
 
+                videoRegistration = null;
+            }
+
+            if (audioRegistration is not null && !await proxy.CanServeUpstreamAsync(audioRegistration).ConfigureAwait(false))
+            {
+                try
+                {
+                    audioRegistration.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    logger?.LogDebug(ex, "媒体代理回退音频登记时清理出错（可忽略）");
+                }
+
+                audioRegistration = null;
+                audioProxyUrl = null;
+            }
+
+            if (videoRegistration is null && audioRegistration is null)
+            {
                 logger?.LogWarning(
-                    "媒体代理：上游探测未通过（{Name}），本次回退直连播放地址，避免 mpv 收到 502",
+                    "媒体代理：两路上游探测都未通过（{Name}），本次回退直连播放地址，避免 mpv 收到 502",
                     request.DisplayName);
                 return original;
+            }
+
+            if (videoRegistration is null)
+            {
+                // 视频故障不牵连音频：音频照旧走代理（缓存与音轨不变），只是视频这条回退直连.
+                logger?.LogWarning(
+                    "媒体代理：视频上游探测未通过（{Name}），仅视频回退直连；音频仍在代理上（不因视频故障动音频状态）",
+                    request.DisplayName);
+            }
+            else if (audioRegistration is null && !string.IsNullOrEmpty(request.AudioUrl))
+            {
+                // 音频故障不牵连视频：视频照旧走代理、画质与缓存都不动，只是音频这条回退直连.
+                logger?.LogWarning(
+                    "媒体代理：音频上游探测未通过（{Name}），仅音频回退直连；视频仍在代理上（保持原画质与缓存）",
+                    request.DisplayName);
             }
 
             string? previousOwner = null;
@@ -414,9 +448,17 @@ internal static class MediaBufferProxyBridge
             {
                 // 同一归属键重复包装（换画质 / 换播放地址）：旧的那几条已经没有播放器在用，
                 // 只留这次刚登记的两条，避免同一集攒下多份租约.
-                var keep = audioRegistration is null
-                    ? new[] { videoRegistration.Id }
-                    : new[] { videoRegistration.Id, audioRegistration.Id };
+                var keep = new List<string>(2);
+                if (videoRegistration is not null)
+                {
+                    keep.Add(videoRegistration.Id);
+                }
+
+                if (audioRegistration is not null)
+                {
+                    keep.Add(audioRegistration.Id);
+                }
+
                 proxy.ReleaseAllOwnedBy(request.OwnerKey, keep);
             }
 
@@ -434,7 +476,11 @@ internal static class MediaBufferProxyBridge
                 request.QualityId,
                 proxy.Port);
 
-            return new MediaProxyWrappedSource(videoRegistration.ProxyUrl, audioProxyUrl ?? request.AudioUrl, true);
+            // 两路各自可能是「代理地址」或「直连地址」：谁探通了谁走代理，互不牵连.
+            return new MediaProxyWrappedSource(
+                videoRegistration?.ProxyUrl ?? request.VideoUrl,
+                audioProxyUrl ?? request.AudioUrl,
+                true);
         }
         catch (Exception ex)
         {
