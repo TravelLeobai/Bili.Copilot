@@ -38,6 +38,12 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
     /// </summary>
     private bool _animateOnNextChange;
 
+    /// <summary>标记的有效期：盖住一次收藏请求的网络往返，超时即作废.</summary>
+    private static readonly TimeSpan AnimateIntentLifetime = TimeSpan.FromSeconds(3);
+
+    /// <summary>标记的过期时刻（UTC）.</summary>
+    private DateTimeOffset _pendingAnimateDeadline;
+
     /// <summary>
     /// <see cref="IsFavorited"/> 的依赖属性.
     /// </summary>
@@ -153,6 +159,15 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
             return;
         }
 
+        // 标记带过期时间：确认后若用户「一个收藏夹都没选」或请求失败，VM 不会改 IsFavorited，
+        // 标记就会一直挂着；之后切到一个已收藏的视频，数据回填 false→true 就会白播一次勾选动画
+        // （t91 T1，S1 的症状换条路回来）。3 秒足够盖住一次网络往返，超时即作废.
+        if (DateTimeOffset.UtcNow > button._pendingAnimateDeadline)
+        {
+            button._animateOnNextChange = false;
+            return;
+        }
+
         button._animateOnNextChange = false;
         button.PlayIconAnimation(isFavorited);
     }
@@ -232,7 +247,10 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
     {
         // 这是用户确认收藏/取消收藏的唯一入口（Command → VM 改 IsFavorited），
         // 把标记立起来，让随后的 DP 变化走「播动画」那一支.
+        // 同时写入过期时刻：VM 要 await 收藏请求之后才会写 IsFavorited，
+        // 「不选任何收藏夹就确定」或请求失败时 DP 根本不变，靠过期把标记兜底清掉（t91 T1）.
         _animateOnNextChange = true;
+        _pendingAnimateDeadline = DateTimeOffset.UtcNow + AnimateIntentLifetime;
         Command?.Execute(default);
         FavoriteTip.IsOpen = false;
     }
