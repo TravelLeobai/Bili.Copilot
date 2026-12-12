@@ -767,6 +767,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 await mpvInitTask.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
                 logger.LogInformation("初始化：播放器就绪");
 
+                // t107：视频一起来，mpv 自己建的 class=mpv 子窗口就压在 XAML 岛上面，鼠标全落在 mpv 上，
+                // 面板的左键播放/暂停、双击全屏、右键菜单、滚轮、拖拽都收不到。这里把那个子窗口
+                // 设成点击穿透（WS_EX_TRANSPARENT），交回 XAML 面板处理。
+                // mpv 的子窗口是它拿到 wid 之后自己建的，偶尔比 PlayAsync 返回晚一点点，所以带有界重试。
+                EnsureMpvClickThrough();
+
                 // 真起来了就说明这条路没毒：把会话级毒化清掉（上次超时可能只是那一个媒体地址的问题）.
                 _mpvInitPoisoned = false;
                 _mpvInitPoisonedMediaId = null;
@@ -1192,6 +1198,49 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         {
             logger.LogWarning(ex, "释放卡住的播放器失败，忽略");
         }
+    }
+
+    /// <summary>
+    /// 让 mpv 画面子窗口不参与命中测试（t107），鼠标消息交回 XAML 播放器面板。
+    /// <para>
+    /// 幂等：每次先读 exStyle，已经带了 <c>WS_EX_TRANSPARENT</c> 就直接返回。带 <paramref name="retries"/>
+    /// 次有界重试，是因为 mpv 的子窗口由它自己创建，偶尔比 PlayAsync 返回晚一点；
+    /// 重试用尽仍找不到窗口就静默结束（网页播放器、mpv 建不起来都属于这种正常情况）。
+    /// </para>
+    /// <para>
+    /// 代价：mpv 从此收不到鼠标事件，自带绑定（左键 cycle-pause / 右键菜单 / 滚轮音量）全部失效，
+    /// 交互由 <c>PlayerInteractivePanel</c> 接管（左键 PlayPauseCommand、双击全屏、右键菜单、拖拽进度）。
+    /// </para>
+    /// </summary>
+    /// <param name="retries">剩余重试次数.</param>
+    private void EnsureMpvClickThrough(int retries = 2)
+    {
+        var handle = Window?.Handle ?? IntPtr.Zero;
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (Services.MpvSurfaceService.EnsureClickThrough(handle) || retries <= 0)
+        {
+            return;
+        }
+
+        _ = RetryEnsureMpvClickThroughAsync(retries);
+    }
+
+    private async Task RetryEnsureMpvClickThroughAsync(int retries)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(600));
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        queue.TryEnqueue(DispatcherQueuePriority.Low, () => EnsureMpvClickThrough(retries - 1));
     }
 
     private void OnConnectWatchdogTick(DispatcherQueueTimer sender, object args)
