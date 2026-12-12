@@ -158,10 +158,16 @@ var registry = new SponsorServerRegistry(clock);
 var healthy = registry.GetReadCandidates(null, allowHttpMirrorFallback: false);
 Check(healthy.Count == 3, "不开明文回退时只有 3 个 HTTPS 节点");
 Check(healthy.All(p => p.Scheme == Uri.UriSchemeHttps), "候选里不能出现明文节点");
-Check(healthy[0].Authority == "bsbsb.top", "第一个应是官方主站");
+// v2 内置表：bsb.prts.cc(主) → bsb.mugendaimewtype.com(镜像) → bsb.wuyuan.dev(第三)。
+Check(healthy[0].Authority == "bsb.prts.cc", "第一个应是 v2 主站 bsb.prts.cc");
+Check(healthy[1].Authority == "bsb.mugendaimewtype.com", "第二个应是同后端镜像");
+Check(healthy[2].Authority == "bsb.wuyuan.dev", "第三个应是独立第三候选");
+Check(!healthy.Any(p => p.Authority.Contains("ajay.app", StringComparison.Ordinal)), "ajay.app 不再占默认候选位");
+Check(!healthy.Any(p => p.Authority.Contains("bsbsb", StringComparison.Ordinal)), "v1 的 bsbsb 裸域不再进候选表");
 
 var withHttp = registry.GetReadCandidates(null, allowHttpMirrorFallback: true);
-Check(withHttp.Count == 4 && withHttp[^1].Scheme == Uri.UriSchemeHttp, "开明文回退时明文节点排最后");
+// v2 内置表已删明文镜像：就算放行明文回退，候选里也不会多出 http 节点。
+Check(withHttp.Count == 3 && withHttp.All(p => p.Scheme == Uri.UriSchemeHttps), "放开明文回退也不该有明文节点（v2 已删内置镜像）");
 
 Check(SponsorServerRegistry.ComputeCooldown(1) == TimeSpan.FromMinutes(2), "第一次失败冷却 2 分钟");
 Check(SponsorServerRegistry.ComputeCooldown(2) == TimeSpan.FromMinutes(4), "第二次失败冷却 4 分钟");
@@ -174,13 +180,13 @@ var primary = healthy[0];
 Check(registry.MarkNodeFailed(primary) == TimeSpan.FromMinutes(2), "MarkNodeFailed 应返回本次冷却");
 Check(registry.GetCooldownRemaining(primary) == TimeSpan.FromMinutes(2), "冷却剩余时间应可读");
 var afterFail = registry.GetReadCandidates(null, allowHttpMirrorFallback: false);
-Check(afterFail[0].Authority != "bsbsb.top", "失败的节点应被排到后面");
+Check(afterFail[0].Authority != "bsb.prts.cc", "失败的节点应被排到后面");
 Check(afterFail.Count == 3, "失败的节点仍留在候选里（兜底用）");
 
 // 冷却到期后应回到队首.
 clock.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1));
 Check(registry.GetCooldownRemaining(primary) == TimeSpan.Zero, "冷却到期后剩余应为 0");
-Check(registry.GetReadCandidates(null, false)[0].Authority == "bsbsb.top", "冷却到期应回到队首");
+Check(registry.GetReadCandidates(null, false)[0].Authority == "bsb.prts.cc", "冷却到期应回到队首");
 
 // 连续失败要翻倍.
 registry.MarkNodeFailed(primary);
@@ -191,7 +197,7 @@ Check(registry.GetCooldownRemaining(primary) > TimeSpan.FromMinutes(3), "连续�
 // 成功一次就清空失败计数.
 registry.MarkNodeSucceeded(primary);
 Check(registry.GetCooldownRemaining(primary) == TimeSpan.Zero, "成功后应清掉冷却");
-Check(registry.GetReadCandidates(null, false)[0].Authority == "bsbsb.top", "成功后应回到队首");
+Check(registry.GetReadCandidates(null, false)[0].Authority == "bsb.prts.cc", "成功后应回到队首");
 
 Section("节点注册表：写入目标只认 HTTPS");
 
@@ -239,7 +245,7 @@ Check(!SponsorServerRegistry.TryParseOtaPayload([], out _), "空体应拒");
 Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("not json"), out _), "非 JSON 应拒");
 Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("[]"), out _), "数组根应拒");
 Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":0,"nodes":[]}"""), out _), "版本 0 应拒");
-Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":1,"nodes":[]}"""), out _), "没有节点应拒");
+Check(SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":1,"nodes":[]}"""), out var emptyOta) && emptyOta!.Nodes.Count == 0, "空 nodes 应解析成功（= 没有动态清单，保留内置），不判 Invalid");
 Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":1,"nodes":[{"id":"a","address":"http://a.example","kind":"mirror"}]}"""), out _), "没有 HTTPS 节点应拒");
 Check(!SponsorServerRegistry.TryParseOtaPayload(Utf8("""{"version":1,"nodes":[{"id":"a","address":"not a url","kind":"mirror"}]}"""), out _), "地址非法的清单应拒");
 

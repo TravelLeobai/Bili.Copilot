@@ -31,7 +31,7 @@ public sealed record SponsorServerSnapshot(int Version, IReadOnlyList<SponsorSer
 /// <param name="ReachedSource">是否连上了任何清单来源.</param>
 /// <param name="Version">当前生效版本.</param>
 /// <param name="SourceKind">来源：official-ota / upstream-snapshot / none.</param>
-/// <param name="Reason">Updated / UpToDate / RateLimited / Unreachable / Invalid.</param>
+/// <param name="Reason">Updated / UpToDate / Empty（连上了但没有动态清单，保留内置）/ RateLimited / Unreachable.</param>
 public readonly record struct SponsorOtaRefreshResult(
     bool Updated,
     bool ReachedSource,
@@ -59,35 +59,58 @@ public readonly record struct SponsorOtaRefreshResult(
 public sealed class SponsorServerRegistry
 {
     /// <summary>
-    /// 主站（小电视空降助手的当前官方裸域）.
+    /// 主站：官方 v2 节点 <c>bsb.prts.cc</c>（2026-12 实测 /api/status 200、skipSegments 200）.
+    /// <para>
+    /// v1 的 <c>bsbsb.top</c> 已经 DNS 失效、<c>bsbsb.cc</c> 无记录，一律不再进默认候选表，
+    /// 只留 <see cref="LegacyBarePrimaryUrl"/> 当兼容常量（老缓存/老自定义地址里可能还写着它）.
+    /// </para>
     /// </summary>
-    public const string PrimaryUrl = "https://bsbsb.top/";
+    public const string PrimaryUrl = "https://bsb.prts.cc/";
 
     /// <summary>
-    /// 官方别名（同一套数据，主站不可解析时的第一顺位）.
+    /// 官方镜像：<c>bsb.mugendaimewtype.com</c>，与主站同一后端（实测 /api/status 200），主站不可达时的第一顺位.
     /// </summary>
-    public const string AliasUrl = "https://bsbsb.cc/";
+    public const string MirrorUrl = "https://bsb.mugendaimewtype.com/";
 
     /// <summary>
-    /// SponsorBlock 官方站（B 站视频查不到，仅作最后兜底）.
+    /// 第三候选：<c>bsb.wuyuan.dev</c>（独立部署，实测 /api/status 200）。前两台都挂时才轮到它.
+    /// </summary>
+    public const string ThirdCandidateUrl = "https://bsb.wuyuan.dev/";
+
+    /// <summary>
+    /// SponsorBlock 官方站：B 站视频本来就查不到，**不再占默认候选位**，只作为用户手选时的兜底.
     /// </summary>
     public const string OfficialUrl = "https://sponsor.ajay.app/";
 
     /// <summary>
-    /// 官方明文 HTTP 镜像：**只读兜底**，默认关闭，写入与 OTA 永远不走它.
+    /// v1 时代的裸域名（DNS 已死）。只做兼容：不进候选表，保留常量方便识别老配置/老缓存里的主机名.
     /// </summary>
-    public const string HttpMirrorUrl = "http://103.236.70.57:9876/";
+    public const string LegacyBarePrimaryUrl = "https://bsbsb.top/";
 
     /// <summary>
-    /// 上游仓库里的清单快照（CDN 直取），官方 OTA 全挂时用.
+    /// v1 时代的别名域名（已无 DNS 记录）。同样只做兼容，不进候选表.
+    /// </summary>
+    public const string LegacyAliasUrl = "https://bsbsb.cc/";
+
+    /// <summary>
+    /// 上游仓库里的清单快照（CDN 直取），官方 OTA 不可用时的来源.
+    /// <para>
+    /// 2026-12 起上游已迁到 <c>BilibiliSponsorBlock/plugin</c>（hanydd 那个库已删）；
+    /// 该快照当前是 <c>nodes: []</c>（上游暂时也没动态清单），所以它现在只用于「确认没有新清单」，
+    /// 不能当成失败 —— 见 <c>TryParseOtaPayload</c> 的空清单分支.
+    /// </para>
     /// </summary>
     public static readonly Uri UpstreamOtaFallbackUri =
-        new("https://cdn.jsdelivr.net/gh/hanydd/BilibiliSponsorBlock@master/ota/servers.json");
+        new("https://cdn.jsdelivr.net/gh/BilibiliSponsorBlock/plugin@master/ota/servers.json");
 
     /// <summary>
     /// 内置清单版本.
+    /// <para>
+    /// v2 = 节点表换成 prts.cc / mugendaimewtype.com / wuyuan.dev，去掉 ajay.app 与明文镜像。
+    /// 必须比 v1 大：OTA 只接受严格递增的版本，内置版本不长上去，老的动态清单会一直压着新表.
+    /// </para>
     /// </summary>
-    public const int BuiltInVersion = 1;
+    public const int BuiltInVersion = 2;
 
     /// <summary>
     /// 自定义地址长度上限（防手滑粘进去一整段配置）.
@@ -130,14 +153,17 @@ public sealed class SponsorServerRegistry
     public static readonly TimeSpan ManualRefreshMinInterval = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// 内置节点（顺序即优先级；HTTP 镜像排最后且要显式放行）.
+    /// 内置节点（顺序即优先级；全部 HTTPS，明文镜像已删）.
+    /// <para>
+    /// 三台都是 v2 官方部署：主站 → 同后端镜像 → 独立第三候选。ajay.app 不在表里（B 站查不到，
+    /// 只在用户手选官方站时才用）；v1 的两个裸域 DNS 已死，也不再占位.
+    /// </para>
     /// </summary>
     public static SponsorServerNode[] BuiltInNodes { get; } =
     [
-        new("official-primary", new Uri(PrimaryUrl), "primary"),
-        new("official-alias", new Uri(AliasUrl), "alias"),
-        new("official-sponsorblock", new Uri(OfficialUrl), "official"),
-        new("official-mirror", new Uri(HttpMirrorUrl), "mirror"),
+        new("prts-primary", new Uri(PrimaryUrl), "primary"),
+        new("mugendaimewtype-mirror", new Uri(MirrorUrl), "mirror"),
+        new("wuyuan-third", new Uri(ThirdCandidateUrl), "third"),
     ];
 
     private readonly TimeProvider _clock;
@@ -243,9 +269,13 @@ public sealed class SponsorServerRegistry
 
     /// <summary>
     /// 读接口（GET）的候选顺序：自定义地址独占；否则「健康 HTTPS → 冷却中 HTTPS → 健康 HTTP（仅放行时）→ 冷却 HTTP」.
+    /// <para>
+    /// v2 内置表里已经没有明文节点，所以 <paramref name="allowHttpMirrorFallback"/> 现在只是
+    /// 「老动态清单里若还留着 http 节点，要不要兜底」的开关，默认路径上不产生任何候选.
+    /// </para>
     /// </summary>
     /// <param name="customServerAddress">自定义地址（可为空）.</param>
-    /// <param name="allowHttpMirrorFallback">是否允许只读回退到明文镜像.</param>
+    /// <param name="allowHttpMirrorFallback">是否允许只读回退到明文镜像（v2 已无内置明文节点）.</param>
     /// <returns>候选基地址.</returns>
     public IReadOnlyList<Uri> GetReadCandidates(string? customServerAddress, bool allowHttpMirrorFallback)
     {
@@ -443,6 +473,7 @@ public sealed class SponsorServerRegistry
 
             var nodes = new List<SponsorServerNode>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var declared = nodesProp.GetArrayLength();
             foreach (var item in nodesProp.EnumerateArray())
             {
                 // 节点超上限直接判整份清单不可信：宁可继续用内置的，也不收一份被塞满的.
@@ -477,7 +508,17 @@ public sealed class SponsorServerRegistry
                 }
             }
 
-            if (nodes.Count == 0 || !nodes.Any(n => n.IsHttps))
+            // 空 nodes 不再是「无效清单」：2026-12 起上游的 ota/servers.json 就是 {"version":N,"nodes":[]}，
+            // 意思是「暂时没有动态清单，继续用内置表」。判成 Invalid 会让 fallback 路径全线落空、
+            // 日志里也分不清「拉不到」和「拉到了但没内容」——这两种要能分开.
+            // 但「声明了节点、却一个都没解析出来」仍然整份拒掉：那是格式坏掉或投毒的形态，不是空清单.
+            if (declared > 0 && nodes.Count == 0)
+            {
+                return false;
+            }
+
+            // 有节点却一个 HTTPS 都没有，同样整份拒掉.
+            if (nodes.Count > 0 && !nodes.Any(n => n.IsHttps))
             {
                 return false;
             }
@@ -540,7 +581,9 @@ public sealed class SponsorServerRegistry
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                _ = await RefreshFromOtaAsync(httpClient, allowFallbackSnapshot: allHttpsFailed, isManual: false, cts.Token);
+                // 快照回退**总是允许**：官方 /api/ota 现在稳定 503（连得上但明确不可用），
+                // 用 allHttpsFailed 当门槛等于永远不开这条分支（那要求「所有节点连不上」）。
+                _ = await RefreshFromOtaAsync(httpClient, allowFallbackSnapshot: true, isManual: false, cts.Token);
             }
             catch
             {
@@ -603,12 +646,27 @@ public sealed class SponsorServerRegistry
             }
         }
 
+        // 走到这里说明所有节点的 /api/ota 都没给出可用清单 —— 默认就该退到上游快照。
+        // 以前是「上一次全部 HTTPS 都失败」才允许，但官方 /api/ota 现在**稳定 503**（不是连不上，
+        // 是服务端明确不可用），那个条件永远不成立，fallback 分支等于死代码.
         if (allowFallbackSnapshot)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var bytes = await TryFetchOtaBytesAsync(httpClient, UpstreamOtaFallbackUri, cancellationToken);
             if (bytes is not null && TryParseOtaPayload(bytes, out var parsed) && parsed is not null)
             {
+                if (parsed.Nodes.Count == 0)
+                {
+                    // 上游快照是空的（当前就是这个状态）：算「连上了、没有新清单」，保留内置表，
+                    // 不判 Invalid、不当 Unreachable，并记一次成功以免每 6 小时无谓重试.
+                    lock (_gate)
+                    {
+                        _lastAutoSuccessUtc = _clock.GetUtcNow();
+                    }
+
+                    return new SponsorOtaRefreshResult(false, true, CurrentSnapshot.Version, "upstream-snapshot", "Empty");
+                }
+
                 var updated = TryApplySnapshot(parsed);
                 lock (_gate)
                 {
