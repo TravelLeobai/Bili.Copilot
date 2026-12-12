@@ -203,8 +203,47 @@ $cerPath = Join-Path $outDir "BiliCopilot.UI_${finalVersion}_x64.cer"
 [System.IO.File]::WriteAllBytes($cerPath, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 
 # ---------- 8. 回读验证 ----------
+# 包里必须真的躺着这些文件：少任何一个都是「装完功能静默失效」
+# （bilicopilot_native.dll 少了 = Rust 区间加速不生效；RIFE 模型少了 = 帧插值没模型；
+#   ffmpeg / visor / vapoursynth 少了 = 下载、滚动加速、超分静默降级）。
+# 这一层直接读 .msix 的 zip 条目，不看 payload 目录，防「拷贝完又漏进包」。
+$requiredEntries = @(
+    'BiliCopilot.UI.exe'
+    'BiliCopilot.UI.dll'
+    'AppxManifest.xml'
+    'resources.pri'
+    'Reactor.pri'
+    'coreclr.dll'
+    'bilicopilot_native.dll'
+    'onnxruntime.dll'
+    'DirectML.dll'
+    'Assets/libmpv/x64/libmpv-2.dll'
+    'Assets/libmpv/x64/onnxruntime.dll'
+    'Assets/libmpv/x64/onnxruntime_providers_shared.dll'
+    'Assets/libmpv/x64/DirectML.dll'
+    'Assets/libmpv/x64/libwhisper.dll'
+    'Assets/libmpv/x64/ggml.dll'
+    'Assets/libmpv/x64/ggml-base.dll'
+    'Assets/libmpv/x64/ggml-cpu.dll'
+    'Assets/libmpv/x64/models/rife.onnx'
+    'Assets/libmpv/x64/models/rife_lite.onnx'
+    'Assets/ffmpeg/x64/ffmpeg.exe'
+    'Assets/bbdown/x64/BBDown.exe'
+    'Assets/visor/x64/BiliCopilot.Visor.exe'
+    'Assets/basic-mpv.conf'
+    'Assets/Anime4K/Anime4K_Upscale_CNN_x2_M.glsl'
+    'Assets/WebPlayer/index.html'
+    'Assets/Logo/Square44x44Logo.scale-100.png'
+)
+$requiredPrefixes = @(
+    @{ prefix = 'vapoursynth/'; note = '帧插值便携运行时（VapourSynth + core.rife 插件 + 模型）' }
+)
+
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead($msixPath)
+$entryResults = [System.Collections.Generic.List[object]]::new()
+$prefixResults = [System.Collections.Generic.List[object]]::new()
+$missing = [System.Collections.Generic.List[string]]::new()
 try {
     $entry = $zip.GetEntry('AppxManifest.xml')
     $reader = New-Object System.IO.StreamReader($entry.Open())
@@ -225,7 +264,22 @@ try {
         }
     }
     $entryCount = $zip.Entries.Count
-    if (-not $zip.GetEntry('BiliCopilot.UI.exe')) { throw '包内缺少主程序 exe' }
+
+    foreach ($p in $requiredEntries) {
+        $e = $zip.GetEntry($p)
+        $present = [bool]$e
+        $entryResults.Add([pscustomobject]@{ path = $p; present = $present; bytes = $(if ($e) { $e.Length } else { 0 }) })
+        if (-not $present) { $missing.Add($p) }
+    }
+    foreach ($r in $requiredPrefixes) {
+        $hits = @($zip.Entries | Where-Object { $_.FullName -like "$($r.prefix)*" -and $_.Length -gt 0 })
+        $bytes = ($hits | Measure-Object -Property Length -Sum).Sum
+        $prefixResults.Add([pscustomobject]@{ prefix = $r.prefix; entries = $hits.Count; bytes = [long]$bytes; note = $r.note })
+        if ($hits.Count -eq 0) { $missing.Add("$($r.prefix)*（$($r.note)）") }
+    }
+    if ($missing.Count -gt 0) {
+        throw "MSIX 缺以下必备条目（装完会静默失效）：$($missing -join '; ')"
+    }
 }
 finally { $zip.Dispose() }
 
@@ -250,6 +304,12 @@ $report = [ordered]@{
     publisher = $publisher
     version = $finalVersion
     manifestChanges = $changes
+    requiredEntries = $entryResults
+    requiredPrefixes = $prefixResults
+    nativeDependencyCheck = [ordered]@{
+        allPresent = ($missing.Count -eq 0)
+        missing = @($missing)
+    }
     targetDeviceFamilies = @(
         foreach ($t in $deps.Elements($nsA + 'TargetDeviceFamily')) {
             $tn = $t.Attribute('Name').Value
@@ -284,6 +344,11 @@ Write-Host ''
 Write-Host "完成：$msixPath"
 Write-Host "  版本 $finalVersion / $identityName / $publisher；包内 $entryCount 项；$([math]::Round((Get-Item $msixPath).Length / 1MB, 1)) MB"
 Write-Host "  SHA256 $msixHash"
+Write-Host '  必备原生/资产条目（读 .msix 条目本身）：'
+foreach ($e in $entryResults) {
+    Write-Host ("    {0,-3} {1}" -f $(if ($e.present) { 'OK' } else { 'MISS' }), $e.path)
+}
+foreach ($p in $prefixResults) { Write-Host ("    {0,-3} {1}*（{2} 项 / {3} MB）" -f $(if ($p.entries -gt 0) { 'OK' } else { 'MISS' }), $p.prefix, $p.entries, [math]::Round($p.bytes / 1MB, 1)) }
 foreach ($c in $changes) { Write-Host "  清单变更 $($c.field): $($c.old) -> $($c.new)" }
 foreach ($t in $tdfPreserved) { Write-Host "  清单保留 $($t.name).MinVersion = $($t.minVersion)（地板以上，原样不动）" }
 if (-not $trusted) { Write-Warning '证书未被信任：安装需要先授权导入 .cer（见 msix-report.json）。本脚本未做任何安装/信任操作。' }
