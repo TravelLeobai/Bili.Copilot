@@ -152,6 +152,9 @@ public sealed partial class PlayerOverlay : PlayerControlBase
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+
+        // 互动弹幕（commandDanmaku）图层跟着播放进度走；与滚动弹幕面板互不干扰.
+        AttachCommandDanmaku(ViewModel);
         ApplyLiveHeaderAlignment();
         ViewModel.WarningOccurred -= OnWarningOccurred;
         ViewModel.WarningOccurred += OnWarningOccurred;
@@ -200,6 +203,7 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         _controlTimer.Stop();
         _cursorTimer.Tick -= OnCursorTimerTick;
         _cursorTimer.Stop();
+        AttachCommandDanmaku(null);
         SourceListView?.ItemsSource = default;
         SizeChanged -= OnOverlaySizeChanged;
         LivePanelControl.SizeChanged -= OnLivePanelSizeChanged;

@@ -85,6 +85,10 @@
             VerticalAlignment="Stretch"
             x:Load="{x:Bind ViewModel.IsDanmakuControlVisible, Mode=OneWay}"
             ViewModel="{x:Bind ViewModel.Danmaku, Mode=OneWay}" />
+        <danmaku:CommandDanmakuPanel
+            x:Name="CommandDanmakuLayer"
+            IsHitTestVisible="False"
+            Visibility="Collapsed" />
         <Rectangle
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
