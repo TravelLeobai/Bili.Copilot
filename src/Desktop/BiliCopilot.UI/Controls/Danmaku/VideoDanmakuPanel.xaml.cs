@@ -5,7 +5,10 @@ using BiliCopilot.UI.Services.Diagnostics;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Core;
 using Microsoft.Extensions.Logging;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
 using Richasy.BiliKernel.Models;
 using Richasy.Danmaku;
 using Richasy.Danmaku.Enums;
@@ -24,6 +27,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private DanmakuFrostMaster? _danmakuMaster;
     private DanmakuRenderer? _danmakuRenderer;
 
+    // 弹幕画布与「窗口所在显示器」的刷新率.
+    // Win2D 的画布默认按 1/60 秒一步推进（CanvasAnimatedControl.TargetElapsedTime），
+    // 在高刷屏上和屏幕刷新对不齐，看起来就是「按 60Hz 一跳一跳」；把步长对齐显示器周期，
+    // 弹幕才会跟着屏幕每帧平移（上游 ea18e16 的做法）. 60Hz 屏上目标值恰好等于 Win2D 的默认值，
+    // 不写属性、行为与改动前完全一致.
+    private CanvasAnimatedControl? _danmakuCanvas;
+    private AppWindow? _observedAppWindow;
+    private XamlRoot? _observedRoot;
+
     // 重建代号：只用于判断一份计时结果有没有过期，不参与渲染决策.
     private readonly DanmakuRebuildGeneration _rebuildGeneration = new();
 
@@ -38,10 +50,13 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         // 计时埋点：弹幕面板首次加载（渲染器/图层创建）耗时.
+        // 先挂观察者再建渲染器：建画布时就要按当前显示器定步长，不能等下一次窗口事件.
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        AttachHostObservers();
         ReloadRenderer();
         ResetDanmakuStyle();
         stopwatch.Stop();
+
         Serilog.Log.Information(
             "计时[{Group}] 视频弹幕面板首次加载：{Elapsed:F2} ms",
             App.DeferContextFlyoutEnabled ? "defer" : "baseline",
@@ -50,6 +65,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void ReloadRenderer()
     {
+        // 换渲染器时 RootGrid 会被清空重建：旧画布一律作废，只在建出 Win2D 画布时重新取.
+        _danmakuCanvas = null;
         var type = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
         if (type == DanmakuRendererType.DirectX && _danmakuRenderer == null)
         {
@@ -58,12 +75,19 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         else if (type == DanmakuRendererType.Win2D && _danmakuMaster == null)
         {
             _danmakuMaster = new DanmakuFrostMaster(RootGrid);
+
+            // 弹幕内核把 CanvasAnimatedControl 塞进 RootGrid，步长由本面板管（见 SyncDanmakuFrameRate）.
+            _danmakuCanvas = RootGrid.Children.OfType<CanvasAnimatedControl>().FirstOrDefault();
+            SyncDanmakuFrameRate(announce: true);
         }
     }
 
     /// <inheritdoc/>
     protected override void OnControlUnloaded()
     {
+        DetachHostObservers();
+        _danmakuCanvas = null;
+
         if (ViewModel is not null)
         {
             ViewModel.RequestClearDanmaku -= OnRequestClearDanmaku;
@@ -153,6 +177,148 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     ViewModel.Redraw("renderer");
                 }
             });
+        }
+    }
+
+    /// <summary>
+    /// 盯住「窗口在哪块屏、那块屏什么模式」的两条信号.
+    /// <para>
+    /// <see cref="XamlRoot.Changed"/> 覆盖缩放/尺寸变化（换屏后 DPI 不同一定触发）；
+    /// <see cref="AppWindow.Changed"/> 覆盖窗口移动、改大小与切全屏——其中位置变化是
+    /// 「两块屏 DPI 相同、XamlRoot 不会通知」时唯一的换屏信号.
+    /// </para>
+    /// </summary>
+    private void AttachHostObservers()
+    {
+        _observedRoot = XamlRoot;
+        if (_observedRoot is not null)
+        {
+            _observedRoot.Changed += OnXamlRootChanged;
+        }
+
+        TryObserveAppWindow();
+    }
+
+    /// <summary>
+    /// 挂上「窗口位置/大小/Presenter」这条信号.
+    /// <para>
+    /// 岛环境（<see cref="XamlRoot.ContentIslandEnvironment"/>）有可能比 Loaded 晚一拍才就绪，
+    /// 所以这里允许重复调用：每次只在不欠账的时候补挂一次，挂上就不再挂.
+    /// </para>
+    /// </summary>
+    private void TryObserveAppWindow()
+    {
+        if (_observedAppWindow is not null || XamlRoot?.ContentIslandEnvironment is not { } environment)
+        {
+            return;
+        }
+
+        try
+        {
+            _observedAppWindow = AppWindow.GetFromWindowId(environment.AppWindowId);
+        }
+        catch (Exception ex)
+        {
+            // 岛环境已失效（窗口正关）：只丢了「换屏」这条更细的信号，XamlRoot.Changed 还在.
+            Serilog.Log.Debug(ex, "DANMAKU | 取 AppWindow 失败，只保留 XamlRoot 换屏信号");
+        }
+
+        if (_observedAppWindow is not null)
+        {
+            _observedAppWindow.Changed += OnAppWindowChanged;
+        }
+    }
+
+    private void DetachHostObservers()
+    {
+        if (_observedRoot is not null)
+        {
+            _observedRoot.Changed -= OnXamlRootChanged;
+            _observedRoot = null;
+        }
+
+        if (_observedAppWindow is not null)
+        {
+            _observedAppWindow.Changed -= OnAppWindowChanged;
+            _observedAppWindow = null;
+        }
+    }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+        => SyncDanmakuFrameRate();
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange)
+        {
+            SyncDanmakuFrameRate();
+        }
+    }
+
+    /// <summary>
+    /// 把 Win2D 画布的步长同步成「窗口所在显示器」的刷新周期.
+    /// <para>
+    /// 60Hz 屏上算出来的周期就是 <c>CanvasAnimatedControl.TargetElapsedTime</c> 的默认值（1/60 秒），
+    /// 这里判等后直接返回 —— 不写属性、不打断画布循环，行为与改动前逐字一致。
+    /// 高刷屏上才真的变成每帧一步。拿不到显示器信息时 <see cref="DisplayRefreshRateHelper"/>
+    /// 回落 60Hz，同样退化成旧行为。只有读数真的变了才写，避免窗口抖动时反复重置画布时钟.
+    /// </para>
+    /// <para>
+    /// 判等留 0.1ms 容差：同一个档位（16.6667ms）在 Win2D 里可能以 tick 取整存成 166666/166667，
+    /// 精确相等会把「同一档」当成变化、白写一次属性.
+    /// </para>
+    /// </summary>
+    /// <param name="announce">建画布时打一行「本次生效多少 Hz」，方便真机/日志核对功能有没有接上.</param>
+    private void SyncDanmakuFrameRate(bool announce = false)
+    {
+        if (_danmakuCanvas is null)
+        {
+            return;
+        }
+
+        // 岛环境晚就绪时，借这次同步补挂窗口信号（挂上之后不再重复）.
+        TryObserveAppWindow();
+
+        var hz = DisplayRefreshRateHelper.GetRefreshRate(GetHostWindowHandle());
+        var period = TimeSpan.FromSeconds(1d / hz);
+        var delta = Math.Abs((_danmakuCanvas.TargetElapsedTime - period).TotalMilliseconds);
+        if (delta < 0.1)
+        {
+            if (announce)
+            {
+                // 60Hz 屏走的就是这一支：一行日志、零属性写入.
+                Serilog.Log.Information("DANMAKU | frame-rate hz={Hz} (canvas default)", hz);
+            }
+
+            return;
+        }
+
+        _danmakuCanvas.TargetElapsedTime = period;
+
+        // 只在真变时写一行：换屏/改显示模式本来就是低频事件.
+        Serilog.Log.Information("DANMAKU | frame-rate hz={Hz}", hz);
+    }
+
+    /// <summary>
+    /// 取本控件所在窗口的句柄（拿不到就返回 0，刷新率按 60Hz 处理）.
+    /// </summary>
+    private nint GetHostWindowHandle()
+    {
+        try
+        {
+            if (_observedAppWindow is not null)
+            {
+                return Win32Interop.GetWindowFromWindowId(_observedAppWindow.Id);
+            }
+
+            var windowId = XamlRoot?.ContentIslandEnvironment?.AppWindowId;
+            return windowId is { } id ? Win32Interop.GetWindowFromWindowId(id) : 0;
+        }
+        catch (Exception ex)
+        {
+            // 窗口正在销毁/岛环境还没就绪：按 60Hz 走，不影响弹幕本身.
+            Serilog.Log.Debug(ex, "DANMAKU | 取窗口句柄失败，帧步长按 60Hz 处理");
+            return 0;
         }
     }
 
