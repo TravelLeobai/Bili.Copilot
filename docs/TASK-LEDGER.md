@@ -531,3 +531,10 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 **5. 环境教训（写死）**
 - **多包并存时用 AUMID 启动无法保证测的是哪个进程**：一次基线跑出现「两个 `BiliCopilot.UI` + 一个 `hwnd=0`」，而机器上同时注册着 `Dev 1.21.0.1` / `T108 9.0.8.1` / `T68 1.21.0.68` 三个包 → 该轮数据作废。**开跑前先清空全部 `BiliCopilot.UI` 并确认 `Get-Process` 为空，再起单一身份。**
 - 该轮的作废数据没有进任何结论——这条比多跑三轮更值。
+
+### 互动弹幕验证：出包产物已就绪（2026-12-13 00:50）
+
+- 构建产物：`E:\build-temp-dsh\wt-hotfix\src\_build\x64\Debug\BiliCopilot.UI\bin`（`BiliCopilot.UI.dll` = **00:26:23**，对应 `9616308` 整解构建 0 error；`models` 2 个 `.onnx` 在、`bilicopilot_native.dll` 在）。
+- **不需要重新构建**即可出包：`tools\register-app.ps1 -BinDir <上面的 bin> -NewVersion 1.22.0.0`（TEMP/TMP 先指 `E:\temp`）。
+- 该包相对此前已注册的 `Dev 1.21.0.1` 多出：互动弹幕**字段号修复**（extra=9/idStr=10）、零长度 LEN 修正、t108 激活兜底。
+- **当前已注册三包**（`Dev 1.21.0.1` / `T108 9.0.8.1` / `T68 1.21.0.68`）——验证前必须先清空全部 `BiliCopilot.UI` 并确认 `Get-Process` 为空，否则重演「双进程 + hwnd=0」污染。
