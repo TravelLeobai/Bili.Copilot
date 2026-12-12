@@ -1,15 +1,13 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Settings;
-using BiliCopilot.UI.Models.Constants;
-using BiliCopilot.UI.Toolkits;
-using Richasy.WinUIKernel.Share.Toolkits;
-using Microsoft.UI.Xaml.Controls;
-using BiliCopilot.UI.ViewModels.View;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using BiliCopilot.UI.ViewModels.View;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace BiliCopilot.UI.Reactor;
@@ -17,11 +15,37 @@ namespace BiliCopilot.UI.Reactor;
 /// <summary>
 /// 使用 Reactor 重写的设置页面外壳.
 /// 分组标题与滚动容器由 Reactor 声明式渲染，具体设置项复用原有设置控件.
+/// <para>
+/// 设置控件按需构造（上游 15fd07c 的延迟加载思路）：原来构造函数一次性 new 出 16 个设置控件，
+/// 进设置页就要把「网络/通用/关于」等折在下面的分区全部建出来（每个控件都有自己的模板/绑定/Loaded）。
+/// 这里改成先铺前 <see cref="InitialRealized"/> 个条目，滚到接近底部或视口没填满时再按批补，
+/// 控件实例首次挂载时才构造、之后常驻缓存（不回收，Loaded 只跑一次）.
+/// </para>
 /// </summary>
 public sealed class SettingsShell : Component
 {
+    /// <summary>首次进入设置页先铺出来的条目数（含分组标题）。</summary>
+    private const int InitialRealized = 8;
+
+    /// <summary>每次补铺的条目数。</summary>
+    private const int GrowBatch = 6;
+
+    /// <summary>距底部小于该像素（或内容不足一屏）时补铺下一批。</summary>
+    private const double GrowThreshold = 400d;
+
     private readonly SettingsPageViewModel _viewModel;
-    private readonly List<FrameworkElement> _appControls = new();
+
+    /// <summary>有序条目表：分组标题或设置控件工厂。构造时只建表，不构造控件。</summary>
+    private readonly List<Entry> _entries;
+
+    /// <summary>已构造的设置控件缓存（按控件 Key），只增不回收。</summary>
+    private readonly Dictionary<string, FrameworkElement> _controlCache = new();
+
+    private ScrollView? _scrollView;
+    private DispatcherQueue? _dispatcher;
+    private int _realizedCount;
+    private Action<int>? _setRealizedCount;
+    private bool _growTickQueued;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsShell"/> class.
@@ -29,31 +53,52 @@ public sealed class SettingsShell : Component
     public SettingsShell(SettingsPageViewModel viewModel)
     {
         _viewModel = viewModel;
-        _appControls.AddRange(new FrameworkElement[]
+        _entries = new List<Entry>
         {
-            new PlayerControlSettingControl(),
-            new PlayerBehaviorSettingControl(),
-            new MpvExtraSettingControl(),
-            new ScreenshotSettingControl(),
-            new DownloadSettingControl(),
-            new ThemeSettingControl(),
-            new LayoutSettingSection(),
-            new CacheSettingControl(),
-            new NavigationSettingControl(),
-            new ScrollSettingControl(),
-            new NotificationSettingControl(),
-            new LoggerSettingControl(),
-            new AboutSettingControl(),
-            new ProxySettingControl(),
-            new AdSkipSettingControl(),
-            new QualityUnlockSettingControl(),
-        });
+            new("播放器", null, null),
+            new(null, () => new PlayerControlSettingControl(), "settings-PlayerControlSettingControl"),
+            new(null, () => new PlayerBehaviorSettingControl(), "settings-PlayerBehaviorSettingControl"),
+            new(null, () => new MpvExtraSettingControl(), "settings-MpvExtraSettingControl"),
+            new(null, () => new ScreenshotSettingControl(), "settings-ScreenshotSettingControl"),
+            new(null, () => new DownloadSettingControl(), "settings-DownloadSettingControl"),
+            new("自动化", null, null),
+            new(null, () => new AdSkipSettingControl(), "settings-AdSkipSettingControl"),
+            new("网络与加速", null, null),
+            new(null, () => new ProxySettingControl(), "settings-ProxySettingControl"),
+            new(null, () => new QualityUnlockSettingControl(), "settings-QualityUnlockSettingControl"),
+            new("通用", null, null),
+            new(null, () => new ThemeSettingControl(), "settings-ThemeSettingControl"),
+            new(null, () => new LayoutSettingSection(), "settings-LayoutSettingSection"),
+            new(null, () => new CacheSettingControl(), "settings-CacheSettingControl"),
+            new(null, () => new NavigationSettingControl(), "settings-NavigationSettingControl"),
+            new(null, () => new ScrollSettingControl(), "settings-ScrollSettingControl"),
+            new(null, () => new NotificationSettingControl(), "settings-NotificationSettingControl"),
+            new(null, () => new LoggerSettingControl(), "settings-LoggerSettingControl"),
+            new("关于", null, null),
+            new(null, () => new AboutSettingControl(), "settings-AboutSettingControl"),
+        };
     }
 
     /// <inheritdoc/>
     public override Element Render()
     {
         UseObservableTree(_viewModel);
+        var (realizedCount, setRealizedCount) = UseState(InitialRealized);
+
+        // 滚动回调与补铺 tick 都在 Render 之外跑，读字段拿最新值；setter 每轮同步.
+        _realizedCount = realizedCount;
+        _setRealizedCount = setRealizedCount;
+        _dispatcher = DispatcherQueue.GetForCurrentThread();
+
+        // 内容不足一屏时 ViewChanged 不会持续触发，靠这条按 realizedCount 触发的 effect
+        // 排一个低优先级 tick 复查「视口填满没」，形成自动补铺链，直到铺满或内容溢出视口.
+        UseEffect(
+            () =>
+            {
+                QueueGrowTick();
+                return () => { };
+            },
+            realizedCount);
 
         var header = Grid(
             columns: [GridSize.Star()],
@@ -62,33 +107,36 @@ public sealed class SettingsShell : Component
             .Height(56)
             .Padding(16, 0);
 
-        // 用类型找控件，别再靠下标：删掉一个分区后下标会整体错位，进设置页直接越界崩溃.
-        var children = new List<Element>
+        var children = new List<Element>();
+        var take = Math.Min(realizedCount, _entries.Count);
+        for (var i = 0; i < take; i++)
         {
-            SectionTitle("播放器"),
-            Control<PlayerControlSettingControl>(),
-            Control<PlayerBehaviorSettingControl>(),
-            Control<MpvExtraSettingControl>(),
-            Control<ScreenshotSettingControl>(),
-            Control<DownloadSettingControl>(),
-            SectionTitle("自动化"),
-            Control<AdSkipSettingControl>(),
-            SectionTitle("网络与加速"),
-            Control<ProxySettingControl>(),
-            Control<QualityUnlockSettingControl>(),
-            SectionTitle("通用"),
-            Control<ThemeSettingControl>(),
-            Control<LayoutSettingSection>(),
-            Control<CacheSettingControl>(),
-            Control<NavigationSettingControl>(),
-            Control<ScrollSettingControl>(),
-            Control<NotificationSettingControl>(),
-            Control<LoggerSettingControl>(),
-            SectionTitle("关于"),
-            Control<AboutSettingControl>(),
-        };
+            var entry = _entries[i];
+            children.Add(entry.Title is not null
+                ? SectionTitle(entry.Title)
+                : Control(entry));
+        }
 
-        var body = ScrollView(VStack(4, [.. children]).Padding(16, 0));
+        var body = ScrollView(VStack(4, [.. children]).Padding(16, 0))
+            .OnMountAdd(element =>
+            {
+                if (element is ScrollView scroll)
+                {
+                    _scrollView = scroll;
+                    scroll.ViewChanged += OnScrollViewChanged;
+                }
+            })
+            .OnUnmountAdd(element =>
+            {
+                if (element is ScrollView scroll)
+                {
+                    scroll.ViewChanged -= OnScrollViewChanged;
+                    if (ReferenceEquals(_scrollView, scroll))
+                    {
+                        _scrollView = null;
+                    }
+                }
+            });
 
         return Grid(
             columns: [GridSize.Star()],
@@ -96,15 +144,69 @@ public sealed class SettingsShell : Component
             header.Grid(row: 0),
             body.Grid(row: 1));
     }
+
     private static Element SectionTitle(string text)
         => TextBlock(text).FontSize(13).SemiBold().Margin(0, 12, 0, 4);
 
-    private Element Control<TControl>()
-        where TControl : FrameworkElement
+    private Element Control(Entry entry)
         => new XamlHostElement(
-            () => _appControls.OfType<TControl>().First(),
-            _ => { });
+            () => GetOrCreateControl(entry),
+            _ => { })
+            .WithKey(entry.ControlKey!);
+
+    private FrameworkElement GetOrCreateControl(Entry entry)
+    {
+        if (!_controlCache.TryGetValue(entry.ControlKey!, out var control))
+        {
+            control = entry.Factory!();
+            _controlCache[entry.ControlKey!] = control;
+        }
+
+        return control;
+    }
+
+    private void OnScrollViewChanged(ScrollView sender, object args)
+        => TryGrow();
+
+    private void QueueGrowTick()
+    {
+        if (_growTickQueued || _dispatcher is null)
+        {
+            return;
+        }
+
+        _growTickQueued = true;
+        if (!_dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            _growTickQueued = false;
+            TryGrow();
+        }))
+        {
+            _growTickQueued = false;
+        }
+    }
+
+    private void TryGrow()
+    {
+        // 卸载后 _scrollView 被置空，tick 即便排到了也不该再驱动重绘.
+        if (_setRealizedCount is null || _scrollView is null || _realizedCount >= _entries.Count)
+        {
+            return;
+        }
+
+        var scroll = _scrollView;
+        if (scroll.ScrollableHeight - scroll.VerticalOffset < GrowThreshold)
+        {
+            var next = Math.Min(_realizedCount + GrowBatch, _entries.Count);
+            if (next != _realizedCount)
+            {
+                // 先落字段再 setter：同一拍里 ViewChanged 与 tick 可能都进来，避免重复增长.
+                _realizedCount = next;
+                _setRealizedCount(next);
+            }
+        }
+    }
+
+    /// <summary>有序条目：分组标题（Title 非空）或设置控件（Factory + ControlKey 非空）。</summary>
+    private readonly record struct Entry(string? Title, Func<FrameworkElement>? Factory, string? ControlKey);
 }
-
-
-
