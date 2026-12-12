@@ -167,6 +167,11 @@ public sealed partial class PlayerViewModel
         }
 
         _clientLifetime = new CancellationTokenSource();
+
+        // 新的一代 = 新的闸门：把「已封」状态打开。释放流程会「换代（开闸）→ 封闸 → 排空 → 拆」，
+        // 重建流程则是「换代（开闸）→ 封闸 → 拆旧 surface → 新建 client（再换代 = 再开闸）」，
+        // 不开闸的话新 client 建起来之后每个调用都会被 released 短路.
+        OpenKernelGate();
         logger.LogInformation("mpv client 换代：gen={Generation}（{Reason}），旧 token 已取消", generation, reason);
         return generation;
     }
@@ -184,6 +189,16 @@ public sealed partial class PlayerViewModel
         if (client is null || client.IsDisposed || generation != _clientGeneration)
         {
             CountSkipped(what, client is null ? "null" : client.IsDisposed ? "disposed" : "stale-generation");
+            return false;
+        }
+
+        // 记进「在飞计数」：守卫只能挡住**之后**进来的调用，挡不住**已经在跑**的那个闭包
+        // （t81：拦下=0 吞异常=0 却仍然 AV）。释放流程要靠这个计数等在飞的调用真的返回再销毁句柄.
+        // 闸门已封（正在销毁句柄）时这里直接放弃：报 released 而不是 stale-generation，
+        // 因为这是「释放流程已经走到销毁」而不是「换了一代」.
+        if (!TryEnterKernelCall())
+        {
+            CountSkipped(what, "released");
             return false;
         }
 
@@ -211,6 +226,10 @@ public sealed partial class PlayerViewModel
             // 原生层其它怪错误（含 SEH 转成的托管异常）也不能让它冒到线程池顶部把进程带走.
             CountSwallowed(what, ex.GetType().Name, ex);
             return false;
+        }
+        finally
+        {
+            ExitKernelCall();
         }
 
         if (generation != _clientGeneration)
@@ -240,6 +259,12 @@ public sealed partial class PlayerViewModel
             return default;
         }
 
+        if (!TryEnterKernelCall())
+        {
+            CountSkipped(what, "released");
+            return default;
+        }
+
         try
         {
             var result = await action(client).ConfigureAwait(true);
@@ -254,6 +279,10 @@ public sealed partial class PlayerViewModel
         {
             CountSwallowed(what, ex.GetType().Name, ex);
             return default;
+        }
+        finally
+        {
+            ExitKernelCall();
         }
     }
 }

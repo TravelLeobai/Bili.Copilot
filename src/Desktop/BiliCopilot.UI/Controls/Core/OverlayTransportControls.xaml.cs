@@ -152,17 +152,21 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
 
     private async void OnPlayPauseButtonClick(object sender, RoutedEventArgs e)
     {
+        // t94：一律走 ViewModel 的守卫包装。控件层的 async void 回调（含下面的
+        // DispatcherTimer 回声与点击）可能在播放器 ViewModel 已经 Dispose、mpv 句柄
+        // 已经销毁之后才跑到这里 —— 直接摸 Client 就是给线程池闭包递一个悬空句柄
+        // （t81 21:42 的 MpvNative.SetProperty ← SetCurrentPositionAsync 就是这么撞的）。
         if (ViewModel.Player.PlaybackState is MpvPlayerState.Playing)
         {
-            await ViewModel.Client!.PauseAsync();
+            await ViewModel.PauseClientAsync();
         }
         else if (ViewModel.Player.PlaybackState is MpvPlayerState.Paused)
         {
-            await ViewModel.Client!.ResumeAsync();
+            await ViewModel.ResumeClientAsync();
         }
         else if (ViewModel.Player.PlaybackState is MpvPlayerState.End)
         {
-            await ViewModel.Player.ReplayAsync();
+            await ViewModel.ReplayClientAsync();
         }
     }
 
@@ -286,7 +290,7 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
         _speedChangeList.Clear();
         if (Math.Abs(lastSpeed - ViewModel.Player.PlaybackRate) > 0.1)
         {
-            await ViewModel.Client!.SetSpeedAsync(lastSpeed);
+            await ViewModel.SetSpeedClientAsync(lastSpeed);
             CheckSpeedButtonState();
         }
 
@@ -307,11 +311,13 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
 
             if (ViewModel.Player.PlaybackState is MpvPlayerState.End)
             {
-                await ViewModel.Player.ReplayAsync(lastProgress);
+                await ViewModel.ReplayClientAsync(lastProgress);
             }
             else
             {
-                await ViewModel.Client!.SetCurrentPositionAsync(lastProgress);
+                // 这一处是 t81 崩溃调用点之一（MpvNative.SetProperty ← SetCurrentPositionAsync）：
+                // 拖动进度条的 0.5 秒去抖计时器比播放器窗口活得久，关窗后仍可能跑到这里。
+                await ViewModel.SeekClientAsync(lastProgress);
             }
         }
 
@@ -384,7 +390,7 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
         _speedChangeTimer.Stop();
         if (Math.Abs(speed - ViewModel.Player.PlaybackRate) > 0.1)
         {
-            await ViewModel.Client!.SetSpeedAsync(speed);
+            await ViewModel.SetSpeedClientAsync(speed);
         }
         else
         {

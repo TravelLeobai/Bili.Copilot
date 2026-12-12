@@ -129,41 +129,34 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             Connector.PropertiesUpdated -= OnConnectorPropertiesUpdated;
         }
 
-        // 顺序很重要：先拆 PlayerSurface（它持有 vo/窗口输出），再拆 Client。
-        // 反过来做过——先 dispose client 再 dispose surface——surface 释放时会去碰
-        // 一个已经拆掉的 client，表现就是关窗卡住或直接崩.
-        if (Player is not null)
+        // 顺序很重要（t94 定下的释放契约，t89 的安全释放接在同一条链上）：
+        //   ① 先让 mpv 停下——t29 观察到的原始安全前提：不要在 core 还忙着 loadfile/解码时 destroy；
+        //   ② 关闸 + 排空——守卫（ClientGuard）只挡「之后」进来的调用，挡不住**已经在线程池里跑**的闭包，
+        //      而内核从不作废 _handle（MpvClient._handle 是裸指针 struct，DisposeAsync 只 mpv_destroy），
+        //      所以 mpv_destroy 之前必须等在飞的内核调用返回，见 PlayerViewModel.KernelQuiesce.cs；
+        //   ③ 再拆 surface（它内部就是 mpv_destroy）→ 兜底拆 client。
+        // 反过来做（先 client 后 surface）surface 释放时会碰一个已经拆掉的 client，表现是关窗卡住或直接崩.
+        //
+        // 有界等待：stop 卡住也不能拦住关窗，超时就照原流程往下拆.
+        if (Client?.IsDisposed == false && Player is not null)
         {
-            Player.PropertyChanged -= OnPlayerPropertyChanged;
             try
             {
-                await Player.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+                Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "dispose-stop-begin");
+                await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync)).WaitAsync(TimeSpan.FromSeconds(2));
+                Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "dispose-stop-end");
             }
             catch (Exception ex)
             {
-                Services.PlayerLifecycle.Log("dispose", $"PlayerVM#{LifecycleId}", $"surface dispose failed: {ex.GetType().Name}");
+                // 超时 / 已换代 / client 已释放都只是「没停成」，继续拆.
+                Services.PlayerLifecycle.Log("dispose", $"PlayerVM#{LifecycleId}", $"stop before dispose skipped: {ex.GetType().Name}");
             }
         }
 
-        if (Client?.IsDisposed == false)
+        if (!await ReleaseMpvAsync("VM Dispose"))
         {
-            Client.ErrorOccurred -= OnClientErrorOccurred;
-            Client.CacheStateChanged -= OnClientCacheStateChanged;
-            // 句柄跟着 client 一起作废：不清掉的话下次会拿着旧 handle 去读属性.
-            _cacheBridge = null;
-            _cacheStateReader.Reset();
-
-            // 先把这一代的调用全部作废（取消 token + 代号递增），再 Dispose：
-            // 内核在线程池里还排着 fire-and-forget 的 mpv 调用，直接 Dispose 会让它们撞空句柄（原生 c0000005）.
-            BumpClientGeneration("释放 mpv client");
-            try
-            {
-                await Client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-            }
-            catch (Exception ex)
-            {
-                Services.PlayerLifecycle.Log("dispose", $"PlayerVM#{LifecycleId}", $"client dispose failed: {ex.GetType().Name}");
-            }
+            // 排空超时：这次故意不销毁句柄（延后拆除已经挂好），继续做与 mpv 无关的收尾.
+            Services.PlayerLifecycle.Log("dispose", $"PlayerVM#{LifecycleId}", "mpv handle kept alive (drain timeout)");
         }
 
         if (Window?.IsDisposed == false)
@@ -664,6 +657,22 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                     await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
                 }
                 Services.PlayerLifecycle.Log("detach", $"PlayerVM#{LifecycleId}", "dispose old surface", withStack: true);
+
+                // t94 释放契约（与 VM Dispose 同一条链，见 PlayerViewModel.KernelQuiesce.cs）：
+                // 拆 surface 就是 mpv_destroy，之前必须先关闸 + 等在飞的内核调用返回，
+                // 否则正在跑的闭包会拿被销毁的 mpv_handle 去 SetOption（原生 c0000005）.
+                BumpClientGeneration("拆旧 surface 重建");
+                if (!await QuiesceKernelAsync("拆旧 surface 重建"))
+                {
+                    // 排空超时还硬拆就是拿进程赌：这次放弃重建，把现有 surface 保回去继续用，
+                    // 让用户重开播放窗口来恢复（比崩进程可接受，也不会出现「两个 surface 抢一个 client」）.
+                    logger.LogError("拆旧 surface 前排空超时：放弃本次重组，沿用现有 mpv 实例");
+                    Player.PropertyChanged += OnPlayerPropertyChanged;
+                    ErrorMessage = "播放器重组超时，已保留当前实例；画面异常请重开播放窗口";
+                    IsConnecting = false;
+                    return;
+                }
+
                 Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "surface-dispose-begin");
                 await Player.DisposeAsync();
                 Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "surface-dispose-end");
@@ -747,7 +756,15 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             {
                 // mpv 建实例偶尔会卡死（同一窗口里连着换视频时实测过，45 秒都不返回，
                 // 界面就一直白屏+连接中）。给个上限，超时就走网页播放器，别让用户干等.
-                await Player.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+                //
+                // t94：WaitAsync 只取消**等待**、不取消**工作**。超时/取消之后这条 InitializeAsync
+                // 还在线程池上继续跑（它内部接着 await Client.PlayAsync → 一串 Task.Run(SetOption)），
+                // 而释放流程会把 client 连句柄一起 mpv_destroy —— 那条链的下一格闭包就撞悬空句柄
+                // （t81 21:37 的 MpvNative.SetOption ← MpvClient.<PlayAsync>b__5 正是它）。
+                // 所以先把原始 task 记下来，释放前等它跑完（见 PlayerViewModel.KernelQuiesce.cs）.
+                var mpvInitTask = Player.InitializeAsync();
+                TrackMpvInitTask(mpvInitTask);
+                await mpvInitTask.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
                 logger.LogInformation("初始化：播放器就绪");
 
                 // 真起来了就说明这条路没毒：把会话级毒化清掉（上次超时可能只是那一个媒体地址的问题）.
@@ -862,8 +879,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             if (reusePlayer && Player is { IsWebEngine: false })
             {
                 // 复用路径：解析器已经指向新视频，让现有播放器按新源重新加载即可.
+                // 走守卫而不是 Player.ReplayAsync()：它内部是 Client.PlayAsync（一串线程池闭包），
+                // 关窗/回落时句柄一旦被销毁，闭包就撞悬空句柄（t94）。
                 logger.LogInformation("初始化：复用播放器重新加载媒体");
-                await Player.ReplayAsync();
+                await ReplayClientAsync("复用播放器重新加载");
             }
 
             if (UseWebEngine)

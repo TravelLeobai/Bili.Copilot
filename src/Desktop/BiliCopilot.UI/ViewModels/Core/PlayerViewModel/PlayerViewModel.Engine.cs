@@ -81,6 +81,19 @@ public sealed partial class PlayerViewModel
                     await TryInvokeClientAsync(c => c.StopAsync(), nameof(MpvClient.StopAsync));
                 }
 
+                // t94：`Player.DisposeAsync()` 内部就是 mpv_destroy。t81 真机两次崩溃（21:37 / 21:42）
+                // 都发生在「播放失败 → 这里回落网页播放器」这条路上：错误回调里放的 seek/replay
+                // 还在线程池里跑，句柄已经被销毁 → 原生 c0000005。所以先关闸再等在飞的调用返回。
+                BumpClientGeneration("回落网页播放器");
+                if (!await QuiesceKernelAsync("回落网页播放器"))
+                {
+                    // 排不空就别拆：拆了就是拿进程赌。放弃这次回落（用户看到错误页），保住进程.
+                    logger.LogError("回落到网页播放器前 mpv 排空超时：放弃本次回落，保留 mpv 实例（避免撞悬空句柄）");
+                    Player.PropertyChanged += OnPlayerPropertyChanged;
+                    ErrorMessage = "播放器卡住了，已停止释放流程；请重开播放窗口";
+                    return false;
+                }
+
                 try
                 {
                     await Player.DisposeAsync();

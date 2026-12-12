@@ -864,7 +864,9 @@ public sealed partial class PlayerViewModel
                     return;
                 }
 
-                await player.ReplayAsync();
+                // 同 ReplayClientAsync：内核错误回调里发起的重放也要走守卫，否则回落网页播放器
+                // 销毁句柄时它还在跑（t94 / t81 21:42 的 SetCurrentPositionAsync AV 就在这条链上）。
+                await ReplayClientAsync("首次播放失败重放");
                 return;
             }
 

@@ -306,7 +306,7 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
                     {
                         if (ViewModel.Player.PlaybackState == Richasy.MpvKernel.Core.Enums.MpvPlayerState.Playing)
                         {
-                            await ViewModel.Client!.PauseAsync();
+                            await ViewModel.PauseClientAsync();
                         }
 
                         var newPos = GetNewPosition();
@@ -334,7 +334,7 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
                             var newVolume = Math.Max(0, Math.Min(ViewModel.MaxVolume, currentVolume + volumeChange));
                             ViewModel.LastVolumeChangingTime = DateTimeOffset.Now;
                             ViewModel.IsVolumeChanging = true;
-                            await ViewModel.Client!.SetVolumeAsync(newVolume);
+                            await ViewModel.SetVolumeClientAsync(newVolume);
                         });
                     }
                 }
