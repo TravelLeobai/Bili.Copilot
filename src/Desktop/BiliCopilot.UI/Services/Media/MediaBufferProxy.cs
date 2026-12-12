@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
@@ -227,6 +228,14 @@ public sealed class MediaProxyRegistration : IDisposable
     internal object ProbeGate { get; } = new();
 
     internal MediaCacheLease Lease { get; }
+
+    /// <summary>
+    /// 这条登记的传输采样器（只观测，不参与任何决策）.
+    /// <para>
+    /// 视频与音频各自一条登记，所以采样也天然分开：谁慢只影响谁自己的样本.
+    /// </para>
+    /// </summary>
+    public RelayThroughputMeter Throughput { get; } = new();
 
     internal long LastAccessTicks => Volatile.Read(ref _lastAccessTicks);
 
@@ -1091,7 +1100,12 @@ public sealed class MediaBufferProxy : IDisposable
         {
             var blockIndex = (int)(position / blockSize);
             var offsetInBlock = (int)(position % blockSize);
-            var block = await GetBlockAsync(registration, blockIndex, ct);
+
+            // 采样：把「等上游出块」和「写进播放器 socket」分开计时。
+            // 只有分开，才能区分「CDN 慢」与「播放器不读」（下游背压）——这两类慢的处置完全不同.
+            var waitStarted = Stopwatch.GetTimestamp();
+            var (block, fromCache) = await GetBlockAsync(registration, blockIndex, ct);
+            var upstreamWait = Stopwatch.GetElapsedTime(waitStarted);
             if (block is null)
             {
                 // 拿不到就断开：让播放器自己重试（mpv 对断流会重连），不在这里编造数据.
@@ -1105,11 +1119,37 @@ public sealed class MediaBufferProxy : IDisposable
                 return;
             }
 
+            var writeStarted = Stopwatch.GetTimestamp();
             await stream.WriteAsync(block.AsMemory(offsetInBlock, take), ct);
+            var writeDuration = Stopwatch.GetElapsedTime(writeStarted);
+
+            registration.Throughput.RecordBlock(take, fromCache, upstreamWait, writeDuration);
+            if (!fromCache && registration.Throughput.TryBeginReport())
+            {
+                ReportThroughput(registration);
+            }
+
             position += take;
         }
 
         await stream.FlushAsync(ct);
+    }
+
+    /// <summary>
+    /// 每取若干块核一次采样结论，只在「刚变成上游受限」时记一条，不刷屏.
+    /// </summary>
+    private void ReportThroughput(MediaProxyRegistration registration)
+    {
+        var snapshot = registration.Throughput.Snapshot();
+        if (snapshot.Segments == 0)
+        {
+            return;
+        }
+
+        var transitioned = registration.Throughput.NoteNetworkLimitedTransition(snapshot);
+        LogMessage(
+            transitioned ? MediaProxyLogLevel.Information : MediaProxyLogLevel.Debug,
+            string.Create(CultureInfo.InvariantCulture, $"传输采样（{registration.Id[..6]}）：{snapshot}"));
     }
 
     /// <summary>
@@ -1120,19 +1160,20 @@ public sealed class MediaBufferProxy : IDisposable
     /// 下一次同一 range 的请求会重新开一条 flight 重新拉.
     /// </para>
     /// </summary>
-    private async Task<byte[]?> GetBlockAsync(MediaProxyRegistration registration, int blockIndex, CancellationToken ct)
+    /// <returns>块数据（拿不到为 null）与「是否来自本地缓存」.</returns>
+    private async Task<(byte[]? Block, bool FromCache)> GetBlockAsync(MediaProxyRegistration registration, int blockIndex, CancellationToken ct)
     {
         if (registration.Lease.TryGetBlock(blockIndex, out var cached))
         {
             registration.Lease.MarkServedFromCache(cached.Length);
-            return cached;
+            return (cached, true);
         }
 
         var key = string.Concat(registration.Id, "#", blockIndex.ToString(CultureInfo.InvariantCulture));
         var flight = JoinFlight(key, registration, blockIndex);
         try
         {
-            return await flight.Task.WaitAsync(ct);
+            return (await flight.Task.WaitAsync(ct), false);
         }
         catch (OperationCanceledException)
         {
@@ -1141,7 +1182,7 @@ public sealed class MediaBufferProxy : IDisposable
         catch (Exception ex)
         {
             LogMessage(MediaProxyLogLevel.Warning, "取块异常：" + ex.GetType().Name);
-            return null;
+            return (null, false);
         }
         finally
         {

@@ -25,6 +25,7 @@
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\NativeRangeMath.cs" Link="Product\NativeRangeMath.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaRangeCache.cs" Link="Product\MediaRangeCache.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaBufferProxy.cs" Link="Product\MediaBufferProxy.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\RelayThroughputMeter.cs" Link="Product\RelayThroughputMeter.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaUrlFingerprint.cs" Link="Product\MediaUrlFingerprint.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaSegmentIndex.cs" Link="Product\MediaSegmentIndex.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaPrefetchService.cs" Link="Product\MediaPrefetchService.cs" />
