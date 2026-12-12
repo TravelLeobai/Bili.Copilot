@@ -64,8 +64,9 @@ internal static class MpvSurfaceService
         }
 
         // 顺手保证穿透：布局/面板展开/全屏切换都会走到这里，client 换代重建出新窗口后
-        // 第一次布局就会重新设上（幂等，已设过不再发 SetWindowLongPtr）.
-        EnsureClickThroughOnWindow(mpv);
+        // 第一次布局就会重新设上（幂等，已设过不再发 SetWindowLongPtr）。
+        // 这里刻意用「所有 mpv 子窗口」，而不是上面选中的那一个：换代瞬间可能有两个窗口同时活着.
+        _ = EnsureClickThrough(playerWindow);
 
         var scale = rasterizationScale <= 0 ? 1d : rasterizationScale;
         var rightPx = (int)Math.Round(Math.Max(0, rightInsetDips) * scale);
@@ -76,57 +77,6 @@ internal static class MpvSurfaceService
     }
 
     /// <summary>
-    /// 让播放器窗口里的 mpv 画面子窗口不参与命中测试，鼠标消息穿透到下面的 XAML 岛.
-    /// <para>
-    /// 幂等，可以随便多调：已经设过就直接返回（<c>SetWindowLongPtr</c> 会给窗口所属线程发
-    /// <c>WM_STYLECHANGING</c>，没必要反复发）。找不到 mpv 子窗口时什么也不做
-    /// （网页播放器、mpv 还没建出窗口、窗口已销毁都属于这种情况）.
-    /// </para>
-    /// </summary>
-    /// <param name="playerWindow">播放器窗口句柄.</param>
-    /// <returns>本次调用后 mpv 子窗口是否处于穿透状态（找不到窗口时为 false）.</returns>
-    public static bool EnsureClickThrough(IntPtr playerWindow)
-    {
-        if (playerWindow == IntPtr.Zero)
-        {
-            return false;
-        }
-
-        var mpv = FindChildByClass(playerWindow, "mpv");
-        return mpv != IntPtr.Zero && EnsureClickThroughOnWindow(mpv);
-    }
-
-    private static bool EnsureClickThroughOnWindow(IntPtr mpv)
-    {
-        var handle = new HWND(mpv);
-        var exStyle = PInvoke.GetWindowLongPtr(handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
-        if ((exStyle & WsExTransparent) != 0)
-        {
-            // 已经设过：这是热路径（每次布局都调），别刷日志.
-            return true;
-        }
-
-        var updated = PInvoke.SetWindowLongPtr(handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, exStyle | WsExTransparent);
-        if ((updated & WsExTransparent) == 0)
-        {
-            // 失败也记一条：真机上如果穿透没生效，右键/左键问题会原样回来，这条是唯一的线索.
-            Serilog.Log.Warning(
-                "mpv 子窗口设点击穿透失败：hwnd={Hwnd:X} exStyle={Old:X} -> {New:X}",
-                mpv.ToInt64(),
-                (long)exStyle,
-                (long)updated);
-            return false;
-        }
-
-        Serilog.Log.Debug(
-            "mpv 子窗口已设点击穿透（t107）：hwnd={Hwnd:X} exStyle={Old:X} -> {New:X}",
-            mpv.ToInt64(),
-            (long)exStyle,
-            (long)updated);
-        return true;
-    }
-
-    /// <summary>
     /// 按右侧让出的宽度重新摆放 mpv 画面.
     /// </summary>
     /// <param name="playerWindow">播放器窗口句柄.</param>
@@ -134,6 +84,131 @@ internal static class MpvSurfaceService
     /// <param name="rasterizationScale">DPI 缩放（1.0 = 100%）.</param>
     public static void ApplyRightInset(IntPtr playerWindow, double rightInsetDips, double rasterizationScale = 1d)
         => ApplyInset(playerWindow, rightInsetDips, 0, rasterizationScale);
+
+    /// <summary>
+    /// 让播放器窗口里**所有** mpv 画面子窗口不参与命中测试，鼠标消息穿透到下面的 XAML 岛.
+    /// <para>
+    /// 为什么是「所有」：client 换代/重建的瞬间会同时存在两个 mpv core、各有一个 <c>class=mpv</c> 窗口
+    /// （t60 记录过）。只设当前选中的那一个，另一个仍然铺在上面吃鼠标，症状就是「设置了等于没设置」。
+    /// </para>
+    /// <para>
+    /// 幂等：逐个先读 exStyle，已带 <c>WS_EX_TRANSPARENT</c> 的直接跳过。
+    /// </para>
+    /// </summary>
+    /// <param name="playerWindow">播放器窗口句柄.</param>
+    /// <returns>是否所有找到的 mpv 子窗口都处于穿透状态（一个都没找到时为 false）.</returns>
+    public static bool EnsureClickThrough(IntPtr playerWindow)
+    {
+        if (playerWindow == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var children = FindChildrenByClass(playerWindow, "mpv");
+        if (children.Count == 0)
+        {
+            return false;
+        }
+
+        var all = true;
+        foreach (var child in children)
+        {
+            all &= EnsureClickThroughOnWindow(child);
+        }
+
+        return all;
+    }
+
+    /// <summary>
+    /// 给单个 mpv 子窗口设穿透，并**读回校验**。
+    /// <para>
+    /// 这里踩过一个坑（t107 真机日志 <c>exStyle=4 -&gt; 4</c>）：<c>SetWindowLongPtr</c> 返回的是**改之前**的值，
+    /// 不是改之后的值。旧写法拿返回值当「改后样式」判断，于是写入成功也会被判成失败、记一条误导性的
+    /// <c>[WRN] 设点击穿透失败</c>。现在一律写入后重新 <c>GetWindowLongPtr</c> 读回，并把
+    /// 改前/改后/返回值/GetLastError/类名/IsWindow 一起打进日志 —— 下一轮不用再猜。
+    /// </para>
+    /// </summary>
+    private static bool EnsureClickThroughOnWindow(IntPtr mpv)
+    {
+        if (mpv == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var live = IsWindow(mpv);
+        var className = ReadClassName(mpv);
+        if (!live)
+        {
+            Serilog.Log.Warning(
+                "mpv 子窗口设点击穿透跳过：hwnd={Hwnd:X} 已不是有效窗口（class={Class}，多半是换代后被销毁的旧 core）",
+                mpv.ToInt64(),
+                className);
+            return false;
+        }
+
+        var handle = new HWND(mpv);
+        var before = PInvoke.GetWindowLongPtr(handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        if ((before & WsExTransparent) != 0)
+        {
+            // 已经设过：这是热路径（每次布局都调），别刷日志.
+            return true;
+        }
+
+        Marshal.SetLastPInvokeError(0);
+        var previous = PInvoke.SetWindowLongPtr(handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, before | WsExTransparent);
+        var lastError = Marshal.GetLastWin32Error();
+
+        // 关键：读回校验。SetWindowLongPtr 的返回值是「改之前」的值，不能拿来判断成败.
+        var after = PInvoke.GetWindowLongPtr(handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        if ((after & WsExTransparent) != 0)
+        {
+            Serilog.Log.Information(
+                "mpv 子窗口已设点击穿透：hwnd={Hwnd:X} class={Class} exStyle {Before:X} -> {After:X}（SetWindowLongPtr 返回旧值 {Previous:X}，GetLastError={LastError}）",
+                mpv.ToInt64(),
+                className,
+                (long)before,
+                (long)after,
+                (long)previous,
+                lastError);
+            return true;
+        }
+
+        Serilog.Log.Warning(
+            "mpv 子窗口设点击穿透未生效：hwnd={Hwnd:X} class={Class} IsWindow={Live} exStyle {Before:X} -> {After:X}（SetWindowLongPtr 返回 {Previous:X}，GetLastError={LastError}，目标位=0x20）",
+            mpv.ToInt64(),
+            className,
+            live,
+            (long)before,
+            (long)after,
+            (long)previous,
+            lastError);
+        return false;
+    }
+
+    private static string ReadClassName(IntPtr hwnd)
+    {
+        var buffer = new StringBuilder(64);
+        _ = GetClassName(hwnd, buffer, buffer.Capacity);
+        return buffer.ToString();
+    }
+
+    private static List<IntPtr> FindChildrenByClass(IntPtr parent, string className)
+    {
+        var result = new List<IntPtr>(2);
+        _ = EnumChildWindows(
+            parent,
+            (handle, _) =>
+            {
+                if (string.Equals(ReadClassName(handle), className, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(handle);
+                }
+
+                return true;
+            },
+            IntPtr.Zero);
+        return result;
+    }
 
     /// <summary>
     /// 找出播放器窗口里的 mpv 画面子窗口.
@@ -196,6 +271,9 @@ internal static class MpvSurfaceService
 
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder name, int count);

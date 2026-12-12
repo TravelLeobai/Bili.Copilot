@@ -1203,8 +1203,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// <summary>
     /// 让 mpv 画面子窗口不参与命中测试（t107），鼠标消息交回 XAML 播放器面板。
     /// <para>
-    /// 幂等：每次先读 exStyle，已经带了 <c>WS_EX_TRANSPARENT</c> 就直接返回。带 <paramref name="retries"/>
-    /// 次有界重试，是因为 mpv 的子窗口由它自己创建，偶尔比 PlayAsync 返回晚一点；
+    /// 幂等：内部先读 exStyle，已经带了 <c>WS_EX_TRANSPARENT</c> 就直接返回。按 <see cref="ClickThroughRetryDelaysMs"/>
+    /// 逐级重试，因为 mpv 的子窗口由它自己创建、可能比 PlayAsync 返回晚，client 换代还会换新窗口；
     /// 重试用尽仍找不到窗口就静默结束（网页播放器、mpv 建不起来都属于这种正常情况）。
     /// </para>
     /// <para>
@@ -1212,8 +1212,15 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// 交互由 <c>PlayerInteractivePanel</c> 接管（左键 PlayPauseCommand、双击全屏、右键菜单、拖拽进度）。
     /// </para>
     /// </summary>
-    /// <param name="retries">剩余重试次数.</param>
-    private void EnsureMpvClickThrough(int retries = 2)
+    private void EnsureMpvClickThrough() => EnsureMpvClickThrough(0);
+
+    /// <summary>
+    /// 穿透设置的重试节奏（毫秒）。从「初始化就绪」起累计约 8.8 秒：
+    /// 覆盖 mpv 晚建窗口、以及播放真正开始后 video-reconfig 换窗口两种情况。
+    /// </summary>
+    private static readonly int[] ClickThroughRetryDelaysMs = [300, 1000, 2500, 5000];
+
+    private void EnsureMpvClickThrough(int stage)
     {
         var handle = Window?.Handle ?? IntPtr.Zero;
         if (handle == IntPtr.Zero)
@@ -1221,26 +1228,34 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             return;
         }
 
-        if (Services.MpvSurfaceService.EnsureClickThrough(handle) || retries <= 0)
+        if (Services.MpvSurfaceService.EnsureClickThrough(handle))
         {
             return;
         }
 
-        _ = RetryEnsureMpvClickThroughAsync(retries);
+        if (stage >= ClickThroughRetryDelaysMs.Length)
+        {
+            // 走到这里说明 8.8 秒内一直没找到可设的 mpv 子窗口：网页播放器/建不起来属正常，
+            // 但如果是 mpv 真在放却设不上，MpvSurfaceService 那边已经留了逐窗口的失败日志.
+            logger.LogDebug("mpv 点击穿透重试用尽（未找到可设置的 mpv 子窗口）");
+            return;
+        }
+
+        _ = RetryEnsureMpvClickThroughAsync(stage);
     }
 
-    private async Task RetryEnsureMpvClickThroughAsync(int retries)
+    private async Task RetryEnsureMpvClickThroughAsync(int stage)
     {
         try
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(600));
+            await Task.Delay(ClickThroughRetryDelaysMs[stage]);
         }
         catch (Exception)
         {
             return;
         }
 
-        queue.TryEnqueue(DispatcherQueuePriority.Low, () => EnsureMpvClickThrough(retries - 1));
+        queue.TryEnqueue(DispatcherQueuePriority.Low, () => EnsureMpvClickThrough(stage + 1));
     }
 
     private void OnConnectWatchdogTick(DispatcherQueueTimer sender, object args)
