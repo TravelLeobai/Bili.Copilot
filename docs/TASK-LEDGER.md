@@ -736,3 +736,31 @@ V110 日志：`2026-12-13 01:17:45.529 [INF] DANMAKU | frame-rate hz=120 panel-h
 
 **④ 顺带证实**：`r12-result.json` 里 `attrByUia/attrClicked = true` 与 `windowAfterDbl 2560×1440`（显示器原生分辨率）
 → t107 的「菜单→属性面板」与「双击全屏」两条得到独立物证。
+
+### 图片失败：判明为「真重试风暴」，闸门未生效（2026-12-13 01:30，去重计数定案）
+
+**决定性数字**（V110 日志全量去重）
+```
+Failed to load image from  total=1114   unique=36
+单 URL 最高重试：160 / 145 / 145 / 140 / 139 …
+样本：http://i0.hdslb.com/bfs/new_dyn/<hash>.jpg@300w.webp
+```
+**36 个不同 URL 打出 1114 条 = 平均每 URL 重试约 30 次**，最高 160 次。
+
+**这个计数排除了另一种可能**：若是「大面积一次性失败」（URL 拼装错），去重后应接近总数（≈1114），每个 URL 只出现一次。
+实测 **unique=36 ≪ total=1114** → 是**失败后无限重试**，`d538c3d` 的闸门在该实例上未生效。
+
+**同时纠正一条上一轮的判断**：我曾说「闸门没覆盖动态页路径」。查源码后该判断不成立 ——
+动态页图片同样走 `BasicCoverImage`（`MomentImageGallery.xaml:24`、`VideoMomentSectionDetailControl.xaml:80`、
+`ComprehensiveMomentSectionDetailControl.xaml:63`、`LiveMomentSectionDetailControl.xaml:48/92/183`、
+`MomentUperItemControl.xaml:28`、`UserSpacePageHeader.xaml:47`），闸门本该作用到它。
+
+**下一步怀疑点（按可能性排序，已派 media-d）**
+1. `_lastFailedSource` 记的是 `Source`，而 `NormalizeSource` 比的是新算出的 `thumbnail` —— `Uri` vs `string`
+   或归一化前后形态不同则 `Equals` 恒不等，闸门形同虚设；
+2. `ImageFailureGuard` 是否真被 `BasicCoverImage` 调用，key 是否带上了会变的 `@300w.webp` 后缀；
+3. **最可疑**：`RaiseDecodeWidthIfNeeded` 在 `SizeChanged` 里抬 `DecodeWidth` → `NormalizeSource` 重算 → 设 `Source`
+   → 失败 → 布局变化 → 再抬档 —— 抖动循环，160 次这个量级更像这个而不是单纯重试。
+
+**验收判据（量化，防「靠过滤日志假装修好」）**：同一页滚 30 秒，`Failed to load image` **总条数 ≤ 唯一 URL 数 × 2**。
+当前比值 1114/36 ≈ **31**。
