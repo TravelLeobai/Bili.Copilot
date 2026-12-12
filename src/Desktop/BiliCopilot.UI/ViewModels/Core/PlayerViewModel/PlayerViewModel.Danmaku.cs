@@ -19,6 +19,8 @@ public sealed partial class PlayerViewModel
         IsDanmakuControlVisible = IsDanmakuEnabled;
         if (!IsDanmakuEnabled)
         {
+            // 弹幕关掉就没有密度数据源，进度条上的高能曲线同时下线，别留上一集/上一次的残影。
+            ClearDanmakuDensity();
             return;
         }
 
@@ -70,6 +72,8 @@ public sealed partial class PlayerViewModel
                 : ResourceToolkit.GetLocalizedString(Models.Constants.StringNames.DanmakuEmpty);
             Danmaku.Initialize(danmakus);
             BuildJumpCandidates(danmakus);
+            // 高能进度条：同一份弹幕列表就地分桶采样（O(n)，只在这里跑一次），不再发 PBP 之类的新请求.
+            UpdateDanmakuDensity(danmakus);
             IsDanmakuLoading = false;
         }
         catch (Exception ex)
@@ -77,6 +81,7 @@ public sealed partial class PlayerViewModel
             logger.LogError(ex, "Failed to initialize danmaku.");
             IsDanmakuLoading = false;
             IsDanmakuControlVisible = false;
+            ClearDanmakuDensity();
         }
         finally
         {

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<local:PlayerControlBase
+    x:Class="BiliCopilot.UI.Controls.Core.DanmakuDensityTrackBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:local="using:BiliCopilot.UI.Controls.Core"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    IsHitTestVisible="False"
+    mc:Ignorable="d">
+
+    <!--  曲线是纯装饰：不参与命中测试，压在进度轨道正上方的那条 12 像素条带里。  -->
+    <Canvas
+        x:Name="CurveLayer"
+        Height="12"
+        HorizontalAlignment="Left"
+        VerticalAlignment="Top"
+        Visibility="Collapsed">
+        <Path
+            x:Name="RestArea"
+            Fill="{ThemeResource TextFillColorPrimaryBrush}"
+            Opacity="0.16" />
+        <Path
+            x:Name="RestRidge"
+            Opacity="0.32"
+            Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+            StrokeLineJoin="Round"
+            StrokeThickness="1" />
+        <Canvas x:Name="PlayedLayer" Height="12">
+            <Canvas.Clip>
+                <RectangleGeometry x:Name="PlayedClip" />
+            </Canvas.Clip>
+            <Path
+                x:Name="PlayedArea"
+                Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                Opacity="0.34" />
+            <Path
+                x:Name="PlayedRidge"
+                Opacity="0.8"
+                Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                StrokeLineJoin="Round"
+                StrokeThickness="1" />
+        </Canvas>
+    </Canvas>
+</local:PlayerControlBase>

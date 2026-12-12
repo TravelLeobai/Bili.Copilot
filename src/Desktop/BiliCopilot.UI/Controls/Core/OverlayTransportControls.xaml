@@ -625,6 +625,8 @@
                 Height="4"
                 HorizontalAlignment="Stretch"
                 ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
+            <!--  高能进度条：弹幕密度曲线压在进度轨道上方的留白里，自带 IsHitTestVisible=False，不碰 seek.  -->
+            <local:DanmakuDensityTrackBar Grid.Column="1" ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
             <Slider
                 x:Name="ProgressSlider"
                 Grid.Column="1"
