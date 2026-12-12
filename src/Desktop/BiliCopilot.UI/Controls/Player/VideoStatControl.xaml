@@ -39,5 +39,13 @@
             IconBrush="{ThemeResource TextFillColorSecondaryBrush}"
             Symbol="Eye"
             Text="{x:Bind ViewModel.OnlineCountText, Mode=OneWay}" />
+        <!--  上次看到：历史记录里有进度才显示，没有就整块不出现在这一行.  -->
+        <base:IconTextBlock
+            VerticalAlignment="Center"
+            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+            IconBrush="{ThemeResource AccentTextFillColorPrimaryBrush}"
+            Symbol="Clock"
+            Text="{x:Bind ViewModel.WatchProgressText, Mode=OneWay}"
+            Visibility="{x:Bind ViewModel.IsWatchProgressVisible, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
     </StackPanel>
 </local:VideoPlayerControlBase>

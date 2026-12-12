@@ -86,6 +86,17 @@ public sealed partial class VideoItemViewModel
     public string? ProgressText { get; init; }
 
     /// <summary>
+    /// 已看进度占比（0..1）。历史记录里没带进度、或者不知道总时长时是 0.
+    /// </summary>
+    public double ProgressRatio { get; init; }
+
+    /// <summary>
+    /// 是否显示已看进度条。只有在历史记录里确实有进度、且知道总时长时才为 true ——
+    /// 没有记录就不显示，不拿 0 或满条冒充「看过」.
+    /// </summary>
+    public bool IsProgressVisible { get; init; }
+
+    /// <summary>
     /// 用户信息是否有效.
     /// </summary>
     public bool IsUserValid { get; init; }

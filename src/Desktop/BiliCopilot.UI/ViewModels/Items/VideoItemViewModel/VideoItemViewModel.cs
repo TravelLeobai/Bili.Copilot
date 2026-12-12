@@ -67,10 +67,16 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         Subtitle = info.GetExtensionIfNotNull<string?>(VideoExtensionDataId.Subtitle);
         CollectTime = info.GetExtensionIfNotNull<DateTimeOffset>(VideoExtensionDataId.CollectTime).Humanize(default, ZhCnCulture);
         IsUserValid = info.Publisher?.User is not null;
+        // 观看进度直接来自列表接口已经带回来的历史字段（VideoExtensionDataId.Progress，单位秒），
+        // 不额外发请求：没有这个字段就是没有观看记录，文本和进度条都保持不显示.
         var progress = info.GetExtensionIfNotNull<int?>(VideoExtensionDataId.Progress);
-        if (progress is not null)
+        var mediaDuration = info.Duration ?? 0;
+        if (progress is > 0 && mediaDuration > 0)
         {
-            ProgressText = AppToolkit.FormatDuration(TimeSpan.FromSeconds(progress.Value));
+            var watched = Math.Min(progress.Value, mediaDuration);
+            ProgressText = AppToolkit.FormatDuration(TimeSpan.FromSeconds(watched));
+            ProgressRatio = Math.Clamp(watched / mediaDuration, 0, 1);
+            IsProgressVisible = true;
         }
     }
 

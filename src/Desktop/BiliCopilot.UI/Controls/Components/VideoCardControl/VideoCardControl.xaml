@@ -523,6 +523,17 @@
                                 CornerRadius="4,4,0,0"
                                 DecodeWidth="600"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                            <ProgressBar
+                                Height="3"
+                                VerticalAlignment="Bottom"
+                                Background="#40FFFFFF"
+                                CornerRadius="0"
+                                Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                IsHitTestVisible="False"
+                                IsIndeterminate="False"
+                                Maximum="1"
+                                Value="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.ProgressRatio}"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsProgressVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <Border
                                 Margin="8"
                                 Padding="4"
@@ -636,6 +647,17 @@
                                 CornerRadius="4,4,0,0"
                                 DecodeWidth="600"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                            <ProgressBar
+                                Height="3"
+                                VerticalAlignment="Bottom"
+                                Background="#40FFFFFF"
+                                CornerRadius="0"
+                                Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                IsHitTestVisible="False"
+                                IsIndeterminate="False"
+                                Maximum="1"
+                                Value="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.ProgressRatio}"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsProgressVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <Grid
                                 Grid.Row="1"
                                 Padding="16,12,16,16"
@@ -714,6 +736,17 @@
                                 CornerRadius="4,4,0,0"
                                 DecodeWidth="600"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                            <ProgressBar
+                                Height="3"
+                                VerticalAlignment="Bottom"
+                                Background="#40FFFFFF"
+                                CornerRadius="0"
+                                Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                IsHitTestVisible="False"
+                                IsIndeterminate="False"
+                                Maximum="1"
+                                Value="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.ProgressRatio}"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsProgressVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <Border
                                 Margin="8"
                                 Padding="4"
@@ -827,6 +860,17 @@
                                 CornerRadius="4,4,0,0"
                                 DecodeWidth="600"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                            <ProgressBar
+                                Height="3"
+                                VerticalAlignment="Bottom"
+                                Background="#40FFFFFF"
+                                CornerRadius="0"
+                                Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                IsHitTestVisible="False"
+                                IsIndeterminate="False"
+                                Maximum="1"
+                                Value="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.ProgressRatio}"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsProgressVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <Grid
                                 Grid.Row="1"
                                 Padding="16,12,16,16"

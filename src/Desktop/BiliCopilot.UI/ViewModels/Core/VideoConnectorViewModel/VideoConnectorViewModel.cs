@@ -225,8 +225,30 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
         Subtitle = string.IsNullOrEmpty(_view.Information.GetExtensionIfNotNull<string>(VideoExtensionDataId.Description)) ? _view.Information.Publisher.User.Name : _view.Information.GetExtensionIfNotNull<string>(VideoExtensionDataId.Description);
         Description = _view.Information.GetExtensionIfNotNull<string>(VideoExtensionDataId.Description) ?? string.Empty;
         Cover = _view.Information.Identifier.Cover?.Uri;
+        UpdateWatchProgress(_view);
         var args = new PlayerInformationUpdatedEventArgs(Title, Subtitle, Cover);
         PropertiesUpdated?.Invoke(this, args);
+    }
+
+    /// <summary>
+    /// 详情侧栏的「上次看到」：数据就是详情接口已经带回来的历史记录（PlayerProgress），不额外发请求。
+    /// 没有记录就保持不显示 —— 不拿 0 或者满进度冒充「看过」.
+    /// </summary>
+    /// <param name="view">已经取到的视频详情.</param>
+    private void UpdateWatchProgress(VideoPlayerView view)
+    {
+        var progress = view.Progress;
+        var duration = view.Information.Duration ?? 0;
+        if (progress is null || progress.Progress <= 0 || duration <= 0)
+        {
+            WatchProgressText = string.Empty;
+            IsWatchProgressVisible = false;
+            return;
+        }
+
+        var watched = Math.Min(progress.Progress, duration);
+        WatchProgressText = $"{AppToolkit.FormatDuration(TimeSpan.FromSeconds(watched))} / {AppToolkit.FormatDuration(TimeSpan.FromSeconds(duration))}";
+        IsWatchProgressVisible = true;
     }
 }
 

@@ -77,6 +77,18 @@ public sealed partial class VideoConnectorViewModel
     [ObservableProperty]
     public partial string? OnlineCountText { get; set; }
 
+    /// <summary>
+    /// Gets or sets 上次看到的位置文本（如 12:34 / 25:00）。历史记录里没有进度时为空.
+    /// </summary>
+    [ObservableProperty]
+    public partial string WatchProgressText { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets 是否显示「上次看到」。只在历史记录确实带回了播放进度、且知道总时长时才为 true.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsWatchProgressVisible { get; set; }
+
     [ObservableProperty]
     public partial string? AvId { get; set; }
 
