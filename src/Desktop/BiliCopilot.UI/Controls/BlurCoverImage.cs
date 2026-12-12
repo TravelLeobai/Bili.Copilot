@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Extensions;
 using BiliCopilot.UI.Services;
@@ -46,6 +46,19 @@ public sealed partial class BlurCoverImage : ImageExBase
                 SetValue(SourceProperty, null);
             }
         };
+
+        // 赋值侧闸门（与 BasicCoverImage.cs:243 的 ShouldSkip 成对）。
+        // 只记失败是不够的：这个控件被用在「每轮渲染都可能重设 Source」的位置上，
+        // 父级一重设就会重新起跑一轮加载，冷却永远命中不了 —— 真机 1114 条失败只对应 36 个 URL
+        // （平均每 URL 30 次、最高 160 次）就是这条造成的。命中冷却时直接清空，保持占位。
+        RegisterPropertyChangedCallback(SourceProperty, (_, _) =>
+        {
+            var url = (Source as Uri)?.OriginalString ?? Source?.ToString();
+            if (!string.IsNullOrEmpty(url) && ImageFailureGuard.ShouldSkip(url))
+            {
+                SetValue(SourceProperty, null);
+            }
+        });
     }
 
     /// <summary>
