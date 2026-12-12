@@ -216,12 +216,14 @@ public sealed partial class DanmakuDensityTrackBar : PlayerControlBase
 
         _geometryWidth = width;
         CurveLayer.Margin = new Thickness(0, top, 0, 0);
-        var area = BuildGeometry(points, width, fill: true);
-        var ridge = BuildGeometry(points, width, fill: false);
-        RestArea.Data = area;
-        PlayedArea.Data = area;
-        RestRidge.Data = ridge;
-        PlayedRidge.Data = ridge;
+
+        // 每个 Path 必须拿自己的一份 Geometry：WinUI 不允许同一个 Geometry 实例挂在两个
+        // Path 上（第二次 set_Data 抛 ArgumentException 0x80070057，而且是 UI 线程未捕获 →
+        // 进程直接崩；2026-12-13 00:44 在有弹幕的视频上实测崩过一次）。
+        RestArea.Data = BuildGeometry(points, width, fill: true);
+        PlayedArea.Data = BuildGeometry(points, width, fill: true);
+        RestRidge.Data = BuildGeometry(points, width, fill: false);
+        PlayedRidge.Data = BuildGeometry(points, width, fill: false);
         UpdatePlayedClip(force: true);
     }
 
