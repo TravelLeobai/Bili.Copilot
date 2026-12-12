@@ -658,3 +658,39 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 ①`1afcc6c` 字段号读错（卡片能显示但内容全空）→ ②`0169cd8` 修字段号+零长度 LEN（但 404 掩盖了效果）
 → ③`1bfb03c` `oid`/`pid` 写反（整条功能永不生效，现象像“该视频没有互动弹幕”）。
 只修其中一处就宣布完成，用户看到的永远是「这视频没有互动弹幕」。
+
+### 接力快照 2026-12-13 01:25（上下文交接用）
+
+**代码基线**：`master = 9f57f8b`，`src/` 工作区干净、无未提交源码。已 push 到 GitHub（`e43c1f9` 那次的远端；之后本地又加了 10 余笔未 push）。
+
+**关键提交（本波新增，均在 master）**
+| SHA | 内容 |
+|---|---|
+| `1bfb03c` | 互动弹幕 `oid`/`pid` 写反修正（`oid={cid}&pid={aid}`）——功能级 P0 |
+| `0169cd8` / `9616308` | 互动弹幕 protobuf 字段号（extra=9/idStr=10）+ 零长度 LEN 错位 + CS0034 |
+| `d538c3d` | 封面失败闸门（有界重试/冷却/到上限清空 Source）+ `BlurCoverImage` 补齐 |
+| `8784c35` / `1bfb03c` | `BasicCoverImage` 归一化幂等 + 失败退避 |
+| `b0641ef` | 画质降档不再静默（摘要+顶栏写明「请求 qn=120 → 实际 qn=112」） |
+| `4cb5456` | 解锁在途去重 + 短 TTL + 每 60s ≤6 次服务端请求 |
+| `0354672` | 点击穿透改「写后读回」+ 给所有 `class=mpv` 子窗口设置 |
+| `0570ab6` | 高能进度条同一 `PathGeometry` 挂两个 `Path.Data` → `0x80070057` 必崩 |
+| `3545378` / `0a8b1e8` | Reactor 渲染计量（`ReactorEventSource` event 40）+ 判据文档 |
+| `d10719c` | 候选包可安装化（`-PreflightOnly` + `.appinstaller` 本地校验） |
+
+**包状态**：`Dev 1.25.0.0`、`V110 1.25.0.0`（均 Status=Ok，同源构建）。候选 MSIX `dist/00c2bad4612e/msix/BiliCopilot.UI_2.0.0.0_x64.msix`（290.4 MB，SHA256 `c6d02389…1e5f`）。
+
+**已有真机证据**：互动弹幕 `解析出 1 条`（V110，01:17:45，aid 117772113747358 / cid 44386815006）；图片风暴 25 秒窗口 `[ERR]`/`[WRN]` = 0（改前 0.3–0.4 秒一条）；t108 僵尸 4+3 轮 PASS。
+
+**待收（下一步直接照做）**
+1. 互动弹幕渲染三条判据 —— 证据目录 `tools/smoke-results/20261213-0100-t110/`（verify-e 在跑，脚本 `_run110.ps1`）；
+2. t107 第 4–8 条 + 灯箱 7 条 —— `tools/smoke-results/20261213-011612-t107t109/`（verify-d 在跑，已出 `r3-tree.json`）；
+3. t92 ④ 开关开→关→开（`registered → unregistered → registered`）；
+4. Reactor 5 页基线（impl-d，私有身份 `R104`，判据 `renders>0 && elements=0`）；
+5. t81 30 轮（图片风暴已止血，现在测才有意义）；
+6. MSIX 安装/升级 —— **阻塞于证书授权**（`B1F108E7…` / `CN=Richasy` 未信任）。
+
+**判据纪律（写死，防重复犯错）**
+- 构建三看：`EXIT=0` + `errors=0` + 日志无 `StackOverflow|Process is terminated`；
+- 测前对齐三样：`Get-AppxPackage` 版本 / 进程 `StartTime` / 日志 `App version`；
+- 「无新 dmp」不是判据（UIA 枚举自产 dmp）；改「无 WER 1000（排除 `Controls.dll+0x9dbd`）且进程存活」；
+- 并行验证据用私有身份（复制 deploy 布局只改 Identity Name/Version），用完即卸，别动 `Dev`。
