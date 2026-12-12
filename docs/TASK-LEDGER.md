@@ -874,3 +874,24 @@ media-d 实测：`Dev 1.28.0.0` 安装后日志新增 **175 行**，`Failed to l
 
 **待收（全部差一次真机操作）**：属性浮层（一次右键→属性）、t92 ④（verify-e 按 Y 带找开关）、互动弹幕渲染 2/3、t81 30 轮、动态页图片、Reactor 两页、RIFE 分段基线、Rust 采样。
 **外部阻塞**：证书授权（`B1F108E7…` / `CN=Richasy`）。
+
+### 独立代码审计：8 笔修复逐项核实（2026-12-13，master `a61b2d2`）
+
+不采信「子 Agent 说完成了」，直接 `git show HEAD:<file>` 逐项验证。结果 **7/7 在 HEAD**：
+
+| 修复 | 位置 | 结果 |
+|---|---|---|
+| 互动弹幕 `oid`/`pid` 顺序 | `CommandDanmakuService.cs` | 在 |
+| 图片闸门成对（`ShouldSkip`） | `BlurCoverImage.cs` | 在（2 处） |
+| 降档不静默 | `VideoMediaSourceResolver.cs` | 在（12 处） |
+| 解锁去重（60s/6 次） | `QualityUnlockService.cs:348,357` | 在 |
+| 僵尸进程 `Kill` | `App.xaml.cs` | 在 |
+| 进度条独立几何 | `DanmakuDensityTrackBar.xaml.cs` | 在（6 处） |
+| 属性浮层诊断 | `PlayerViewModel.Statistics.cs` | 在（2 处） |
+
+**过程记录（一次自我纠错）**：第一次按 `MediaAddressRefresher.cs` 查「解锁去重」，该文件里没有 → 脚本打印 `**缺**`。
+差点据此宣布「解锁去重没提交」。用 `rg` 全仓复核后确认它在 `QualityUnlockService.cs`。
+⇒ 与 audit-d 那条「`Select-String -Path "**\*.cs"` 不递归」同源：**搜索工具用错时，「没搜到」会被误当成「不存在」**。
+
+**这张表的意义**：把「子 Agent 完成 → 生产代码实现 → 功能接入 → 完整实现 → 独立验收 → 产品可用」里的前两层钉死。
+已实现 ≠ 已验收：目前有真机证据的只有互动弹幕取数/解析、点击穿透、高刷弹幕、4K 解锁、僵尸进程五项。
