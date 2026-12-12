@@ -439,18 +439,10 @@ public sealed partial class PlayerViewModel
         var separator = command.IndexOf(':', StringComparison.Ordinal);
         var cmd = separator < 0 ? command : command[..separator];
 
-        // 表情弹幕单独留样本：普通弹幕的样本只记一次，看不出表情字段长什么样.
-        // 原来这里把整段 JSON 物化 2~3 次（两次 Contains + 一次日志各 `GetRawText()` 一遍），
-        // 每条 DANMU_MSG 都要付一份整串字符串；物化一次复用即可，判定条件与日志内容不变.
-        if (cmd == "DANMU_MSG")
-        {
-            var danmakuRaw = e.Data.GetRawText();
-            if (danmakuRaw.Contains("\"emoticon_unique\":\"", StringComparison.Ordinal)
-                && !danmakuRaw.Contains("\"emoticon_unique\":\"\"", StringComparison.Ordinal))
-            {
-                logger.LogInformation("表情弹幕样本：{Raw}", danmakuRaw.Length > 1200 ? danmakuRaw[..1200] : danmakuRaw);
-            }
-        }
+        // 表情弹幕样本：原来在这里对每条 DANMU_MSG 跑 `GetRawText()`（整棵 JSON 子树物化成
+        // 1–2KB 的 UTF-16）再做两次 Contains 找表情——密集房 50–100 条/秒就是 60–120KB/s 纯垃圾。
+        // 判定挪到 default 分支里解析器算出的 EmoteUrl 上（LiveMessageParser 已经读过
+        // emoticon_unique/url），只有真的带表情的那几条才物化一次给日志用.
 
         if (_loggedRaw.Add(cmd))
         {
@@ -492,6 +484,18 @@ public sealed partial class PlayerViewModel
                 var item = LiveMessageParser.Parse(e.Command, e.Data);
                 if (item is not null)
                 {
+                    // 表情弹幕样本：判定用解析器已经算好的 EmoteUrl（LiveMessageParser 读过
+                    // emoticon_unique 与 url），不再为每条 DANMU_MSG 物化整棵 JSON 子树.
+                    // 只有真带表情的少数几条才 GetRawText 一次，日志格式与原实现保持一致.
+                    // 与原 Contains 版的一处差别：这里还要求 url 非空（解析器只在这种情况下
+                    // 才置 EmoteUrl），也就是「有表情但没 url」的畸形节点不再进样本——那种节点
+                    // 本来也画不出表情图.
+                    if (item.EmoteUrl is { Length: > 0 })
+                    {
+                        var emoteRaw = e.Data.GetRawText();
+                        logger.LogInformation("表情弹幕样本：{Raw}", emoteRaw.Length > 1200 ? emoteRaw[..1200] : emoteRaw);
+                    }
+
                     queue.TryEnqueue(() => AppendLiveInteraction(item));
                 }
 

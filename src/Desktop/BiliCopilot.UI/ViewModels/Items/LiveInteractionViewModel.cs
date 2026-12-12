@@ -31,6 +31,15 @@ public sealed partial class LiveInteractionViewModel : ObservableObject
         BackgroundColor = item.BackgroundColor;
         EmoteUrl = item.EmoteUrl;
         Time = item.Time;
+
+        // 这几个文本原来是计算属性，列表每次重渲染、每条属性的每次绑定求值都会重新插值一遍
+        // （密集房 200 条 × 每次重渲染 = 几千个临时字符串）。输入全部来自构造函数参数且之后不再变，
+        // 这里算一次存下来即可；属性本身改成只读，绑定行为不变.
+        UserLevelText = $"UL{UserLevel}";
+        MedalText = $"{MedalName} {MedalLevel}";
+        GiftDescription = string.IsNullOrEmpty(GiftName) ? string.Empty : $"{GiftName} × {GiftCount}";
+        PriceText = GiftPrice > 0 ? $"¥{GiftPrice}" : string.Empty;
+        TimeText = Time.ToString("HH:mm:ss");
     }
 
     /// <summary>
@@ -141,36 +150,45 @@ public sealed partial class LiveInteractionViewModel : ObservableObject
     /// <summary>
     /// 用户等级文本.
     /// </summary>
-    public string UserLevelText => $"UL{UserLevel}";
+    public string UserLevelText { get; }
 
     /// <summary>
     /// 勋章文本.
     /// </summary>
-    public string MedalText => $"{MedalName} {MedalLevel}";
+    public string MedalText { get; }
 
     /// <summary>
     /// 礼物描述.
     /// </summary>
-    public string GiftDescription => string.IsNullOrEmpty(GiftName)
-        ? string.Empty
-        : $"{GiftName} × {GiftCount}";
+    public string GiftDescription { get; }
 
     /// <summary>
     /// 价格文本.
     /// </summary>
-    public string PriceText => GiftPrice > 0 ? $"¥{GiftPrice}" : string.Empty;
+    public string PriceText { get; }
 
     /// <summary>
     /// 时间文本.
     /// </summary>
-    public string TimeText => Time.ToString("HH:mm:ss");
+    public string TimeText { get; }
 
     /// <summary>
     /// 醒目留言背景画刷.
+    /// <para>
+    /// 原来是计算属性：每次绑定求值都要 <c>TrimStart/Substring</c> 切三段十六进制、
+    /// <c>Convert.ToByte</c> 解析、再 <c>new SolidColorBrush</c> 一支新画刷。醒目留言在列表里会反复
+    /// 求值（滚动/重渲染），等于每帧都造新画刷。背景色来自构造函数参数且不再变，所以懒算一次存住；
+    /// 画刷本身是不可变的共享对象，多条消息共用同一实例没有问题.
+    /// </para>
     /// </summary>
-    public Brush SuperChatBackground => string.IsNullOrEmpty(BackgroundColor) || !TryParseColor(BackgroundColor, out var color)
-        ? new SolidColorBrush(Colors.DarkOrange)
-        : new SolidColorBrush(color);
+    public Brush SuperChatBackground => _superChatBackground ??= BuildSuperChatBackground();
+
+    private Brush? _superChatBackground;
+
+    private Brush BuildSuperChatBackground()
+        => string.IsNullOrEmpty(BackgroundColor) || !TryParseColor(BackgroundColor, out var color)
+            ? new SolidColorBrush(Colors.DarkOrange)
+            : new SolidColorBrush(color);
 
     private static bool TryParseColor(string hex, out Windows.UI.Color color)
     {
