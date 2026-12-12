@@ -2,12 +2,13 @@
 
 > 唯一台账。所有专项、子任务、缺陷的状态都记在这里，任何 Agent 接力先读本文件。
 > 状态定义：Pending / In Progress / Blocked / Implemented（代码完但未验） / Validating / Failed / Accepted / Integrated / Deferred
-> 最后更新：2026-12-12 21:30（第二波：t60 `6d80dd9`/t52 核对/t63 `874b6e9`/t87 基线 完成并经队长源码级核验；t54 needs_revision→t90/t91；t53 环境阻塞未开跑；新增 t89 播放器故障3/4；共享树构建被 impl-b t82 的 AppLogLevelController.cs cref 缺 using Serilog 挡死，已责成修复。用户 §4 取消自动画质：t76 Cancelled；§5 CDN 恢复=t88（deps t62✓+t87✓），t75 取消重建；grep 确认无带宽 ABR，「自动选择最高画质」属画质解锁用户偏好保留）
+> 最后更新：2026-12-13 00:1x（第三波：**收藏侧栏链收口**——t84 `edbead8` 根元素恒 Grid 消除孤儿 Parent 崩溃路径、t96 `7f95c09` 行高/细线/VAlign、t90 `3ddc489` 收藏按钮标记 + 历史分区栏独立行，**t97 三轮复审 verdict=pass**；t98 `1718a01` 补 3 秒过期堵住「确认了但状态没变」漏消费，**t99 复审 pass**；t66 `e00e42f` 属性面板真两列/可滚/随窗口；t95 `7e11cfa` com:ExeServer 裸 exe 名修 COM 激活路径；t86 `30b91e5` 直播 H1、t72 `de19d1c` 空降 v2、t67 三笔 port。队长接管 6 项，构建均 0 error。全队 qianwentoken 路由 429 配额耗尽已换血为 deepseeksidekick 路由成员：impl-d(t94)/release-d(t64)/media-d(t88)/feat-d(t73)/audit-d/verify-d/verify-e。用户 §4 取消自动画质：t76 Cancelled，porting/README §29–43 已记 Out of Scope）
 
 ## 0. 基线
 
 - 仓库：`E:\Documents\deepseek-harness\default-workspace\bili-copilot-v2`，分支 `master`
-- HEAD：`40c19e3 refactor(history): 分区栏统一到搜索页那套 Reactor 受控实现`（2026-12-12；其前 `82a1842` t50 收藏侧栏 Reactor 化、`1ae3e46` 4K 解锁修复）
+- HEAD：`17c66e8`（2026-12-13 队长接管波次；`1ae3e46` 音轨验活不连坐视频已在本地历史内，本地领先 github/master 27 个提交、未 push）
+- 工作区：媒体代理栈有他人 WIP（`MediaBufferProxy.cs`、`MediaBufferProxyBridge.cs`、`MpvSurfaceService.cs`、`PlayerViewModel.cs` + 未跟踪 `RelayThroughputMeter.cs`）——归 media-d/t88；`tools/build-release.ps1`、`make-msix.ps1`、`install-msix.ps1`、`sync-worktree-assets.ps1` 仍未跟踪，归 release-d/t64
 - 工作区：src 干净（未跟踪产物不算：`tools/smoke-results/`、`tools/search-shots/`）；C 盘空间危机已解除（NuGet 缓存迁 E:\nuget-packages + junction，缓存清理，8.8GB 可用）
 - 上游参考：`E:\build-temp-dsh\bilifluent`（GPL-3.0，与本源同源）
 - 构建：`cd src; D:\dotnet\dotnet.exe build Bili.Copilot.sln -c Debug -p:Platform=x64 -m:1 -nodeReuse:false`
@@ -35,7 +36,7 @@
 |---|---|---|
 | 搜索页 Reactor 化（保留 XAML 搜索框/热榜/历史弹层） | Integrated | 提交 `bc56a0e`、`0d7c4c1`、`5dc339e`；D 审查 t23 needs_revision 后由 t40/t41 修复 |
 | 搜索页 SelectorBar 受控 | Integrated | `7badc4e`；边界核对 t56 五条结论（连点不覆盖/空集合/无回环/返回保留）；遗留「换词时栏闪一次」已由 `5357dce` 修（2026-12-07） |
-| 收藏页 Reactor 化（左侧分类栏） | **Needs revision（t84 修复中）** | t50 重做 `82a1842` 构建 0/0，但 t65 审查判定崩溃模式复发：与已 revert 的 `a97182f` 崩溃相关代码逐字相同，分区>32 每次刷新必崩（ElementPool 池满/污染/COMException 三处静默跳过 → 孤儿 Parent → `Border.set_Child 0x80070057`）；另有 F3 刷新闪高亮、F2 行外壳外观回归。t84（impl-b）按方案(a)常驻 Grid 修根结构 + F3/F2/F7，t85 复审，t53 真机加「连续刷新10次 + >32分区刷新」两用例 |
+| 收藏页 Reactor 化（左侧分类栏） | **Implemented（待真机 t53）** | 崩溃链已闭：`edbead8`（t84）根元素恒为两行 Grid、加载只切 `IsVisible`，行 Border 不再 unmount，孤儿 Parent → `0x80070057` 路径整条消失，另加 `DetachFromParent` 兜底；`7f95c09`（t96）行首行 Auto→Star 让 1px 细线贴行底 + 宿主 VAlign(Center)，加载条可见性收敛单一来源；`3ddc489`（t90）历史分区栏独立行。**t97 三轮复审 verdict=pass**（父级脱离安全、R1 的 arrange 阶段撑行核过、low1/low2 处置认可）。剩真机：连刷 10 次 / >32 分区刷新 / 细线贴边文字居中 |
 | 历史页 Reactor 化（分类栏） | **Implemented（Reactor 受控）** | `40c19e3` HistoryTabs 95 行 + PageShells:128，与搜索页同构受控 SelectorBar（impl-a 实现，t52 impl-c 契约核对中）；t53 真机验收待跑 |
 | 稍后再看 Reactor 化 | In progress | t71（feat-eng，依赖 t70）；ViewLaterShell 已在，收尾主体列表/选中态/分页 |
 | 页面重挂 / 控件复用 / 生命周期 | Implemented（部分） | `ReattachAwareControlBase` 基类族（t58 实测共 **34** 个基类，此前记 33 有误）+ `40ea8b3` 13 个页面壳；分支 `fix/reattach-rest` 已经 `7dee418` 合入 master（ref 已删），后续 `dd92b25` 继续补齐 |
@@ -45,7 +46,7 @@
 
 | 子任务 | 状态 | 证据 |
 |---|---|---|
-| 收藏按钮（Accept 源 NormalOff/NormalOn） | Implemented | `9ae8601` + merge `40913b8`；构建 0 error；**未真机确认动画** |
+| 收藏按钮（Accept 源 NormalOff/NormalOn） | Implemented（代码闭环，待真机） | `9ae8601` + merge `40913b8`；`1718a01`（t98）补 3 秒有效期，堵住「确认了但 IsFavorited 未变」时标记挂住、之后切已收藏视频白播动画的漏消费路径；**t99 复审 verdict=pass**。剩真机两条：点星→不选→确定→切已收藏视频不应有动画；正常收藏/取消各播一次 |
 | Moment 角标状态名修正（`Normal` → 真实 marker） | Implemented | 同上级提交 |
 | 播放器返回键（Back 源 + PointerOver） | Implemented | `63af88b`；构建 0 error；**仍无法自动验证**——2026-12-08 真机启动后停在登录门禁页（`Pages/StartupPage.xaml`，无主壳导航），播放器打不开，见第 4 节缺陷 4 的证据 |
 | 隐藏控件/不可见页面停动画 | **Implemented**（主 Agent 亲自做） | `e77eb13`：`ShimmerLayout` 模板 19 处改绑只读 `IsAnimating`（IsActive + 系统动画 + IsLoaded + Visible + 实际尺寸），`UISettings.AnimationsEnabledChanged` 静态订阅 + 弱引用实例表；播放器两个 widget 补 `IsActive` 绑定。`LoadingWidget` 在 NuGet 包里改不到，已记录 |
