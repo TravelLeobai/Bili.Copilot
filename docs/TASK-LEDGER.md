@@ -624,3 +624,16 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 2. **兜底**：在 `ImageFailed`（`BasicCoverImage.cs:76` 现仅记诊断）里主动把 `Source` 置空并显示占位，**主动断掉包内重试链**。
 
 **明确不做**：不改 NuGet 包、不 vendor `Richasy.WinUIKernel.Share` —— 与 §8 弹幕那条同一原则：没有本仓收益数据前不做结构性替换。
+
+### 图片重试风暴：止血生效（2026-12-13 01:17，队长实测）
+
+**判据与结果**
+- 干净启动 Dev 1.25.0.0（01:17:06 起，pid 5840，WS 338MB），观察 25 秒。
+- **`Failed to load image` 条数 = 0**（改前该包日志累计 1619 条 / 另一个身份 1055 条，密度 0.3–0.4 秒一条 → 25 秒窗口本应出现约 60–80 条）。
+- 整个窗口 **`[ERR]` / `[WRN]` = 0 条**。
+- **新构建确认方式**：日志出现 `REACTOR | renders=… elements=… top=…`（impl-d `3545378` 的计量输出），证明跑的是含本波修复的构建，不是旧包。
+
+**对应修复**：`d538c3d`（`ImageFailureGuard` 冷却/连败升级 + 到上限主动清空 `Source` + `BlurCoverImage` 补齐失败处理）+ `8784c35`/`1bfb03c`（`BasicCoverImage` 归一化幂等 + 失败退避）。
+**边界**：25 秒窗口只覆盖首屏；长滚动（动态页 30 秒以上）仍待 verify 侧取一次证据。但「每秒 2–3 条」的特征已消失，量级变化明确。
+
+**顺带确认**：`REACTOR` 计量在 Release/未开开关时是零开销（未开连 `EventListener` 都不构造），本次是 DEBUG 默认开才输出。
