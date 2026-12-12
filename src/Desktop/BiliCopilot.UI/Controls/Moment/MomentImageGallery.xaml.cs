@@ -1,6 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
-using BiliCopilot.UI.Forms;
+using BiliCopilot.UI.Controls.Dialogs;
 using Richasy.BiliKernel.Models.Appearance;
 using Richasy.WinUIKernel.Share.Base;
 
@@ -438,11 +438,20 @@ public sealed partial class MomentImageGallery : LayoutUserControlBase
 
     private static bool NearlyEquals(double a, double b) => Math.Abs(a - b) < 0.5d;
 
-    private void OnImageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    private async void OnImageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
         e.Handled = true;
-        var image = (sender as FrameworkElement).Tag as BiliImage;
-        var itemsSource = ItemsSource as List<BiliImage>;
-        new GalleryWindow(image, itemsSource).Activate();
+        if (sender is not FrameworkElement element || element.Tag is not BiliImage image)
+        {
+            return;
+        }
+
+        // 同一条动态的图聚成一个相册，灯箱里可以 ←/→ 连切.
+        var itemsSource = ItemsSource as IReadOnlyList<BiliImage>;
+        var images = itemsSource is { Count: > 0 }
+            ? itemsSource.Where(static item => item.Uri is not null).Select(static item => item.Uri).ToList()
+            : [image.Uri];
+        var index = images.IndexOf(image.Uri);
+        await ImageLightboxDialog.ShowAsync(XamlRoot, images, index < 0 ? 0 : index, element);
     }
 }

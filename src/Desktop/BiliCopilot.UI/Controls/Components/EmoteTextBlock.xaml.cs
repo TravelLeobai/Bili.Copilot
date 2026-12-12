@@ -1,6 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
-using BiliCopilot.UI.Forms;
+using BiliCopilot.UI.Controls.Dialogs;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Richasy.BiliKernel.Models.Appearance;
@@ -311,13 +311,20 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
         OverflowButton.Visibility = RichBlock.IsTextTrimmed ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void OnImageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    private async void OnImageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
-        var image = (sender as FrameworkElement).DataContext as BiliImage;
-        if (image is not null)
+        if (sender is not FrameworkElement element || element.DataContext is not BiliImage image)
         {
-            new GalleryWindow(image, [.. Text.Pictures]).Activate();
+            return;
         }
+
+        // 同一条评论/正文里的图聚成一个相册，灯箱里可以 ←/→ 连切.
+        var pictures = Text?.Pictures;
+        var images = pictures is { Count: > 0 }
+            ? pictures.Where(static item => item.Uri is not null).Select(static item => item.Uri).ToList()
+            : [image.Uri];
+        var index = images.IndexOf(image.Uri);
+        await ImageLightboxDialog.ShowAsync(XamlRoot, images, index < 0 ? 0 : index, element);
     }
 
     private void OnOverflowFlyoutOpened(object sender, object e)
