@@ -206,6 +206,12 @@ public partial class App : Application
                 Services.StartupTrace.Mark("OnLaunched:enhancement-settings-read");
                 _ = SyncQualityUnlockIfNeededAsync();
                 _ = SyncCdnPoolIfNeededAsync();
+
+                // 封面磁盘缓存上限/淘汰（上游 0eb4319/3fc3ef3）：ImageExBase 的写缓存路径在 NuGet 里改不了，
+                // 它只在再次读到同一 key 时按创建时间过期删，没人再读的旧文件会一直堆着、也没有总量上限。
+                // 这里启动后在后台低优先级扫一遍 ImageExCache，按 512MiB 预算 + 内核缓存时长做 LRU 淘汰.
+                _ = Services.ImageCacheCleaner.RunStartupCleanupAsync(
+                    Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalCacheFolder.Path);
                 ApplyMomentVideoLayoutPreset(SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.MomentVideoLayoutPreset, 0));
                 Services.Media.NativeRangeMathSelfTest.RunIfRequested();
                 // 凭据存储层自检（DPAPI 往返 / 迁移幂等 / 篡改容错 / 注销清理），默认关闭.

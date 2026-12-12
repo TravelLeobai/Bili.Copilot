@@ -293,8 +293,12 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     private async Task LoadCacheSizeAsync()
     {
         var cacheFolder = await Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalCacheFolder.CreateFolderAsync("ImageExCache", CreationCollisionOption.OpenIfExists);
-        var size = Directory.GetFiles(cacheFolder.Path, "*.*", SearchOption.AllDirectories)
-            .Sum(file => new FileInfo(file).Length);
+
+        // 原来在 UI 线程上 Directory.GetFiles(AllDirectories) 全量物化 + 逐文件 new FileInfo 统计，
+        // 缓存大时进设置页会卡一下。改成后台线程 + FileSystemEnumerable 流式读枚举项里的长度，
+        // 不逐文件 stat（上游 0eb4319 的有界扫描机制，见 Services/ImageCacheCleaner）.
+        var path = cacheFolder.Path;
+        var size = await Task.Run(() => Services.ImageCacheCleaner.GetTotalSizeBytes(path));
         IsTotalImageCacheClearEnabled = size > 0;
         if (size == 0)
         {
