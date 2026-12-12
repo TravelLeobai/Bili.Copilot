@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using Richasy.BiliKernel.Models.Danmaku;
 using Richasy.Danmaku.Enums;
@@ -173,12 +173,17 @@ public static class BilibiliDanmakuParser
                 try
                 {
                     using var document = JsonDocument.Parse(content);
-                    var jArray = document.RootElement.EnumerateArray();
-                    valueArray = new string[jArray.Count()];
-                    for (var i = 0; i < valueArray.Length; i++)
+
+                    // 单趟枚举：原来先 Count() 再在循环里 ElementAt(i)，
+                    // EnumerateArray 的 ElementAt 每次都从头重扫 —— O(n²)，
+                    // 高级弹幕的数组长度约 5~11，实测量级不大但纯属浪费，且每条弹幕都要付一次。
+                    var builder = new List<string?>(8);
+                    foreach (var element in document.RootElement.EnumerateArray())
                     {
-                        valueArray[i] = jArray.ElementAt(i).GetString();
+                        builder.Add(element.GetString());
                     }
+
+                    valueArray = builder.ToArray();
 
                     if (valueArray.Length < 5)
                     {
@@ -191,16 +196,16 @@ public static class BilibiliDanmakuParser
                         return null;
                     }
 
-                    danmakuItem.StartX = string.IsNullOrWhiteSpace(valueArray[0]) ? 0f : float.Parse(valueArray[0]);
-                    danmakuItem.StartY = string.IsNullOrWhiteSpace(valueArray[1]) ? 0f : float.Parse(valueArray[1]);
+                    danmakuItem.StartX = string.IsNullOrWhiteSpace(valueArray[0]) ? 0f : ParseFloat(valueArray[0]);
+                    danmakuItem.StartY = string.IsNullOrWhiteSpace(valueArray[1]) ? 0f : ParseFloat(valueArray[1]);
                     danmakuItem.EndX = danmakuItem.StartX;
                     danmakuItem.EndY = danmakuItem.StartY;
 
                     var opacitySplit = valueArray[2].Split('-');
-                    danmakuItem.StartAlpha = (byte)(Math.Max(float.Parse(opacitySplit[0]), 0) * byte.MaxValue);
-                    danmakuItem.EndAlpha = opacitySplit.Length > 1 ? (byte)(Math.Max(float.Parse(opacitySplit[1]), 0) * byte.MaxValue) : danmakuItem.StartAlpha;
+                    danmakuItem.StartAlpha = (byte)(Math.Max(ParseFloat(opacitySplit[0]), 0) * byte.MaxValue);
+                    danmakuItem.EndAlpha = opacitySplit.Length > 1 ? (byte)(Math.Max(ParseFloat(opacitySplit[1]), 0) * byte.MaxValue) : danmakuItem.StartAlpha;
 
-                    danmakuItem.DurationMs = (ulong)(float.Parse(valueArray[3]) * 1000);
+                    danmakuItem.DurationMs = (ulong)(ParseFloat(valueArray[3]) * 1000);
                     danmakuItem.TranslationDurationMs = danmakuItem.DurationMs;
                     danmakuItem.TranslationDelayMs = 0;
                     danmakuItem.AlphaDurationMs = danmakuItem.DurationMs;
@@ -208,8 +213,8 @@ public static class BilibiliDanmakuParser
 
                     if (valueArray.Length >= 7)
                     {
-                        danmakuItem.RotateZ = string.IsNullOrWhiteSpace(valueArray[5]) ? 0f : float.Parse(valueArray[5]);
-                        danmakuItem.RotateY = string.IsNullOrWhiteSpace(valueArray[6]) ? 0f : float.Parse(valueArray[6]);
+                        danmakuItem.RotateZ = string.IsNullOrWhiteSpace(valueArray[5]) ? 0f : ParseFloat(valueArray[5]);
+                        danmakuItem.RotateY = string.IsNullOrWhiteSpace(valueArray[6]) ? 0f : ParseFloat(valueArray[6]);
                     }
                     else
                     {
@@ -219,18 +224,18 @@ public static class BilibiliDanmakuParser
 
                     if (valueArray.Length >= 11)
                     {
-                        danmakuItem.EndX = string.IsNullOrWhiteSpace(valueArray[7]) ? 0f : float.Parse(valueArray[7]);
-                        danmakuItem.EndY = string.IsNullOrWhiteSpace(valueArray[8]) ? 0f : float.Parse(valueArray[8]);
+                        danmakuItem.EndX = string.IsNullOrWhiteSpace(valueArray[7]) ? 0f : ParseFloat(valueArray[7]);
+                        danmakuItem.EndY = string.IsNullOrWhiteSpace(valueArray[8]) ? 0f : ParseFloat(valueArray[8]);
                         if (!string.IsNullOrWhiteSpace(valueArray[9]))
                         {
-                            danmakuItem.TranslationDurationMs = (ulong)float.Parse(valueArray[9]);
+                            danmakuItem.TranslationDurationMs = (ulong)ParseFloat(valueArray[9]);
                         }
 
                         if (!string.IsNullOrWhiteSpace(valueArray[10]))
                         {
                             var translationDelayValue = valueArray[10];
                             danmakuItem.TranslationDelayMs = translationDelayValue == "０"
-                                ? 0 : (ulong)float.Parse(translationDelayValue);
+                                ? 0 : (ulong)ParseFloat(translationDelayValue);
                         }
                     }
 
@@ -253,6 +258,20 @@ public static class BilibiliDanmakuParser
             return null;
         }
     }
+
+    /// <summary>
+    /// 高级弹幕的数值字段一律按不变文化解析.
+    /// <para>
+    /// 高级弹幕参数是 <c>0.5</c> / <c>1.0</c> 这种点号小数：在 <c>de-DE</c>、<c>fr-FR</c> 这类
+    /// 以逗号为小数分隔符的区域设置下，<c>float.Parse(s)</c> 用当前文化会直接抛
+    /// <see cref="FormatException"/>，而外层 catch 会把整条弹幕丢掉 —— 表现为「换个系统语言，高级弹幕消失」。
+    /// 用不变文化即与协议约定一致。
+    /// </para>
+    /// </summary>
+    /// <param name="value">待解析字符串.</param>
+    /// <returns>解析结果.</returns>
+    private static float ParseFloat(string value)
+        => float.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
 
     private static Color ParseColor(uint colorValue)
     {
