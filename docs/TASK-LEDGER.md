@@ -568,3 +568,15 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 - 不得把 `rife_lite` 换成更小模型后不测帧率就宣布解决。
 
 **若将来拿到更强的 GPU 或上游提供了加速档**：验收判据固定为「1080p、scale=1.0、连续 60 秒播放，`mpv` 统计帧率 ≥ 片源帧率且 `vf_rife` 单帧 ≤ 33.3 ms」，缺一条都算未达标。
+
+### t69 前半合入 + 后半灯箱立项（2026-12-13 01:05）
+
+- `bea72ce`（cherry-pick 自 `50a2adb`，**零冲突**）：稍后再看**多选 + 批量移除/批量播放**，9 文件 +353/−9，整解构建 **0 error**。
+  - 选择态**单一来源在 VM**（`IsSelectionMode`/`SelectedCount`/`SelectedItems`，`ToggleSelection` 唯一写入口，行的 `IsSelected` 只是投影，翻页新行跟随当前态）；
+  - 行外壳加 `IsTabStop`（绑多选态）/`AutomationProperties.Name`/`KeyDown`（Space 选中、Enter 播放走 `PlayFromKeyboard`），**卡片本身一行未改**；
+  - 批量移除：TeachingTip 二次确认 → **逐条** `RemoveAsync([aid])`（为说清哪条失败）→ 失败项保留选中 + 提示，全成功才退出多选；
+  - 批量播放：选中里列表位置最靠前起播，其余入 `MediaSnapshot.Playlist`。
+  - **未做**：图片灯箱 → 已立 **t109**。
+- **写操作边界**：批量删除真机只验「确认框弹出 + 取消不发请求」，真删不碰真实账号。
+- 纠正外部反馈：feat-d 报告「master 编译不过（`0169cd8` 的 CS0034）」——已由 `9616308` 修复（`length` 与 `int` 有符号比较），整解构建 0 error；其自建的 `f4946c9` 不需要。
+- **t109 关键约束记录**（feat-d 核过的官方口径，别再踩）：`ContentDialog` 尺寸被 `ContentDialogMaxWidth=548` / `ContentDialogMaxHeight=756` 钉死（microsoft-ui-xaml#6479、#424），**必须覆写 dialog 自己的 `Resources`**，设 `Width/MaxWidth` 会破坏居中与窗口缩放跟随；放大后要能平移，`ScrollViewer` 需保持滚动条可用并加 `Viewbox` 把 `MaxWidth/MaxHeight` 绑到 `ViewportWidth/ViewportHeight`（官方 scroll-controls 文档口径）。文章图入口是 WebView2，需 `WebMessageReceived` + 注入 JS，已明确排除在本任务外。
