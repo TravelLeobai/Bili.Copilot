@@ -214,6 +214,13 @@ public partial class App : Application
                     Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalCacheFolder.Path);
                 ApplyMomentVideoLayoutPreset(SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.MomentVideoLayoutPreset, 0));
                 Services.Media.NativeRangeMathSelfTest.RunIfRequested();
+
+                // Reactor 渲染计量（t104）：默认只在 DEBUG 或 BILICOPILOT_REACTOR_METER=1 时装配，
+                // Release 未开开关时连 EventListener 都不建（包里那条 IsEnabled 判断短路，零计数成本）.
+                // 拿到实例只为持有它（EventListener 由 EventSource 自己强引用），不参与后续逻辑.
+                _ = Services.Diagnostics.ReactorRenderMeter.RunIfRequested(
+                    GlobalDependencies.Kernel.GetRequiredService<ILogger<App>>());
+
                 // 凭据存储层自检（DPAPI 往返 / 迁移幂等 / 篡改容错 / 注销清理），默认关闭.
                 Services.Security.CredentialStoreSelfTest.RunIfRequested(
                     line => Services.StartupTrace.Mark("credential-selftest", line));
