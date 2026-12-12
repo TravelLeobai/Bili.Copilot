@@ -610,18 +610,23 @@ public sealed partial class PlayerViewModel
             StatisticsSections.Add(new PlayerStatisticSection(key, buckets[key]));
         }
 
-        var total = lines.Count;
-        var leftCount = 0;
+        // 左右按行数贪心均衡：每个分组放进「当前行数较少」的一列。
+        // 原写法是 `leftCount < total / 2 || StatisticsRight.Count == 0` ——
+        // 右列一旦为空，后半截条件恒为真，于是所有分组都塞进左列、右列永远是空的：
+        // 面板看着是单列、右半边整片浪费（t55 真机实测，t66 修）。
+        var leftItems = 0;
+        var rightItems = 0;
         foreach (var section in sections)
         {
-            if (leftCount < total / 2 || StatisticsRight.Count == 0)
+            if (leftItems <= rightItems)
             {
                 StatisticsLeft.Add(section);
-                leftCount += section.Items.Count;
+                leftItems += section.Items.Count;
             }
             else
             {
                 StatisticsRight.Add(section);
+                rightItems += section.Items.Count;
             }
         }
 
