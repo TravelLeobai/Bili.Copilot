@@ -122,10 +122,16 @@ public sealed class HistoryShell : Component
             };
         }
 
+        // 分区栏不再由 HistoryHeader 自己维护（它原来是手写 Clear/Add + 自己同步选中，
+        // 指示器和 VM 的分区是两套状态）。改成像搜索页那样由 Reactor 受控渲染，
+        // 叠在头部同一格里：头部那格只剩标题与右侧按钮，中间列空着，分区栏居中画在上面.
+        var tabs = vm.IsSearchMode ? TextBlock(string.Empty) : HistoryTabs.Build(vm);
+
         return Grid(
             [GridSize.Star()],
             [GridSize.Px(56), GridSize.Px(1), GridSize.Auto, GridSize.Star()],
             ViewLaterShell.Host(_header, control => control.ViewModel = vm).Grid(row: 0),
+            tabs.Grid(row: 0),
             ViewLaterShell.Divider().Grid(row: 1),
             ViewLaterShell.Host(
                 _banner,
