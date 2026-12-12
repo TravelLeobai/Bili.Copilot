@@ -46,6 +46,27 @@ if (-not $InPlace) {
     $global:LASTEXITCODE = 0
 }
 
+# 原生 DLL 指纹（t110 补）：注册出去的那份必须就是 cargo 现在编出来的那份。
+# 为什么加这条：曾经 deploy/bin 里躺着 12-07 的旧 dll、target\release 已经是新构建，
+# 「Rust 区间加速」静默回退到 C#，而注册包 Status 一直是 Ok —— 光看「文件在不在」抓不到。
+$nativeName = 'bilicopilot_native.dll'
+$builtNative = Join-Path (Split-Path -Parent $PSScriptRoot) "src\Native\BiliCopilot.Native\target\release\$nativeName"
+$deployedNative = Join-Path $BinDir $nativeName
+if (-not (Test-Path $deployedNative)) {
+    throw "注册目录缺 $nativeName（$BinDir）：Rust 区间运算会静默回退 C#。先跑 pwsh -File tools\build-native.ps1，再重跑本脚本。"
+}
+if (Test-Path $builtNative) {
+    $deployedHash = (Get-FileHash $deployedNative -Algorithm SHA256).Hash
+    $builtHash = (Get-FileHash $builtNative -Algorithm SHA256).Hash
+    if ($deployedHash -ne $builtHash) {
+        throw ("注册目录的 $nativeName 陈旧：注册目录=$deployedHash（{0} B），target\release=$builtHash（{1} B）。先跑 pwsh -File tools\build-native.ps1（它会把新产物写进 bin），再重跑本脚本。" -f (Get-Item $deployedNative).Length, (Get-Item $builtNative).Length)
+    }
+    Write-Host ("原生 DLL 指纹一致：{0}（{1} B）" -f $deployedHash.Substring(0, 12), (Get-Item $deployedNative).Length)
+}
+else {
+    Write-Warning "主检出没有 $builtNative，只确认了 $nativeName 存在，未比对指纹。"
+}
+
 $text = Get-Content $manifest -Raw
 if ($NewVersion) {
     $pattern = '(<Identity\s+[^>]*?Version=")[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(")'

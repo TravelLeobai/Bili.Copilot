@@ -268,6 +268,31 @@ try {
     if (-not $excludedBytes) { $excludedBytes = 0 }
     Write-Host ("    体积排除：{0} 个文件 / {1:N1} MB" -f $sizeExcluded.Count, ($excludedBytes / 1MB))
 
+    # 6g. 原生 DLL 指纹断言（t110 补，教训来自「包里发的还是 12-07 的旧 dll」）。
+    #     bin 里可能同时躺着多份不同年代的同名 dll（Debug bin 陈旧、Release bin 新、deploy 更旧），
+    #     光看「文件存在」永远不会红。这里比 SHA256：
+    #       ① payload 里那份 == 本次 cargo 在 worktree 里编出来的那份（硬断言）；
+    #       ② payload 里那份 == 主检出 src\Native\...\target\release 的产物（硬断言，存在时）。
+    $payloadNative = Join-Path $payload 'bilicopilot_native.dll'
+    if (-not (Test-Path $payloadNative)) { throw 'payload 缺 bilicopilot_native.dll（Rust 区间加速会静默回退 C#）' }
+    $payloadNativeHash = (Get-FileHash $payloadNative -Algorithm SHA256).Hash
+    $builtNativeHash = (Get-FileHash $nativeDll -Algorithm SHA256).Hash
+    if ($payloadNativeHash -ne $builtNativeHash) {
+        throw ("payload 的 bilicopilot_native.dll 不是本次 cargo 产物：payload=$payloadNativeHash（{0} B），构建=$builtNativeHash（{1} B，{2}）" -f (Get-Item $payloadNative).Length, (Get-Item $nativeDll).Length, $nativeDll)
+    }
+    $mainNative = Join-Path $repoRoot "src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
+    $mainNativeHash = $null
+    if (Test-Path $mainNative) {
+        $mainNativeHash = (Get-FileHash $mainNative -Algorithm SHA256).Hash
+        if ($mainNativeHash -ne $payloadNativeHash) {
+            throw ("payload 的 bilicopilot_native.dll 与主检出 target\release 产物不一致：payload=$payloadNativeHash（{0} B），主检出=$mainNativeHash（{1} B，{2}）。先跑 tools\build-native.ps1 刷新主检出产物" -f (Get-Item $payloadNative).Length, (Get-Item $mainNative).Length, $mainNative)
+        }
+    }
+    else {
+        Write-Warning "主检出没有 $mainNative，跳过「payload == 主检出产物」这一半比对（只有 worktree 自校验）。"
+    }
+    Write-Host ("    原生 DLL 指纹：{0} B / {1}（worktree 与主检出一致）" -f (Get-Item $payloadNative).Length, $payloadNativeHash.Substring(0, 12))
+
     # ---------- 7. 校验 ----------
     $warnings = [System.Collections.Generic.List[string]]::new()
     [xml]$appx = Get-Content (Join-Path $payload 'AppxManifest.xml') -Raw
@@ -419,6 +444,14 @@ try {
         excludedJunk = $excluded
         excludedForSize = $sizeExcluded
         excludedForSizeBytes = $excludedBytes
+        nativeDll = [ordered]@{
+            path = 'bilicopilot_native.dll'
+            bytes = (Get-Item $payloadNative).Length
+            payloadSha256 = $payloadNativeHash
+            worktreeBuildSha256 = $builtNativeHash
+            mainCheckoutSha256 = $mainNativeHash
+            mainCheckoutPath = $mainNative
+        }
         warnings = $warnings
         fileCount = $files.Count
         totalBytes = $totalBytes
