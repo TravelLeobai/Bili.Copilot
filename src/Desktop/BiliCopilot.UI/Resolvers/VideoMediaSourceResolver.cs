@@ -64,6 +64,22 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     }
 
     /// <summary>
+    /// 本次解锁**请求**的档位（阶梯第一档），没尝试时为 0.
+    /// </summary>
+    internal int LastUnlockRequestedQuality { get; private set; }
+
+    /// <summary>
+    /// 本次解锁**实际拿到**的档位（降档判断用），没成功时为 0.
+    /// </summary>
+    internal int LastUnlockedQuality { get; private set; }
+
+    /// <summary>
+    /// 是否发生了「请求高、实际低」的降档（§5.3 要求用户可见，不许静默）.
+    /// </summary>
+    internal bool LastUnlockDowngraded
+        => LastUnlockRequestedQuality > 0 && LastUnlockedQuality > 0 && LastUnlockedQuality < LastUnlockRequestedQuality;
+
+    /// <summary>
     /// 解锁失败时的诊断信息（成功或没尝试时为空）.
     /// </summary>
     internal string LastUnlockDiagnostic
@@ -426,6 +442,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             // 所以从高到低逐个试，成功即停；每失败一次会消耗一次解析额度，最多试 3 档.
             // 按设置里的画质偏好决定要哪几档（自动最高 / 1080P60 优先 / 1080P 高码率优先）.
             var ladder = QualityUnlockService.GetQualityLadder(selectedFormat.Quality);
+            // 记下「用户要的档位」（阶梯第一档）——解锁降档时必须让它可见（t111 问题 1，§5.3）.
+            LastUnlockRequestedQuality = ladder.Length > 0 ? ladder[0] : selectedFormat.Quality;
+            LastUnlockedQuality = 0;
             QualityUnlockResult unlocked = default;
             // 整条阶梯要有时间预算：mpv 初始化在等这个地址，超过 20 秒就会被判超时、
             // 整轮播放被放弃（现象就是点视频后白屏、连接中半天不动）。
@@ -541,11 +560,29 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                         aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger);
                 }
 
-                SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality);
-                LastUnlockSummary = audioFallbackToNormal
-                    ? $"是（第三方服务器，qn={(unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality)}，音轨走常规）"
-                    : $"是（第三方服务器，qn={(unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality)}）";
-                _unlockedQuality = unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality;
+                var actualQn = unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality;
+                SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, actualQn);
+                LastUnlockedQuality = actualQn;
+
+                // §5.3：不许静默降档。请求 120(4K) 却只拿到 112(1080P+) 时，摘要与日志都要写清楚
+                // 「请求什么、实际什么、为什么」，并让顶栏画质文案带上这个差异（见 PlayerViewModel.UpdateActualQualityText）。
+                var downgraded = LastUnlockRequestedQuality > 0 && actualQn < LastUnlockRequestedQuality;
+                LastUnlockSummary = (downgraded, audioFallbackToNormal) switch
+                {
+                    (true, true) => $"是（第三方服务器；请求 qn={LastUnlockRequestedQuality} → 实际 qn={actualQn}，片源/账号限制；音轨走常规）",
+                    (true, false) => $"是（第三方服务器；请求 qn={LastUnlockRequestedQuality} → 实际 qn={actualQn}，片源/账号限制）",
+                    (false, true) => $"是（第三方服务器，qn={actualQn}，音轨走常规）",
+                    _ => $"是（第三方服务器，qn={actualQn}）",
+                };
+                if (downgraded)
+                {
+                    logger.LogWarning(
+                        "画质解锁降档（非静默）：请求 qn={Requested}，实际 qn={Actual}（片源上限或账号权限限制；候选列表未做任何删改）",
+                        LastUnlockRequestedQuality,
+                        actualQn);
+                }
+
+                _unlockedQuality = actualQn;
                 _unlockedWidth = unlocked.Width;
                 _unlockedHeight = unlocked.Height;
                 _unlockedBandwidth = unlocked.Bandwidth;

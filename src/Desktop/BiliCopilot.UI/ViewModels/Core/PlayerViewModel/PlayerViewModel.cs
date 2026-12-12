@@ -1464,7 +1464,16 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
 
         var match = Sources.FirstOrDefault(p => p.Data.Quality == qn);
-        ActualQualityText = match?.Name ?? $"qn={qn}";
+        var text = match?.Name ?? $"qn={qn}";
+
+        // §5.3：解锁降档不许静默。请求 120 只拿到 112 时，顶栏除了显示实际档位，
+        // 还要把「请求了什么但没给」写出来，用户才知道不是自己在菜单里选错了。
+        if (_sourceResolver is VideoMediaSourceResolver { LastUnlockDowngraded: true } downgraded)
+        {
+            text = $"{text}（请求 qn={downgraded.LastUnlockRequestedQuality} 未给，片源/账号限制）";
+        }
+
+        ActualQualityText = text;
     }
 
     private void CheckBottomProgressBarVisible()
