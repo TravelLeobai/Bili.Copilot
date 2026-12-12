@@ -36,6 +36,21 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private AppWindow? _observedAppWindow;
     private XamlRoot? _observedRoot;
 
+    /// <summary>
+    /// 弹幕帧率上限：60/120Hz 屏不受影响；165/240Hz 屏降到 120 以控 CPU.
+    /// <para>
+    /// 依据：每帧成本不变，但每秒帧数会按屏刷新率 ×2/×4 —— 弹幕是慢速平移，
+    /// 人眼分辨不出 120 与 240 的差别，多出来的帧只换到 CPU.
+    /// 用户指令 §12.1：不得无条件把所有弹幕固定到最高刷新率换取表面流畅度.
+    /// </para>
+    /// </summary>
+    private const int MaxDanmakuFrameRate = 120;
+
+    /// <summary>
+    /// 弹幕帧率下限：24/30Hz 这类少见屏保持 60（= 改动前的固定节奏），不因换屏反而更卡.
+    /// </summary>
+    private const int MinDanmakuFrameRate = 60;
+
     // 重建代号：只用于判断一份计时结果有没有过期，不参与渲染决策.
     private readonly DanmakuRebuildGeneration _rebuildGeneration = new();
 
@@ -256,7 +271,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     }
 
     /// <summary>
-    /// 把 Win2D 画布的步长同步成「窗口所在显示器」的刷新周期.
+    /// 把 Win2D 画布的步长同步成「窗口所在显示器」的刷新周期（带上下限）.
     /// <para>
     /// 60Hz 屏上算出来的周期就是 <c>CanvasAnimatedControl.TargetElapsedTime</c> 的默认值（1/60 秒），
     /// 这里判等后直接返回 —— 不写属性、不打断画布循环，行为与改动前逐字一致。
@@ -279,15 +294,20 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 岛环境晚就绪时，借这次同步补挂窗口信号（挂上之后不再重复）.
         TryObserveAppWindow();
 
-        var hz = DisplayRefreshRateHelper.GetRefreshRate(GetHostWindowHandle());
+        var panelHz = DisplayRefreshRateHelper.GetRefreshRate(GetHostWindowHandle());
+
+        // 封顶在 MaxDanmakuFrameRate：每帧成本不变、每秒帧数却按屏刷新率放大，
+        // 弹幕这种慢速平移人眼分不出 120 与 240，多出来的帧只换到 CPU.
+        // 下限 MinDanmakuFrameRate（= 60）：24/30Hz 的少见屏保持改动前的固定节奏，不因换屏反而更卡.
+        var hz = Math.Max(MinDanmakuFrameRate, Math.Min(panelHz, MaxDanmakuFrameRate));
         var period = TimeSpan.FromSeconds(1d / hz);
         var delta = Math.Abs((_danmakuCanvas.TargetElapsedTime - period).TotalMilliseconds);
         if (delta < 0.1)
         {
             if (announce)
             {
-                // 60Hz 屏走的就是这一支：一行日志、零属性写入.
-                Serilog.Log.Information("DANMAKU | frame-rate hz={Hz} (canvas default)", hz);
+                // 60Hz 屏（或封顶后仍是 60）走的就是这一支：一行日志、零属性写入.
+                Serilog.Log.Information("DANMAKU | frame-rate hz={Hz} panel-hz={PanelHz} (canvas default)", hz, panelHz);
             }
 
             return;
@@ -296,7 +316,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         _danmakuCanvas.TargetElapsedTime = period;
 
         // 只在真变时写一行：换屏/改显示模式本来就是低频事件.
-        Serilog.Log.Information("DANMAKU | frame-rate hz={Hz}", hz);
+        Serilog.Log.Information("DANMAKU | frame-rate hz={Hz} panel-hz={PanelHz}", hz, panelHz);
     }
 
     /// <summary>
