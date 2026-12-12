@@ -68,13 +68,13 @@
         <!--Register COM CLSIDs-->
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer Executable="BiliCopilot.UI\BiliCopilot.UI.exe" DisplayName="哔哩助理" Arguments="----AppNotificationActivated:">
+            <com:ExeServer Executable="BiliCopilot.UI.exe" DisplayName="哔哩助理" Arguments="----AppNotificationActivated:">
               <com:Class Id="E3D99E22-57A2-41B9-BB2D-E1547E68DEBA" />
             </com:ExeServer>
             <!--后台通知任务的 COM 宿主：同一 exe，不同 Arguments；Program.Main 靠这个参数分流.
                 LaunchAndActivationPermission 显式放行 backgroundtaskhost.exe（IU + ALL APPLICATION PACKAGES）
                 并以低完整性级别运行，否则系统激活时会拿到 E_ACCESSDENIED.-->
-            <com:ExeServer Executable="BiliCopilot.UI\BiliCopilot.UI.exe" DisplayName="哔哩助理 后台通知" Arguments="-RegisterForBGTaskServer" LaunchAndActivationPermission="O:PSG:BUD:(A;;11;;;IU)(A;;11;;;S-1-15-2-1)S:(ML;;NX;;;LW)">
+            <com:ExeServer Executable="BiliCopilot.UI.exe" DisplayName="哔哩助理 后台通知" Arguments="-RegisterForBGTaskServer" LaunchAndActivationPermission="O:PSG:BUD:(A;;11;;;IU)(A;;11;;;S-1-15-2-1)S:(ML;;NX;;;LW)">
               <com:Class Id="7E4C1A62-5D8B-4F23-9A70-3B6D2C9E14A5" DisplayName="视频动态后台任务" />
             </com:ExeServer>
           </com:ComServer>
