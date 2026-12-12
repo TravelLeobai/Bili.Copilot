@@ -347,3 +347,21 @@ SettingsToolkit.ReadLocalSetting 内部走 GlobalDependencies.Kernel.GetRequired
 - t53-118：1.18 起得来、GTA6 UGC 视频真播了（弹幕/字幕在走），上轮 `Failed to get media source` 未再出现；番剧那条现在应是可读提示而非崩溃。
 - 播放器窗口里**没有星形收藏按钮**（在 `VideoOperationControl.xaml`，独立播放器窗口没挂），故 d 项需换路径；画面右键**不弹菜单**——mpv 子窗口 1898×1129 几乎铺满客户区吃掉右键，与 t13/t55 时不一致，待单开。
 - t81 30 轮仍缺安静窗口（开跑前有 4 MSBuild + 3 dotnet，脚本门禁直接 exit 10）。
+
+### t106 关键更正（2026-12-13 23:47，verify-e 真机时序）
+
+**+0x9dbd 的 AV 与设置页无关。** 证据：
+- 1.21：启动 23:44:52 → AV **23:45:11（+19s）**；「导航项被点击：SettingsPage」是 23:45:15，**比 AV 晚 4 秒**。
+- 1.18：启动 23:31:55 → AV 23:32:13（+18s）。两次落在同一窗口。
+- 另一次（23:04，PID 44560，+43s）发生在**开播放器窗口**时 → 触发点不止一个，共性在「后台数据回来之后往 UI 上贴」。
+
+**当前嫌疑**：启动路径里的开播提醒 —— `NotificationViewModel.Live.cs` 的 `TrySendLiveStartNotificationsAsync` → `QueryLiveRoomsAsync` → 结果上 UI。AV 前日志锚点：23:44:59「开播提醒：本轮检查 187 个关注用户 / 本批在播 2→5→6」；**23:45:00–23:45:14 一条日志都没有**，等于没有取证点，需先加锚点。
+
+**已做但不属于这条修复**（保留，各自独立成立）：
+- `768c40c`：`OnScrollViewChanged` 从同步 `TryGrow()` 改 `QueueGrowTick()`（布局回调解里不再改树）。
+- `f3371af`：删 `SettingsShell` 的 `UseObservableTree` 整树订阅（条目静态、Render 不读 VM）。
+- 真机效果：设置页从「进必死」变成「10 轮进出 + 滚到底 + 停 30 秒全程同一 PID 存活」，且设置项持久化 PASS。
+
+**真实状态**：AV 仍在，每次启动一条 dmp（`BiliCopilot.UI.exe.<pid>.dmp`），进程存活。要按「无新 dmp」判仍为 FAIL。
+
+**另记（t81 环境坑）**：t81 脚本按「已注册版本 +1」写版本号并从 **bin** 注册；bin 里 `resources.pri` 若与 dll 不同源，应用会**无声退出且 WER 无记录**（不是崩溃签名，是包内容不一致）。跑 t81 前必须把 deploy 整体 robocopy 回 bin。
