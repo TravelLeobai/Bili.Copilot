@@ -381,3 +381,11 @@ stall-*.dmp
 
 # 帧插值内置运行库：用 tools/fetch-vapoursynth.ps1 生成，不进仓库（~80MB 二进制）
 src/Desktop/BiliCopilot.UI/Assets/vapoursynth/
+
+# 验证产物与工具副作用（不应进版本库）
+tools/smoke-results/
+tools/search-shots/
+.jspace/
+**/startup-trace/
+*.bak-t53
+procedures/*.bak-*
