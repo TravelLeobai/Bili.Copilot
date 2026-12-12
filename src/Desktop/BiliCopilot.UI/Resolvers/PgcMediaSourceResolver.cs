@@ -59,6 +59,15 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     internal PlayerFormatInformation? GetCurrentFormat()
     {
         var preferFormatSetting = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.PreferQuality, PreferQualityType.Auto);
+        if (_playbackInfo?.Formats is null)
+        {
+            // PlayURL 没给回放信息（大会员 / 购买 / 地区限制 / 接口失败）时不能在这里 NRE。
+            // 返回 null，让调用方把「暂无可播地址」报给用户。
+            // 实测证据：t53 真机点开番剧，栈 GetCurrentFormat:62 ← TryUnlockAsync:280 ← GetPlayUrlsAsync:233，
+            // 之后 GetSourcesAsync:174 又抛 ArgumentNullException('source')。
+            return null;
+        }
+
         var availableFormats = _playbackInfo.Formats.ToList().ConvertAll(p => new SourceItemViewModel(p, default)).Where(p => p.IsEnabled).ToList();
         SourceItemViewModel? selectedFormat = default;
         if (_snapshot.PreferQuality > 0)
@@ -171,7 +180,10 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     public async Task<List<PlayerFormatInformation>?> GetSourcesAsync()
     {
         await LoadMediaInfoAsync();
-        return [.. _playbackInfo?.Formats];
+
+        // 用 ?.ToList() 而不是集合表达式展开：_playbackInfo 为 null 时
+        // `[.. _playbackInfo?.Formats]` 会把 null 传进 Enumerable.ToList 抛 ArgumentNullException('source')。
+        return _playbackInfo?.Formats?.ToList() ?? [];
     }
 
     internal async Task LoadMediaInfoAsync()
@@ -230,7 +242,14 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             }
         }
 
-        var videoSegments = _playbackInfo!.Videos;
+        if (_playbackInfo?.Videos is null || _playbackInfo.Audios is null)
+        {
+            // 与 GetCurrentFormat 同一类问题：没有回放信息时给出可读错误，
+            // 而不是让 `_playbackInfo!` 在这里炸 NullReferenceException（用户只看到「播放器错误」）。
+            throw new InvalidCastException("该内容暂无可播地址（可能需要大会员/购买，或受地区限制）");
+        }
+
+        var videoSegments = _playbackInfo.Videos;
         var audioSegments = _playbackInfo.Audios;
         var selectedFormat = GetCurrentFormat();
         if (selectedFormat is null)
