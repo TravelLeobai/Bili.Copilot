@@ -2,7 +2,7 @@
 
 > 唯一台账。所有专项、子任务、缺陷的状态都记在这里，任何 Agent 接力先读本文件。
 > 状态定义：Pending / In Progress / Blocked / Implemented（代码完但未验） / Validating / Failed / Accepted / Integrated / Deferred
-> 最后更新：2026-12-12 21:10（接力波次：t50/t52 已提交，t51 核实早已并入；8 名成员满负荷，任务池扩到 t81；C 盘 ENOSPC 危机已解除）
+> 最后更新：2026-12-12 21:30（第二波：t60 `6d80dd9`/t52 核对/t63 `874b6e9`/t87 基线 完成并经队长源码级核验；t54 needs_revision→t90/t91；t53 环境阻塞未开跑；新增 t89 播放器故障3/4；共享树构建被 impl-b t82 的 AppLogLevelController.cs cref 缺 using Serilog 挡死，已责成修复。用户 §4 取消自动画质：t76 Cancelled；§5 CDN 恢复=t88（deps t62✓+t87✓），t75 取消重建；grep 确认无带宽 ABR，「自动选择最高画质」属画质解锁用户偏好保留）
 
 ## 0. 基线
 
@@ -25,7 +25,7 @@
 | D. RIFE 实时性能 | **Blocked（性能）** | 1080p scale=1.0 实测约 53ms，目标 33.3ms；需原生侧突破 | 未派 |
 | E. 媒体缓冲 / 播放器生命周期 | **Implemented（部分）** | VSR+RIFE 同开仍未解决（t57 曾派未回）；403 诊断计数与断言已于 2026-12-08 收口 | 见 2.E |
 | F. BiliFluent 移植 | **In Progress（两条 lane 已合并，ref 已清）** | 两条已吸收分支的 ref 已于 2026-12-08 删除；上游底稿未回 | 见 2.F |
-| G. 登录安全 / 互动弹幕 / 网络恢复 | **Integrated（仅 DPAPI 三条）** | DPAPI 凭据链已合入；互动弹幕、CDN 恢复、带宽自适应未开始 | 见 2.G |
+| G. 登录安全 / 互动弹幕 / 网络恢复 | **Integrated（仅 DPAPI 三条）** | DPAPI 凭据链已合入；互动弹幕未开始；CDN 独立恢复 t88（待 t87 基线）；**自动画质已取消（用户 §4，Out of Scope）**；真实带宽评估保留 | 见 2.G |
 
 ## 2. 分项明细
 
@@ -69,7 +69,7 @@
 |---|---|---|
 | 1080p scale=1.0 30→60fps ≤33.3ms | **Failed（当前）** | 1242×1074 实测 34.1ms；外推 1080p ≈53ms。P95 20–25ms 无证据 |
 | scale=0.667 / 0.5 降级档 | Implemented | 32ms / 19ms（外推）；**不得**用降级档冒充原始分辨率 |
-| FP16 / 固定形状 / 图优化 | **Deferred** | FP16 图无效或 2872–4990ms；固定形状仅 0–4%；allocator-ring 补丁导致 `DXGI_ERROR_DEVICE_RESET` 已回退 |
+| FP16 / 固定形状 / 图优化 | **Deferred** | FP16 图无效或 2872–4990ms；固定形状仅 0–4%；allocator-ring 补丁导致 `DXGI_ERROR_DEVICE_RESET` 已回退。**否定实验文档+环形池补丁已移植 master（t63 `874b6e9`，blob 哈希逐字核对）**：docs/perf-rife-fp16-experiment.md、docs/perf-rife-cmdring-experiment.md、tools/patches/vf_rife-cmdring.patch+README（含回退说明）；无新证据不重试 |
 | RIFE + VSR 联合运行 | **Blocked** | 日志证据：RIFE 回执 `vf=bili-rife/rife` 中无 NVvsr，且 `丢帧=155`；内核命令顺序未验证 |
 | GPU 监视 / 统计修复 | Implemented | `58f48e5` 修正预算口径 + 推理分位数采样 |
 
@@ -85,8 +85,8 @@
 | 403 诊断重试计数 | Integrated | `72a6cac` 把诊断重试从退避重试里拆成 `DiagnoseAttempts` 独立计数；`1fd947e` 收紧断言——探测阶段换头救回的 403 必须记到诊断尝试，只满足「总次数 >= 1」不算过 |
 | MediaCache.Tests ffmpeg 定位 | Integrated | `b6d797b`：不再依赖 `FFMPEG_PATH`，按 环境变量 → 源码树 → `dist\*` → 测试输出目录 的顺序找；`dotnet run` 默认全绿 |
 | 动态预缓冲 / 空降助手位置预缓冲 | Implemented（部分） | 预取链 t10 已真跑（R1–R4 PASS）；空降位置预缓冲未验 |
-| CDN 恢复与媒体源切换 | Pending | 未开始 |
-| GPU Device Lost 恢复 | Implemented（部分） | VSR 侧有恢复逻辑；RIFE 侧未验 |
+| CDN 恢复与媒体源切换 | Pending → t88 | impl-b，deps t62✓+t87；指令 §5 全约束（传输层故障恢复，不越权改画质，A/V 独立，代理层优先，不静默降画质）；自动画质取消 |
+| GPU Device Lost 恢复 | Implemented（部分） | VSR 侧有恢复逻辑；RIFE 侧未验。**t60 `6d80dd9`**：设备丢失不拆 surface 只重指 vo + client 死掉重建一次 + 毒化降会话级（换视频可重试）；真机归 t81/t53，故障3/4+错误分级 t89 |
 
 ### 2.F BiliFluent 移植（详见 `docs/porting/README.md`）
 
@@ -119,11 +119,12 @@
 | Cookie / Token 安全存储 | **Integrated** | 同上两条；`CredentialStore.Tests` 4/4 通过（roundtrip / migration-idempotent / tamper-safe / signout-cleanup，2026-12-08 实测） |
 | 视频画面内互动弹幕 | Pending | 完全未开始 |
 | 投票 / 评分等互动 | Pending | 完全未开始 |
-| 真实上游吞吐量采集 + 带宽估算 | Pending | 未开始 |
-| 自适应画质（按带宽） | Pending | 未开始 |
-| 视频 / 音频 CDN 独立切换 | Pending | 未开始 |
-| 媒体地址续期 + 缓冲连续性 | Pending | 未开始 |
-| 网络故障注入与真实播放验收 | Pending | 未开始 |
+| 真实上游吞吐量采集 + 带宽估算 | Pending → t88 P0 | **保留**（用户 §5.8）：用途限网络状态/CDN健康/停滞识别/缓冲风险/候选排序/地址恢复/下载优先级/预缓冲/诊断；**不得据带宽自动调画质** |
+| 自适应画质（按带宽） | **Cancelled / Out of Scope** | 根据用户最新明确要求，取消自动画质功能，不属于最终产品交付范围。t76 已 Cancelled；不得标为已实现。grep 确认 src 无带宽 ABR 实现 |
+| 视频 / 音频 CDN 独立切换 | Pending → t88 P2/P3 | 指令 §5.5：A/V 独立恢复，保留正常侧+缓存，不静默改画质/音质/音轨 |
+| 媒体地址续期 + 缓冲连续性 | Pending → t88 P2 | 续期优先于换节点（UrlLifetime<60s 先 RefreshPlayUrl）；403 不重试同一过期 URL |
+| 网络故障注入与真实播放验收 | Pending → t88 §5.9 | verifier 受控故障注入；比较前后画质候选/实际流/恢复时间/重载次数/音画同步/缓存完整性；F1–F8 pts 硬断言 |
+| 画质解锁回归基线（§5.1）+ CDN 探测越权核查（§5.4） | Pending → t87 | audit-c 只读研究；t88 前置；「自动选择最高画质」=UnlockQualityPreference 用户偏好，属画质解锁，**保留**（非带宽 ABR） |
 
 ## 3. 未合并但有效的分支（2026-12-08 15:51 重排，`git branch --no-merged master` 实测 4 条）
 
@@ -131,8 +132,8 @@
 |---|---|---|---|
 | `backup/pre-push-20261104` | — | 早期备份 | 不动（不进处置范围） |
 | `fix/media-player-stability` | `81d7e8a`、`d2413e7`、`59b4cba`（分支点 `0d97c6d`） | 设备丢失后不拆 surface、client 死了重建而非回落网页、重建前摘旧 MediaPlayer/SMTC | **需移植**（详见 5.3） |
-| `perf/rife-fp16` | `85b1466`（分支点 `58f48e5`） | FP16/固定形状实验：两路 FP16 均不可用，固定形状只 0–4% | **需移植**（仅一份否定实验文档，只存在于分支） |
-| `perf/rife-zerocopy` | `725b629`、`96175d9`（分支点 `e86e415`） | 命令分配器环形池补丁 + 实测否定（顺带纠正了「每对 60ms 额外开销」的测量错误） | **需移植**（补丁与文档都只在分支，master 无 `tools/patches/`） |
+| `perf/rife-fp16` | `85b1466`（分支点 `58f48e5`） | FP16/固定形状实验：两路 FP16 均不可用，固定形状只 0–4% | **已移植（t63 `874b6e9`）**：docs/perf-rife-fp16-experiment.md 落 master；ref 可删（待队长处置） |
+| `perf/rife-zerocopy` | `725b629`、`96175d9`（分支点 `e86e415`） | 命令分配器环形池补丁 + 实测否定（顺带纠正了「每对 60ms 额外开销」的测量错误） | **已移植（t63 `874b6e9`）**：tools/patches/vf_rife-cmdring.patch+README、docs/perf-rife-cmdring-experiment.md 落 master，patch blob 哈希两侧一致；ref 可删（待队长处置） |
 
 `git diff --shortstat master..<branch>` 里那上万行「删除」（-12165 / -7989 / -8802）是分支点太老、diff 反向包含 master 后来新增文件造成的假象，不构成保留理由；判定用的是 `git log master..<branch>` 的提交清单 + 同名文件的当前状态。
 
@@ -172,7 +173,7 @@
    - 同批判定：`perf/rife-fp16`、`perf/rife-zerocopy` 也都判 **需移植**——两者的实验文档（以及环形池补丁本体）只存在于分支，master 没有 `tools/patches/`，台账 2.D 只有一行结论；建议先落到 `docs/`/`tools/patches/` 再删 ref。
 4. 派 RIFE lane（等 GPU 适配器结论，避免两套设备选择）—— **本轮未动**。
 5. 等上游底稿 A 返回，逐条核验：代码是否在生产路径、是否构建、是否提交 —— **本轮未动**。
-6. 仍未开工：互动弹幕、CDN 独立切换与地址续期、带宽自适应、网络故障注入验收 —— **本轮未动**。
+6. 仍未开工：互动弹幕（t74）、CDN 独立切换与地址续期（t88，待 t87 基线）、网络故障注入验收（t88 §5.9）—— **自动画质已取消（用户 §4，t76 Cancelled）**；真实带宽评估保留并入 t88 P0。
 7. ~~清理 `E：build-temp-dsh\wt-t32`（129.8 MB）需人工确认~~ —— **已完成（2026-12-08）**：已删，释放 129.76 MB，见第 4 节缺陷 3。
 
 ## 6. 测试基线（2026-12-08 实测，`-c Debug -p:Platform=x64`）
@@ -204,16 +205,16 @@
 
 | 任务 | 内容 | 负责 | 依赖 | 对应台账/总指令 |
 |---|---|---|---|---|
-| t52 | 历史分区栏核对（impl-a 已提交 40c19e3，impl-c 核对契约） | impl-c | t50✓ | 2.A |
-| t53 | 真机验收：收藏侧栏/历史/AnimatedIcon/排版 + VSR 默认档/骨架屏/空降预缓冲追加项 | req-verifier | t50✓ t51✓ t52 | 2.A/2.B/2.E |
-| t54 | 独立审查 t51/t52（t50 部分由 t65 覆盖） | search-review | t50✓ t51✓ t52 | 2.A/2.B |
+| t52 | 历史分区栏核对（impl-a 已提交 40c19e3，impl-c 核对契约） | impl-c | t50✓ | **Completed（核对不重做）**：受控 Optional<int>.Of(IndexOf) + ReferenceEquals 幂等 + 固定 key history-tabs，与 SearchShell 同构；HistoryHeader.xaml.cs 152→25 行；隔离树 0 error。t54 11 项 PASS，S2 叠行 medium→t90 |
+| t53 | 真机验收：收藏侧栏/历史/AnimatedIcon/排版 + VSR 默认档/骨架屏/空降预缓冲追加项 | req-verifier | t50✓ t51✓ t52 | **Failed（未开跑，环境硬阻塞）**：①t84 收藏修复未合入（验旧包无意义）②工作区 37 项 WIP 不干净。重开条件：master 出现 t84（+t90）修复提交 且 git status 干净；满足后 verifier 直接跑不再问 |
+| t54 | 独立审查 t51/t52（t50 部分由 t65 覆盖） | search-review | t50✓ t51✓ t52 | **needs_revision（failed）**：11 项验收全 PASS，两条 medium——S1 t51 FavoriteButton.xaml.cs:129-135 程序化 x:Bind 首次赋值也播勾选动画；S2 t52 PageShells.cs:133-134 分区栏叠头部整行上层无安全区（640 DIP 压清除历史+抢命中）。两 low：index 回退注释、Moment fallback 每例 new。→ t90 repair（impl-b）/ t91 review |
 | t57 | VSR+RIFE 同开（无头复现链顺序/丢帧→改代码） | impl-a | — | 2.D/§9 |
 | t58 | 分支吸收盘点 + fix/media-player-stability 对照 t29 + 台账核对 | audit-c | — | §3/§23 |
 | t59 | BiliFluent fetch 最新基线 + 3abb0b2..HEAD 提交清单对照 | impl-b | — | 2.F/§4 |
-| t60 | 移植 media-player-stability（范围已扩：先摘 d2413e7，主改动在 generation 路线重写，补毒化降会话级；错误分级/故障3/4 评估另派） | impl-a | t57 | 5.3 t58 复核注 |
+| t60 | 移植 media-player-stability | impl-a | t57✓ | **Completed `6d80dd9`**：⑴建 client 前摘旧 SMTC/MediaPlayer ⑵设备丢失不拆 surface 只重指 vo + Client.IsDisposed 时 _clientRebuildDepth 重建一次（generation 路线/ClientGuard 未动）⑶毒化降会话级 _mpvInitPoisonedMediaId（换视频可重试）；⑷错误分级/故障3/4 单开 t89。隔离树构建 0 error（共享树被 impl-b WIP 挡）；真机归 t81/t53。风险：复用 surface 出画无真机证据（失败=黑屏）、两 core 窗口归属未定义、毒化换视频最坏再等 20s |
 | t61✓ | 空降节点调查：旧站全死，prts.cc/mugendaimewtype.com 活，OTA 503→GitHub raw | req-verifier | — | §15.2 |
 | t62✓ | 媒体恢复/带宽自适应设计调查 | audit-c | t58 | **Completed**：采样切在 CopyRangeAsync socket 写路径（写阻塞>25ms 切段）；A/V 两登记一条恢复路；**换 CDN 丢缓存是 P1 前置阻塞**（MediaStreamIdentity Fingerprint 含 URL，须先拆内容/地址两级身份）；续期完全没有（403 重试同一过期 URL）；上游四条可搬（relay 内换地址/音频独立判定/连续交付字节证据/续期优先于换节点）；F1–F8 验收含 pts 硬断言。t75/t76 契约已按此细化 |
-| t63 | RIFE 否定实验文档+环形池补丁移植到 master | impl-c | t52 | §3 |
+| t63 | RIFE 否定实验文档+环形池补丁移植到 master | impl-c | t52✓ | **Completed `874b6e9`**（4 文件 +238 纯文档/补丁）：docs/perf-rife-fp16-experiment.md、docs/perf-rife-cmdring-experiment.md、tools/patches/vf_rife-cmdring.patch+README（含回退说明 git apply -R / dll 备份 bak-prering / 证伪 128.9ms vs 48.1ms）。队长抽查 patch blob 哈希 8ff9213c 两侧一致。perf/rife-fp16、perf/rife-zerocopy 内容已落 master，ref 可删（待队长处置） |
 | t64 | 发布工程一阶段：Release publish 管线+原生依赖核对+MSIX 候选脚本 | release-eng | — | §16 |
 | t65 | 独立审查 t50 | search-review | t50✓ | **needs_revision**：F1 崩溃模式复发（与 a97182f 逐字相同，>32 分区刷新必崩）+ F3 刷新闪高亮 + F2 行外壳外观回归 + F7 整树订阅；t84 修复 / t85 复审 |
 | t66 | 修属性面板：两列真分布+纵向可滚+宽度随窗口（t55 判定部分可用） | impl-c | t52 | 2.D/§11 |
@@ -225,8 +226,8 @@
 | t72 | 空降节点迁移 v2（t61 八条缺口逐条修） | impl-c | t63 | §15.2 |
 | t73 | 高刷新率弹幕（ea18e16 移植） | impl-c | t72 | §12 |
 | t74 | 画面内互动弹幕（commandDanmaku 投票/评分） | impl-c | t73 | 2.G |
-| t75 | 媒体恢复实施（四阶段：P0 吞吐观测→P1 身份两级拆分→P2 视频原地换地址+续期优先→P3 音频独立；F1–F8 pts 硬断言） | impl-b | t62✓ | 2.G/§9 |
-| t76 | 带宽自适应实施（消费 P0 采样；迟滞参数抄 t62；GPU 掉帧不进判据） | impl-b | t75 | 2.G/§10 |
+| t75 | ~~媒体恢复实施~~ **Cancelled→t88**（edit_plan 被历史失效成员校验拒绝，取消重建以纳入 §5 全约束+t87 前置；从未开始，无代码损失） | impl-b | — | 见 t88 |
+| t76 | **Cancelled / Out of Scope**：根据用户最新明确要求，取消自动画质功能，不属于最终产品交付范围。真实带宽评估保留并入 t88 P0 | impl-b | — | 用户 §4 |
 | t77 | RIFE 1080p 突破：ORT/DirectML 调优实验（否定路线不重试） | impl-a | t60 | 2.D/§11 |
 | t78 | 后台通知真机验收（COM 激活/单实例/导航/开关） | req-verifier | t53 | §15.1 |
 | t79 | DPAPI 剩余边界验证（多账户/刷新/损坏恢复/日志脱敏） | req-verifier | t78 | 2.G/§14 |
@@ -237,5 +238,10 @@
 | t84 | repair r2：修 t65 F1（常驻 Grid 根不切换）+ F3 + F2 外观 + F7 | impl-b | t50✓ | t65 findings |
 | t85 | review r2：复审 t84 | search-review | t84 | — |
 | t86 | 直播 DANMU_MSG 热路径 H1：删 GetRawText 物化（改用解析器 EmoteUrl）+ M3 评估（t80 判定唯一值得改的直播项；劝退手写 Utf8JsonReader/迁 Rust） | impl-a | t60 | t80 审计 |
+| t87 | 画质解锁现状研究+回归基线（§5.1）+CDN 探测越权核查（§5.4 八条）+自动画质调用路径核查（§4）+四层落点（§5.2） | audit-c | — | **Completed**（docs/reviews/t87-quality-unlock-baseline.md，队长源码级核验）：历史「解锁失败 InvalidCastException」已消除（fe321d8）、「音轨连坐视频」已修（1ae3e46，:489-517 音频独立）；**越权成立 3 条①⑤⑦**（①:460-478 单地址验活+换节点全败→unlockUsable=false 整份解锁作废；⑤PlayUrlOptimizer.cs:32 HostProbeCache 只写不淘汰→一次 4s 超时永久拉黑 host；⑦:442-445 起播前同步 await RankHostsAsync 首会话 24×10s+8s→~18s）；**PGC 不对称**PgcMediaSourceResolver.cs:301-302 无验活/换节点；自动画质 grep 零命中无残留；四条硬约束+7 条验收口径已交 t88 |
+| t88 | 媒体 CDN 故障恢复实施（P0；§5 全约束；四阶段 P0 吞吐观测→P1 身份拆分→P2 视频换地址+续期→P3 音频独立；F1–F8 pts 硬断言；**不含自动画质**） | impl-b | t62✓ t87✓ | 用户 §5；取代 t75。**t87 实测修复目标**：①VideoMediaSourceResolver.cs:460-478 失败改「换地址重试」不作废解锁（沿用 :489-517 A/V 分离）；⑤HostProbeCache 加 TTL（建议 5min）且只在确认劫持时写、超时/异常不写；⑦RankHostsAsync 改本次用缓存排名+后台刷新、起播禁同步等测速；补 PGC 验活（PgcMediaSourceResolver.cs:301-302）；③层只改地址禁动 qn/IsEnabled/Formats；别误删 CdnAccelerator.RankHostsAsync/预取 bandwidth/PickPreferredQuality |
+| t89 | 播放器稳定性故障3/4+错误分级：双窗口同 bvid 互踢（ActiveOwnerKeyByBvid 按 owner 索引）+ core 泄漏安全释放顺序（quit→SHUTDOWN→join 泵→destroy）+ ErrorMessage 分级评估 + 两 core 窗口归属判定 | impl-a | t60✓ | t60 ⑷ 单开；真机三场景归 t81 |
+| t90 | repair：t54 S1（FavoriteButton 首次赋值跳过/挂用户路径）+ S2（HistoryTabs 横向 ScrollView 或单独行，640 DIP 不压按钮）+ 两 low | impl-b | t50✓ | t54 findings；t84 之后 t88 之前；挡 t53 |
+| t91 | review r2：复审 t90 | search-review | t90 | — |
 
-后续待派（依赖前置结果）：媒体故障注入真机验收（t75/t76 后）、发布工程二阶段安装/升级真机（t64 后）、直播热点实施（t80 判定后）、最终产品验收矩阵与台账收口（队长）。
+后续待派（依赖前置结果）：媒体故障注入真机验收（t88 后）、发布工程二阶段安装/升级真机（t64 后）、直播热点实施（t86）、最终产品验收矩阵与台账收口（队长）。自动画质（原 t76）已取消，不再安排。
