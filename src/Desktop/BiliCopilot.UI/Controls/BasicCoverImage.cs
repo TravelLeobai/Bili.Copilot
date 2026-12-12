@@ -84,7 +84,8 @@ public sealed partial class BasicCoverImage : ImageExBase
 
         ImageFailed += (_, _) =>
         {
-            var failed = Source?.OriginalString;
+            // Source 在 ImageExBase 上是 object（既可给 Uri 也可给 string），统一取字符串形态再比较.
+            var failed = (Source as Uri)?.OriginalString ?? Source?.ToString();
             ImageDiagnostics.RecordFailed(failed, null);
 
             // 记下失败地址：同一个地址短期内不再重新赋值。
