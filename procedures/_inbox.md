@@ -1,0 +1,3 @@
+- [2026-12-13] 构建：把 csproj 当独立项目建 → CS0246 StringNames → 连锁 13×WMC0001「Unknown type XxxConverter」+ WMC9999，看着像 XAML 编译器崩了。解法：这条项目必须建 sln（已并入「验证-多包并存与UIA枚举导致的数据作废」卡的反面清单）。
+- [2026-12-13] 验证：外部 PowerShell 读 BackgroundTaskRegistration.AllTasks 恒 0（包内 API 按调用方包身份枚举）；外部写 WinRT LocalSettings 也影响不到读 app-state.json 的产品。解法：改用产品自己写的日志判注册态；先确认「我写的」和「产品读的」是不是同一处。
+- [2026-12-13] git：共享树并发时 git add -- <文件> 会把别人未提交的在制改动一起 staged（t106 踩过）。解法：提交前 git diff --cached --stat 看文件数与预期一致，或在隔离 worktree 里做。
