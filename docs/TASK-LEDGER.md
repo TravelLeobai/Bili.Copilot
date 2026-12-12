@@ -402,3 +402,14 @@ dump：`BiliCopilot.UI.exe.43272.dmp`（23:45:15）、`43212.dmp`（23:32:21）�
 #### 5. 验收口径变更（重要）
 - **删掉**「无新 dmp」这条判据 —— UIA 枚举本身就可能产生一条 `+0x9dbd` 的 dump，与产品行为无关。
 - **改成**「**无 WER 1000（排除 UIA 枚举签名）且进程存活**」。`tools/t81-rebuild30.ps1` 已按此实现：把 `Controls.dll + 0xc0000005 + 偏移 0x9dbd` 的 WER 从判定里剔除、单独落到 `wer-uia-enumeration.txt`，并新增「进程已退出」判定。
+
+#### 6. 归属说明（提交 `b23585b` 的一处污染，必须说清）
+`tools/t81-rebuild30.ps1` 在提交 `b23585b` 时，工作区里还带着**别人未提交的改动**，被 `git add -- <该文件>` 一并卷进了提交。具体不是我做的那几段（脚本作者可自行认领）：
+- `Get-AppWindow` 主壳优先（`MainWindowTitle -eq "哔哩哔哩助理"` 那版）；
+- `Start-AppFresh` 的「没主壳就杀掉重来」重试；
+- 新增/挪动 `Get-ShellHwnd`（用 UIA 顶层窗口按名字找主壳）；
+- 回合循环里与该改动配套的若干段（`$runStart` 之后、轮次内）。
+（旁证：工作区里还有 `tools/t81-rebuild30.ps1.bak-t53` 这个备份名。）
+我做的是：dot-source `uia-safe.ps1`、`Find-SearchBox` / 搜索页导航点击 / `Open-FirstResult` / `Dump-Candidates` 改用条件查找与限深遍历、WER 签名过滤 + `wer_uia_enum` + 进程存活判定。
+**后果与处置**：内容自洽（都是同一脚本的改进，无冲突），但归属混了。若需要纯净历史，可在安静窗口把该文件的归属拆成两个提交；当前不重写 master（共享树并发，重写风险大于收益）。
+
