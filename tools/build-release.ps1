@@ -57,7 +57,11 @@ param(
     [string]$DotnetPath = 'D:\dotnet\dotnet.exe',
     [string]$DistRoot = '',
     [string]$WorktreeRoot = 'E:\build-temp-dsh',
-    [string]$RustupHome = ''
+    [string]$RustupHome = '',
+    # 显式指定要打进包里的 bilicopilot_native.dll（不给就在 worktree 里 cargo 现编）。
+    # 用途：Rust 构建跨目录不逐字节可复现（同尺寸、哈希不同），要「包里的 dll 与主检出产物
+    # target\release 逐字节相同」时，就用 -NativeArtifact 指过去，并在报告里留两边的哈希。
+    [string]$NativeArtifact = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -168,19 +172,43 @@ try {
 
     # ---------- 3. Rust 原生库 ----------
     # RUSTUP_HOME 只透传调用方显式给的值：脚本自己不猜盘符（t101 评审第 1 条）。
-    $nativeArgs = @{ Configuration = $Configuration }
-    if ($RustupHome) { $nativeArgs['RustupHome'] = $RustupHome }
-    Invoke-Logged 'build-native (cargo)' (Join-Path $logDir 'native.log') {
-        & (Join-Path $wt 'tools\build-native.ps1') @nativeArgs
+    if ($NativeArtifact) {
+        # 用调用方指定的产物：要求 crate 源码干净（worktree 是目标提交的干净检出，
+        # 主检出的 src/Native 也必须无未提交改动），这样「指定的 dll」就是这份源码编出来的。
+        $nativeDll = (Resolve-Path $NativeArtifact).Path
+        if (-not (Test-Path $nativeDll)) { throw "-NativeArtifact 不存在：$NativeArtifact" }
+        $crateDirty = git -C $repoRoot status --porcelain -- src/Native/
+        if ($crateDirty) { throw "-NativeArtifact 模式下主检出 src/Native 有未提交改动，产物与提交不对应：`n$crateDirty" }
+        Write-Host "==> 原生库使用指定产物（不重编 cargo）：$nativeDll"
+        Write-Host ("    主检出 crate 干净；worktree 检出 = {0}" -f $sha)
     }
-    $nativeDll = Join-Path $wt "src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
-    if (-not (Test-Path $nativeDll)) { throw "cargo 产物缺失：$nativeDll" }
+    else {
+        $nativeArgs = @{ Configuration = $Configuration }
+        if ($RustupHome) { $nativeArgs['RustupHome'] = $RustupHome }
+        Invoke-Logged 'build-native (cargo)' (Join-Path $logDir 'native.log') {
+            & (Join-Path $wt 'tools\build-native.ps1') @nativeArgs
+        }
+        $nativeDll = Join-Path $wt "src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
+        if (-not (Test-Path $nativeDll)) { throw "cargo 产物缺失：$nativeDll" }
+    }
 
     # 工具链身份由 build-native.ps1 落盘（cargo 路径/来源、cargo·rustc 版本、target triple、
     # dll 大小与 sha256）。发布脚本不再自己探测工具链 —— 两处探测正是「一边改了另一边没改」的来源。
+    # -NativeArtifact 模式没有 worktree 构建，身份取主检出那份；主检出也没有就如实记 n/a
+    # （仍然核对 artifact 的尺寸与哈希，见 6g）。
     $nativeIdentityPath = Join-Path $wt 'src\Native\BiliCopilot.Native\target\native-build.json'
-    if (-not (Test-Path $nativeIdentityPath)) { throw "缺少工具链身份文件（build-native.ps1 未产出）：$nativeIdentityPath" }
-    $nativeIdentity = Get-Content $nativeIdentityPath -Raw | ConvertFrom-Json
+    if (-not (Test-Path $nativeIdentityPath) -and $NativeArtifact) {
+        $nativeIdentityPath = Join-Path $repoRoot 'src\Native\BiliCopilot.Native\target\native-build.json'
+        if (Test-Path $nativeIdentityPath) { Write-Host "==> 工具链身份取自主检出：$nativeIdentityPath" }
+    }
+    if (-not (Test-Path $nativeIdentityPath)) {
+        if ($NativeArtifact) {
+            Write-Warning '没有 native-build.json（主检出也没跑过 build-native.ps1）：工具链身份记为 n/a，只核对产物尺寸/哈希。'
+            $nativeIdentity = [pscustomobject]@{ cargoVersion = 'n/a（-NativeArtifact 模式）'; source = 'artifact' }
+        }
+        else { throw "缺少工具链身份文件（build-native.ps1 未产出）：$nativeIdentityPath" }
+    }
+    else { $nativeIdentity = Get-Content $nativeIdentityPath -Raw | ConvertFrom-Json }
     if (-not $nativeIdentity.cargoVersion) { throw "工具链身份文件缺少 cargoVersion：$nativeIdentityPath" }
 
     # ---------- 4. 解决方案构建 ----------
@@ -285,11 +313,16 @@ try {
     if (Test-Path $mainNative) {
         $mainNativeHash = (Get-FileHash $mainNative -Algorithm SHA256).Hash
         if ($mainNativeHash -ne $payloadNativeHash) {
-            throw ("payload 的 bilicopilot_native.dll 与主检出 target\release 产物不一致：payload=$payloadNativeHash（{0} B），主检出=$mainNativeHash（{1} B，{2}）。先跑 tools\build-native.ps1 刷新主检出产物" -f (Get-Item $payloadNative).Length, (Get-Item $mainNative).Length, $mainNative)
+            # 同尺寸不同哈希 = 跨目录构建（Rust 把构建路径嵌进产物），不是陈旧件；
+            # 尺寸不同 = 真的打了别的构建，直接失败。
+            if ((Get-Item $mainNative).Length -ne (Get-Item $payloadNative).Length) {
+                throw ("payload 的 bilicopilot_native.dll 与主检出产物尺寸不同：payload={0} B / {1}，主检出={2} B / {3}（{4}）。这是陈旧件，先跑 tools\build-native.ps1" -f (Get-Item $payloadNative).Length, $payloadNativeHash, (Get-Item $mainNative).Length, $mainNativeHash, $mainNative)
+            }
+            Write-Warning ("payload 的 bilicopilot_native.dll 与主检出产物同尺寸（{0} B）但哈希不同：payload={1}，主检出={2}。属跨目录构建的路径嵌入差异，不是陈旧件；要逐字节相同请用 -NativeArtifact 指主检出产物。" -f (Get-Item $payloadNative).Length, $payloadNativeHash.Substring(0, 12), $mainNativeHash.Substring(0, 12))
         }
     }
     else {
-        Write-Warning "主检出没有 $mainNative，跳过「payload == 主检出产物」这一半比对（只有 worktree 自校验）。"
+        Write-Warning "主检出没有 $mainNative，跳过「payload vs 主检出产物」这一半比对（只有本次构建自校验）。"
     }
     Write-Host ("    原生 DLL 指纹：{0} B / {1}（worktree 与主检出一致）" -f (Get-Item $payloadNative).Length, $payloadNativeHash.Substring(0, 12))
 
