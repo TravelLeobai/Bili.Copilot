@@ -1061,3 +1061,23 @@ payload 1012 文件 / 612.4 MB；原生 DLL **128512 B / `14B266474119`**，work
 3. 只有前两步明确瓶颈后，才拉 mpv 源码 + meson/ninja + MSVC + libplacebo，进 `vf_rife.c`。
 
 **禁止**：TensorRT / CUDA 后端 / 重新引入 VapourSynth / 用降分辨率或重复帧冒充 1080p 达标。
+
+### RIFE 取数路径查清：滤镜在写、应用没读（2026-12-13，修正上一轮计划）
+
+上一轮我计划「用 ONNX Runtime 直接跑 rife.onnx 分四段计时，不需要原生源码」——**该计划作废**，依据 `docs/perf/rife-1080p-ort-tuning.md`（t77 实测）：
+
+1. **推理不经过 C#**：`FrameInterpolationService.cs` 只生成 Lua 脚本 + `vf` 规格串；真正推理在 libmpv 的 C 滤镜 `vf_rife`
+   （`run_inference` :3527、`ORT_SEQUENTIAL` :3411、pack/unpack 全在滤镜内）。ORT 旁路测的是另一条代码路径，**不能用来给 `vf_rife` 下结论**。
+2. **无头宿主测不到真路径**：t57 实测本机无头环境 `hwdec-current=nil`，d3d11va 未真正激活，零拷贝全退化 CPU。
+3. 已排除方向：图优化/EP filter/profiling（无 headroom 且不可外部改）、前后处理重叠（滤镜内部）、FP16（图无效或 2872–4990ms）、
+   固定形状（0–4%）、allocator-ring（`DXGI_ERROR_DEVICE_RESET` 已回退）。
+
+**新发现（本轮）**：`vf-metadata/bili-rife` 里的 `stats_last_infer_ms` / `pairs` / `drops` / `display-fps`
+**全仓 C# 侧没有任何读取点**（`rg` 零命中）。`FrameInterpolationService.cs:137` 只提到「挂载回执文件」。
+⇒ 现状是 **滤镜在写、应用没读**；这也解释了 t77 为何始终拿不到 1080p 真实分段数字。
+
+**确定的下一步（不需要源码 / 证书 / 真机窗口）**
+1. 在 `FrameInterpolationService` 加 `vf-metadata/bili-rife` 读取点（DEBUG 周期打印，Release 零开销），
+   日志锚点形如 `RIFE | infer_ms=… pairs=… drops=… fps=…`；
+2. 一次 1080p 播放即可拿到真实 `infer_ms`，据此判断是「推理段超标」还是「pack/unpack 或固定开销」；
+3. 只有 2 有数据后，才决定是否拉 mpv 源码进 `vf_rife.c`。
