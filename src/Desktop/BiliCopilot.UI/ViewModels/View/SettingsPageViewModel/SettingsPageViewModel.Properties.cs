@@ -554,6 +554,12 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial MpvLogLevel LogLevel { get; set; }
 
+    /// <summary>
+    /// 应用日志级别（Serilog 管道，可在运行时切换；与只影响播放器内核的 <see cref="LogLevel"/> 分开）.
+    /// </summary>
+    [ObservableProperty]
+    public partial BiliCopilot.UI.Models.Constants.AppLogLevel AppLogLevel { get; set; }
+
     [ObservableProperty]
     public partial bool HideMainWindowOnPlay { get; set; }
 

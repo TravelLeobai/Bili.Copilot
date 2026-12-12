@@ -213,7 +213,13 @@ internal static class GlobalDependencies
         }
 
         // Create a logger with current date.
+        // MinimumLevel 挂到可切换开关上：设置页改「应用日志级别」时立刻生效，不用重启，
+        // 也不会重建 logger（重建会让当前日志文件的 sink 抖动）。默认级别仍是 Information.
+        var initialLevel = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.AppLogLevel, Models.Constants.AppLogLevel.Information);
+        Services.AppLogLevelController.Apply(initialLevel);
+
         Log.Logger = new LoggerConfiguration()
+            .MinimumLevel.ControlledBy(Services.AppLogLevelController.Switch)
             .WriteTo.File(Path.Combine(loggerPath, $"log-{DateTimeOffset.Now:yyyy-MM-dd}.txt"))
             .CreateLogger();
 

@@ -38,6 +38,24 @@
                     <ComboBoxItem Content="{ext:Locale Name=Verb}" />
                 </ComboBox>
             </base:SettingsCard>
+            <base:SettingsCard
+                x:Name="AppLevelCard"
+                Description="{ext:Locale Name=AppLogLevelDescription}"
+                Header="{ext:Locale Name=AppLogLevel}">
+                <base:SettingsCard.HeaderIcon>
+                    <ic:SymbolIcon Symbol="DocumentText" />
+                </base:SettingsCard.HeaderIcon>
+                <ComboBox
+                    x:Name="AppLevelComboBox"
+                    MinWidth="120"
+                    SelectionChanged="OnAppLevelChanged">
+                    <ComboBoxItem Content="{ext:Locale Name=Error}" />
+                    <ComboBoxItem Content="{ext:Locale Name=Warn}" />
+                    <ComboBoxItem Content="{ext:Locale Name=Info}" />
+                    <ComboBoxItem Content="{ext:Locale Name=Debug}" />
+                    <ComboBoxItem Content="{ext:Locale Name=Verb}" />
+                </ComboBox>
+            </base:SettingsCard>
         </base:SettingsExpander.Items>
     </base:SettingsExpander>
 </local:SettingsPageControlBase>

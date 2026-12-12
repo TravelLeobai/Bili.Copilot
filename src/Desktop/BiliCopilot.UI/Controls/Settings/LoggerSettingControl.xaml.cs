@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using Richasy.MpvKernel;
 using Windows.Storage;
@@ -35,6 +35,32 @@ public sealed partial class LoggerSettingControl : SettingsPageControlBase
             _ => 0
         };
         LevelComboBox.SelectedIndex = index;
+
+        // 应用日志级别：独立于上面的播放器内核日志级别，改完立刻作用到 Serilog 管道.
+        AppLevelComboBox.SelectedIndex = ViewModel.AppLogLevel switch
+        {
+            Models.Constants.AppLogLevel.Verbose => 4,
+            Models.Constants.AppLogLevel.Debug => 3,
+            Models.Constants.AppLogLevel.Information => 2,
+            Models.Constants.AppLogLevel.Warning => 1,
+            _ => 0
+        };
+    }
+
+    private void OnAppLevelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var index = AppLevelComboBox.SelectedIndex;
+        if (index >= 0 && IsLoaded)
+        {
+            ViewModel.AppLogLevel = index switch
+            {
+                4 => Models.Constants.AppLogLevel.Verbose,
+                3 => Models.Constants.AppLogLevel.Debug,
+                2 => Models.Constants.AppLogLevel.Information,
+                1 => Models.Constants.AppLogLevel.Warning,
+                _ => Models.Constants.AppLogLevel.Error
+            };
+        }
     }
 
     private void OnLevelChanged(object sender, SelectionChangedEventArgs e)

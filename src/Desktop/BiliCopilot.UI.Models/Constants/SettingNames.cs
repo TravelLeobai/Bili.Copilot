@@ -173,6 +173,7 @@ public enum SettingNames
     PlayerPresenterMode,
     IsBottomProgressBarVisible,
     MpvLogLevel,
+    AppLogLevel,
     Anime4KMode,
     ArtCNNMode,
     Nnedi3Mode,

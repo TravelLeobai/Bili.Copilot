@@ -43,6 +43,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         AppTheme = SettingsToolkit.ReadLocalSetting(SettingNames.AppTheme, ElementTheme.Default);
         CheckTheme();
         LogLevel = SettingsToolkit.ReadLocalSetting(SettingNames.MpvLogLevel, MpvLogLevel.Warn);
+        AppLogLevel = SettingsToolkit.ReadLocalSetting(SettingNames.AppLogLevel, Models.Constants.AppLogLevel.Information);
         HideMainWindowOnPlay = SettingsToolkit.ReadLocalSetting(SettingNames.HideMainWindowOnPlay, true);
         IsAcrylicBackdropEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.EnableAcrylicBackdrop, true);
         IsSponsorBlockEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true);
@@ -491,6 +492,14 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnLogLevelChanged(MpvLogLevel value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.MpvLogLevel, value);
+
+    partial void OnAppLogLevelChanged(Models.Constants.AppLogLevel value)
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.AppLogLevel, value);
+
+        // 立刻作用到 Serilog 管道：只改 LoggingLevelSwitch，不重建 logger.
+        Services.AppLogLevelController.Apply(value);
+    }
 
     partial void OnIsTopNavShownChanged(bool value)
     {

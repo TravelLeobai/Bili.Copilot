@@ -3039,6 +3039,15 @@
   <data name="LogLevelDescription" xml:space="preserve">
     <value>选择记录日志的详细程度</value>
   </data>
+  <data name="AppLogLevel" xml:space="preserve">
+    <value>应用日志级别</value>
+  </data>
+  <data name="AppLogLevelDescription" xml:space="preserve">
+    <value>应用自身日志的详细程度，修改后立即生效（无需重启）</value>
+  </data>
+  <data name="Debug" xml:space="preserve">
+    <value>调试</value>
+  </data>
   <data name="Warn" xml:space="preserve">
     <value>警告</value>
   </data>
