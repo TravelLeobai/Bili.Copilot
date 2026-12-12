@@ -119,14 +119,29 @@ public sealed partial class PlayerViewModel
     private async Task ToggleStatisticsAsync()
     {
         IsStatisticsVisible = !IsStatisticsVisible;
+        // 诊断：右键菜单「属性」这条链路一直是「点了没反应」的怀疑对象。
+        // 有了这一行就能一次真机点击分辨两种情况：
+        //   ① 没有这条日志 → 命令根本没被执行（右键面板的 ViewModel 没接上 / 绑定路径断了）；
+        //   ② 有日志且 Visible=True 但画面看不到 → 浮层显示了但被推出可视区或被裁剪。
+        Serilog.Log.Information("属性浮层：命令已执行，IsStatisticsVisible={Visible}", IsStatisticsVisible);
         if (!IsStatisticsVisible)
         {
             StopStatisticsTimer();
             return;
         }
 
-        await RefreshStatisticsAsync();
-        StartStatisticsTimer();
+        try
+        {
+            await RefreshStatisticsAsync();
+            StartStatisticsTimer();
+        }
+        catch (Exception ex)
+        {
+            // 原来是裸 await：取统计数据一抛就把整个命令打成"静默失败"，
+            // 界面看起来就是「点了属性什么都不发生」。这里吞掉异常并留痕，浮层至少能显示出来。
+            Serilog.Log.Warning("属性浮层：刷新统计失败 {Type}: {Message}", ex.GetType().Name, ex.Message);
+            DiagnosticsNote = $"统计读取失败（{ex.GetType().Name}），浮层仍可用。";
+        }
     }
 
     /// <summary>
