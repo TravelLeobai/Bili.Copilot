@@ -408,6 +408,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         // 否则第一次触发之后就再也不会自救了.
         _mediaReadRecovered = false;
         _lastMediaReadFailureTick = 0;
+        _mediaRefreshRecoveryCount = 0;
         _errorEscRetried = false;
 
         // 换视频 = 新的会话：超分的设备丢失计数与「本场挂起」一并复位，
@@ -1108,7 +1109,22 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// <summary>
     /// 字节源读不出数据：mpv 侧 <c>partial file</c> / <c>Invalid data found</c>，随后按致命错误收场。
     /// 典型触发是片尾重播——在已经播到底、上游/代理登记可能已失效的同一个 URL 上 seek 回 0，
-    /// 解复用器重新读头部时读到半截。这里重解析一次源再加载（重新走 CDN/代理登记），只做一次.
+    /// 解复用器重新读头部时读到半截。
+    /// <para>
+    /// t116 P1 起改成**两级恢复**：
+    /// <list type="number">
+    /// <item><b>先续期</b>：用媒体源自带的 <see cref="Services.Media.MediaPlaybackRecovery"/> 重取同一媒体表示的新地址
+    /// （qn / 编码 / 清晰度签名都是发起播放时的快照，续期只换签名不换档），拿到就暂存给解析器、
+    /// 然后整体重载回原位置；</item>
+    /// <item><b>续期不可用或失败</b>：才走原来的全量 <see cref="ReloadAtAsync"/>（重解析 + 重建播放器）。</item>
+    /// </list>
+    /// 成功续期后 <see cref="_mediaReadRecovered"/> 复位，第二次故障还能自救；
+    /// 但总量受 <see cref="MediaRefreshRecoveryLimit"/> 约束，不会无限打转。
+    /// </para>
+    /// <para>
+    /// 边界（说清楚，不假装做到）：mpv 侧只有一次整体 <c>PlayAsync</c>，没有独立音频通道，
+    /// 所以「只续期坏的那条轨」之后仍然是**整体 reload**；做不到「只换音频、视频流不断」。
+    /// </para>
     /// </summary>
     /// <param name="message">mpv 日志原文.</param>
     private async Task HandleMediaReadFailureAsync(string message)
@@ -1128,13 +1144,21 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         var atEnd = Player is { Duration: > 1 } && position >= Player.Duration - 1;
         var target = atEnd ? 0 : Math.Max(0, position - 2);
         logger.LogWarning(
-            "媒体读取失败（解复用器读到半截/坏数据）：{Message}；字节代理={Proxy}，位置 {Position:F1}s（{Where}），重解析源后从 {Target:F1}s 重新加载",
+            "媒体读取失败（解复用器读到半截/坏数据）：{Message}；字节代理={Proxy}，位置 {Position:F1}s（{Where}）",
             message,
             Services.Media.MediaBufferProxyBridge.IsEnabled ? "开" : "关",
             position,
-            atEnd ? "片尾" : "播放中",
-            target);
+            atEnd ? "片尾" : "播放中");
 
+        // ── 第一级：续期（与代理开关无关，载体在媒体源上）──
+        if (await TryRefreshMediaAddressAsync(position, target))
+        {
+            return;
+        }
+
+        // ── 第二级：全量重解析 + 重建播放器（改动前就有的行为）──
+        _mediaReadRecovered = true;
+        logger.LogWarning("媒体地址续期不可用或失败，退到全量重载：从 {Target:F1}s 重新加载", target);
         try
         {
             await ReloadAtAsync(target);
@@ -1142,6 +1166,92 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         catch (Exception ex)
         {
             logger.LogError(ex, "媒体读取失败后重载失败");
+        }
+    }
+
+    /// <summary>
+    /// 第一级恢复：按当前媒体表示续期一次，成功则用新地址整体重载回原位置.
+    /// </summary>
+    /// <param name="position">故障时的播放位置（日志用）.</param>
+    /// <param name="target">重载后要跳回的位置.</param>
+    /// <returns>true = 已续期并重载，调用方不必再走全量重载.</returns>
+    private async Task<bool> TryRefreshMediaAddressAsync(double position, double target)
+    {
+        var recovery = _sourceResolver?.Recovery;
+        if (recovery?.Refresh is null)
+        {
+            // 没有续期能力（例如直播源、或解析器没建载体）：如实走旧路径，不打假日志.
+            return false;
+        }
+
+        if (_mediaRefreshRecoveryCount >= MediaRefreshRecoveryLimit)
+        {
+            logger.LogWarning(
+                "媒体地址续期已达本场上限（{Count}/{Limit}），不再尝试，退到全量重载",
+                _mediaRefreshRecoveryCount,
+                MediaRefreshRecoveryLimit);
+            return false;
+        }
+
+        _mediaRefreshRecoveryCount++;
+        var oldQn = recovery.VideoQualityId;
+        Services.Media.MediaRefreshResult result;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            result = await recovery.Refresh(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // F4：这里只可能是本方法自己的 8 秒看门狗（外部没传取消令牌）或上游请求被取消。
+            // 单独一支接住，避免被下面的 catch (Exception) 记成一次异常失败（换集/关窗时这是常态）.
+            result = new Services.Media.MediaRefreshResult(
+                null,
+                null,
+                oldQn,
+                recovery.AudioQualityId,
+                "cancelled");
+        }
+        catch (Exception ex)
+        {
+            result = new Services.Media.MediaRefreshResult(
+                null,
+                null,
+                oldQn,
+                recovery.AudioQualityId,
+                ex.GetType().Name);
+        }
+
+        var staged = result.HasAny && _sourceResolver is not null
+            && _sourceResolver.TryStageRefreshedAddress(result.VideoUrl, result.AudioUrl);
+
+        // 判据日志（P3）：旧/新 qn 都来自发起播放时的快照，实际必然相等 —— 它的用途是**可自证没降档**.
+        logger.LogInformation(
+            "媒体地址续期：原因=read-failure 旧qn={OldQn} 新qn={NewQn} 位置={Position:F1}s 结果={Result}{Extra}",
+            oldQn,
+            result.VideoQualityId,
+            position,
+            staged ? "ok" : "fail",
+            staged
+                ? $"，音频={result.AudioQualityId ?? "-"}，重载回 {target:F1}s"
+                : $"，原因={result.Failure ?? "stage-rejected"}");
+
+        if (!staged)
+        {
+            return false;
+        }
+
+        // 续期成功：把一次性闸还回去，让第二次故障还能自救（总量受 MediaRefreshRecoveryLimit 约束）.
+        _mediaReadRecovered = false;
+        try
+        {
+            await ReloadAtAsync(target);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "媒体地址续期成功但重载失败");
+            return false;
         }
     }
 

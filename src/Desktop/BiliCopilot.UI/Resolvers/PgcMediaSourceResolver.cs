@@ -21,6 +21,8 @@ namespace BiliCopilot.UI.Resolvers;
 internal sealed partial class PgcMediaSourceResolver(IPlayerService playerService, IBiliCookiesResolver cookiesResolver, ILogger<PgcMediaSourceResolver> logger) : MediaSourceResolverBase
 {
     private MediaSnapshot _snapshot;
+    private string? _stagedVideoUrl;
+    private string? _stagedAudioUrl;
     private EpisodeInformation _episode;
     private TaskCompletionSource<bool>? _initTask;
     private CancellationTokenSource? _initCts;
@@ -131,7 +133,17 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         };
 
         await LoadMediaInfoAsync();
-        var (videoUrl, audioUrl) = await GetPlayUrlsAsync();
+
+        // t116 P1：番剧同样把续期载体挂到媒体源上（不依赖代理开关）。
+        // qn 与 GetPlayUrlsAsync 里用的是同一个 GetCurrentFormat()?.Quality，快照后不再读 UI 状态.
+        Recovery = MediaBufferProxyBridge.CreatePlaybackRecovery(
+            _playbackInfo,
+            GetCurrentFormat()?.Quality ?? 0,
+            AppToolkit.GetPreferCodecId(),
+            title ?? string.Empty,
+            RefreshPlaybackInfoAsync);
+
+        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
 
         // 同点播：默认关闭的媒体字节范围代理，代理起不来就原样回退.
         if (MediaBufferProxyBridge.IsEnabled && (!string.IsNullOrEmpty(videoUrl) || !string.IsNullOrEmpty(audioUrl)))
@@ -185,6 +197,35 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         // 用 ?.ToList() 而不是集合表达式展开：_playbackInfo 为 null 时
         // `[.. _playbackInfo?.Formats]` 会把 null 传进 Enumerable.ToList 抛 ArgumentNullException('source')。
         return _playbackInfo?.Formats?.ToList() ?? [];
+    }
+
+    /// <summary>
+    /// 取出暂存的续期地址（用一次就清掉）.
+    /// </summary>
+    private (string? video, string? audio)? TakeStagedUrls()
+    {
+        if (_stagedVideoUrl is null && _stagedAudioUrl is null)
+        {
+            return null;
+        }
+
+        var staged = (_stagedVideoUrl, _stagedAudioUrl);
+        _stagedVideoUrl = null;
+        _stagedAudioUrl = null;
+        return staged;
+    }
+
+    /// <inheritdoc/>
+    internal override bool TryStageRefreshedAddress(string? videoUrl, string? audioUrl)
+    {
+        if (string.IsNullOrEmpty(videoUrl) && string.IsNullOrEmpty(audioUrl))
+        {
+            return false;
+        }
+
+        _stagedVideoUrl = string.IsNullOrEmpty(videoUrl) ? null : videoUrl;
+        _stagedAudioUrl = string.IsNullOrEmpty(audioUrl) ? null : audioUrl;
+        return true;
     }
 
     /// <summary>

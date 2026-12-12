@@ -35,6 +35,13 @@ namespace BiliCopilot.UI.Services.Media;
 /// </summary>
 internal static class MediaAddressRefresher
 {
+    /// <summary>故障注入开关名（仅 DEBUG 生效）.</summary>
+    internal const string FaultInjectEnvName = "BILICOPILOT_FAULT_INJECT";
+
+#if DEBUG
+    private static int s_faultInjectCalls;
+#endif
+
     /// <summary>
     /// 造「视频轨续期」回调.
     /// </summary>
@@ -50,6 +57,7 @@ internal static class MediaAddressRefresher
         Func<CancellationToken, Task<DashMediaInformation?>> refetch)
     {
         ArgumentNullException.ThrowIfNull(refetch);
+        refetch = PrepareRefetch(refetch);
         return async ct =>
         {
             var info = await refetch(ct).ConfigureAwait(false);
@@ -78,6 +86,7 @@ internal static class MediaAddressRefresher
         Func<CancellationToken, Task<DashMediaInformation?>> refetch)
     {
         ArgumentNullException.ThrowIfNull(refetch);
+        refetch = PrepareRefetch(refetch);
         return async ct =>
         {
             if (string.IsNullOrEmpty(qualityId))
@@ -122,6 +131,76 @@ internal static class MediaAddressRefresher
     /// <returns>一致为 true.</returns>
     internal static bool IsSameQualitySignature(IEnumerable<string>? ids, string expectedSignature)
         => string.Equals(BuildQualitySignature(ids), expectedSignature ?? string.Empty, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 造「播放器层续期」回调（t116 P1）：一次重取，同时挑回视频轨与音频轨.
+    /// <para>
+    /// 与代理里那两个回调的区别只有一处：这里返回的是一次性结果（两条轨一起），
+    /// 因为播放器层重载是整体的（mpv 只有一次 <c>PlayAsync</c>），分两次取地址只会多打一遍 CDN.
+    /// 判定规则完全复用：视频必须过签名 + qn/codecid 两道闸；音频尽力而为（不一致就置 null，不拖累视频）.
+    /// </para>
+    /// </summary>
+    /// <param name="videoQualityId">快照里的视频 qn.</param>
+    /// <param name="videoCodecId">快照里的视频 codecid（可为 null）.</param>
+    /// <param name="audioQualityId">快照里的音频段 id（可为 null = 没有音轨）.</param>
+    /// <param name="videoSignature">快照的视频清晰度签名.</param>
+    /// <param name="audioSignature">快照的音频段 id 签名.</param>
+    /// <param name="refetch">只调正常 playurl 的重取回调.</param>
+    /// <returns>续期回调：一次取回两条轨的地址；视频对不上时 <c>VideoUrl</c> 为 null.</returns>
+    internal static Func<CancellationToken, Task<MediaRefreshResult>> CreatePlaybackRefresh(
+        string videoQualityId,
+        string? videoCodecId,
+        string? audioQualityId,
+        string videoSignature,
+        string audioSignature,
+        Func<CancellationToken, Task<DashMediaInformation?>> refetch)
+    {
+        ArgumentNullException.ThrowIfNull(refetch);
+        refetch = PrepareRefetch(refetch);
+        return async ct =>
+        {
+            DashMediaInformation? info;
+            try
+            {
+                info = await refetch(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return new MediaRefreshResult(null, null, videoQualityId, audioQualityId, ex.GetType().Name);
+            }
+
+            if (info is null)
+            {
+                return new MediaRefreshResult(null, null, videoQualityId, audioQualityId, "playurl-empty");
+            }
+
+            // 视频：签名 + 段内精挑，两道都过才认.
+            if (!IsSameQualitySignature(info.Videos?.Select(p => p.Id), videoSignature))
+            {
+                return new MediaRefreshResult(null, null, videoQualityId, audioQualityId, "quality-signature-changed");
+            }
+
+            var videoUrl = SelectVideoUrl(info, videoQualityId, videoCodecId);
+            if (string.IsNullOrEmpty(videoUrl))
+            {
+                return new MediaRefreshResult(null, null, videoQualityId, audioQualityId, "segment-missing");
+            }
+
+            // 音频：尽力而为 —— 签名对不上或找不回同一条，就当这一轨没续期（不连坐视频）.
+            string? audioUrl = null;
+            if (!string.IsNullOrEmpty(audioQualityId)
+                && IsSameQualitySignature(info.Audios?.Select(p => p.Id), audioSignature))
+            {
+                audioUrl = SelectAudioUrl(info, audioQualityId);
+            }
+
+            return new MediaRefreshResult(videoUrl, audioUrl, videoQualityId, audioQualityId, null);
+        };
+    }
 
     /// <summary>
     /// 从重取到的回放信息里挑回**同一条视频表示**的地址.
@@ -192,5 +271,52 @@ internal static class MediaAddressRefresher
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 故障注入开关（仅 DEBUG）：<c>BILICOPILOT_FAULT_INJECT=addr-404|addr-timeout</c>.
+    /// <para>
+    /// 语义（t116 P3）：**首次调用必败、第二次透传真地址**。这样一次播放里的第一次续期会失败、
+    /// 第二次（重载后再失败）能成功，用一条日志就能走完「两级恢复」的两条分支。
+    /// 不设变量时返回原委托，零行为差异；Release 构建里整段被 <c>#if DEBUG</c> 编译掉。
+    /// </para>
+    /// <para>
+    /// 注意：环境变量要设**用户级**（<c>[Environment]::SetEnvironmentVariable(...,'User')</c>），
+    /// 进程级设置传不进 AppX 激活出来的进程 —— 这条今晚验证过两次。
+    /// </para>
+    /// </summary>
+    /// <param name="refetch">原重取回调.</param>
+    /// <returns>可能被注入包裹的重取回调.</returns>
+    private static Func<CancellationToken, Task<DashMediaInformation?>> PrepareRefetch(
+        Func<CancellationToken, Task<DashMediaInformation?>> refetch)
+    {
+#if DEBUG
+        var mode = Environment.GetEnvironmentVariable(FaultInjectEnvName);
+        var inject404 = string.Equals(mode, "addr-404", StringComparison.OrdinalIgnoreCase);
+        var injectTimeout = string.Equals(mode, "addr-timeout", StringComparison.OrdinalIgnoreCase);
+        if (!inject404 && !injectTimeout)
+        {
+            return refetch;
+        }
+
+        return async ct =>
+        {
+            var call = Interlocked.Increment(ref s_faultInjectCalls);
+            if (call == 1)
+            {
+                if (injectTimeout)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(400), ct).ConfigureAwait(false);
+                    throw new TimeoutException($"{FaultInjectEnvName}=addr-timeout（注入：首次必败）");
+                }
+
+                throw new HttpRequestException($"{FaultInjectEnvName}=addr-404（注入：首次必败）: 403 (Forbidden)");
+            }
+
+            return await refetch(ct).ConfigureAwait(false);
+        };
+#else
+        return refetch;
+#endif
     }
 }

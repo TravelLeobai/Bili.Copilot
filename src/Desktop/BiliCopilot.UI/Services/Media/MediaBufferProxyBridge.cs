@@ -225,12 +225,8 @@ internal static class MediaBufferProxyBridge
         var qualityText = quality.ToString(CultureInfo.InvariantCulture);
         var videos = playbackInfo?.Videos?.ToList() ?? [];
         var audios = playbackInfo?.Audios?.ToList() ?? [];
-        var videoSegment = videos.FirstOrDefault(p => p.Id == qualityText && (p.Codecs?.Contains(preferCodec, StringComparison.Ordinal) ?? false))
-            ?? videos.FirstOrDefault(p => p.Id == qualityText)
-            ?? videos.FirstOrDefault();
-        var audioSegment = audios.Count == 0
-            ? null
-            : audios.OrderByDescending(p => ParseSegmentId(p.Id)).First();
+        var videoSegment = SelectVideoSegment(videos, qualityText, preferCodec, p => p.Id, p => p.Codecs);
+        var audioSegment = SelectAudioSegment(audios, p => p.Id);
 
         // 续期身份只从「上面选中的那一段」来，且**在发起请求这一刻快照**：qn / codecid /
         // 「段数 + 清晰度标识签名」全部定死。续期时只读快照，不再跑一遍选择逻辑 ——
@@ -271,6 +267,83 @@ internal static class MediaBufferProxyBridge
             AudioRefreshAddress = audioRefresh,
         };
     }
+
+    /// <summary>
+    /// 造「媒体源自带」的续期载体（t116 P1）：**不依赖** <see cref="IsEnabled"/>（代理开关）.
+    /// <para>
+    /// 与 <see cref="CreateRequest"/> 共用同一套选段逻辑（<see cref="SelectVideoSegment"/>/<see cref="SelectAudioSegment"/>），
+    /// 所以快照里的 qn / codecid / 清晰度签名和代理那条链完全同源 —— 不会出现"代理按 A 段续期、播放器按 B 段续期"。
+    /// 没有重取回调、或根本没有视频段时返回 null（调用方按"没有续期能力"处置，行为与改动前一致）。
+    /// </para>
+    /// </summary>
+    /// <param name="playbackInfo">播放信息（承载 qn / codecid / 段列表）.</param>
+    /// <param name="quality">当前画质 qn.</param>
+    /// <param name="preferCodec">偏好编码.</param>
+    /// <param name="displayName">日志显示名.</param>
+    /// <param name="refetchPlaybackInfo">只调正常 playurl 的重取回调.</param>
+    /// <returns>续期载体；不可用时为 null.</returns>
+    internal static MediaPlaybackRecovery? CreatePlaybackRecovery(
+        DashMediaInformation? playbackInfo,
+        int quality,
+        string preferCodec,
+        string displayName,
+        Func<CancellationToken, Task<DashMediaInformation?>>? refetchPlaybackInfo)
+    {
+        if (refetchPlaybackInfo is null)
+        {
+            return null;
+        }
+
+        var qualityText = quality.ToString(CultureInfo.InvariantCulture);
+        var videos = playbackInfo?.Videos?.ToList() ?? [];
+        var audios = playbackInfo?.Audios?.ToList() ?? [];
+        var videoSegment = SelectVideoSegment(videos, qualityText, preferCodec, p => p.Id, p => p.Codecs);
+        if (videoSegment is null)
+        {
+            return null;
+        }
+
+        var audioSegment = SelectAudioSegment(audios, p => p.Id);
+        var codecId = videoSegment.CodecId?.ToString(CultureInfo.InvariantCulture);
+        var videoSignature = MediaAddressRefresher.BuildQualitySignature(videos.Select(p => p.Id));
+        var audioSignature = MediaAddressRefresher.BuildQualitySignature(audios.Select(p => p.Id));
+
+        return new MediaPlaybackRecovery
+        {
+            VideoQualityId = videoSegment.Id,
+            VideoCodecId = codecId,
+            AudioQualityId = audioSegment?.Id,
+            DisplayName = displayName,
+            Refresh = MediaAddressRefresher.CreatePlaybackRefresh(
+                videoSegment.Id,
+                codecId,
+                audioSegment?.Id,
+                videoSignature,
+                audioSignature,
+                refetchPlaybackInfo),
+        };
+    }
+
+    /// <summary>
+    /// 选视频段：与 <see cref="CreateRequest"/> 完全同一套规则（qn + 偏好编码 → qn → 第一段）.
+    /// </summary>
+    private static T? SelectVideoSegment<T>(
+        IReadOnlyList<T> videos,
+        string qualityText,
+        string preferCodec,
+        Func<T, string> idOf,
+        Func<T, string?> codecsOf)
+        => videos.FirstOrDefault(p => idOf(p) == qualityText && (codecsOf(p)?.Contains(preferCodec, StringComparison.Ordinal) ?? false))
+            ?? videos.FirstOrDefault(p => idOf(p) == qualityText)
+            ?? videos.FirstOrDefault();
+
+    /// <summary>
+    /// 选音频段：取音质最高的那一条（与 <see cref="CreateRequest"/> 同一规则）.
+    /// </summary>
+    private static T? SelectAudioSegment<T>(IReadOnlyList<T> audios, Func<T, string> idOf)
+        => audios.Count == 0
+            ? default
+            : audios.OrderByDescending(p => ParseSegmentId(idOf(p))).First();
 
     private static int ParseSegmentId(string? value)
         => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;

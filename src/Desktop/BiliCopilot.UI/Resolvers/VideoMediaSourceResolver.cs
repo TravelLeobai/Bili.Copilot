@@ -22,6 +22,8 @@ namespace BiliCopilot.UI.Resolvers;
 internal sealed partial class VideoMediaSourceResolver(IPlayerService playerService, IBiliCookiesResolver cookiesResolver, ILogger<VideoMediaSourceResolver> logger) : MediaSourceResolverBase
 {
     private MediaSnapshot _snapshot;
+    private string? _stagedVideoUrl;
+    private string? _stagedAudioUrl;
     private string _lastUnlockSummary = "未尝试";
     private string _lastUnlockDiagnostic = string.Empty;
     private VideoPart _part;
@@ -189,7 +191,19 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         };
 
         await LoadMediaInfoAsync();
-        var (videoUrl, audioUrl) = await GetPlayUrlsAsync();
+
+        // t116 P1：「续期载体」挂在媒体源上，与代理开关无关。
+        // 快照（qn / codecid / 清晰度签名）由 CreatePlaybackRecovery 从 _playbackInfo 里按同一套选段规则取，
+        // 续期时只读快照、不重跑选择逻辑，所以不会因为用户中途改画质偏好而换档.
+        Recovery = MediaBufferProxyBridge.CreatePlaybackRecovery(
+            _playbackInfo,
+            ActualQuality,
+            AppToolkit.GetPreferCodecId(),
+            _snapshot.Video.Identifier.Title,
+            RefreshPlaybackInfoAsync);
+
+        // 续期成功后的一次"快速重载"：直接用新地址，不再重解析 playurl（见 TryStageRefreshedAddress 注释）.
+        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
 
         // 媒体字节范围代理（设置里默认关闭）：把地址换成 127.0.0.1 上的 Range 代理，
         // 代理负责缓存 + 合并并发请求 + 只补缺失块。关着、或代理起不来时 TryWrap 原样返回，
@@ -241,6 +255,35 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     {
         await LoadMediaInfoAsync();
         return [.. _playbackInfo?.Formats];
+    }
+
+    /// <summary>
+    /// 取出暂存的续期地址（用一次就清掉，避免下次换集还拿旧签名）.
+    /// </summary>
+    private (string? video, string? audio)? TakeStagedUrls()
+    {
+        if (_stagedVideoUrl is null && _stagedAudioUrl is null)
+        {
+            return null;
+        }
+
+        var staged = (_stagedVideoUrl, _stagedAudioUrl);
+        _stagedVideoUrl = null;
+        _stagedAudioUrl = null;
+        return staged;
+    }
+
+    /// <inheritdoc/>
+    internal override bool TryStageRefreshedAddress(string? videoUrl, string? audioUrl)
+    {
+        if (string.IsNullOrEmpty(videoUrl) && string.IsNullOrEmpty(audioUrl))
+        {
+            return false;
+        }
+
+        _stagedVideoUrl = string.IsNullOrEmpty(videoUrl) ? null : videoUrl;
+        _stagedAudioUrl = string.IsNullOrEmpty(audioUrl) ? null : audioUrl;
+        return true;
     }
 
     /// <summary>

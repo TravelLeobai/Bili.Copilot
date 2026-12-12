@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Forms;
 using BiliCopilot.UI.Models;
@@ -566,6 +566,19 @@ public sealed partial class PlayerViewModel
 
     /// <summary>「读不出数据」自动重载的最小间隔.</summary>
     private const int MediaReadFailureThrottleMs = 2000;
+
+    /// <summary>
+    /// 同一场次里最多做几次「先续期、再重载」的恢复（t116 P1）.
+    /// <para>
+    /// 为什么要有上限：续期成功会把这个闸还给下一次故障（否则第二次故障不再自救），
+    /// 但若上游持续坏，「续期成功 → 重载 → 再失败 → 再续期」会变成循环。
+    /// 三次足够覆盖「签名过期 + 换集边界」这类真实场景，再坏就该如实报错而不是原地打转。
+    /// </para>
+    /// </summary>
+    private const int MediaRefreshRecoveryLimit = 3;
+
+    /// <summary>本次媒体加载已经用掉几次「续期 + 重载」的恢复额度.</summary>
+    private int _mediaRefreshRecoveryCount;
 
     /// <summary>错误页上是否已经用 Esc 重试过一次（第二次 Esc 才退出播放器）.</summary>
     private bool _errorEscRetried;
