@@ -993,3 +993,24 @@ pid 21932 从 01:34 活到 02:20（40 分钟），全程只用 Win32 工具 → 
 原因：rustup 的 cargo 是代理，找不到 `RUSTUP_HOME` 时试图下载新工具链通道，C 盘仅剩 0.4 GB 即失败。
 修法（脚本自带三种）：设 `RUSTUP_HOME=D:\rust\rustup` / 传 `-RustupHome <工具链根>` / 用 `-CargoPath <toolchains\...\cargo.exe>`。
 **注意**：这不妨碍出包——`target\release\bilicopilot_native.dll` 已是 `128512 B / 14B26647`，可用 `-NativeArtifact` 指它。
+
+### 第十二波：最终候选包 2.1.1.0 从 tip 直出（2026-12-13）
+
+**SHA ↔ 包一一对应**
+`dist/0ec1d0fedfee/msix/BiliCopilot.UI_2.1.1.0_x64.msix` —— 290 MB / SHA256 `9E528CDFB02B10EB…`；
+`sourceSha` = **`0ec1d0fedfee` = master tip**（此前 `b146840` 那版缺 12 个 src 文件，不用于最终交付）。
+payload 1012 文件 / 612.4 MB；原生 DLL **128512 B / `14B266474119`**，worktree 与主检出**一致**（三方同源成立）。
+资产校验全 OK：Anime4K 39 / ArtCNN 8 / nnedi3 10 / igv 8 / Ravu 6 / Logo 50 / WebPlayer 2。
+清单仅改 `Identity.Version 1.1.1.0 → 2.1.1.0` 与 `WindowsAppRuntime.2 MinVersion 2.6.5 → 2.7.0`；TDF 17763/19041 原样。
+
+**cargo 阻塞已解（根因值得记）**
+`error: failed to extract package: 磁盘空间不足。(os error 112)` 的真因：`C:\Users\<u>\.rustup` **目录存在但 `toolchains\` 为空**，
+而 `build-native.ps1` 的逻辑是「若 `%USERPROFILE%\.rustup` 存在则不干预」→ 没设 `RUSTUP_HOME` → rustup 代理去下载新通道 → C 盘 0.4 GB 撑不住。
+真工具链在 `D:\rust\rustup\toolchains\stable-x86_64-pc-windows-msvc`。
+修法（三条一起给）：`RUSTUP_HOME=D:\rust\rustup` + `-RustupHome` + `-CargoPath <toolchains\...\bin\cargo.exe>`。
+**目录存在 ≠ 工具链存在** —— 这条会坑任何在本机跑 build-native 的人。
+
+**verify-d 新增两条工具限制（影响所有滚动类验收）**
+1. `mouse_event` 滚轮与 `{PGDN}` **都驱动不了列表滚动**（10 张截图 sha256 全等）→ 「滚 N 屏」类判据当前无法自动化；
+2. **对播放器句柄发 Alt+F4 会带走整个进程**（复现两次）→ 真机验收应「先回主窗口再导航」，不要在会话中途开播放器。
+有效证据：动态页首屏封面/头像正常渲染 + 同时段 `Failed to load image from` = 0 条 → 「闸门没掐死能加载的图」在该屏成立。
