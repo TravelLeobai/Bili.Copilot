@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -55,6 +55,9 @@ internal static class HistoryTabs
             : sections.IndexOf(viewModel.SelectedSection);
         if (selectedIndex < 0)
         {
+            // 回退到 0 是**防御**不是兜底逻辑：只有「SelectedSection 指向一个新集合里还没有的实例」
+            // （例如刚追加/替换分区、VM 语义上的空分区）才会走到这里；把它当成第一项渲染，
+            // 总比把 -1 传给 Optional<int> 让控件的选择项落到空处（下划线消失）要好。
             selectedIndex = 0;
         }
 

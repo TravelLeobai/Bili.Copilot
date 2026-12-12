@@ -33,6 +33,12 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
     private DispatcherQueueTimer? _iconTimer;
 
     /// <summary>
+    /// 「下一次 IsFavorited 变化是用户动作」的一次性标记。
+    /// 打开已收藏的视频时 DP 会被 x:Bind 回填成 true，那不是用户动作，不能播动画。
+    /// </summary>
+    private bool _animateOnNextChange;
+
+    /// <summary>
     /// <see cref="IsFavorited"/> 的依赖属性.
     /// </summary>
     public static readonly DependencyProperty IsFavoritedProperty =
@@ -122,16 +128,33 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
 
     private void OnFavoriteButtonClick(object sender, RoutedEventArgs e)
     {
+        // 新一轮交互开始：清掉可能残留的上一次标记（上一轮若被服务端拒绝，DP 不会变，
+        // 标记会一直挂着；不清的话后面的数据回填就会误播一次动画）.
+        _animateOnNextChange = false;
         InitializeCommand?.Execute(default);
         FavoriteTip.IsOpen = true;
     }
 
     private static void OnIsFavoritedChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
-        if (sender is FavoriteButton button && args.NewValue is bool isFavorited && args.OldValue is bool wasFavorited && isFavorited != wasFavorited)
+        if (sender is not FavoriteButton button || args.NewValue is not bool isFavorited || args.OldValue is not bool wasFavorited || isFavorited == wasFavorited)
         {
-            button.PlayIconAnimation(isFavorited);
+            return;
         }
+
+        // 只有「用户自己改的」才播动画。
+        // IsFavorited 是 x:Bind OneWay（FavoriteButton.xaml），打开一个**已收藏**的视频时，
+        // 数据到达会把 DP 从默认 false 改成 true —— 那不是用户动作，不该播勾选动画。
+        // 用户路径只有两条：在收藏夹浮层里点「确定」（OnConfirmButtonClick → Command → VM 改状态），
+        // 以及 ToggleButton 自身被点（Checked/Unchecked）。这里用一个一次性标记把两者与
+        // 「远端/初始化数据回填」区分开；标记用完即清，所以每次用户动作最多播一次。
+        if (!button._animateOnNextChange)
+        {
+            return;
+        }
+
+        button._animateOnNextChange = false;
+        button.PlayIconAnimation(isFavorited);
     }
 
     /// <summary>
@@ -207,6 +230,9 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
 
     private void OnConfirmButtonClick(TeachingTip sender, object args)
     {
+        // 这是用户确认收藏/取消收藏的唯一入口（Command → VM 改 IsFavorited），
+        // 把标记立起来，让随后的 DP 变化走「播动画」那一支.
+        _animateOnNextChange = true;
         Command?.Execute(default);
         FavoriteTip.IsOpen = false;
     }

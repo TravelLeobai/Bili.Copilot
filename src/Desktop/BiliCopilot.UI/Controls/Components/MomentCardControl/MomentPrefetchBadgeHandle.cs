@@ -33,6 +33,13 @@ public sealed class MomentPrefetchBadgeHandle
     /// </summary>
     private static readonly Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedAcceptVisualSource CheckVisualSource = new();
 
+    /// <summary>
+    /// 勾选动画的降级图标（老系统不放 Lottie 时用它）。
+    /// 也做成 static：<c>IconSource</c> 是依赖对象但可以跨多个 <c>AnimatedIcon</c> 共享
+    /// （XAML 里本来就常用资源字典共享 IconSource），没必要每张卡各建一个.
+    /// </summary>
+    private static readonly SymbolIconSource CheckFallbackIconSource = new() { Symbol = Symbol.Accept };
+
     private Border? _root;
     private TextBlock? _text;
     private ProgressRing? _ring;
@@ -89,7 +96,7 @@ public sealed class MomentPrefetchBadgeHandle
             VerticalAlignment = VerticalAlignment.Center,
         };
         _checkIcon.Source = CheckVisualSource;
-        _checkIcon.FallbackIconSource = new SymbolIconSource { Symbol = Symbol.Accept };
+        _checkIcon.FallbackIconSource = CheckFallbackIconSource;
 
         // 起始帧停在不勾的那一帧：第一次 NormalOff→NormalOn 才有起点，
         // 关掉系统动画时也只静态显示「未勾选」，不会先闪一下勾.

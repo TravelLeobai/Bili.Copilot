@@ -123,24 +123,29 @@ public sealed class HistoryShell : Component
         }
 
         // 分区栏不再由 HistoryHeader 自己维护（它原来是手写 Clear/Add + 自己同步选中，
-        // 指示器和 VM 的分区是两套状态）。改成像搜索页那样由 Reactor 受控渲染，
-        // 叠在头部同一格里：头部那格只剩标题与右侧按钮，中间列空着，分区栏居中画在上面.
-        var tabs = vm.IsSearchMode ? TextBlock(string.Empty) : HistoryTabs.Build(vm);
+        // 指示器和 VM 的分区是两套状态）。改成像搜索页那样由 Reactor 受控渲染。
+        //
+        // 但**不再叠在头部那一格里**：t90/S2 指出，叠层会居中压在整个 56px 行上，
+        // 而旧实现是「中间列 + 横向 ScrollViewer」，永远碰不到标题与右侧按钮；
+        // 窄窗（640 DIP）下居中的条子会盖住「清除历史」，而且它在上层，会把按钮的命中测试吃掉。
+        // 改成单独一行：布局上就没有重叠的可能。行高 Auto —— 搜索模式或分区未就绪时
+        // 渲染空文本，这一行自然塌成 0，不留下空白占位（与原来的 Visibility 语义等价）。
+        var tabsRow = vm.IsSearchMode ? (Element)TextBlock(string.Empty) : HistoryTabs.Build(vm);
 
         return Grid(
             [GridSize.Star()],
-            [GridSize.Px(56), GridSize.Px(1), GridSize.Auto, GridSize.Star()],
+            [GridSize.Px(56), GridSize.Auto, GridSize.Px(1), GridSize.Auto, GridSize.Star()],
             ViewLaterShell.Host(_header, control => control.ViewModel = vm).Grid(row: 0),
-            tabs.Grid(row: 0),
-            ViewLaterShell.Divider().Grid(row: 1),
+            tabsRow.Grid(row: 1),
+            ViewLaterShell.Divider().Grid(row: 2),
             ViewLaterShell.Host(
                 _banner,
                 control => _ = control.RefreshAsync(
                     "history",
                     vm.SelectedSection is VideoHistorySectionDetailViewModel videoSection ? videoSection.Items : [],
                     null))
-                .Grid(row: 2),
-            content.Grid(row: 3));
+                .Grid(row: 3),
+            content.Grid(row: 4));
     }
 }
 
