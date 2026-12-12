@@ -217,7 +217,7 @@
 | t64 | 发布工程一阶段：Release publish 管线+原生依赖核对+MSIX 候选脚本 | release-eng | — | §16 |
 | t65 | 独立审查 t50 | search-review | t50✓ | **needs_revision**：F1 崩溃模式复发（与 a97182f 逐字相同，>32 分区刷新必崩）+ F3 刷新闪高亮 + F2 行外壳外观回归 + F7 整树订阅；t84 修复 / t85 复审 |
 | t66 | 修属性面板：两列真分布+纵向可滚+宽度随窗口（t55 判定部分可用） | impl-c | t52 | 2.D/§11 |
-| t67 | 性能移植：滚动事件合并/设置延迟加载/封面缓存清理/卡片去重 | feat-eng | — | §8 |
+| t67 | 性能移植：滚动事件合并/设置延迟加载/封面缓存清理/卡片去重 | feat-eng | — | 首回合 429 QUOTA 失败，已 reassign 重试（同路由 release-eng 正常，判为瞬时突发）；再失败则改派/挂起 |
 | t68 | 高能进度条 + 观看进度 | feat-eng | t67 | §13 |
 | t69 | 图片灯箱 + 稍后再看批量 | feat-eng | t68 | §13 |
 | t70 | 侧栏导航对照移植 + 失效收藏恢复 | feat-eng | t69 | §13 |
@@ -236,5 +236,6 @@
 | t83 | System.Text.Json 9.0.1→11.x（CVE-2026-128145）+ 发布瘦身评估 | release-eng | t64 | t59 清单①⑩ |
 | t84 | repair r2：修 t65 F1（常驻 Grid 根不切换）+ F3 + F2 外观 + F7 | impl-b | t50✓ | t65 findings |
 | t85 | review r2：复审 t84 | search-review | t84 | — |
+| t86 | 直播 DANMU_MSG 热路径 H1：删 GetRawText 物化（改用解析器 EmoteUrl）+ M3 评估（t80 判定唯一值得改的直播项；劝退手写 Utf8JsonReader/迁 Rust） | impl-a | t60 | t80 审计 |
 
 后续待派（依赖前置结果）：媒体故障注入真机验收（t75/t76 后）、发布工程二阶段安装/升级真机（t64 后）、直播热点实施（t80 判定后）、最终产品验收矩阵与台账收口（队长）。
