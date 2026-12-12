@@ -694,3 +694,25 @@ audit-d 在 t92 报告里写「绕开 UI 预置 `BgNotify.Enabled=true` 也没�
 - 测前对齐三样：`Get-AppxPackage` 版本 / 进程 `StartTime` / 日志 `App version`；
 - 「无新 dmp」不是判据（UIA 枚举自产 dmp）；改「无 WER 1000（排除 `Controls.dll+0x9dbd`）且进程存活」；
 - 并行验证据用私有身份（复制 deploy 布局只改 Identity Name/Version），用完即卸，别动 `Dev`。
+
+### t107 点击穿透 PASS + 高刷弹幕真机确认（2026-12-13 01:18）
+
+**t107（右键不弹菜单 / mpv 子窗口吃掉 hit-test）—— Accepted（有物证）**
+`tools/smoke-results/20261213-011612-t107t109/r12-mpv-exstyle.json`：
+```json
+{"pid":23516,"host":27135742,
+ "mpv":{"Handle":12782048,"ExStyle":"0x24","Has0x20":true,"W":2488,"H":1440},
+ "passLog":["… [INF] mpv 子窗口已设点击穿透：hwnd=C309E0 class=mpv exStyle 4 -> 24（SetWindowLongPtr 返回旧值 4，GetLastError=0）"]}
+```
+配套截图：`r12-menu.png`（右键菜单弹出）、`r12-attr-panel.png`（选「属性」→ 面板出现）、`r12-after-esc.png`（Esc 关闭）。
+
+**根因记录（纠正过一次归因）**：`SetWindowLongPtr` 返回的是**改之前**的样式；旧代码拿返回值和 `0x20` 比较，
+所以"写入成功"也必然记成失败 —— 早先日志里的 `[WRN] … exStyle=4 -> 4` 是**判定 bug 的产物**，不是设置失败。
+`0354672` 改成写后读回校验，并给所有 `class=mpv` 子窗口设置（换代瞬间会同时存在两个 core 窗口）。
+
+**高刷弹幕（t73）—— 真机确认**
+V110 日志：`2026-12-13 01:17:45.529 [INF] DANMAKU | frame-rate hz=120 panel-hz=240`
+即在 240Hz 屏上「面板跟随 240Hz、帧步长封顶 120Hz」按设计生效（`eb30f4b` + `6155366`）。此前只有代码与构建证据。
+
+**仍未覆盖（不许写成 PASS）**：t107 的左键暂停/继续（原走 mpv cycle-pause，现走面板 tap；控制条可见时点下半区本来不暂停，属设计差异要单列）、
+双击全屏、紧凑模式、**换代后穿透是否仍生效**；t109 灯箱 7 条。
