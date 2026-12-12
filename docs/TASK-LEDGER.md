@@ -1038,3 +1038,26 @@ payload 1012 文件 / 612.4 MB；原生 DLL **128512 B / `14B266474119`**，work
 
 **发布工程状态**：`sourceSha` = `0ec1d0fedfee` = master tip，包内容已独立核验完整，**未签名未安装**。
 唯一外部阻塞：证书授权（`B1F108E7…` / `CN=Richasy`）。
+
+### RIFE（t113）阶段 0 结论：本机无 vf_rife/mpv 源码，改判「环境未准备」而非「外部阻塞」（2026-12-13）
+
+**核查结果**
+| 检查 | 结果 |
+|---|---|
+| 仓内 `vf_rife` 命中 | 只在**文档**里（`docs/perf/rife-1080p-ort-tuning.md`、`docs/RIFE-1080p-perf-experiment.md`、两份审查、`SettingNames.cs` 一个枚举名）——**无任何 C 源码** |
+| `src/Native/mpv` / `src/Native/libmpv` / 工作区 `mpv` | **均不存在** |
+| `Assets/vapoursynth` | 只有 `doc/Lib/Scripts/vs-plugins/wheel`（运行时二进制与插件），**不含 vf_rife.c** |
+
+`vf_rife` 是编进 `libmpv-2.dll` 的 mpv 视频滤镜，源码不在本仓库。
+
+**改判**：此前台账写「RIFE = 外部阻塞（需重编 libmpv fork）」**不准确**。
+用户已明确「重编 libmpv 属于任务范围，不是天然外部阻塞」，正确表述是：**本机缺源码与工具链，需先做一次环境准备**。
+
+**已确定的执行顺序**
+1. **先做分段基线（不需要任何原生源码，现在就能做）**：用 ONNX Runtime + DirectML 直接跑 `Assets/libmpv/x64/models/rife.onnx`，
+   固定 1920×1080，分四段计时 —— 预处理(Pack) / 推理(Session.Run) / 后处理(Unpack) / 总，每段 30 次取中位数 + P95，
+   同时用 `rife_lite.onnx`（0.667 档）同口径对照，验证「35.8ms 是线性缩放还是固定开销占主导」。
+2. 数据指向哪就改哪：推理段 >33ms → 只能改模型/精度；Pack/Unpack 占大头 → 改 shader/互操作；固定开销大 → 改流水线（相邻帧复用、资源池）。
+3. 只有前两步明确瓶颈后，才拉 mpv 源码 + meson/ninja + MSVC + libplacebo，进 `vf_rife.c`。
+
+**禁止**：TensorRT / CUDA 后端 / 重新引入 VapourSynth / 用降分辨率或重复帧冒充 1080p 达标。
