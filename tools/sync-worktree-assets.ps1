@@ -51,5 +51,24 @@ $mpv = Join-Path $wtAssets 'libmpv\x64\libmpv-2.dll'
 if ((Test-Path $wtAssets) -and -not (Test-Path $mpv)) {
     Write-Warning "x64 libmpv-2.dll 仍缺失：$mpv（x64 构建会失败）"
 }
+
+# Rust 原生加速 DLL：由 tools/build-native.ps1 产出到主工作区的 bin 里，不是源文件、
+# 也不在 git 里。不同步它的话，worktree 构建出来的包会在运行时静默回退 C#（Rust 加速白装），
+# 而且很难发现——所以这里从主工作区 bin 顺手带一份过去（找不到就明确警告，不静默）。
+$cargoDll = 'bilicopilot_native.dll'
+$wtBinRoot = Join-Path $WorktreePath 'src\_build\x64'
+foreach ($cfg in @('Debug', 'Release')) {
+    $srcDll = Join-Path $SourceRepo "src\_build\x64\$cfg\BiliCopilot.UI\bin\$cargoDll"
+    if (-not (Test-Path $srcDll)) { continue }
+    $dstDir = Join-Path $wtBinRoot "$cfg\BiliCopilot.UI\bin"
+    if (-not (Test-Path $dstDir)) { New-Item -ItemType Directory -Force -Path $dstDir | Out-Null }
+    Copy-Item $srcDll (Join-Path $dstDir $cargoDll) -Force
+    Write-Host "已同步 $cfg $cargoDll -> $dstDir"
+}
+$wtDebugDll = Join-Path $wtBinRoot "Debug\BiliCopilot.UI\bin\$cargoDll"
+if (-not (Test-Path $wtDebugDll)) {
+    Write-Warning "$cargoDll 未同步（主工作区 bin 里也没有）：本次构建的包会在运行时回退 C# 区间运算。先跑 tools\build-native.ps1。"
+}
+
 Write-Host '资产同步完成。'
 exit 0

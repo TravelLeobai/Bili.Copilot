@@ -1033,6 +1033,14 @@
     <None Update="Assets\libmpv\x64\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <!--
+      models 子目录必须单独一条递归 glob：上面的 `Assets\libmpv\x64\*` 只匹配该层文件，
+      不含子目录内容，所以 rife.onnx / rife_lite.onnx 一直没进输出目录 →
+      deploy / publish / MSIX 里都没有模型，装好的包里 RIFE 根本没法工作（t64 实测发现）。
+    -->
+    <None Update="Assets\libmpv\x64\models\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
   <ItemGroup Condition="'$(Platform)' == 'ARM64'">
     <None Update="Assets\libmpv\arm64\*">
