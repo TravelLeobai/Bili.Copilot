@@ -128,7 +128,11 @@ public sealed class PopularShell : PartitionShellBase
     /// <inheritdoc/>
     public override Element Render()
     {
-        UseObservableTree(_vm);
+        // 外壳不订阅任何 VM 属性：四个子视图都是 XAML 控件（PopularPageControlBase 派生），
+        // 各自 x:Bind 刷新，不参与 Reactor reconciler；外壳每次重渲拿到的仍是同一批控件引用，
+        // 画面不会因此有任何变化。
+        // 实测：PopularShell 出现在 23126/24311 条 REACTOR 渲染事件里（约 95%），每次产出 39 元素布局树，
+        // 全部是无意义渲染。唯一会改变外壳结构的是 ColumnSplitter.IsHide（已在 BuildLayout 里挂独立回调）。
         return BuildLayout(_sideHeader, _sideBody, _mainHeader, _mainBody);
     }
 }
