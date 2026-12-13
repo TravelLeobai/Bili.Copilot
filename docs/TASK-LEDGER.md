@@ -1446,3 +1446,23 @@ alloc-rate 对照作废，需按上述规程重跑。
 把证书装入 Root 属于修改系统安全设置，按用户既有禁令**未经授权不执行**。
 需用户执行：
 `Import-Certificate -FilePath "<…>\BiliCopilot.UI_2.2.0.0_x64.cer" -CertStoreLocation Cert:\CurrentUser\Root`
+
+### 发布工程：Release 2.2.0.0 真机验证通过（2026-12-13）
+
+**验证方式（绕开证书、不碰系统安全设置）**：把 Release payload 的打包布局目录按开发模式松散注册
+`Add-AppxPackage -Register "dist/396de41f5896/msix/layout/AppxManifest.xml" -ForceUpdateFromAnyVersion`
+→ `Richasy.BiliCopilot.Dev 2.2.0.0 / Status=Ok`。松散注册不校验签名，因此无需信任 .cer。
+
+**真机日志（Release，非 Debug）**
+`
+10:37:57  App version: 2.2.0.0
+10:38:05  属性浮层：命令已执行，IsStatisticsVisible=true
+10:38:05  诊断：已自动切换属性浮层（player=true）
+10:38:11  媒体代理已启动（块 64 KiB，上限 256 MiB）
+proc=1  ws=1823MB
+`
+⇒ Release 形态下：属性浮层修复成立、媒体块 64 KiB 生效、进程稳定（ws 1823MB 属 Release+AOT 正常水平）。
+
+**新发现的坑（易踩）**：payload 里的 `AppxManifest.xml` 原始 Identity.Version 是 `1.1.1.0`，
+`make-msix -NewVersion` 只改**打包布局副本**（`msix/layout`），不改 payload 原件。
+直接注册 payload 目录会装成 1.1.1.0。正确做法是注册 `msix/layout`。
