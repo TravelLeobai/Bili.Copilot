@@ -45,6 +45,41 @@ public abstract class PartitionShellBase : Component
     protected LayoutPageViewModelBase ViewModel => _viewModel;
 
     /// <summary>
+    /// 外壳只订阅「选中项」这一个属性：其余状态由子控件各自 x:Bind 刷新。
+    /// </summary>
+    /// <param name="propertyName">触发外壳重建的视图模型属性名。</param>
+    /// <remarks>
+    /// 原来这些外壳用的是 <c>UseObservableTree(_vm)</c> 整树订阅，任何属性变化都会重渲一次
+    /// 只含固定控件的布局树（PopularShell 实测占全部渲染事件的 95%）。子控件都是
+    /// <c>LayoutPageViewModelBase</c> 体系下的 XAML 控件，自己不参与 reconciler，
+    /// 所以外壳只需在「选中项」变化时重跑 <c>Sync*</c> 那一步。
+    /// </remarks>
+    protected void UseSelectedSubscription(string propertyName)
+    {
+        var viewModel = _viewModel;
+        var (version, setVersion) = UseState(0);
+        _ = version;
+        UseEffect(
+            () =>
+            {
+                void OnProperty(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName)
+                        || string.Equals(e.PropertyName, propertyName, StringComparison.Ordinal))
+                    {
+                        setVersion(++_subscriptionVersion);
+                    }
+                }
+
+                viewModel.PropertyChanged += OnProperty;
+                return () => viewModel.PropertyChanged -= OnProperty;
+            },
+            Array.Empty<object>());
+    }
+
+    private int _subscriptionVersion;
+
+    /// <summary>
     /// 渲染左中右三列布局.
     /// </summary>
     /// <param name="sideHeader">左列顶栏控件.</param>
@@ -162,7 +197,7 @@ public sealed class VideoPartitionShell : PartitionShellBase
     /// <inheritdoc/>
     public override Element Render()
     {
-        UseObservableTree(_vm);
+        UseSelectedSubscription(nameof(VideoPartitionPageViewModel.SelectedPartition));
         SyncPartition();
         return BuildLayout(_sideHeader, _sideBody, _mainHeader, _mainBody);
     }
@@ -199,7 +234,7 @@ public sealed class CinemaShell : PartitionShellBase
     /// <inheritdoc/>
     public override Element Render()
     {
-        UseObservableTree(_vm);
+        UseSelectedSubscription("SelectedSection");
         SyncSection();
         return BuildLayout(_sideHeader, _sideBody, _mainHeader, _mainBody);
     }
@@ -244,7 +279,7 @@ public sealed class AnimeShell : PartitionShellBase
     /// <inheritdoc/>
     public override Element Render()
     {
-        UseObservableTree(_vm);
+        UseSelectedSubscription("SelectedSection");
         SyncSection();
         return BuildLayout(_sideHeader, _sideHost, _mainHeader, _mainHost);
     }
