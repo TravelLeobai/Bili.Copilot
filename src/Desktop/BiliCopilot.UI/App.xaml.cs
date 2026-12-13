@@ -227,6 +227,7 @@ public partial class App : Application
                 Services.StartupTrace.Mark("OnLaunched:launch-command");
                 GlobalDependencies.Kernel.GetRequiredService<AppViewModel>().LaunchCommand.Execute(default);
                 Services.StartupTrace.Mark("OnLaunched:launch-command-returned");
+                TryOpenBvFromEnvironment();
             }
             else
             {
@@ -246,6 +247,38 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// 诊断/自动化入口：启动时若环境变量 <c>BILICOPILOT_OPEN_BV</c> 指定了 BV 号，直接进播放器.
+    /// </summary>
+    /// <remarks>
+    /// 为什么需要它：本机合成鼠标点击**打不进播放器右键 flyout**（点「属性」与点「发送弹幕」同样无反应），
+    /// 滚轮与 PGDN 也**驱动不了列表滚动**，导致所有「必须打开指定视频」的验收都做不了。
+    /// 环境变量在 AppX 激活时只有**用户级**能传进去（进程级无效，已实测三次），所以这里只读环境变量。
+    /// 只在设置了该变量时才动作，正常启动零行为差异。
+    /// </remarks>
+    private void TryOpenBvFromEnvironment()
+    {
+        var bv = Environment.GetEnvironmentVariable("BILICOPILOT_OPEN_BV");
+        if (string.IsNullOrWhiteSpace(bv))
+        {
+            return;
+        }
+
+        Serilog.Log.Information("CLI 激活：BILICOPILOT_OPEN_BV={Bv}，直接进播放器", bv);
+        var identifier = new MediaIdentifier(bv.Trim(), bv.Trim(), default);
+        _dispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                this.Get<AppViewModel>().OpenPlayerCommand.Execute(
+                    new MediaSnapshot(new VideoInformation(identifier, default)));
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning("CLI 激活失败：{Type} {Message}", ex.GetType().Name, ex.Message);
+            }
+        });
+    }
     private static MainWindow? GetMainWindow()
         => GlobalDependencies.Kernel.GetRequiredService<AppViewModel>().Windows.Find(p => p is MainWindow) as MainWindow;
 
