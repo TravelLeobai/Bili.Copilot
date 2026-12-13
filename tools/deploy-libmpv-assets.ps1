@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   把原生 RIFE 需要的二进制资产放进构建输出目录（这些文件不在 git 里）.
 
@@ -15,6 +15,8 @@
     ggml*.dll / libwhisper.dll       -- 该构建的硬依赖
     models\rife.onnx                 -- 标准权重（Quality）
     models\rife_lite.onnx            -- lite 权重（Lite/Fast）
+    models\rife_fp16.onnx            -- Mixed-FP16 优化标准权重（可选，优先使用）
+    models\rife_lite_fp16.onnx       -- Mixed-FP16 优化 lite 权重（可选，优先使用）
 
 .NOTES
   资产来源见 docs/local-assets.md。缺文件时应用会退回旧 dll（无 vf_rife），补帧不可用.
@@ -25,7 +27,7 @@ param(
 )
 
 $required = @('libmpv-2.dll','models\rife.onnx','models\rife_lite.onnx')
-$optional = @('onnxruntime.dll','onnxruntime_providers_shared.dll','DirectML.dll')
+$optional = @('onnxruntime.dll','onnxruntime_providers_shared.dll','DirectML.dll','models\rife_fp16.onnx','models\rife_lite_fp16.onnx')
 
 Write-Host "目标目录: $LibMpvDir"
 if (-not (Test-Path $LibMpvDir)) { throw "目标目录不存在，先构建一次" }
@@ -33,6 +35,26 @@ if (-not (Test-Path $LibMpvDir)) { throw "目标目录不存在，先构建一�
 if ($SourceDir) {
     Copy-Item (Join-Path $SourceDir '*') $LibMpvDir -Recurse -Force
     Write-Host "已从 $SourceDir 拷贝资产"
+}
+
+$optScript = Join-Path $PSScriptRoot 'rife-inference-bench\optimize_fp16.py'
+if (Test-Path $optScript) {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py) {
+        foreach ($pair in @(
+            @('models\rife.onnx', 'models\rife_fp16.onnx'),
+            @('models\rife_lite.onnx', 'models\rife_lite_fp16.onnx')
+        )) {
+            $srcOnnx = Join-Path $LibMpvDir $pair[0]
+            $dstOnnx = Join-Path $LibMpvDir $pair[1]
+            if ((Test-Path $srcOnnx) -and -not (Test-Path $dstOnnx)) {
+                & $py.Source $optScript $srcOnnx $dstOnnx 2>$null
+                if ($LASTEXITCODE -eq 0 -and (Test-Path $dstOnnx)) {
+                    Write-Host "已生成 Mixed-FP16 模型: $($pair[1])" -ForegroundColor Green
+                }
+            }
+        }
+    }
 }
 
 $missing = @()

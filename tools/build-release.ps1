@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Release 发布流水线（t64）：快照构建 + dotnet publish + 原生依赖收集 -> dist/<sha12>/。
 
@@ -256,6 +256,12 @@ try {
     # 6b. RIFE 模型（csproj glob 不递归，必漏）。
     foreach ($m in 'rife.onnx', 'rife_lite.onnx') {
         Copy-IntoPayload (Join-Path $wtAssets "libmpv\$Platform\models\$m") "Assets\libmpv\$Platform\models\$m" 'RIFE 模型：csproj None glob 不递归子目录'
+    }
+    foreach ($m in 'rife_fp16.onnx', 'rife_lite_fp16.onnx') {
+        $optModel = Join-Path $wtAssets "libmpv\$Platform\models\$m"
+        if (Test-Path $optModel) {
+            Copy-IntoPayload $optModel "Assets\libmpv\$Platform\models\$m" 'RIFE Mixed-FP16 优化模型（可选随包）'
+        }
     }
     # 6c. Logo（manifest 视觉资产，build/publish 都不带）。
     Get-ChildItem (Join-Path $srcAssets 'Logo') -File | ForEach-Object {
