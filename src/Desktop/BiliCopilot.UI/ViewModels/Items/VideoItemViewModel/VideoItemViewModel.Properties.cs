@@ -18,7 +18,8 @@ public sealed partial class VideoItemViewModel
     /// <summary>
     /// 标题.
     /// </summary>
-    public string Title { get; init; }
+    [ObservableProperty]
+    public partial string Title { get; set; } = string.Empty;
 
     /// <summary>
     /// 副标题.
@@ -28,12 +29,14 @@ public sealed partial class VideoItemViewModel
     /// <summary>
     /// 封面.
     /// </summary>
-    public Uri Cover { get; init; }
+    [ObservableProperty]
+    public partial Uri? Cover { get; set; }
 
     /// <summary>
     /// 作者.
     /// </summary>
-    public string Author { get; init; }
+    [ObservableProperty]
+    public partial string? Author { get; set; }
 
     /// <summary>
     /// 视频时长.
@@ -136,6 +139,53 @@ public sealed partial class VideoItemViewModel
     /// 卡片不透明度.
     /// </summary>
     public double OpenedCardOpacity => IsLastOpened && OpenedMarkStyle == MomentVideoOpenedMarkStyle.Dimmed ? 0.65d : 1d;
+
+    /// <summary>
+    /// 是否为收藏夹中已失效的视频.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsInvalidFavorite { get; set; }
+
+    /// <summary>
+    /// 是否正在还原该失效视频的元数据.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsRestoringInvalidFavorite { get; set; }
+
+    /// <summary>
+    /// 该失效视频是否已成功找回标题或封面.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsInvalidFavoriteRestored { get; set; }
+
+    /// <summary>
+    /// 是否展示已失效视觉样式（仅当失效且不在还原加载骨架态时为 true）.
+    /// </summary>
+    public bool ShowInvalidFavoriteVisual => IsInvalidFavorite && !IsRestoringInvalidFavorite;
+
+    /// <summary>
+    /// 失效视频简介（用于悬浮提示补充展示）.
+    /// </summary>
+    [ObservableProperty]
+    public partial string? InvalidFavoriteDescription { get; set; }
+
+    /// <summary>
+    /// 标题悬浮提示（普通卡片为标题，失效卡片附加 AV/BV 号与简介）.
+    /// </summary>
+    [ObservableProperty]
+    public partial string TitleToolTip { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 封面不透明度（普通或加载中卡片为 1.0，展示失效状态时为 0.60 配合阴影蒙版）.
+    /// </summary>
+    [ObservableProperty]
+    public partial double CoverOpacity { get; set; } = 1.0;
+
+    /// <summary>
+    /// 标题不透明度（普通或加载中卡片为 1.0，展示失效状态时为 0.56）.
+    /// </summary>
+    [ObservableProperty]
+    public partial double TitleOpacity { get; set; } = 1.0;
 
     partial void OnIsLastOpenedChanged(bool value)
         => NotifyOpenedAppearanceChanged();

@@ -201,6 +201,7 @@ public sealed class CommandDanmakuCard : Grid
         if (vote.MyVote is { } my && my >= 0)
         {
             summary += " · 你已投票";
+            ApplyParticipated(my);
         }
 
         panel.Children.Add(new TextBlock

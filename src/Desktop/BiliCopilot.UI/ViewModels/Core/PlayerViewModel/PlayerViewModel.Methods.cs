@@ -322,11 +322,27 @@ public sealed partial class PlayerViewModel
                 // 而且自定义 mpv.conf 的分支会把这一整段跳过。见 ApplyCacheOptionsAsync 的注释.
 
                 var profile = SettingsToolkit.ReadLocalSetting(SettingNames.MpvBuiltInProfile, MpvBuiltInProfile.HighQuality);
+                var adapterInfo = MpvRenderProfilePolicy.ResolveAdapterInfo(gpuAdapterPlan, GpuMonitor.Adapters);
+                var renderProfile = MpvRenderProfilePolicy.Decide(profile, adapterInfo, hasCustomConfig: false);
 
-                if (profile != MpvBuiltInProfile.HighQuality)
+                if (renderProfile.UseFast)
                 {
                     await Client.SetLoadAutoProfilesAsync(true);
-                    await Client.SetBuiltInProfileAsync(profile.ToString().ToLowerInvariant());
+                    await Client.SetBuiltInProfileAsync(nameof(MpvBuiltInProfile.Fast).ToLowerInvariant());
+                }
+
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation(
+                        "Playback | render-profile setting={Setting} applied={Applied} vendor=0x{Vendor:x4} dedicated-mb={DedicatedMb} reason={Reason} adapter-requested={AdapterRequested} adapter-matched={AdapterMatched} adapter-applied={AdapterApplied}",
+                        profile.ToString().ToLowerInvariant(),
+                        renderProfile.UseFast ? "fast" : "default",
+                        adapterInfo.VendorId,
+                        adapterInfo.DedicatedMebibytes,
+                        renderProfile.Reason,
+                        gpuAdapterPlan.WasPreferredRequested ? "true" : "false",
+                        gpuAdapterPlan.AdapterMatched ? "true" : "false",
+                        gpuAdapterPlan.AppliedTarget);
                 }
 
                 var hrSeek = SettingsToolkit.ReadLocalSetting(SettingNames.HrSeek, HrSeekType.Default);

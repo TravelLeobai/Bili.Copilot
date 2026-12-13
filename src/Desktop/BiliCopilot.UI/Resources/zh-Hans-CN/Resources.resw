@@ -3320,4 +3320,43 @@
   </data>  <data name="SubtitleAIGeneratedTemplate" xml:space="preserve">
     <value>{0}，AI 生成</value>
   </data>
+  <data name="MpvAutoProfileFast" xml:space="preserve">
+    <value>自动（当前使用快速配置）</value>
+  </data>
+  <data name="MpvAutoProfileHighQuality" xml:space="preserve">
+    <value>自动（当前使用高质量配置）</value>
+  </data>
+  <data name="RestoreInvalidFavoriteVideos" xml:space="preserve">
+    <value>还原失效收藏视频信息</value>
+  </data>
+  <data name="RestoreInvalidFavoriteVideosDescription" xml:space="preserve">
+    <value>在收藏夹中自动尝试还原已失效视频的标题、封面和简介。</value>
+  </data>
+  <data name="InvalidFavoriteCannotPlayTip" xml:space="preserve">
+    <value>该视频已失效，无法播放；可右键复制信息或在 BiliPlus 查看</value>
+  </data>
+  <data name="NoValidFavoriteVideosToPlay" xml:space="preserve">
+    <value>当前收藏夹中没有可播放的有效视频</value>
+  </data>
+  <data name="FindInvalidFavoriteInfo" xml:space="preserve">
+    <value>查找失效信息</value>
+  </data>
+  <data name="RetryFindInvalidFavoriteInfo" xml:space="preserve">
+    <value>重新查询失效信息</value>
+  </data>
+  <data name="CopyAvCode" xml:space="preserve">
+    <value>复制 AV 号</value>
+  </data>
+  <data name="CopyInvalidVideoInfo" xml:space="preserve">
+    <value>复制完整信息</value>
+  </data>
+  <data name="OpenInBiliPlus" xml:space="preserve">
+    <value>在 BiliPlus 查看</value>
+  </data>
+  <data name="InvalidFavoriteRestoreSuccessTip" xml:space="preserve">
+    <value>已找回失效视频信息</value>
+  </data>
+  <data name="InvalidFavoriteRestoreNotFoundTip" xml:space="preserve">
+    <value>未找到该失效视频的归档信息</value>
+  </data>
 </root>

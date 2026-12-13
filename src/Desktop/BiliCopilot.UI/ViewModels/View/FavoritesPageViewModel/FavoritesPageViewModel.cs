@@ -60,6 +60,11 @@ public sealed partial class FavoritesPageViewModel : LayoutPageViewModelBase
             // 而且可能是上一次会话留下的、指向已经不存在的收藏夹.
             var lastSectionKey = CurrentSection?.SectionKey;
 
+            foreach (var videoSection in Sections.OfType<VideoFavoriteSectionDetailViewModel>())
+            {
+                videoSection.CancelPendingRestore();
+            }
+
             // 重建期间先断开选中：Sections 被清空的那一帧侧栏渲染成「全不选中」的稳定状态，
             // 避免拿一个已经被清出集合的旧实例做 ReferenceEquals（那一刻高亮会闪一下又回来）.
             CurrentSection = null;
@@ -92,6 +97,11 @@ public sealed partial class FavoritesPageViewModel : LayoutPageViewModelBase
         if (vm is null || vm == CurrentSection)
         {
             return;
+        }
+
+        if (CurrentSection is VideoFavoriteSectionDetailViewModel previousVideoSection)
+        {
+            previousVideoSection.CancelPendingRestore();
         }
 
         var sectionSettingValue = string.Empty;

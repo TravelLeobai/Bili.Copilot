@@ -3,6 +3,7 @@
 using BiliCopilot.UI.Controls.AI;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
+using BiliCopilot.UI.Services.Favorites;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.Pages;
 using BiliCopilot.UI.ViewModels.Core;
@@ -194,6 +195,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         DownloadWithDanmaku = SettingsToolkit.ReadLocalSetting(SettingNames.DownloadWithDanmaku, false);
         UseWebPlayerWhenLive = SettingsToolkit.ReadLocalSetting(SettingNames.UseWebPlayerWhenLive, false);
         ShowSearchRecommend = SettingsToolkit.ReadLocalSetting(SettingNames.ShowSearchRecommend, false);
+        RestoreInvalidFavoriteVideos = SettingsToolkit.ReadLocalSetting(SettingNames.RestoreInvalidFavoriteVideos, InvalidFavoriteRestoreService.DefaultRestoreEnabled);
 
         ScreenshotAction = SettingsToolkit.ReadLocalSetting(SettingNames.ScreenshotAction, ScreenshotAction.Open);
         var customScreenshotFolderPath = SettingsToolkit.ReadLocalSetting(SettingNames.CustomScreenshotFolderPath, string.Empty);
@@ -286,6 +288,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         {
             var cacheFolder = await Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalCacheFolder.CreateFolderAsync("ImageExCache", CreationCollisionOption.OpenIfExists);
             await cacheFolder.DeleteAsync(StorageDeleteOption.PermanentDelete);
+            this.Get<IInvalidFavoriteRestoreService>().ClearCache();
             await LoadCacheSizeAsync();
         }
     }
@@ -298,7 +301,8 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         // 缓存大时进设置页会卡一下。改成后台线程 + FileSystemEnumerable 流式读枚举项里的长度，
         // 不逐文件 stat（上游 0eb4319 的有界扫描机制，见 Services/ImageCacheCleaner）.
         var path = cacheFolder.Path;
-        var size = await Task.Run(() => Services.ImageCacheCleaner.GetTotalSizeBytes(path));
+        var invalidFavoriteService = this.Get<IInvalidFavoriteRestoreService>();
+        var size = await Task.Run(() => Services.ImageCacheCleaner.GetTotalSizeBytes(path) + invalidFavoriteService.GetTempCacheSizeBytes());
         IsTotalImageCacheClearEnabled = size > 0;
         if (size == 0)
         {
@@ -963,6 +967,16 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnShowSearchRecommendChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.ShowSearchRecommend, value);
+
+    partial void OnRestoreInvalidFavoriteVideosChanged(bool value)
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.RestoreInvalidFavoriteVideos, value);
+        if (!value && _isInitialized)
+        {
+            this.Get<IInvalidFavoriteRestoreService>().ClearCache();
+            _ = LoadCacheSizeAsync();
+        }
+    }
 
     partial void OnIsPopularNavVisibleChanged(bool value)
         => WriteNavVisibleSetting(typeof(PopularPage), value);

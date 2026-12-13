@@ -11,17 +11,20 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <base:SettingsCard
-        x:Name="Exp"
-        Description="{x:Bind ViewModel.TotalImageCacheSize, Mode=OneWay}"
-        Header="{ext:Locale Name=ImageCache}">
-        <base:SettingsCard.HeaderIcon>
-            <ic:SymbolIcon Symbol="SaveImage" />
-        </base:SettingsCard.HeaderIcon>
-        <Button
-            MinWidth="120"
-            Command="{x:Bind ViewModel.ClearCacheCommand}"
-            Content="{ext:Locale Name=ClearCache}"
-            IsEnabled="{x:Bind ViewModel.IsTotalImageCacheClearEnabled, Mode=OneWay}" />
-    </base:SettingsCard>
+    <StackPanel Spacing="4">
+        <base:SettingsCard
+            x:Name="Exp"
+            Description="{x:Bind ViewModel.TotalImageCacheSize, Mode=OneWay}"
+            Header="{ext:Locale Name=ImageCache}">
+            <base:SettingsCard.HeaderIcon>
+                <ic:SymbolIcon Symbol="SaveImage" />
+            </base:SettingsCard.HeaderIcon>
+            <Button
+                MinWidth="120"
+                Command="{x:Bind ViewModel.ClearCacheCommand}"
+                Content="{ext:Locale Name=ClearCache}"
+                IsEnabled="{x:Bind ViewModel.IsTotalImageCacheClearEnabled, Mode=OneWay}" />
+        </base:SettingsCard>
+        <local:InvalidFavoriteRestoreSettingSection />
+    </StackPanel>
 </local:SettingsPageControlBase>

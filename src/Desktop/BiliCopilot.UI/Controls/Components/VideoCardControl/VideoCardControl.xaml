@@ -728,114 +728,175 @@
                         x:Name="RootCard"
                         AutomationProperties.Name="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}">
                         <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="116" />
-                            </Grid.RowDefinitions>
-                            <controls:BasicCoverImage
-                                CornerRadius="4,4,0,0"
-                                DecodeWidth="600"
-                                Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
-                            <ProgressBar
-                                Height="3"
-                                VerticalAlignment="Bottom"
-                                Background="#40FFFFFF"
-                                CornerRadius="0"
-                                Foreground="{ThemeResource AccentFillColorDefaultBrush}"
-                                IsHitTestVisible="False"
-                                IsIndeterminate="False"
-                                Maximum="1"
-                                Value="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.ProgressRatio}"
-                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsProgressVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
-                            <Border
-                                Margin="8"
-                                Padding="4"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Bottom"
-                                CornerRadius="{StaticResource ControlCornerRadius}">
-                                <Border.Background>
-                                    <SolidColorBrush Opacity="0.6" Color="Black" />
-                                </Border.Background>
-                                <TextBlock
-                                    Foreground="White"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Duration}" />
-                            </Border>
-                            <Button
-                                x:Name="UserButton"
-                                Margin="6"
-                                HorizontalAlignment="Left"
-                                VerticalAlignment="Bottom"
-                                Style="{StaticResource AvatarButtonStyle}">
-                                <Grid>
-                                    <Ellipse
-                                        Width="35"
-                                        Height="35"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        Fill="Black"
-                                        Opacity="0.7" />
-                                    <controls:BasicCoverImage
-                                        Width="32"
-                                        Height="32"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        CornerRadius="16"
-                                        DecodeWidth="64"
-                                        Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Avatar}"
-                                        ToolTipService.ToolTip="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}" />
-                                </Grid>
-                            </Button>
-                            <Grid
-                                Grid.Row="1"
-                                Padding="16,12,16,16"
-                                RowSpacing="8">
+                            <Grid Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsRestoringInvalidFavorite, Converter={StaticResource BoolToVisibilityReverseConverter}}">
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition />
-                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="116" />
                                 </Grid.RowDefinitions>
-                                <TextBlock
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}"
-                                    TextTrimming="CharacterEllipsis"
-                                    TextWrapping="NoWrap" />
-
-                                <base:TrimTextBlock
-                                    Grid.Row="1"
-                                    HorizontalAlignment="Left"
-                                    Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
-                                <Grid Grid.Row="2" ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Foreground="{ThemeResource TextFillColorTertiaryBrush}" Style="{StaticResource CaptionTextBlockStyle}">
-                                        <Run Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.CollectTime}" />
-                                        <Run Text="{ext:Locale Name=Add}" />
-                                    </TextBlock>
-                                    <StackPanel
-                                        Grid.Column="1"
+                                <controls:BasicCoverImage
+                                    CornerRadius="4,4,0,0"
+                                    DecodeWidth="600"
+                                    Opacity="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.CoverOpacity}"
+                                    Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                                <!--  Noticeable yet restrained dark shadow scrim with subtle EyeOff watermark for invalidated favorites  -->
+                                <Border
+                                    CornerRadius="4,4,0,0"
+                                    IsHitTestVisible="False"
+                                    Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.ShowInvalidFavoriteVisual, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                            <GradientStop Offset="0.0" Color="#99000000" />
+                                            <GradientStop Offset="0.48" Color="#78000000" />
+                                            <GradientStop Offset="1.0" Color="#BA000000" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <ic:SymbolIcon
+                                        HorizontalAlignment="Center"
                                         VerticalAlignment="Center"
-                                        Orientation="Horizontal"
-                                        Spacing="4"
-                                        ToolTipService.ToolTip="{ext:Locale Name=PlayCount}">
-                                        <ic:SymbolIcon
+                                        FontSize="26"
+                                        Foreground="White"
+                                        Opacity="0.76"
+                                        Symbol="EyeOff" />
+                                </Border>
+                                <ProgressBar
+                                    Height="3"
+                                    VerticalAlignment="Bottom"
+                                    Background="#40FFFFFF"
+                                    CornerRadius="0"
+                                    Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                    IsHitTestVisible="False"
+                                    IsIndeterminate="False"
+                                    Maximum="1"
+                                    Value="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.ProgressRatio}"
+                                    Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsProgressVisible, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <Border
+                                    Margin="8"
+                                    Padding="4"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    CornerRadius="{StaticResource ControlCornerRadius}">
+                                    <Border.Background>
+                                        <SolidColorBrush Opacity="0.6" Color="Black" />
+                                    </Border.Background>
+                                    <TextBlock
+                                        Foreground="White"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Duration}" />
+                                </Border>
+                                <Button
+                                    x:Name="UserButton"
+                                    Margin="6"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Bottom"
+                                    Style="{StaticResource AvatarButtonStyle}"
+                                    Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsUserValid, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <Grid>
+                                        <Ellipse
+                                            Width="35"
+                                            Height="35"
+                                            HorizontalAlignment="Center"
                                             VerticalAlignment="Center"
-                                            FontSize="10"
-                                            Foreground="{ThemeResource AccentTextFillColorTertiaryBrush}"
-                                            Symbol="PlayCircle" />
-                                        <TextBlock
+                                            Fill="Black"
+                                            Opacity="0.7" />
+                                        <controls:BasicCoverImage
+                                            Width="32"
+                                            Height="32"
+                                            HorizontalAlignment="Center"
                                             VerticalAlignment="Center"
-                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.PlayCount, Converter={StaticResource CountConverter}}"
-                                            TextLineBounds="Tight" />
-                                    </StackPanel>
+                                            CornerRadius="16"
+                                            DecodeWidth="64"
+                                            Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Avatar}"
+                                            ToolTipService.ToolTip="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}" />
+                                    </Grid>
+                                </Button>
+                                <Grid
+                                    Grid.Row="1"
+                                    Padding="16,12,16,16"
+                                    RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="NoWrap" />
+
+                                    <base:TrimTextBlock
+                                        Grid.Row="1"
+                                        HorizontalAlignment="Left"
+                                        Opacity="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.TitleOpacity}"
+                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}"
+                                        ToolTipService.ToolTip="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.TitleToolTip}" />
+                                    <Grid Grid.Row="2" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Foreground="{ThemeResource TextFillColorTertiaryBrush}" Style="{StaticResource CaptionTextBlockStyle}">
+                                            <Run Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.CollectTime}" />
+                                            <Run Text="{ext:Locale Name=Add}" />
+                                        </TextBlock>
+                                        <StackPanel
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="4"
+                                            ToolTipService.ToolTip="{ext:Locale Name=PlayCount}">
+                                            <ic:SymbolIcon
+                                                VerticalAlignment="Center"
+                                                FontSize="10"
+                                                Foreground="{ThemeResource AccentTextFillColorTertiaryBrush}"
+                                                Symbol="PlayCircle" />
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.PlayCount, Converter={StaticResource CountConverter}}"
+                                                TextLineBounds="Tight" />
+                                        </StackPanel>
+                                    </Grid>
                                 </Grid>
+                            </Grid>
+
+                            <!--  Lightweight static placeholder shown only while restoring; zero composition animations  -->
+                            <Grid
+                                IsHitTestVisible="False"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsRestoringInvalidFavorite, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="116" />
+                                </Grid.RowDefinitions>
+                                <Border
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="4,4,0,0" />
+                                <StackPanel
+                                    Grid.Row="1"
+                                    Padding="16,12,16,16"
+                                    Spacing="8">
+                                    <Border
+                                        Width="88"
+                                        Height="11"
+                                        HorizontalAlignment="Left"
+                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                        CornerRadius="3" />
+                                    <Border
+                                        Height="14"
+                                        HorizontalAlignment="Stretch"
+                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                        CornerRadius="3" />
+                                    <Border
+                                        Width="136"
+                                        Height="14"
+                                        HorizontalAlignment="Left"
+                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                        CornerRadius="3" />
+                                </StackPanel>
                             </Grid>
                         </Grid>
                     </base:CardControl>

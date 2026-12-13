@@ -90,6 +90,7 @@
                         x:Name="ProfileComboBox"
                         MinWidth="120"
                         SelectionChanged="OnProfileChanged">
+                        <ComboBoxItem Content="{ext:Locale Name=Auto}" />
                         <ComboBoxItem Content="{ext:Locale Name=HighQuality}" />
                         <ComboBoxItem Content="{ext:Locale Name=Fast}" />
                     </ComboBox>
