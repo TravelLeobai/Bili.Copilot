@@ -161,8 +161,31 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         });
     }
 
+    /// <summary>按视图模型的「显示弹幕」开关暂停/恢复 Win2D 画布.</summary>
+    private void SyncCanvasPaused()
+    {
+        if (_danmakuCanvas is null || ViewModel is null)
+        {
+            return;
+        }
+
+        var paused = !ViewModel.IsShowDanmaku;
+        if (_danmakuCanvas.Paused != paused)
+        {
+            _danmakuCanvas.Paused = paused;
+        }
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(DanmakuRenderViewModel.IsShowDanmaku))
+        {
+            // 弹幕关掉时画布还按帧 tick，每帧 new 一个 CanvasAnimatedUpdateEventArgs 并跑一次绘制
+            // （dotnet-trace 实测占播放态托管分配 9.61%）。这里跟着 VM 属性走，
+            // 不用 Visibility 的 DP 回调——那样要依赖绑定更新与回调的先后顺序，不可靠。
+            SyncCanvasPaused();
+        }
+
         if (e.PropertyName == nameof(ViewModel.Renderer))
         {
             // 在 UI 线程上异步执行渲染器切换,避免重入问题
