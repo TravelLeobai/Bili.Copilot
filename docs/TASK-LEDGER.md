@@ -1415,3 +1415,34 @@ alloc-rate 对照作废，需按上述规程重跑。
 静默成 Information —— 那等于用消除日志噪音的名义掩盖真故障。必须用 InnerException 过滤。
 
 **部署验证**：新版启动后 28 秒内 [ERR] 计数 0，进程 ws 624MB 正常；历史那条 03:50 记录仍在（不改写历史日志）。
+
+### 发布工程：2.2.0.0 候选包已产出（2026-12-13，含今日全部修复）
+
+**产物**：`dist/396de41f5896/msix/BiliCopilot.UI_2.2.0.0_x64.msix`
+- 大小 **290.4 MB**，SHA256 `6F94DC95A3EA32EB…`
+- 公钥 `BiliCopilot.UI_2.2.0.0_x64.cer`，SHA256 `4C9C7EADC630AD3E…`
+- 证书 `CN=Richasy` / Thumbprint `B1F108E772BF306C1225172A2A3E1AF4F1406830`
+
+**构建链**（全部通过）
+1. worktree 检出 `396de41`
+2. 原生资产同步
+3. cargo 编译 Rust → `126 KB / 128,512 B`，`native-build.json` 已写
+4. `dotnet build -c Release -p:Platform=x64` → 0 error
+5. `dotnet publish` → payload 612.5 MB / 1012 文件，`manifest.json status=ok`
+6. `makeappx` + `signtool` → 290.4 MB 候选包
+
+**同源校验**：payload 内 `bilicopilot_native.dll` 128,512 B / `7CBF15A7B7E8` 与 cargo `target\release` 完全一致
+⇒ 本次**未出现**「payload 里是陈旧 DLL」的历史问题。
+脚本告警的期望值 `14B26647` 是历史指纹；大小相同、哈希不同属 Rust 默认不可复现（路径/时间戳参与哈希），不是陈旧。
+
+**清单编辑**：仅白名单三处（Identity.Version 2.1.2.0→2.2.0.0、WindowsAppRuntime.2 MinVersion 2.6.5.0→2.7.0.0），
+`Windows.Universal`/`Windows.Desktop` 的 MinVersion 按地板策略保留原值。
+
+**今日修复全部在内**：Reactor 外壳去整树订阅（f8c7e22/daed339）、媒体块 64 KiB（67752b3）、
+属性浮层 MaxHeight（4310e57）、通知日志区分取消超时（e3a3884）、原生回退诊断（1cbd5c6）。
+
+**安装验证：外部阻塞**
+证书 `B1F108E7…` 未在 `CurrentUser\Root` 中（实测 `已信任=False`）。
+把证书装入 Root 属于修改系统安全设置，按用户既有禁令**未经授权不执行**。
+需用户执行：
+`Import-Certificate -FilePath "<…>\BiliCopilot.UI_2.2.0.0_x64.cer" -CertStoreLocation Cert:\CurrentUser\Root`
