@@ -181,6 +181,75 @@ internal static class ProxyLifecycleTests
 
             Assert.True(threw, "Dispose 之后再 Start 应抛 ObjectDisposedException");
         });
+
+        TestHost.Add("代理：池化 ReadExactAsync / 整段透传跨变长块无脏字节残留", async () =>
+        {
+            // 先用非零模式填满池并归还，再拉取不同长度的尾块，验证不会读到池里残留字节且 UpstreamBytes 精确。
+            var pool = System.Buffers.ArrayPool<byte>.Shared;
+            var dirty1 = pool.Rent(BlockSize);
+            Array.Fill(dirty1, (byte)0xA5);
+            pool.Return(dirty1);
+
+            var payloadA = FakeCdn.CreatePayload((2 * BlockSize) + 13_579, seed: 101);
+            var payloadB = FakeCdn.CreatePayload(BlockSize + 777, seed: 202);
+            using var cdnA = new FakeCdn(payloadA, "/media/pool-a.m4s");
+            using var cdnB = new FakeCdn(payloadB, "/media/pool-b.m4s");
+            using var proxy = CreateProxy();
+            proxy.Start();
+            using var client = CreateClient();
+
+            var regA = proxy.Register(Descriptor(cdnA.Url, "player:BV1poolA:1:w1", "pool-a"));
+            var regB = proxy.Register(Descriptor(cdnB.Url, "player:BV1poolB:2:w1", "pool-b"));
+
+            var (resA0, bodyA0) = await GetRangeAsync(client, regA.ProxyUrl, 0, BlockSize - 1);
+            var (resATail, bodyATail) = await GetRangeAsync(client, regA.ProxyUrl, 2L * BlockSize, payloadA.Length - 1);
+            var (resBTail, bodyBTail) = await GetRangeAsync(client, regB.ProxyUrl, BlockSize, payloadB.Length - 1);
+
+            Assert.Equal(HttpStatusCode.PartialContent, resA0.StatusCode, "A 首块应 206");
+            Assert.Equal(HttpStatusCode.PartialContent, resATail.StatusCode, "A 尾块应 206");
+            Assert.Equal(HttpStatusCode.PartialContent, resBTail.StatusCode, "B 尾块应 206");
+            Assert.True(bodyA0.AsSpan().SequenceEqual(payloadA.AsSpan(0, BlockSize)), "A 首块字节一致");
+            Assert.True(bodyATail.AsSpan().SequenceEqual(payloadA.AsSpan(2 * BlockSize)), "A 尾块无池脏字节");
+            Assert.True(bodyBTail.AsSpan().SequenceEqual(payloadB.AsSpan(BlockSize)), "B 尾块无池脏字节");
+
+            var expectedBytes = (long)BlockSize + 13_579 + 777;
+            Assert.Equal(expectedBytes, proxy.GetStatistics().UpstreamBytes, "UpstreamBytes 应按实际有效长度累计，不按池数组容量");
+
+            regA.Dispose();
+            regB.Dispose();
+        });
+
+        TestHost.Add("代理：多窗口同 bvid/cid 归属键隔离（关窗2不杀窗1）", async () =>
+        {
+            var payload = FakeCdn.CreatePayload(2 * BlockSize, seed: 303);
+            using var cdn = new FakeCdn(payload, "/media/multiwin.m4s");
+            using var proxy = CreateProxy();
+            proxy.Start();
+            using var client = CreateClient();
+
+            var win1 = proxy.Register(Descriptor(cdn.Url, "player:BV1same:3003:w1001", "same-win"));
+            var win2 = proxy.Register(Descriptor(cdn.Url, "player:BV1same:3003:w1002", "same-win"));
+
+            var (r1, b1) = await GetRangeAsync(client, win1.ProxyUrl, 0, 1023);
+            var (r2, b2) = await GetRangeAsync(client, win2.ProxyUrl, 0, 1023);
+            Assert.Equal(HttpStatusCode.PartialContent, r1.StatusCode, "窗口 1 首发成功");
+            Assert.Equal(HttpStatusCode.PartialContent, r2.StatusCode, "窗口 2 首发成功");
+            Assert.True(b1.AsSpan().SequenceEqual(payload.AsSpan(0, 1024)), "窗口 1 字节正确");
+            Assert.True(b2.AsSpan().SequenceEqual(payload.AsSpan(0, 1024)), "窗口 2 字节正确");
+
+            // 模拟窗口 2 关闭 / 重载：释放窗口 2 的归属键（含前缀释放）
+            var released = proxy.ReleaseAllOwnedBy("player:BV1same:3003:w1002");
+            Assert.Equal(1, released, "只应释放窗口 2 的 1 条登记");
+
+            var afterCloseWin2 = await client.GetAsync(win2.ProxyUrl);
+            Assert.Equal(HttpStatusCode.NotFound, afterCloseWin2.StatusCode, "窗口 2 释放后应 404");
+
+            var (afterCloseWin1, b1After) = await GetRangeAsync(client, win1.ProxyUrl, 1024, 2047);
+            Assert.Equal(HttpStatusCode.PartialContent, afterCloseWin1.StatusCode, "窗口 1 必须不受窗口 2 关闭影响");
+            Assert.True(b1After.AsSpan().SequenceEqual(payload.AsSpan(1024, 1024)), "窗口 1 后续读取字节正确");
+
+            win1.Dispose();
+        });
     }
 
     internal static MediaBufferProxy CreateProxy(

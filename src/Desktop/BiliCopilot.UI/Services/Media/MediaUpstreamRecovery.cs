@@ -169,11 +169,18 @@ public sealed class MediaUpstreamRecoveryState(MediaUpstreamRecoveryOptions opti
                 return MediaUpstreamRecoveryAction.GiveUp;
             }
 
-            // 签名看着还新鲜却 403：更像节点级拒绝，换节点比原地重试更有意义.
+            // 签名看着还新鲜却 403：更像节点级拒绝，换节点比原地重试更有意义；
+            // 节点都换完仍 403（或没有备用节点）时，若上层能续期则续期一次拿新签名.
             if (hasAlternate && Rotations < _options.MaxAddressRotations)
             {
                 Rotations++;
                 return MediaUpstreamRecoveryAction.RotateAddress;
+            }
+
+            if (canRefresh && Refreshes < _options.MaxRefreshes)
+            {
+                Refreshes++;
+                return MediaUpstreamRecoveryAction.RefreshAddress;
             }
 
             return MediaUpstreamRecoveryAction.RetrySameAddress;

@@ -27,6 +27,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     private TaskCompletionSource<bool>? _initTask;
     private CancellationTokenSource? _initCts;
     private DashMediaInformation? _playbackInfo;
+    private int _unlockedQuality;
 
     public void Initialize(MediaSnapshot snapshot, EpisodeInformation episode)
     {
@@ -40,17 +41,24 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     }
 
     /// <summary>
-    /// 媒体代理的归属键：稳定形如 <c>player:{seasonId 或 epId}:{cid}</c>。
-    /// 番剧没有 bvid，用 seasonId / epId 当「视频 id」。
+    /// 媒体代理的归属键：稳定形如 <c>player:{seasonId 或 epId}:{cid}:{instanceToken}</c>。
+    /// 番剧没有 bvid，用 seasonId / epId 当「视频 id」，并带上窗口/解析器实例标识实现多窗口隔离.
     /// </summary>
-    private static string BuildProxyOwnerKey(MediaSnapshot snapshot, EpisodeInformation? episode)
+    internal override string? ProxyOwnerKey
+        => _snapshot is not null && _episode is not null
+            ? BuildProxyOwnerKey(_snapshot, _episode)
+            : null;
+
+    internal int ActualQuality => _unlockedQuality > 0 ? _unlockedQuality : (GetCurrentFormat()?.Quality ?? 0);
+
+    private string BuildProxyOwnerKey(MediaSnapshot snapshot, EpisodeInformation? episode)
     {
         var ownerId = snapshot.Season?.Identifier.Id
             ?? episode?.Identifier.Id
             ?? snapshot.Episode?.Identifier.Id
             ?? string.Empty;
         var cid = episode?.GetExtensionIfNotNull<long>(EpisodeExtensionDataId.Cid) ?? 0;
-        return $"player:{ownerId}:{cid.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        return $"player:{ownerId}:{cid.ToString(System.Globalization.CultureInfo.InvariantCulture)}:{GetProxyInstanceToken()}";
     }
 
     internal void ResetSnapshot(MediaSnapshot snapshot)
@@ -134,16 +142,16 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
 
         await LoadMediaInfoAsync();
 
-        // t116 P1：番剧同样把续期载体挂到媒体源上（不依赖代理开关）。
-        // qn 与 GetPlayUrlsAsync 里用的是同一个 GetCurrentFormat()?.Quality，快照后不再读 UI 状态.
+        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
+
+        // t116 P1：番剧同样把续期载体挂到媒体源上（不依赖代理开关），放在 GetPlayUrlsAsync 之后
+        // 以拿到真实生效画质 ActualQuality；若为解锁高画质且常规 playurl 无同档段，则不构造降档续期.
         Recovery = MediaBufferProxyBridge.CreatePlaybackRecovery(
             _playbackInfo,
-            GetCurrentFormat()?.Quality ?? 0,
+            ActualQuality,
             AppToolkit.GetPreferCodecId(),
             title ?? string.Empty,
             RefreshPlaybackInfoAsync);
-
-        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
 
         // 同点播：默认关闭的媒体字节范围代理，代理起不来就原样回退.
         if (MediaBufferProxyBridge.IsEnabled && (!string.IsNullOrEmpty(videoUrl) || !string.IsNullOrEmpty(audioUrl)))
@@ -161,7 +169,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 videoUrl: primaryUrl,
                 audioUrl: secondaryUrl,
                 playbackInfo: _playbackInfo,
-                quality: GetCurrentFormat()?.Quality ?? 0,
+                quality: ActualQuality,
                 preferCodec: AppToolkit.GetPreferCodecId(),
                 refetchPlaybackInfo: RefreshPlaybackInfoAsync);
             var wrapped = await MediaBufferProxyBridge.TryWrapAsync(proxyRequest, cookies, logger);
@@ -299,6 +307,8 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
 
     private async Task<(string? video, string? audio)> GetPlayUrlsAsync()
     {
+        _unlockedQuality = 0;
+
         // 开了画质解锁就先让解析服务器用 ogv/player/playview 代取一遍（bzview3 那条接口），
         // 失败再走原来的 getPgcPlayDetail 地址.
         if (QualityUnlockService.IsEnabled)
@@ -394,6 +404,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
 
             if (unlocked.Quality > 0)
             {
+                _unlockedQuality = unlocked.Quality;
                 SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedPgcQuality, unlocked.Quality);
             }
 

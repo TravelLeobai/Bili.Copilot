@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Globalization;
 using BiliCopilot.UI.Services.Media;
 using Richasy.MpvKernel.Player;
 using Richasy.MpvKernel.Player.Models;
@@ -8,7 +9,21 @@ namespace BiliCopilot.UI.Resolvers;
 
 internal abstract class MediaSourceResolverBase : IMpvMediaSourceResolver
 {
+    private static long s_nextInstanceId;
+
+    internal long InstanceId { get; } = Interlocked.Increment(ref s_nextInstanceId);
+
     public IntPtr WindowHandle { get; set; }
+
+    /// <summary>
+    /// 本媒体源使用的代理归属键（含窗口/解析器实例标识，用于多窗口隔离释放）.
+    /// </summary>
+    internal virtual string? ProxyOwnerKey => null;
+
+    protected string GetProxyInstanceToken()
+        => WindowHandle != IntPtr.Zero
+            ? string.Create(CultureInfo.InvariantCulture, $"w{WindowHandle.ToInt64()}")
+            : string.Create(CultureInfo.InvariantCulture, $"r{InstanceId}");
 
     /// <summary>
     /// 本媒体源自带的续期载体（t116 P1）：播放器层读失败时先按它续期，再考虑全量重载.

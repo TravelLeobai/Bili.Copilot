@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
@@ -1249,17 +1250,24 @@ public sealed class MediaBufferProxy : IDisposable
         }
 
         await using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
-        var buffer = new byte[64 * 1024];
-        while (true)
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
         {
-            var read = await body.ReadAsync(buffer, timeout.Token);
-            if (read <= 0)
+            while (true)
             {
-                break;
-            }
+                var read = await body.ReadAsync(buffer, timeout.Token);
+                if (read <= 0)
+                {
+                    break;
+                }
 
-            Interlocked.Add(ref _upstreamBytes, read);
-            await stream.WriteAsync(buffer.AsMemory(0, read), ct);
+                Interlocked.Add(ref _upstreamBytes, read);
+                await stream.WriteAsync(buffer.AsMemory(0, read), ct);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -1414,25 +1422,32 @@ public sealed class MediaBufferProxy : IDisposable
         }
 
         var blockLength = (int)Math.Min(blockSize, total - blockStart);
-        var data = await DownloadRangeAsync(registration, blockStart, blockLength, ct);
-        if (data is null)
+        var rented = await DownloadRangeAsync(registration, blockStart, blockLength, ct);
+        if (rented is null)
         {
             return null;
         }
 
-        if (data.Length != blockLength)
+        try
         {
-            LogMessage(MediaProxyLogLevel.Warning, "上游返回长度不足，放弃该块（不缓存不完整数据）");
-            return null;
+            // 取消与写入之间不能再有窗口：请求方已经走了就不许把数据写进缓存.
+            ct.ThrowIfCancellationRequested();
+
+            var span = rented.AsSpan(0, blockLength);
+            // 写缓存可能因为超预算失败；失败也照常返回数据，只是这次不缓存.
+            var written = registration.Lease.TryWriteBlock(blockIndex, span);
+            registration.Lease.MarkFetchedFromUpstream(blockLength);
+            if (written && registration.Lease.TryGetBlock(blockIndex, out var cached) && cached.Length == blockLength)
+            {
+                return cached;
+            }
+
+            return span.ToArray();
         }
-
-        // 取消与写入之间不能再有窗口：请求方已经走了就不许把数据写进缓存.
-        ct.ThrowIfCancellationRequested();
-
-        // 写缓存可能因为超预算失败；失败也照常返回数据，只是这次不缓存.
-        _ = registration.Lease.TryWriteBlock(blockIndex, data);
-        registration.Lease.MarkFetchedFromUpstream(data.Length);
-        return data;
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     private async Task<byte[]?> DownloadRangeAsync(MediaProxyRegistration registration, long start, int length, CancellationToken ct)
@@ -1474,7 +1489,7 @@ public sealed class MediaBufferProxy : IDisposable
                     var payload = await ReadExactAsync(response, length, timeout.Token);
                     if (payload is not null)
                     {
-                        Interlocked.Add(ref _upstreamBytes, payload.Length);
+                        Interlocked.Add(ref _upstreamBytes, length);
                         registration.NoteUpstreamRecovered(recovery);
                     }
 
@@ -1488,7 +1503,7 @@ public sealed class MediaBufferProxy : IDisposable
                         var payload = await ReadExactAsync(response, length, timeout.Token);
                         if (payload is not null)
                         {
-                            Interlocked.Add(ref _upstreamBytes, payload.Length);
+                            Interlocked.Add(ref _upstreamBytes, length);
                             registration.NoteUpstreamRecovered(recovery);
                         }
 
@@ -1588,7 +1603,8 @@ public sealed class MediaBufferProxy : IDisposable
                 continue;
             }
 
-            if (new MediaUpstreamAddress(candidate).IsSameEntityAs(current))
+            var parsedCandidate = new MediaUpstreamAddress(candidate);
+            if (parsedCandidate.IsSameEntityAs(current) && !IsStaleCandidate(parsedCandidate, current))
             {
                 return true;
             }
@@ -1619,10 +1635,16 @@ public sealed class MediaBufferProxy : IDisposable
                 continue;
             }
 
-            if (!new MediaUpstreamAddress(candidate).IsSameEntityAs(current))
+            var parsedCandidate = new MediaUpstreamAddress(candidate);
+            if (!parsedCandidate.IsSameEntityAs(current))
             {
                 // 路径不同就不是同一份字节：拒绝拼接，继续看下一个候选.
                 LogMessage(MediaProxyLogLevel.Warning, "备用地址与当前地址不是同一媒体实体（路径不同），拒绝使用");
+                continue;
+            }
+
+            if (IsStaleCandidate(parsedCandidate, current))
+            {
                 continue;
             }
 
@@ -1684,9 +1706,22 @@ public sealed class MediaBufferProxy : IDisposable
             return false;
         }
 
+        registration.AlternateCursor = 0;
         registration.NoteAddressRefresh();
         LogMessage(MediaProxyLogLevel.Information, $"上游地址已续期：{registration.Source.Address.ToDiagnosticString()}");
         return true;
+    }
+
+    private static bool IsStaleCandidate(MediaUpstreamAddress candidate, MediaUpstreamAddress current)
+    {
+        if (candidate.IsNearExpiry(TimeSpan.Zero))
+        {
+            return true;
+        }
+
+        return current.SignedDeadlineUnixSeconds is { } currentDeadline
+            && candidate.SignedDeadlineUnixSeconds is { } candidateDeadline
+            && candidateDeadline < currentDeadline;
     }
 
     private static bool IsRetryable(HttpStatusCode status)
@@ -1694,26 +1729,43 @@ public sealed class MediaBufferProxy : IDisposable
 
     private static async Task<byte[]?> ReadExactAsync(HttpResponseMessage response, int length, CancellationToken ct)
     {
-        await using var body = await response.Content.ReadAsStreamAsync(ct);
-        var buffer = new byte[length];
-        var filled = 0;
-        while (filled < length)
+        if (length <= 0)
         {
-            var read = await body.ReadAsync(buffer.AsMemory(filled, length - filled), ct);
-            if (read <= 0)
+            return Array.Empty<byte>();
+        }
+
+        await using var body = await response.Content.ReadAsStreamAsync(ct);
+        var buffer = ArrayPool<byte>.Shared.Rent(length);
+        var succeed = false;
+        try
+        {
+            var filled = 0;
+            while (filled < length)
             {
-                break;
+                var read = await body.ReadAsync(buffer.AsMemory(filled, length - filled), ct);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                filled += read;
             }
 
-            filled += read;
-        }
+            if (filled != length)
+            {
+                return null;
+            }
 
-        if (filled != length)
+            succeed = true;
+            return buffer;
+        }
+        finally
         {
-            return null;
+            if (!succeed)
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
-
-        return buffer;
     }
 
     private HttpRequestMessage CreateUpstreamRequest(MediaProxyRegistration registration, string? rangeValue)
@@ -2082,38 +2134,45 @@ public sealed class MediaBufferProxy : IDisposable
 
     private static async Task<RequestHead?> ReadRequestHeadAsync(NetworkStream stream, CancellationToken ct)
     {
-        var buffer = new byte[4096];
+        var buffer = ArrayPool<byte>.Shared.Rent(4096);
         var accumulated = new List<byte>(1024);
-        while (accumulated.Count <= MaxHeaderBytes)
+        try
         {
-            int read;
-            try
+            while (accumulated.Count <= MaxHeaderBytes)
             {
-                read = await stream.ReadAsync(buffer.AsMemory(), ct);
-            }
-            catch (IOException)
-            {
-                return null;
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(buffer.AsMemory(), ct);
+                }
+                catch (IOException)
+                {
+                    return null;
+                }
+
+                if (read <= 0)
+                {
+                    return null;
+                }
+
+                for (var i = 0; i < read; i++)
+                {
+                    accumulated.Add(buffer[i]);
+                }
+
+                var end = FindHeaderEnd(accumulated);
+                if (end >= 0)
+                {
+                    return ParseRequestHead(accumulated, end);
+                }
             }
 
-            if (read <= 0)
-            {
-                return null;
-            }
-
-            for (var i = 0; i < read; i++)
-            {
-                accumulated.Add(buffer[i]);
-            }
-
-            var end = FindHeaderEnd(accumulated);
-            if (end >= 0)
-            {
-                return ParseRequestHead(accumulated, end);
-            }
+            return null;
         }
-
-        return null;
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static int FindHeaderEnd(List<byte> data)
