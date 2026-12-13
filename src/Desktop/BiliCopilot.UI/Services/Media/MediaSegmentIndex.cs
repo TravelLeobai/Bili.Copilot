@@ -2,11 +2,12 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text;
 
 namespace BiliCopilot.UI.Services.Media;
 
 /// <summary>
-/// DASH 段的 SIDX（Segment Index Box）解析结果：把「时间」换算成「字节」。
+/// DASH 段的 SIDX（Segment Index Box）解析结果：把「时间」换算成「字节」.
 /// <para>
 /// 为什么需要它：预取的目标是「前 N 秒」，而缓存与代理是按字节工作的。
 /// 只有 SIDX 里的 <c>referenced_size / subsegment_duration</c> 能给出真实映射；
@@ -14,28 +15,18 @@ namespace BiliCopilot.UI.Services.Media;
 /// （偏小 → 前 N 秒没拉够；偏大 → 白拉一段没人看的数据）。
 /// </para>
 /// <para>
-/// 解析失败（不是 fMP4、IndexRange 拿不到、字段越界）时返回 null，
-/// 调用方退回按码率估算并在日志里标「估算」。
+/// 当原生索引引擎可用时，解析与二分查找均在 Rust 侧执行并驻留持久化句柄；
+/// 不可用时自动退回等价的托管 C# 实现。
 /// </para>
 /// </summary>
-public sealed class MediaSegmentIndex
+public sealed class MediaSegmentIndex : IDisposable
 {
-    /// <summary>
-    /// 每个引用段的大小（字节）.
-    /// </summary>
-    private readonly long[] _sizes;
+    private const int MaxMp4ScanDepth = 16;
 
-    /// <summary>
-    /// 每个引用段的时长（Timescale 单位）.
-    /// </summary>
-    private readonly long[] _durations;
-
-    /// <summary>
-    /// 累计时长（秒），长度与 <see cref="_sizes"/> 相同，第 i 项表示前 i+1 段的累计时长.
-    /// </summary>
-    private readonly double[] _cumulativeSeconds;
-
-    private readonly double[] _cumulativeBytes;
+    private readonly NativeMediaIndex.NativeSidxHandle? _nativeHandle;
+    private readonly long[]? _sizes;
+    private readonly double[]? _cumulativeSeconds;
+    private readonly double[]? _cumulativeBytes;
 
     private MediaSegmentIndex(
         int version,
@@ -53,8 +44,8 @@ public sealed class MediaSegmentIndex
         EarliestPresentationTime = earliestPresentationTime;
         FirstOffset = firstOffset;
         _sizes = sizes;
-        _durations = durations;
         NestedIndexCount = nestedIndexCount;
+        ReferenceCount = sizes.Length;
 
         _cumulativeSeconds = new double[sizes.Length];
         _cumulativeBytes = new double[sizes.Length];
@@ -67,6 +58,23 @@ public sealed class MediaSegmentIndex
             _cumulativeSeconds[i] = seconds;
             _cumulativeBytes[i] = bytes;
         }
+
+        TotalDurationSeconds = _cumulativeSeconds.Length == 0 ? 0 : _cumulativeSeconds[^1];
+        TotalMediaBytes = _cumulativeBytes.Length == 0 ? 0 : (long)_cumulativeBytes[^1];
+    }
+
+    private MediaSegmentIndex(NativeMediaIndex.NativeSidxHandle nativeHandle, NativeMediaIndex.SidxMetadata metadata)
+    {
+        _nativeHandle = nativeHandle;
+        Version = metadata.Version;
+        ReferenceId = metadata.ReferenceId;
+        Timescale = metadata.Timescale;
+        EarliestPresentationTime = metadata.EarliestPresentationTime;
+        FirstOffset = metadata.FirstOffset;
+        ReferenceCount = metadata.ReferenceCount;
+        NestedIndexCount = metadata.NestedIndexCount;
+        TotalDurationSeconds = metadata.TotalDurationSeconds;
+        TotalMediaBytes = metadata.TotalBytes;
     }
 
     /// <summary>
@@ -97,7 +105,7 @@ public sealed class MediaSegmentIndex
     /// <summary>
     /// 引用段数量.
     /// </summary>
-    public int ReferenceCount => _sizes.Length;
+    public int ReferenceCount { get; }
 
     /// <summary>
     /// 引用到「另一个 SIDX」的条数（分层索引；B 站 dash 里通常为 0，
@@ -108,7 +116,17 @@ public sealed class MediaSegmentIndex
     /// <summary>
     /// 整段可用时长（秒）.
     /// </summary>
-    public double TotalDurationSeconds => _cumulativeSeconds.Length == 0 ? 0 : _cumulativeSeconds[^1];
+    public double TotalDurationSeconds { get; }
+
+    /// <summary>
+    /// 全部子段的累计字节总数.
+    /// </summary>
+    public long TotalMediaBytes { get; }
+
+    /// <summary>
+    /// 当前实例是否由 Rust 原生索引引擎支撑（用于自检与诊断）.
+    /// </summary>
+    internal bool IsNativeBacked => _nativeHandle is { IsInvalid: false, IsClosed: false };
 
     /// <summary>
     /// 覆盖 <paramref name="seconds"/> 秒所需的字节数（向上取整到整段）.
@@ -117,7 +135,13 @@ public sealed class MediaSegmentIndex
     /// <returns>字节数；秒数 &lt;= 0 时返回 0.</returns>
     public long GetByteLengthForSeconds(double seconds)
     {
-        if (seconds <= 0 || _cumulativeSeconds.Length == 0)
+        if (_nativeHandle is { IsInvalid: false, IsClosed: false } handle
+            && NativeMediaIndex.TryGetSidxBytesForSeconds(handle, seconds, out var nativeBytes))
+        {
+            return nativeBytes;
+        }
+
+        if (_cumulativeSeconds is null || _cumulativeBytes is null || _cumulativeSeconds.Length == 0 || double.IsNaN(seconds) || seconds <= 0)
         {
             return 0;
         }
@@ -151,14 +175,20 @@ public sealed class MediaSegmentIndex
     /// <returns>是否命中（时间超出总时长时返回最后一个子段）.</returns>
     public bool TryMapTime(double seconds, long mediaDataStart, out long start, out long length)
     {
+        if (_nativeHandle is { IsInvalid: false, IsClosed: false } handle
+            && NativeMediaIndex.TryMapSidxTime(handle, seconds, mediaDataStart, out start, out length, out var matched))
+        {
+            return matched;
+        }
+
         start = 0;
         length = 0;
-        if (_sizes.Length == 0)
+        if (_sizes is null || _cumulativeSeconds is null || _cumulativeBytes is null || _sizes.Length == 0)
         {
             return false;
         }
 
-        if (seconds < 0)
+        if (double.IsNaN(seconds) || seconds < 0)
         {
             seconds = 0;
         }
@@ -177,12 +207,85 @@ public sealed class MediaSegmentIndex
     }
 
     /// <summary>
+    /// 计算时间窗 <c>[currentTimeSeconds, currentTimeSeconds + lookaheadSeconds]</c> 覆盖的子段字节区间.
+    /// </summary>
+    /// <param name="currentTimeSeconds">当前播放时间（秒）.</param>
+    /// <param name="lookaheadSeconds">向前预取时长（秒）.</param>
+    /// <param name="mediaDataStart">媒体数据在文件里的绝对起点.</param>
+    /// <returns>覆盖该时间窗的子段合并字节区间；无可用数据时返回空区间.</returns>
+    public MediaByteRange GetPrefetchWindow(double currentTimeSeconds, double lookaheadSeconds, long mediaDataStart)
+    {
+        if (_nativeHandle is { IsInvalid: false, IsClosed: false } handle
+            && NativeMediaIndex.TryGetSidxPrefetchWindow(handle, currentTimeSeconds, lookaheadSeconds, mediaDataStart, out var nativeWindow))
+        {
+            return nativeWindow;
+        }
+
+        if (_sizes is null || _cumulativeSeconds is null || _cumulativeBytes is null || _sizes.Length == 0
+            || double.IsNaN(currentTimeSeconds) || double.IsNaN(lookaheadSeconds) || double.IsInfinity(lookaheadSeconds) || lookaheadSeconds <= 0)
+        {
+            return default;
+        }
+
+        var startT = Math.Max(0, currentTimeSeconds);
+        if (startT >= TotalDurationSeconds)
+        {
+            return default;
+        }
+
+        var endT = startT + lookaheadSeconds;
+        var startIdx = UpperBound(_cumulativeSeconds, startT);
+        startIdx = Math.Clamp(startIdx, 0, _sizes.Length - 1);
+        var endIdx = LowerBound(_cumulativeSeconds, endT);
+        endIdx = Math.Clamp(endIdx, startIdx, _sizes.Length - 1);
+
+        var byteStart = startIdx == 0 ? 0L : (long)_cumulativeBytes[startIdx - 1];
+        var byteEnd = (long)_cumulativeBytes[endIdx];
+        var len = byteEnd - byteStart;
+        return len > 0 ? new MediaByteRange(mediaDataStart + byteStart, len) : default;
+    }
+
+    /// <summary>
+    /// 扫描 MP4 字节流里的 Box（支持 32 位长度、64 位 largesize、size=0 到 EOF）.
+    /// </summary>
+    /// <param name="data">原始 MP4 字节.</param>
+    /// <param name="recursive">是否递归进入常见容器盒（moov/trak/mdia/minf/stbl/moof/traf 等）.</param>
+    /// <returns>扫描到的 Box 列表.</returns>
+    public static IReadOnlyList<MediaMp4Box> ScanMp4Boxes(ReadOnlySpan<byte> data, bool recursive = false)
+        => NativeMediaIndex.TryScanMp4Boxes(data, recursive, out var boxes)
+            ? boxes
+            : ScanMp4BoxesManaged(data, recursive);
+
+    /// <summary>
     /// 解析一段 SIDX 字节（通常是 dash 的 IndexRange 内容）.
     /// </summary>
     /// <param name="data">原始字节.</param>
     /// <param name="error">失败原因（成功时为 null）.</param>
     /// <returns>解析结果；失败返回 null.</returns>
     public static MediaSegmentIndex? TryParse(ReadOnlySpan<byte> data, out string? error)
+    {
+        if (NativeMediaIndex.TryParseSidx(data, out var nativeHandle, out var metadata, out var nativeError))
+        {
+            if (nativeHandle is not null)
+            {
+                error = null;
+                return new MediaSegmentIndex(nativeHandle, metadata);
+            }
+
+            error = nativeError ?? "SIDX 解析失败";
+            return null;
+        }
+
+        return TryParseManaged(data, out error);
+    }
+
+    /// <summary>
+    /// 托管 C# 侧的 SIDX 解析实现（原生不可用或自检对拍时使用）.
+    /// </summary>
+    /// <param name="data">原始字节.</param>
+    /// <param name="error">失败原因.</param>
+    /// <returns>解析结果；失败返回 null.</returns>
+    internal static MediaSegmentIndex? TryParseManaged(ReadOnlySpan<byte> data, out string? error)
     {
         error = null;
         if (data.Length < 16)
@@ -191,24 +294,27 @@ public sealed class MediaSegmentIndex
             return null;
         }
 
-        var fourcc = FindSidx(data);
-        if (fourcc < 4)
+        if (!TryFindSidxBox(data, out var boxStart, out var boxSize, out var headerSize))
         {
             error = "没找到 sidx 盒";
             return null;
         }
 
-        var boxStart = fourcc - 4;
-        var boxSize = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(boxStart, 4));
-        if (boxSize < 16 || boxStart + boxSize > data.Length)
+        if (boxSize < (ulong)headerSize + 12 || (ulong)boxStart + boxSize > (ulong)data.Length)
         {
             error = string.Create(CultureInfo.InvariantCulture, $"盒长度不合法：{boxSize}");
             return null;
         }
 
         var box = data.Slice(boxStart, (int)boxSize);
-        var pos = 8;
+        var pos = headerSize;
         var version = box[pos];
+        if (version > 1)
+        {
+            error = string.Create(CultureInfo.InvariantCulture, $"不支持的 SIDX 版本：{version}");
+            return null;
+        }
+
         pos += 4; // version + flags
 
         if (pos + 8 > box.Length)
@@ -302,6 +408,24 @@ public sealed class MediaSegmentIndex
     }
 
     /// <summary>
+    /// 托管 C# 侧的 MP4 Box 扫描实现.
+    /// </summary>
+    /// <param name="data">原始字节.</param>
+    /// <param name="recursive">是否递归容器盒.</param>
+    /// <returns>Box 列表.</returns>
+    internal static IReadOnlyList<MediaMp4Box> ScanMp4BoxesManaged(ReadOnlySpan<byte> data, bool recursive = false)
+    {
+        if (data.Length < 8)
+        {
+            return Array.Empty<MediaMp4Box>();
+        }
+
+        var list = new List<MediaMp4Box>();
+        ScanMp4BoxesSlice(data, 0, recursive, 0, list);
+        return list;
+    }
+
+    /// <summary>
     /// 解析 dash 里的 <c>Initialization</c> / <c>IndexRange</c> 字段（形如 <c>0-1100</c>）.
     /// </summary>
     /// <param name="text">字段原文.</param>
@@ -342,21 +466,220 @@ public sealed class MediaSegmentIndex
     }
 
     /// <inheritdoc/>
+    public void Dispose()
+    {
+        _nativeHandle?.Dispose();
+    }
+
+    /// <inheritdoc/>
     public override string ToString()
         => string.Create(
             CultureInfo.InvariantCulture,
-            $"sidx(v{Version}) refs={ReferenceCount} duration={TotalDurationSeconds:F1}s bytes={_cumulativeBytes[^1]:F0} offset={FirstOffset} nested={NestedIndexCount}");
+            $"sidx(v{Version}) refs={ReferenceCount} duration={TotalDurationSeconds:F1}s bytes={TotalMediaBytes} offset={FirstOffset} nested={NestedIndexCount}");
 
-    private static int FindSidx(ReadOnlySpan<byte> data)
+    private static void ScanMp4BoxesSlice(
+        ReadOnlySpan<byte> data,
+        long baseOffset,
+        bool recursive,
+        int depth,
+        List<MediaMp4Box> output)
     {
+        if (depth > MaxMp4ScanDepth)
+        {
+            return;
+        }
+
+        var pos = 0;
+        while (pos + 8 <= data.Length)
+        {
+            if (!TryParseBoxHeader(data, pos, out var headerSize, out var fourcc, out var boxSize))
+            {
+                break;
+            }
+
+            output.Add(new MediaMp4Box(
+                Encoding.ASCII.GetString(fourcc),
+                baseOffset + pos,
+                (long)Math.Min(boxSize, long.MaxValue),
+                headerSize));
+
+            var remaining = (ulong)(data.Length - pos);
+            var bounded = (int)Math.Min(boxSize, remaining);
+            if (recursive && IsContainerBox(fourcc))
+            {
+                var payloadStart = pos + headerSize;
+                var payloadEnd = pos + bounded;
+                if (payloadStart < payloadEnd)
+                {
+                    ScanMp4BoxesSlice(
+                        data[payloadStart..payloadEnd],
+                        baseOffset + payloadStart,
+                        recursive: true,
+                        depth + 1,
+                        output);
+                }
+            }
+
+            var isEofBox = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(pos, 4)) == 0;
+            if (isEofBox || boxSize > remaining)
+            {
+                break;
+            }
+
+            pos += (int)boxSize;
+        }
+    }
+
+    private static bool TryParseBoxHeader(
+        ReadOnlySpan<byte> data,
+        int pos,
+        out int headerSize,
+        out ReadOnlySpan<byte> fourcc,
+        out ulong boxSize)
+    {
+        headerSize = 0;
+        fourcc = default;
+        boxSize = 0;
+        if (pos + 8 > data.Length)
+        {
+            return false;
+        }
+
+        var rawSize = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(pos, 4));
+        fourcc = data.Slice(pos + 4, 4);
+        switch (rawSize)
+        {
+            case 0:
+                headerSize = 8;
+                boxSize = (ulong)(data.Length - pos);
+                return true;
+            case 1:
+                if (pos + 16 > data.Length)
+                {
+                    return false;
+                }
+
+                var large = BinaryPrimitives.ReadUInt64BigEndian(data.Slice(pos + 8, 8));
+                if (large < 16)
+                {
+                    return false;
+                }
+
+                headerSize = 16;
+                boxSize = large;
+                return true;
+            case < 8:
+                return false;
+            default:
+                headerSize = 8;
+                boxSize = rawSize;
+                return true;
+        }
+    }
+
+    private static bool IsContainerBox(ReadOnlySpan<byte> fourcc)
+        => fourcc.SequenceEqual("moov"u8)
+            || fourcc.SequenceEqual("trak"u8)
+            || fourcc.SequenceEqual("mdia"u8)
+            || fourcc.SequenceEqual("minf"u8)
+            || fourcc.SequenceEqual("stbl"u8)
+            || fourcc.SequenceEqual("mvex"u8)
+            || fourcc.SequenceEqual("moof"u8)
+            || fourcc.SequenceEqual("traf"u8)
+            || fourcc.SequenceEqual("edts"u8)
+            || fourcc.SequenceEqual("dinf"u8)
+            || fourcc.SequenceEqual("udta"u8)
+            || fourcc.SequenceEqual("sinf"u8)
+            || fourcc.SequenceEqual("schi"u8);
+
+    private static bool TryFindSidxBox(
+        ReadOnlySpan<byte> data,
+        out int boxStart,
+        out ulong boxSize,
+        out int headerSize)
+    {
+        var pos = 0;
+        while (pos + 8 <= data.Length)
+        {
+            if (!TryParseBoxHeader(data, pos, out headerSize, out var fourcc, out boxSize))
+            {
+                break;
+            }
+
+            var remaining = (ulong)(data.Length - pos);
+            if (fourcc.SequenceEqual("sidx"u8))
+            {
+                boxStart = pos;
+                return boxSize <= remaining;
+            }
+
+            var isEofBox = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(pos, 4)) == 0;
+            if (isEofBox || boxSize > remaining)
+            {
+                break;
+            }
+
+            pos += (int)boxSize;
+        }
+
         for (var i = 4; i + 4 <= data.Length; i++)
         {
-            if (data[i] == (byte)'s' && data[i + 1] == (byte)'i' && data[i + 2] == (byte)'d' && data[i + 3] == (byte)'x')
+            if (data.Slice(i, 4).SequenceEqual("sidx"u8))
             {
-                return i;
+                var start = i - 4;
+                if (TryParseBoxHeader(data, start, out headerSize, out _, out boxSize))
+                {
+                    var remaining = (ulong)(data.Length - start);
+                    if (boxSize >= (ulong)headerSize + 12 && boxSize <= remaining)
+                    {
+                        boxStart = start;
+                        return true;
+                    }
+                }
             }
         }
 
-        return -1;
+        boxStart = 0;
+        boxSize = 0;
+        headerSize = 0;
+        return false;
+    }
+
+    private static int LowerBound(double[] values, double target)
+    {
+        int lo = 0, hi = values.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (values[mid] < target)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
+    }
+
+    private static int UpperBound(double[] values, double target)
+    {
+        int lo = 0, hi = values.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (values[mid] <= target)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
     }
 }

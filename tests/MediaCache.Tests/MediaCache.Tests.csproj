@@ -28,6 +28,7 @@
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaStreamIdentity.cs" Link="Product\MediaStreamIdentity.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaByteRange.cs" Link="Product\MediaByteRange.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\NativeRangeMath.cs" Link="Product\NativeRangeMath.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\NativeMediaIndex.cs" Link="Product\NativeMediaIndex.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaRangeCache.cs" Link="Product\MediaRangeCache.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\MediaBufferProxy.cs" Link="Product\MediaBufferProxy.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Media\RelayThroughputMeter.cs" Link="Product\RelayThroughputMeter.cs" />
@@ -40,6 +41,13 @@
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorSegment.cs" Link="Product\SponsorSegment.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SegmentPlanner.cs" Link="Product\SegmentPlanner.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorMuteState.cs" Link="Product\SponsorMuteState.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
+          Condition="Exists('..\..\src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll')"
+          Link="bilicopilot_native.dll"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

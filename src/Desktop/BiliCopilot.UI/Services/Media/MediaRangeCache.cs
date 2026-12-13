@@ -7,9 +7,9 @@ namespace BiliCopilot.UI.Services.Media;
 /// <summary>
 /// 媒体字节范围缓存：按「逻辑媒体身份」存字节块，供本机回环代理复用.
 /// <para>
-/// 结构：每个身份一个条目，条目内按固定大小块（默认 256 KiB）稀疏存 byte[]；
-/// 只有「完整块」才算命中，所以部分命中天然成立（播放器要 [0, 1 MiB) 时，
-/// 若只有中间某几块在，代理只会去补缺的那几块）。
+/// 结构：每个身份一个条目，条目内按固定大小块（默认 64 KiB）稀疏存 byte[]；
+/// 同时维护一个持久化增量区间索引（原生 Rust <c>BiliRangeIndex</c> 或托管回退），
+/// 支持 O(log n) 查询连续可播缓冲、缺失区间和块对齐预取候选，无需每次跨 FFI 拷贝整张区间表。
 /// </para>
 /// <para>
 /// 容量与淘汰：总字节数有上限（默认 256 MiB），超了按 LRU 淘汰「没被租约保护」的条目。
@@ -23,7 +23,7 @@ namespace BiliCopilot.UI.Services.Media;
 public sealed class MediaRangeCache
 {
     /// <summary>
-    /// 默认块大小：256 KiB.
+    /// 默认块大小：64 KiB.
     /// </summary>
     // 64 KiB：必须低于 .NET 的 LOH 阈值（85,000 字节）。
     // 原来 256 KiB 时，缓存里每一个数据块都直接进大对象堆；实测稳态播放 alloc 6.2 MB/s 而
@@ -52,7 +52,7 @@ public sealed class MediaRangeCache
     /// Initializes a new instance of the <see cref="MediaRangeCache"/> class.
     /// </summary>
     /// <param name="capacityBytes">容量上限（字节），默认 256 MiB. 必须大于 0.</param>
-    /// <param name="blockSize">块大小（字节），默认 256 KiB. 必须大于 0.</param>
+    /// <param name="blockSize">块大小（字节），默认 64 KiB. 必须大于 0.</param>
     public MediaRangeCache(long capacityBytes = DefaultCapacityBytes, int blockSize = DefaultBlockSize)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacityBytes);
@@ -132,6 +132,8 @@ public sealed class MediaRangeCache
             {
                 _evictedBytes += entry.CachedBytes;
                 entry.Blocks.Clear();
+                entry.RangeIndex.Clear();
+                entry.RangeIndex.Dispose();
                 entry.CachedBytes = 0;
             }
 
@@ -154,6 +156,7 @@ public sealed class MediaRangeCache
             // 空条目直接收掉：否则反复登记/释放（换集、重试）会攒一堆没有任何字节的空条目.
             if (entry.LeaseCount == 0 && entry.Blocks.Count == 0 && entry.CachedBytes <= 0)
             {
+                entry.RangeIndex.Dispose();
                 _entries.Remove(entry.Identity);
             }
         }
@@ -177,8 +180,13 @@ public sealed class MediaRangeCache
 
         lock (_gate)
         {
+            var changed = entry.Length != length;
             entry.Length = length;
             entry.LastAccess = ++_accessClock;
+            if (changed && entry.Blocks.Count > 0)
+            {
+                RebuildRangeIndexLocked(entry);
+            }
         }
     }
 
@@ -256,6 +264,18 @@ public sealed class MediaRangeCache
             entry.Blocks[blockIndex] = copy;
             entry.CachedBytes = entry.CachedBytes - (existing?.Length ?? 0) + copy.Length;
             _currentBytes += copy.Length;
+
+            var blockStart = (long)blockIndex * _blockSize;
+            if (existing is not null && existing.Length != copy.Length)
+            {
+                entry.RangeIndex.Remove(new MediaByteRange(blockStart, existing.Length));
+            }
+
+            if (existing is null || existing.Length != copy.Length)
+            {
+                entry.RangeIndex.Insert(new MediaByteRange(blockStart, copy.Length));
+            }
+
             return true;
         }
     }
@@ -269,25 +289,57 @@ public sealed class MediaRangeCache
                 return [];
             }
 
-            var (first, last) = MediaByteRanges.GetBlockSpan(window, _blockSize);
-            if (first < 0)
+            return entry.RangeIndex.QueryPresent(window);
+        }
+    }
+
+    internal IReadOnlyList<MediaByteRange> GetMissingRanges(MediaRangeCacheEntry entry, MediaByteRange window)
+    {
+        lock (_gate)
+        {
+            if (window.IsEmpty)
             {
                 return [];
             }
 
-            var covered = new List<MediaByteRange>();
-            for (var index = first; index <= last; index++)
-            {
-                if (!entry.Blocks.TryGetValue(index, out var data) || !IsBlockComplete(entry, index, data))
-                {
-                    continue;
-                }
+            return entry.RangeIndex.QueryMissing(window);
+        }
+    }
 
-                var blockStart = (long)index * _blockSize;
-                covered.Add(MediaByteRange.FromBounds(blockStart, blockStart + data.Length));
+    internal long GetBufferedAheadBytes(MediaRangeCacheEntry entry, long offset)
+    {
+        lock (_gate)
+        {
+            return entry.RangeIndex.GetBufferedAheadBytes(offset);
+        }
+    }
+
+    internal IReadOnlyList<MediaByteRange> GetSnapshotRanges(MediaRangeCacheEntry entry)
+    {
+        lock (_gate)
+        {
+            return entry.RangeIndex.GetSnapshot();
+        }
+    }
+
+    internal IReadOnlyList<MediaByteRange> GetPrefetchCandidates(MediaRangeCacheEntry entry, MediaByteRange window, long maxGapMerge)
+    {
+        lock (_gate)
+        {
+            if (window.IsEmpty)
+            {
+                return [];
             }
 
-            return MediaByteRanges.Intersect(covered, window);
+            return entry.RangeIndex.GetPrefetchCandidates(window, _blockSize, entry.Length, maxGapMerge);
+        }
+    }
+
+    internal bool IsNativeIndexBacked(MediaRangeCacheEntry entry)
+    {
+        lock (_gate)
+        {
+            return entry.RangeIndex.IsNativeBacked;
         }
     }
 
@@ -314,6 +366,21 @@ public sealed class MediaRangeCache
         lock (_gate)
         {
             _missBytes += bytes;
+        }
+    }
+
+    private void RebuildRangeIndexLocked(MediaRangeCacheEntry entry)
+    {
+        entry.RangeIndex.Clear();
+        foreach (var pair in entry.Blocks)
+        {
+            if (!IsBlockComplete(entry, pair.Key, pair.Value))
+            {
+                continue;
+            }
+
+            var blockStart = (long)pair.Key * _blockSize;
+            entry.RangeIndex.Insert(new MediaByteRange(blockStart, pair.Value.Length));
         }
     }
 
@@ -380,16 +447,408 @@ public sealed class MediaRangeCache
             _currentBytes -= victim.CachedBytes;
             victim.CachedBytes = 0;
             victim.Blocks.Clear();
+            victim.RangeIndex.Clear();
             _evictionCount++;
 
             // 条目本身留着（可能还有租约之外的引用），只是块被清掉.
             if (victim.LeaseCount == 0)
             {
+                victim.RangeIndex.Dispose();
                 _entries.Remove(victim.Identity);
             }
         }
 
         return true;
+    }
+}
+
+/// <summary>
+/// 持久化增量缓存区间索引（优先委托 Rust <c>BiliRangeIndex</c>，原生不可用时退回等价的托管有序区间表）.
+/// </summary>
+internal sealed class MediaRangeIndex : IDisposable
+{
+    private readonly List<MediaByteRange>? _managed;
+    private NativeMediaIndex.NativeRangeIndexHandle? _native;
+
+    public MediaRangeIndex()
+    {
+        _native = NativeMediaIndex.CreateRangeIndex();
+        if (_native is null)
+        {
+            _managed = [];
+        }
+    }
+
+    internal bool IsNativeBacked => _native is { IsInvalid: false, IsClosed: false };
+
+    public void Clear()
+    {
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexClear(native))
+        {
+            return;
+        }
+
+        _managed?.Clear();
+    }
+
+    public void Insert(MediaByteRange range)
+    {
+        if (range.IsEmpty)
+        {
+            return;
+        }
+
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexInsert(native, range))
+        {
+            return;
+        }
+
+        if (_managed is not null)
+        {
+            InsertManaged(_managed, range);
+        }
+    }
+
+    public void Remove(MediaByteRange range)
+    {
+        if (range.IsEmpty)
+        {
+            return;
+        }
+
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexRemove(native, range))
+        {
+            return;
+        }
+
+        if (_managed is not null)
+        {
+            RemoveManaged(_managed, range);
+        }
+    }
+
+    public long GetBufferedAheadBytes(long offset)
+    {
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexBufferedAhead(native, offset, out var buffered))
+        {
+            return buffered;
+        }
+
+        if (_managed is null || _managed.Count == 0)
+        {
+            return 0;
+        }
+
+        var pos = LowerBoundByEnd(_managed, offset);
+        if (pos < _managed.Count && _managed[pos].Start <= offset)
+        {
+            return Math.Max(0, _managed[pos].EndExclusive - offset);
+        }
+
+        return 0;
+    }
+
+    public IReadOnlyList<MediaByteRange> GetSnapshot()
+    {
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexSnapshot(native, out var snapshot))
+        {
+            return snapshot;
+        }
+
+        return _managed is null || _managed.Count == 0 ? [] : _managed.ToArray();
+    }
+
+    public IReadOnlyList<MediaByteRange> QueryPresent(MediaByteRange window)
+    {
+        if (window.IsEmpty)
+        {
+            return [];
+        }
+
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexQueryPresent(native, window, out var present))
+        {
+            return present;
+        }
+
+        if (_managed is null || _managed.Count == 0)
+        {
+            return [];
+        }
+
+        var first = LowerBoundByEnd(_managed, window.Start);
+        var result = new List<MediaByteRange>();
+        for (var i = first; i < _managed.Count; i++)
+        {
+            var item = _managed[i];
+            if (item.Start >= window.EndExclusive)
+            {
+                break;
+            }
+
+            var start = Math.Max(item.Start, window.Start);
+            var end = Math.Min(item.EndExclusive, window.EndExclusive);
+            if (end > start)
+            {
+                result.Add(MediaByteRange.FromBounds(start, end));
+            }
+        }
+
+        return result;
+    }
+
+    public IReadOnlyList<MediaByteRange> QueryMissing(MediaByteRange window)
+    {
+        if (window.IsEmpty)
+        {
+            return [];
+        }
+
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexQueryMissing(native, window, out var missing))
+        {
+            return missing;
+        }
+
+        if (_managed is null || _managed.Count == 0)
+        {
+            return [window];
+        }
+
+        var first = LowerBoundByEnd(_managed, window.Start);
+        var cursor = window.Start;
+        var result = new List<MediaByteRange>();
+        for (var i = first; i < _managed.Count; i++)
+        {
+            var item = _managed[i];
+            if (item.Start >= window.EndExclusive)
+            {
+                break;
+            }
+
+            if (item.Start > cursor)
+            {
+                result.Add(MediaByteRange.FromBounds(cursor, item.Start));
+            }
+
+            cursor = Math.Max(cursor, item.EndExclusive);
+            if (cursor >= window.EndExclusive)
+            {
+                break;
+            }
+        }
+
+        if (cursor < window.EndExclusive)
+        {
+            result.Add(MediaByteRange.FromBounds(cursor, window.EndExclusive));
+        }
+
+        return result;
+    }
+
+    public IReadOnlyList<MediaByteRange> GetPrefetchCandidates(
+        MediaByteRange window,
+        int blockSize,
+        long totalLength,
+        long maxGapMerge)
+    {
+        if (blockSize <= 0 || window.IsEmpty)
+        {
+            return [];
+        }
+
+        if (_native is { IsInvalid: false, IsClosed: false } native
+            && NativeMediaIndex.TryRangeIndexPrefetchCandidates(native, window, blockSize, totalLength, maxGapMerge, out var candidates))
+        {
+            return candidates;
+        }
+
+        var winStart = Math.Max(0, window.Start);
+        var winEnd = window.EndExclusive;
+        if (totalLength > 0)
+        {
+            winEnd = Math.Min(winEnd, totalLength);
+        }
+
+        if (winEnd <= winStart)
+        {
+            return [];
+        }
+
+        var missing = QueryMissing(MediaByteRange.FromBounds(winStart, winEnd));
+        if (missing.Count == 0)
+        {
+            return [];
+        }
+
+        var mergeGap = Math.Max(0, maxGapMerge);
+        var result = new List<MediaByteRange>(missing.Count);
+        MediaByteRange? pending = null;
+
+        foreach (var gap in missing)
+        {
+            var alignedStart = gap.Start / blockSize * blockSize;
+            var rem = gap.EndExclusive % blockSize;
+            var alignedEnd = rem == 0 ? gap.EndExclusive : gap.EndExclusive + (blockSize - rem);
+            if (totalLength > 0)
+            {
+                alignedEnd = Math.Min(alignedEnd, totalLength);
+            }
+
+            if (alignedEnd <= alignedStart)
+            {
+                continue;
+            }
+
+            if (pending is { } current)
+            {
+                if (alignedStart <= current.EndExclusive + mergeGap)
+                {
+                    pending = MediaByteRange.FromBounds(current.Start, Math.Max(current.EndExclusive, alignedEnd));
+                    continue;
+                }
+
+                result.Add(current);
+            }
+
+            pending = MediaByteRange.FromBounds(alignedStart, alignedEnd);
+        }
+
+        if (pending is { } last)
+        {
+            result.Add(last);
+        }
+
+        return result;
+    }
+
+    public void Dispose()
+    {
+        _native?.Dispose();
+        _native = null;
+    }
+
+    private static void InsertManaged(List<MediaByteRange> list, MediaByteRange incoming)
+    {
+        var incomingEnd = incoming.EndExclusive;
+        var first = 0;
+        var hi = list.Count;
+        while (first < hi)
+        {
+            var mid = first + ((hi - first) / 2);
+            if (list[mid].EndExclusive < incoming.Start)
+            {
+                first = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        var last = first;
+        hi = list.Count;
+        while (last < hi)
+        {
+            var mid = last + ((hi - last) / 2);
+            if (list[mid].Start <= incomingEnd)
+            {
+                last = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        if (first == last)
+        {
+            list.Insert(first, incoming);
+            return;
+        }
+
+        var mergedStart = Math.Min(list[first].Start, incoming.Start);
+        var mergedEnd = Math.Max(list[last - 1].EndExclusive, incomingEnd);
+        var merged = MediaByteRange.FromBounds(mergedStart, mergedEnd);
+        list[first] = merged;
+        if (last - first > 1)
+        {
+            list.RemoveRange(first + 1, last - first - 1);
+        }
+    }
+
+    private static void RemoveManaged(List<MediaByteRange> list, MediaByteRange cut)
+    {
+        if (list.Count == 0)
+        {
+            return;
+        }
+
+        var cutEnd = cut.EndExclusive;
+        var first = LowerBoundByEnd(list, cut.Start);
+        var last = first;
+        var hi = list.Count;
+        while (last < hi)
+        {
+            var mid = last + ((hi - last) / 2);
+            if (list[mid].Start < cutEnd)
+            {
+                last = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        if (first >= last)
+        {
+            return;
+        }
+
+        var firstStart = list[first].Start;
+        var lastEnd = list[last - 1].EndExclusive;
+        var hasLeft = firstStart < cut.Start;
+        var hasRight = lastEnd > cutEnd;
+        var left = hasLeft ? MediaByteRange.FromBounds(firstStart, cut.Start) : default;
+        var right = hasRight ? MediaByteRange.FromBounds(cutEnd, lastEnd) : default;
+
+        list.RemoveRange(first, last - first);
+        var insertAt = first;
+        if (hasLeft)
+        {
+            list.Insert(insertAt++, left);
+        }
+
+        if (hasRight)
+        {
+            list.Insert(insertAt, right);
+        }
+    }
+
+    private static int LowerBoundByEnd(List<MediaByteRange> list, long target)
+    {
+        var lo = 0;
+        var hi = list.Count;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (list[mid].EndExclusive <= target)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
     }
 }
 
@@ -401,6 +860,8 @@ internal sealed class MediaRangeCacheEntry(MediaStreamIdentity identity)
     public MediaStreamIdentity Identity { get; } = identity;
 
     public Dictionary<int, byte[]> Blocks { get; } = [];
+
+    public MediaRangeIndex RangeIndex { get; } = new();
 
     /// <summary>
     /// 资源总长度；-1 表示还不知道.
@@ -455,6 +916,11 @@ public sealed class MediaCacheLease : IDisposable
     }
 
     /// <summary>
+    /// 当前条目的区间索引是否由 Rust 原生引擎支撑（诊断与测试用）.
+    /// </summary>
+    internal bool IsNativeIndexBacked => _owner.IsNativeIndexBacked(_entry);
+
+    /// <summary>
     /// 该块是否已完整缓存.
     /// </summary>
     /// <param name="blockIndex">块号.</param>
@@ -497,7 +963,31 @@ public sealed class MediaCacheLease : IDisposable
     /// <param name="window">目标窗口.</param>
     /// <returns>缺失区间.</returns>
     public IReadOnlyList<MediaByteRange> GetMissingRanges(MediaByteRange window)
-        => MediaByteRanges.Subtract(_owner.GetPresentRanges(_entry, window), window);
+        => _owner.GetMissingRanges(_entry, window);
+
+    /// <summary>
+    /// 计算从 <paramref name="offset"/> 起连续向后的有效已缓存字节数（未命中时为 0）.
+    /// </summary>
+    /// <param name="offset">字节偏移.</param>
+    /// <returns>连续已缓冲字节数.</returns>
+    public long GetBufferedAheadBytes(long offset)
+        => _owner.GetBufferedAheadBytes(_entry, offset);
+
+    /// <summary>
+    /// 获取当前条目的全部已合并缓存区间快照.
+    /// </summary>
+    /// <returns>有序且互不相邻的缓存区间.</returns>
+    public IReadOnlyList<MediaByteRange> GetSnapshotRanges()
+        => _owner.GetSnapshotRanges(_entry);
+
+    /// <summary>
+    /// 计算 <paramref name="window"/> 内按块大小对齐的预取候选区间.
+    /// </summary>
+    /// <param name="window">目标字节窗口.</param>
+    /// <param name="maxGapMerge">允许合并相邻缺失块的字节阈值（0 表示仅合并相邻或重叠块）.</param>
+    /// <returns>预取候选区间.</returns>
+    public IReadOnlyList<MediaByteRange> GetPrefetchCandidates(MediaByteRange window, long maxGapMerge = 0)
+        => _owner.GetPrefetchCandidates(_entry, window, maxGapMerge);
 
     /// <summary>
     /// 统计用：记 n 字节是从缓存里给出的.

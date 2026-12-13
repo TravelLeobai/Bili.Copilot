@@ -20,6 +20,7 @@ use std::panic::catch_unwind;
 
 pub mod danmaku;
 pub mod live;
+pub mod media_index;
 
 /// 一段字节区间 `[start, start+len)`，与托管侧 `RangeNative` 逐字段对应。
 #[repr(C)]
