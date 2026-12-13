@@ -108,7 +108,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
 
     public override async Task<MpvMediaSource> GetSourceAsync()
     {
-        var volume = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.PlayerVolume, 100d);
+        var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
         var speed = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.PlayerSpeed, 1d);
         var cookies = cookiesResolver.GetCookieString();
         const string referer = InternalHttpExtensions.VideoReferer;

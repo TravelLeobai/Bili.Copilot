@@ -45,7 +45,7 @@ internal sealed partial class LiveMediaSourceResolver(IPlayerService playerServi
             throw new InvalidOperationException("直播信息未初始化.");
         }
 
-        var volume = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerVolume, 100d);
+        var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
         var cookies = cookiesResolver.GetCookieString();
         var headers = new Dictionary<string, string>
         {

@@ -111,7 +111,7 @@ public sealed partial class PlayerViewModel
             Player.PropertyChanged += OnPlayerPropertyChanged;
             _forceWebFallback = true;
 
-            var volume = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerVolume, 100d);
+            var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
             var rate = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerSpeed, 1d);
             Player.UpdateWebVolume(volume);
             Player.UpdateWebRate(rate);
@@ -183,7 +183,7 @@ public sealed partial class PlayerViewModel
 
         _webPlayer.CookieString = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
         Player?.ResetWebPlayback();
-        var volume = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerVolume, 100d);
+        var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
         var speed = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerSpeed, 1d);
         Player?.UpdateWebVolume(volume);
         Player?.UpdateWebRate(speed);
