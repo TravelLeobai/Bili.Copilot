@@ -1220,3 +1220,30 @@ payload 1012 文件 / 612.4 MB，收集补齐 52 项，警告 0；原生 DLL 与
 ① **真正原生 FP16 导出的模型**（训练侧导出，非事后 `convert_float_to_float16`）；
 ② **结构更轻的新模型**（当前输入 11 通道 = 双帧 6 + 掩码/时间步等）。
 ⇒ RIFE 1080p **如实标注为外部阻塞**：需要模型侧的 FP16 导出或新模型，不是 C#/原生滤镜代码能解决的。
+
+### 播放态分配基线（2026-12-13，首次拿到可信热点归属）
+
+**测量方法**：`BILICOPILOT_OPEN_BV` 免点击开播（`368794e`）→ `dotnet-counters` 25s + `dotnet-trace report topN` 12s。
+数据留存：`E:\rife-lab\play.csv` / `play2.csv` / `alloc.nettrace`。
+
+| 指标 | 空闲 | 播放中 |
+|---|---|---|
+| 分配速率 | 123 KB/s | **983 KB/s**（峰值 1.99 MB/s） |
+| Gen0 GC | 0.03 次/秒 | **100.4 次/秒** |
+| GC 堆 | 27.6 MB 稳 | 18.5 → 38.8 MB（增长） |
+
+**分配 Top（独占）**
+`DefaultComWrappers.CreateObject` 22.19% / `MpvClient.HandleObservePropertyChanged` 16.65% /
+`MpvPlayer.OnDataNotify` 9.88% / `CanvasAnimatedUpdateEventArgs` 9.61% /
+`ComWrappers.CreateAndRegisterObjectForCom` 6.92% / `LayoutModifiers.Merge` 4.90% /
+`ElementExtensions.ModifyLayout` 4.65% / `String.Concat` 4.36% / `Reconciler.Reconcile` 3.98%。
+
+**关键归属判断：约 46% 在 NuGet 包内，不在本仓库**
+本仓库那一层 `Models/PlayerSurface.cs:242` `OnMpvPropertyChanged => PropertyChanged?.Invoke(this, e)` 是纯转发、零分配。
+分配发生在 `Richasy.MpvKernel` 的 async 状态机与 CsWinRT 的 COM 包装里，**每次 mpv 属性回调分配一次**。
+⇒ **Rust 迁移对此无效**（非计算热点）；应用层也无法撼动主力部分，因为观察注册在包内。
+⇒ 唯一有效方向：减少 mpv 属性回调次数（订阅面收窄/降频），或按用户指令 §9 建立 `Richasy/mpv-kernel` 本地修复分支。**需用户授权**（结构性改动）。
+
+**已实施的改动 `1ef8a0e`（条件性）**：弹幕隐藏时 `Paused` 掉 `CanvasAnimatedControl`。
+实测改动后 alloc 1,106 KB/s、gen0 92.35/s —— **这不是收益**：`IsShowDanmaku` 默认可见，改动分支未被执行，两次差异在负载噪声内。
+⇒ 该改动**未验证**；需要在「隐藏弹幕」条件下复测才能判定，否则应回退。
