@@ -17,7 +17,7 @@ namespace BiliCopilot.UI.Reactor;
 /// 动态卡片瀑布流.
 /// Reactor 负责列数与分布，每列用一个 XAML StackPanel 承载原有卡片，保持卡片布局不变.
 /// </summary>
-public sealed class MomentWaterfall : Component
+public sealed class MomentWaterfall : ReactiveComponentBase
 {
     private const double TwoColumnWidth = 900d;
     private const double ThreeColumnWidth = 1250d;
@@ -50,10 +50,11 @@ public sealed class MomentWaterfall : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+        UsePropertySubscription(viewModel, nameof(MomentUperSectionViewModel.IsLoading));
         var (columnCount, setColumnCount) = UseState(1);
 
-        // 集合变更必须自己订一次：UseObservableTree 只覆盖视图模型的 PropertyChanged，
+        // 集合变更必须自己订一次：PropertyChanged 订阅只覆盖视图模型的标量属性（IsLoading），
         // 而哨兵 LoadNextBatch() 往 Items 里 Add 的时候，视图模型上一个标量属性都没变 ——
         // 没人触发重绘，卡片就停在上一次铺出来的结果（表现是「滚到底不动」，
         // 或者憋几批之后靠 IsLoading 翻转顺带刷一次、突然跳出一大片）.

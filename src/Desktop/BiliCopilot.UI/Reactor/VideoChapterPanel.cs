@@ -21,7 +21,7 @@ namespace BiliCopilot.UI.Reactor;
 /// 点整张卡片跳到该章节开头（进度条上的章节点是同一份数据）。
 /// </para>
 /// </summary>
-public sealed class VideoChapterPanel : Component
+public sealed class VideoChapterPanel : ReactiveComponentBase
 {
     private readonly VideoPlayerChapterSectionDetailViewModel _viewModel;
 
@@ -34,7 +34,8 @@ public sealed class VideoChapterPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+        UseCollectionSubscription(viewModel.Items);
         var cards = new List<Element>(viewModel.Items.Count);
 
         foreach (var chapter in viewModel.Items)

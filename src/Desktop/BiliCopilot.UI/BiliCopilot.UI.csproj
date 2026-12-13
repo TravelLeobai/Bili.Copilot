@@ -1408,6 +1408,9 @@
     <Page Update="Controls\Player\VideoInfoSection.xaml">
       <Generator>MSBuild:Compile</Generator>
     </Page>
+    <Page Update="Controls\Settings\InvalidFavoriteRestoreSettingSection.xaml">
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
     <Page Update="Controls\Settings\LayoutSettingSection.xaml">
       <Generator>MSBuild:Compile</Generator>
     </Page>

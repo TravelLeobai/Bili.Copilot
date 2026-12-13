@@ -463,13 +463,12 @@
                         <Grid>
                             <Grid Visibility="{x:Bind ViewModel.Player.IsCompactOverlay, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
                                 <Button
+                                    ext:AnimatedIconHelper.TargetIcon="{x:Bind BackAnimatedIcon}"
                                     Command="{x:Bind ViewModel.BackCommand, Mode=OneWay}"
                                     Style="{StaticResource LeftEdgeButtonStyle}"
                                     ToolTipService.ToolTip="{ext:Locale Name=Back}"
-                                    Visibility="{x:Bind ViewModel.UseIntegrationOperation, Mode=OneWay}"
-                                    PointerEntered="OnBackButtonPointerEntered"
-                                    PointerExited="OnBackButtonPointerExited">
-                                    <!-- 返回是「离开当前页」的动作，Back 源的 NormalToPointerOver / PointerOverToNormal 正好是这个语义.
+                                    Visibility="{x:Bind ViewModel.UseIntegrationOperation, Mode=OneWay}">
+                                    <!-- 返回是「离开当前页」的动作，Back 源的 NormalToPointerOver / PointerOverToNormal / Pressed 正好是这个语义.
                                          没做系统动画时它会停在 Normal 帧，和原来的静态箭头一致. -->
                                     <AnimatedIcon
                                         x:Name="BackAnimatedIcon"
@@ -642,8 +641,18 @@
                                 Margin="8,0,0,0"
                                 Padding="0"
                                 VerticalAlignment="Center"
+                                ext:AnimatedIconHelper.TargetIcon="{x:Bind HeaderSettingAnimatedIcon}"
                                 ToolTipService.ToolTip="{ext:Locale Name=Settings}">
-                                <ic:SymbolIcon FontSize="14" Symbol="Settings" />
+                                <AnimatedIcon
+                                    x:Name="HeaderSettingAnimatedIcon"
+                                    Width="14"
+                                    Height="14"
+                                    muxc:AnimatedIcon.State="Normal">
+                                    <animatedvisuals:AnimatedSettingsVisualSource />
+                                    <AnimatedIcon.FallbackIconSource>
+                                        <SymbolIconSource Symbol="Setting" />
+                                    </AnimatedIcon.FallbackIconSource>
+                                </AnimatedIcon>
                                 <Button.Flyout>
                                     <MenuFlyout Placement="Bottom">
                                         <MenuFlyoutItem

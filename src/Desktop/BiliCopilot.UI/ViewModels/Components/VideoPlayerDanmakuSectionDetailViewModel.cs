@@ -56,6 +56,11 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
     /// </summary>
     public ObservableCollection<DanmakuListItemViewModel> Items { get; } = [];
 
+    /// <summary>
+    /// 弹幕发送者昵称与头像异步解析完成.
+    /// </summary>
+    public event EventHandler? UsersResolved;
+
     /// <inheritdoc/>
     [RelayCommand]
     private async Task TryFirstLoadAsync()
@@ -195,6 +200,7 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
         });
 
         await Task.WhenAll(tasks);
+        UsersResolved?.Invoke(this, EventArgs.Empty);
 
         // 没抓到昵称/头像的，直接显示 UID（构造函数里已把 UserName 初始化为 UID）.
     }

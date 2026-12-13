@@ -38,7 +38,18 @@ public sealed class ViewLaterShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        UseObservableTree(_viewModel);
+        // 外壳不整树订阅 VM：_header 与 _body 是 XAML 控件自行 x:Bind，
+        // 仅在列表加载/更新时刷新顶部 AI 兴趣分析条，避免 IsLoading / SelectedCount 抖动重建外壳。
+        UseEffect(
+            () =>
+            {
+                void OnListUpdated(object? sender, EventArgs e)
+                    => _ = _banner.RefreshAsync("viewlater", _viewModel.Videos, null);
+
+                _viewModel.ListUpdated += OnListUpdated;
+                return () => _viewModel.ListUpdated -= OnListUpdated;
+            },
+            _viewModel);
 
         return Grid(
             [GridSize.Star()],
@@ -86,8 +97,15 @@ public sealed class ViewLaterShell : Component
 /// <summary>
 /// 历史记录页面外壳.
 /// </summary>
-public sealed class HistoryShell : Component
+public sealed class HistoryShell : ReactiveComponentBase
 {
+    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    {
+        nameof(HistoryPageViewModel.IsSearchMode),
+        nameof(HistoryPageViewModel.SelectedSection),
+        nameof(HistoryPageViewModel.Sections),
+    };
+
     private readonly HistoryPageViewModel _viewModel;
     private readonly HistoryHeader _header = new();
     private readonly Controls.Common.AiInterestBanner _banner = new();
@@ -95,6 +113,7 @@ public sealed class HistoryShell : Component
     private readonly VideoHistorySection _videoSection = new();
     private readonly LiveHistorySection _liveSection = new();
     private readonly ArticleHistorySection _articleSection = new();
+    private VideoHistorySectionDetailViewModel? _bannerHookedSection;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="HistoryShell"/> class.
@@ -104,7 +123,9 @@ public sealed class HistoryShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var vm = UseObservableTree(_viewModel);
+        var vm = _viewModel;
+        UsePropertySubscription(vm, ShellProperties);
+        SyncHistoryBannerHook(vm.SelectedSection as VideoHistorySectionDetailViewModel);
 
         Element content;
         if (vm.IsSearchMode)
@@ -147,14 +168,48 @@ public sealed class HistoryShell : Component
                 .Grid(row: 3),
             content.Grid(row: 4));
     }
+
+    private void SyncHistoryBannerHook(VideoHistorySectionDetailViewModel? section)
+    {
+        if (ReferenceEquals(_bannerHookedSection, section))
+        {
+            return;
+        }
+
+        if (_bannerHookedSection is not null)
+        {
+            _bannerHookedSection.ListUpdated -= OnHistoryBannerSectionUpdated;
+        }
+
+        _bannerHookedSection = section;
+        if (section is not null)
+        {
+            section.ListUpdated += OnHistoryBannerSectionUpdated;
+        }
+    }
+
+    private void OnHistoryBannerSectionUpdated(object? sender, EventArgs e)
+    {
+        if (sender is VideoHistorySectionDetailViewModel section && ReferenceEquals(_bannerHookedSection, section))
+        {
+            _ = _banner.RefreshAsync("history", section.Items, null);
+        }
+    }
 }
 
 /// <summary>
 /// 收藏页面外壳.
 /// 左侧导航栏（可收起）+ 右侧内容，分栏拖拽仍交给原来的 ColumnSplitter.
 /// </summary>
-public sealed class FavoritesShell : Component
+public sealed class FavoritesShell : ReactiveComponentBase
 {
+    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    {
+        nameof(FavoritesPageViewModel.IsNavColumnManualHide),
+        nameof(FavoritesPageViewModel.NavColumnWidth),
+        nameof(FavoritesPageViewModel.CurrentSection),
+    };
+
     private readonly FavoritesPageViewModel _viewModel;
     private readonly FavoritesPageSideHeader _sideHeader = new();
 
@@ -196,7 +251,8 @@ public sealed class FavoritesShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var vm = UseObservableTree(_viewModel);
+        var vm = _viewModel;
+        UsePropertySubscription(vm, ShellProperties);
         var navVisible = !vm.IsNavColumnManualHide;
         var navWidth = vm.NavColumnWidth;
 
@@ -300,8 +356,15 @@ public sealed class FavoritesShell : Component
 /// 直播页外壳：顶栏（标题 + 筛选 + 刷新）、关注 UP 主条、瀑布流卡片.
 /// 左边栏已经去掉，分区选择收进顶栏的筛选按钮.
 /// </summary>
-public sealed class LivePartitionShell : Component
+public sealed class LivePartitionShell : ReactiveComponentBase
 {
+    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    {
+        nameof(LivePartitionPageViewModel.IsFollowRoomsEmpty),
+        nameof(LivePartitionPageViewModel.SelectedDetail),
+        nameof(LivePartitionPageViewModel.SelectedMainSection),
+    };
+
     private readonly LivePartitionPageViewModel _viewModel;
     private readonly LiveRecommendMainBody _recommendBody = new();
     private readonly LiveSubPartitionMainBody _partitionBody = new();
@@ -323,7 +386,8 @@ public sealed class LivePartitionShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var vm = UseObservableTree(_viewModel);
+        var vm = _viewModel;
+        UsePropertySubscription(vm, ShellProperties);
         var followVisible = !vm.IsFollowRoomsEmpty;
         var inPartition = vm.SelectedDetail is not null;
 

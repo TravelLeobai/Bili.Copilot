@@ -37,6 +37,11 @@ public sealed partial class FavoritesPageViewModel : LayoutPageViewModelBase
         if (Sections.Count > 0)
         {
             RestoreSelection();
+            if (CurrentSection is VideoFavoriteSectionDetailViewModel currentVideoSection)
+            {
+                currentVideoSection.EnsurePendingInvalidRestores();
+            }
+
             SectionInitialized?.Invoke(this, EventArgs.Empty);
             return;
         }

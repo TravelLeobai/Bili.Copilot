@@ -1,7 +1,10 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Specialized;
+using System.ComponentModel;
 using BiliCopilot.UI.Controls;
 using BiliCopilot.UI.Controls.Components;
+using BiliCopilot.UI.Extensions;
 using BiliCopilot.UI.Pages.Overlay;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Components;
@@ -25,14 +28,32 @@ namespace BiliCopilot.UI.Reactor;
 /// 使用 Microsoft.UI.Reactor 声明式外壳重写的主界面.
 /// 负责标题栏、搜索栏、顶部导航、侧边导航与内容宿主.
 /// </summary>
-public sealed class MainShell : Component
+public sealed class MainShell : ReactiveComponentBase
 {
+    private static readonly HashSet<string> NavigationProperties = new(StringComparer.Ordinal)
+    {
+        nameof(NavigationViewModel.NavItemsVersion),
+        nameof(NavigationViewModel.MenuItems),
+        nameof(NavigationViewModel.IsTopNavBarShown),
+        nameof(NavigationViewModel.IsFavoritesPage),
+        nameof(NavigationViewModel.IsViewLaterPage),
+        nameof(NavigationViewModel.IsHistoryPage),
+        nameof(NavigationViewModel.IsOverlayOpen),
+    };
+
+    private static readonly HashSet<string> NavItemProperties = new(StringComparer.Ordinal)
+    {
+        nameof(AppNavigationItemViewModel.ShowUnread),
+        nameof(AppNavigationItemViewModel.IsVisible),
+        nameof(AppNavigationItemViewModel.IsSelected),
+    };
+
     private readonly NavigationViewModel _viewModel;
     private readonly AccountViewModel _accountViewModel;
     private readonly Grid _contentHost;
     private readonly HeaderAccountControl _accountControl = new();
     private readonly Button _paneToggleButton = CreateFlatIconButton("\uE700", "切换导航栏");
-    private readonly Button _backButton = CreateFlatIconButton("\uE72B", "返回");
+    private readonly Button _backButton = CreateAnimatedBackButton("返回");
     private readonly Button _favoriteButton = CreateFlatIconButton("\uE734", "我的收藏");
     private readonly Button _viewLaterButton = CreateFlatIconButton("\uE823", "稍后再看");
     private readonly Button _historyButton = CreateFlatIconButton("\uE81C", "历史记录");
@@ -117,8 +138,12 @@ public sealed class MainShell : Component
         _openPaneAction = () => setIsPaneOpen(true);
         var titleBarRef = this.UseElementRef<FrameworkElement>();
         _titleBarRef = titleBarRef;
-        var viewModel = UseObservableTree(_viewModel);
-        var account = UseObservableTree(_accountViewModel);
+        var viewModel = _viewModel;
+        var account = _accountViewModel;
+        UsePropertySubscription(viewModel, NavigationProperties);
+        UseCollectionSubscription(viewModel.FooterItems);
+        UseFooterItemsStateSubscription(viewModel.FooterItems);
+        UsePropertySubscription(account, nameof(AccountViewModel.MyProfile));
         _ = viewModel.NavItemsVersion;
 
         var sideMenuItems = viewModel.MenuItems
@@ -257,6 +282,56 @@ public sealed class MainShell : Component
             navigation);
     }
 
+    private void UseFooterItemsStateSubscription(System.Collections.ObjectModel.ObservableCollection<AppNavigationItemViewModel> footerItems)
+    {
+        var (version, setVersion) = UseState(0);
+        _ = version;
+        UseEffect(
+            () =>
+            {
+                var subscribed = new List<AppNavigationItemViewModel>();
+                void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName) || NavItemProperties.Contains(e.PropertyName))
+                    {
+                        BumpSubscriptionVersion(setVersion);
+                    }
+                }
+
+                void SyncSubscriptions()
+                {
+                    foreach (var oldItem in subscribed)
+                    {
+                        oldItem.PropertyChanged -= OnItemPropertyChanged;
+                    }
+
+                    subscribed.Clear();
+                    foreach (var item in footerItems)
+                    {
+                        item.PropertyChanged += OnItemPropertyChanged;
+                        subscribed.Add(item);
+                    }
+                }
+
+                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+                    => SyncSubscriptions();
+
+                SyncSubscriptions();
+                footerItems.CollectionChanged += OnCollectionChanged;
+                return () =>
+                {
+                    footerItems.CollectionChanged -= OnCollectionChanged;
+                    foreach (var item in subscribed)
+                    {
+                        item.PropertyChanged -= OnItemPropertyChanged;
+                    }
+
+                    subscribed.Clear();
+                };
+            },
+            footerItems);
+    }
+
     private static void HideDescendantTexts(DependencyObject root)
     {
         var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
@@ -272,6 +347,37 @@ public sealed class MainShell : Component
                 HideDescendantTexts(child);
             }
         }
+    }
+
+    private static readonly Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedBackVisualSource BackVisualSource = new();
+
+    private static Button CreateAnimatedBackButton(string automationName)
+    {
+        var icon = new AnimatedIcon
+        {
+            Width = 14,
+            Height = 14,
+            Source = BackVisualSource,
+            FallbackIconSource = new SymbolIconSource { Symbol = Symbol.Back },
+        };
+
+        var button = new Button
+        {
+            Width = 40,
+            Height = 40,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Content = icon,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        AnimatedIconHelper.Attach(button, icon);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, automationName);
+        return button;
     }
 
     private static Button CreateFlatIconButton(string glyph, string automationName)

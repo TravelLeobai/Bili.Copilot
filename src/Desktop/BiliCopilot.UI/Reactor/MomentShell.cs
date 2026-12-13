@@ -15,8 +15,14 @@ namespace BiliCopilot.UI.Reactor;
 /// 使用 Reactor 重写的动态页面外壳.
 /// 顶部分段与内容切换由 Reactor 驱动，动态列表复用原有详情控件.
 /// </summary>
-public sealed class MomentShell : Component
+public sealed class MomentShell : ReactiveComponentBase
 {
+    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    {
+        nameof(MomentPageViewModel.SelectedSection),
+        nameof(MomentPageViewModel.CommentsOpenVersion),
+    };
+
     private readonly MomentPageViewModel _viewModel;
     private bool _renderMarked;
     private readonly MomentHeader _header = new();
@@ -50,7 +56,8 @@ public sealed class MomentShell : Component
             Services.StartupTrace.Mark("MomentShell:first-render");
         }
 
-        var vm = UseObservableTree(_viewModel);
+        var vm = _viewModel;
+        UsePropertySubscription(vm, ShellProperties);
         var section = vm.SelectedSection;
         var isVideo = section is VideoMomentSectionDetailViewModel;
         var isLive = section is LiveMomentSectionDetailViewModel;

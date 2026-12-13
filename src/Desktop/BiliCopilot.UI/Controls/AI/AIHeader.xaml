@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ai="using:Richasy.WinUIKernel.AI"
     xmlns:aiVM="using:Richasy.WinUIKernel.AI.ViewModels"
+    xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
     xmlns:components="using:BiliCopilot.UI.Controls.Components"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
@@ -12,6 +13,7 @@
     xmlns:items="using:BiliCopilot.UI.ViewModels.Items"
     xmlns:local="using:BiliCopilot.UI.Controls.AI"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
     mc:Ignorable="d">
 
     <UserControl.Resources>
@@ -67,13 +69,23 @@
             <Button
                 Margin="8,0,0,0"
                 VerticalAlignment="Center"
+                ext:AnimatedIconHelper.TargetIcon="{x:Bind ServiceChevronAnimatedIcon}"
                 Style="{StaticResource SmallIconButtonStyle}"
                 ToolTipService.ToolTip="{ext:Locale Name=ShowMore}">
-                <ic:SymbolIcon
-                    FontSize="14"
-                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                    IconVariant="Filled"
-                    Symbol="ChevronCircleDown" />
+                <AnimatedIcon
+                    x:Name="ServiceChevronAnimatedIcon"
+                    Width="12"
+                    Height="12"
+                    muxc:AnimatedIcon.State="Normal"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}">
+                    <animatedvisuals:AnimatedChevronDownSmallVisualSource />
+                    <AnimatedIcon.FallbackIconSource>
+                        <FontIconSource
+                            FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                            FontSize="10"
+                            Glyph="&#xE70D;" />
+                    </AnimatedIcon.FallbackIconSource>
+                </AnimatedIcon>
                 <Button.Flyout>
                     <Flyout x:Name="ServiceFlyout" Placement="Bottom">
                         <Flyout.FlyoutPresenterStyle>
