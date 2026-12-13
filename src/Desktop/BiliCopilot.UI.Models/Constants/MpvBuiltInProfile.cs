@@ -4,6 +4,7 @@ namespace BiliCopilot.UI.Models.Constants;
 
 public enum MpvBuiltInProfile
 {
-    HighQuality,
-    Fast,
+    HighQuality = 0,
+    Fast = 1,
+    Auto = 2,
 }

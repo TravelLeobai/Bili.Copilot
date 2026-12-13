@@ -67,6 +67,7 @@ internal static class GlobalDependencies
             .AddMomentOperationService()
             .AddMessageService()
             .AddFavoriteService()
+            .AddSingleton<Services.Favorites.IInvalidFavoriteRestoreService, Services.Favorites.InvalidFavoriteRestoreService>()
             .AddSearchService()
             .AddDanmakuService()
             .AddSubtitleService()

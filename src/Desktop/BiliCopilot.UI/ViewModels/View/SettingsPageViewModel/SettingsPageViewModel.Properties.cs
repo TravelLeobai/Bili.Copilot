@@ -90,6 +90,9 @@ public sealed partial class SettingsPageViewModel
     private bool _hideWhenCloseWindow;
 
     [ObservableProperty]
+    public partial bool RestoreInvalidFavoriteVideos { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationToggleEnabled))]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationDetailEnabled))]
     private bool _isNotificationEnabled;

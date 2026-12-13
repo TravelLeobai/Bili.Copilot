@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <SolutionDir Condition="'$(SolutionDir)' == ''">$(MSBuildThisFileDirectory)..\..\src\</SolutionDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/Favorites/InvalidFavoriteModels.cs" Link="Linked/InvalidFavoriteModels.cs" />
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/Favorites/InvalidFavoriteRestoreParser.cs" Link="Linked/InvalidFavoriteRestoreParser.cs" />
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/Favorites/InvalidFavoriteTempCache.cs" Link="Linked/InvalidFavoriteTempCache.cs" />
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/Favorites/InvalidFavoriteFolderRestoreScope.cs" Link="Linked/InvalidFavoriteFolderRestoreScope.cs" />
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/GpuMonitor.cs" Link="Linked/GpuMonitor.cs" />
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/PdhGpuCounters.cs" Link="Linked/PdhGpuCounters.cs" />
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/Mpv/MpvGpuAdapterPlan.cs" Link="Linked/MpvGpuAdapterPlan.cs" />
+    <Compile Include="../../src/Desktop/BiliCopilot.UI/Services/Mpv/MpvRenderProfilePolicy.cs" Link="Linked/MpvRenderProfilePolicy.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Desktop/BiliCopilot.UI.Models/BiliCopilot.UI.Models.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Richasy.MpvKernel.Core" Version="0.0.2-preview2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" />
+    <PackageReference Include="xunit" Version="2.7.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.7">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>

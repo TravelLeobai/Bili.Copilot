@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Danmaku;
+using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services.Danmaku;
 using BiliCopilot.UI.ViewModels.Core;
 
@@ -213,6 +214,10 @@ public sealed partial class PlayerOverlay
             if (result.IsParticipated)
             {
                 CommandDanmakuLayer?.ApplyParticipated(e.VoteId, result.OptionIndex);
+            }
+            else if (!string.IsNullOrEmpty(result.Message))
+            {
+                this.Get<AppViewModel>().ShowTipCommand.Execute((result.Message, InfoType.Warning));
             }
         }
         catch (OperationCanceledException)

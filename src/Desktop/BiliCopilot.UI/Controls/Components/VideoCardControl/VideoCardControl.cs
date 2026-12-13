@@ -17,6 +17,10 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
 {
     private ButtonBase _rootCard;
     private Button _userButton;
+    private VideoCardStyle? _flyoutStyle;
+    private bool _flyoutIsInvalidFavorite;
+    private bool _flyoutIsUserValid;
+    private bool _flyoutIsInvalidFavoriteRestored;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoCardControl"/> class.
@@ -61,6 +65,16 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         if (_userButton is not null)
         {
             _userButton.Command = newValue?.ShowUserSpaceCommand;
+        }
+
+        if (ContextFlyout is not null
+            && (newValue is null
+                || _flyoutStyle != newValue.Style
+                || _flyoutIsInvalidFavorite != newValue.IsInvalidFavorite
+                || _flyoutIsUserValid != newValue.IsUserValid
+                || _flyoutIsInvalidFavoriteRestored != newValue.IsInvalidFavoriteRestored))
+        {
+            ContextFlyout = null;
         }
 
         RelocateCommands();
@@ -151,25 +165,94 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         };
     }
 
+    private static MenuFlyoutItem CreateRetryRestoreInvalidFavoriteItem(bool isRestored)
+    {
+        return new MenuFlyoutItem()
+        {
+            Text = ResourceToolkit.GetLocalizedString(isRestored
+                ? StringNames.RetryFindInvalidFavoriteInfo
+                : StringNames.FindInvalidFavoriteInfo),
+            Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.ArrowSync },
+            Tag = nameof(ViewModel.RetryRestoreInvalidFavoriteCommand),
+        };
+    }
+
+    private static MenuFlyoutItem CreateCopyAvCodeItem()
+    {
+        return new MenuFlyoutItem()
+        {
+            Text = ResourceToolkit.GetLocalizedString(StringNames.CopyAvCode),
+            Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Copy },
+            Tag = nameof(ViewModel.CopyAvCodeCommand),
+        };
+    }
+
+    private static MenuFlyoutItem CreateCopyInvalidVideoInfoItem()
+    {
+        return new MenuFlyoutItem()
+        {
+            Text = ResourceToolkit.GetLocalizedString(StringNames.CopyInvalidVideoInfo),
+            Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.DocumentBulletList },
+            Tag = nameof(ViewModel.CopyInvalidVideoInfoCommand),
+        };
+    }
+
+    private static MenuFlyoutItem CreateOpenInBiliPlusItem()
+    {
+        return new MenuFlyoutItem()
+        {
+            Text = ResourceToolkit.GetLocalizedString(StringNames.OpenInBiliPlus),
+            Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Globe },
+            Tag = nameof(ViewModel.OpenInBiliPlusCommand),
+        };
+    }
+
     private void OnContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        if (ContextFlyout is null)
+        if (ViewModel is null)
+        {
+            return;
+        }
+
+        var needsRebuild = ContextFlyout is null
+            || _flyoutStyle != ViewModel.Style
+            || _flyoutIsInvalidFavorite != ViewModel.IsInvalidFavorite
+            || _flyoutIsUserValid != ViewModel.IsUserValid
+            || _flyoutIsInvalidFavoriteRestored != ViewModel.IsInvalidFavoriteRestored;
+        if (needsRebuild)
         {
             CreateContextFlyout();
-            RelocateCommands();
-            args.TryGetPosition(this, out var point);
-            ContextFlyout.ShowAt(this, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
         }
-        else
-        {
-            RelocateCommands();
-        }
+
+        RelocateCommands();
+        var options = args.TryGetPosition(this, out var point)
+            ? new FlyoutShowOptions { Position = point }
+            : new FlyoutShowOptions();
+        ContextFlyout?.ShowAt(this, options);
         args.Handled = true;
     }
 
     private void CreateContextFlyout()
     {
         var menuFlyout = new MenuFlyout() { ShouldConstrainToRootBounds = false };
+        _flyoutStyle = ViewModel.Style;
+        _flyoutIsInvalidFavorite = ViewModel.IsInvalidFavorite;
+        _flyoutIsUserValid = ViewModel.IsUserValid;
+        _flyoutIsInvalidFavoriteRestored = ViewModel.IsInvalidFavoriteRestored;
+
+        if (ViewModel.Style == VideoCardStyle.Favorite && ViewModel.IsInvalidFavorite)
+        {
+            menuFlyout.Items.Add(CreateRetryRestoreInvalidFavoriteItem(ViewModel.IsInvalidFavoriteRestored));
+            menuFlyout.Items.Add(new MenuFlyoutSeparator());
+            menuFlyout.Items.Add(CreateCopyAvCodeItem());
+            menuFlyout.Items.Add(CreateCopyInvalidVideoInfoItem());
+            menuFlyout.Items.Add(CreateOpenInBiliPlusItem());
+            menuFlyout.Items.Add(new MenuFlyoutSeparator());
+            menuFlyout.Items.Add(CreateRemoveFavoriteItem());
+            ContextFlyout = menuFlyout;
+            return;
+        }
+
         menuFlyout.Items.Add(CreatePrivatePlayItem());
         if (ViewModel.Style != VideoCardStyle.Moment && ViewModel.IsUserValid)
         {
@@ -209,7 +292,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
 
         foreach (var item in flyout.Items.OfType<MenuFlyoutItem>())
         {
-            switch (item.Tag.ToString())
+            switch (item.Tag?.ToString())
             {
                 case nameof(ViewModel.PlayInPrivateCommand):
                     item.Command = ViewModel.PlayInPrivateCommand;
@@ -237,6 +320,18 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
                     break;
                 case nameof(ViewModel.PinCommand):
                     item.Command = ViewModel.PinCommand;
+                    break;
+                case nameof(ViewModel.RetryRestoreInvalidFavoriteCommand):
+                    item.Command = ViewModel.RetryRestoreInvalidFavoriteCommand;
+                    break;
+                case nameof(ViewModel.CopyAvCodeCommand):
+                    item.Command = ViewModel.CopyAvCodeCommand;
+                    break;
+                case nameof(ViewModel.CopyInvalidVideoInfoCommand):
+                    item.Command = ViewModel.CopyInvalidVideoInfoCommand;
+                    break;
+                case nameof(ViewModel.OpenInBiliPlusCommand):
+                    item.Command = ViewModel.OpenInBiliPlusCommand;
                     break;
                 default:
                     break;
