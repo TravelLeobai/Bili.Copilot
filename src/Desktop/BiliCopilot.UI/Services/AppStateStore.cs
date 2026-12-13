@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace BiliCopilot.UI.Services;
 
@@ -120,7 +121,7 @@ public static class AppStateStore
                 if (File.Exists(path))
                 {
                     var json = File.ReadAllText(path);
-                    _cache = JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? [];
+                    _cache = JsonSerializer.Deserialize(json, AppStateJsonContext.Default.DictionaryStringString) ?? [];
                 }
                 else
                 {
@@ -149,7 +150,7 @@ public static class AppStateStore
                     Directory.CreateDirectory(folder);
                 }
 
-                File.WriteAllText(path, JsonSerializer.Serialize(data));
+                File.WriteAllText(path, JsonSerializer.Serialize(data, AppStateJsonContext.Default.DictionaryStringString));
             }
             catch
             {
@@ -157,4 +158,10 @@ public static class AppStateStore
             }
         }
     }
+}
+
+[JsonSourceGenerationOptions(WriteIndented = false)]
+[JsonSerializable(typeof(Dictionary<string, string>))]
+internal sealed partial class AppStateJsonContext : JsonSerializerContext
+{
 }

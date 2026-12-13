@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -1123,17 +1124,24 @@ public sealed class MediaPrefetchService : IDisposable
             long read;
             await using (var body = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false))
             {
-                var buffer = new byte[64 * 1024];
-                read = 0;
-                while (true)
+                var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+                try
                 {
-                    var count = await body.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
-                    if (count <= 0)
+                    read = 0;
+                    while (true)
                     {
-                        break;
-                    }
+                        var count = await body.ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
+                        if (count <= 0)
+                        {
+                            break;
+                        }
 
-                    read += count;
+                        read += count;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
                 }
             }
 

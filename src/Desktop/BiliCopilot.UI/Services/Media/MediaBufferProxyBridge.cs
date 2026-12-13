@@ -108,6 +108,16 @@ internal sealed class MediaProxySourceRequest
     /// 音频轨续期回调（A/V 各自登记、各自续期，音频失效不牵连视频）.
     /// </summary>
     public Func<CancellationToken, Task<string?>>? AudioRefreshAddress { get; init; }
+
+    /// <summary>
+    /// 视频段自带的备用播放地址（同实体）.
+    /// </summary>
+    public IReadOnlyList<string> VideoBackupUrls { get; init; } = [];
+
+    /// <summary>
+    /// 音频段自带的备用播放地址（同实体）.
+    /// </summary>
+    public IReadOnlyList<string> AudioBackupUrls { get; init; } = [];
 }
 
 /// <summary>
@@ -265,6 +275,8 @@ internal static class MediaBufferProxyBridge
             DisplayName = displayName,
             VideoRefreshAddress = videoRefresh,
             AudioRefreshAddress = audioRefresh,
+            VideoBackupUrls = FilterSameEntityUrls(videoUrl, videoSegment?.BackupUrls),
+            AudioBackupUrls = FilterSameEntityUrls(audioUrl, audioSegment?.BackupUrls),
         };
     }
 
@@ -325,7 +337,8 @@ internal static class MediaBufferProxyBridge
     }
 
     /// <summary>
-    /// 选视频段：与 <see cref="CreateRequest"/> 完全同一套规则（qn + 偏好编码 → qn → 第一段）.
+    /// 选视频段：指定了 qn 时只接受相同 qn（先匹配偏好编码，再回退同 qn 首段），
+    /// 绝不静默降档到低画质；仅在未指定 qn（0/空）时取首段。
     /// </summary>
     private static T? SelectVideoSegment<T>(
         IReadOnlyList<T> videos,
@@ -333,9 +346,74 @@ internal static class MediaBufferProxyBridge
         string preferCodec,
         Func<T, string> idOf,
         Func<T, string?> codecsOf)
-        => videos.FirstOrDefault(p => idOf(p) == qualityText && (codecsOf(p)?.Contains(preferCodec, StringComparison.Ordinal) ?? false))
-            ?? videos.FirstOrDefault(p => idOf(p) == qualityText)
-            ?? videos.FirstOrDefault();
+    {
+        if (!string.IsNullOrEmpty(qualityText) && !string.Equals(qualityText, "0", StringComparison.Ordinal))
+        {
+            return videos.FirstOrDefault(p => idOf(p) == qualityText && (codecsOf(p)?.Contains(preferCodec, StringComparison.Ordinal) ?? false))
+                ?? videos.FirstOrDefault(p => idOf(p) == qualityText);
+        }
+
+        return videos.FirstOrDefault();
+    }
+
+    private static IReadOnlyList<string> FilterSameEntityUrls(string? primaryUrl, IEnumerable<string>? candidates)
+    {
+        if (string.IsNullOrWhiteSpace(primaryUrl) || candidates is null)
+        {
+            return [];
+        }
+
+        var primary = new MediaUpstreamAddress(primaryUrl);
+        var result = new List<string>();
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate) || string.Equals(candidate, primaryUrl, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (new MediaUpstreamAddress(candidate).IsSameEntityAs(primary)
+                && !result.Contains(candidate, StringComparer.Ordinal))
+            {
+                result.Add(candidate);
+            }
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<string> MergeBackupUrls(string primaryUrl, IReadOnlyList<string> segmentBackups)
+    {
+        var alternates = PlayUrlOptimizer.GetSameEntityAlternates(primaryUrl);
+        if (segmentBackups.Count == 0)
+        {
+            return alternates;
+        }
+
+        if (alternates.Count == 0)
+        {
+            return segmentBackups;
+        }
+
+        var merged = new List<string>(segmentBackups.Count + alternates.Count);
+        foreach (var url in segmentBackups)
+        {
+            if (!string.IsNullOrWhiteSpace(url) && !merged.Contains(url, StringComparer.Ordinal))
+            {
+                merged.Add(url);
+            }
+        }
+
+        foreach (var url in alternates)
+        {
+            if (!string.IsNullOrWhiteSpace(url) && !merged.Contains(url, StringComparer.Ordinal))
+            {
+                merged.Add(url);
+            }
+        }
+
+        return merged;
+    }
 
     /// <summary>
     /// 选音频段：取音质最高的那一条（与 <see cref="CreateRequest"/> 同一规则）.
@@ -455,9 +533,9 @@ internal static class MediaBufferProxyBridge
                 DisplayName = request.DisplayName,
                 OwnerKey = request.OwnerKey,
 
-                // 同一媒体实体的备用地址（只换 host，路径与签名不动）：代理在 403/超时后
+                // 同一媒体实体的备用地址（服务端 backupUrls + 只换 host 的镜像节点）：代理在 403/超时后
                 // 原地换节点恢复，不用 loadfile、不重挂 RIFE/VSR、缓存也还在（§5.6）.
-                BackupUrls = PlayUrlOptimizer.GetSameEntityAlternates(request.VideoUrl),
+                BackupUrls = MergeBackupUrls(request.VideoUrl, request.VideoBackupUrls),
 
                 // 续期（t88 缺口）：签名临近过期时先按「同一条媒体表示」重取地址，
                 // 而不是拿已过期的 URL 原地重试、也不是先换节点. 校验在代理侧：
@@ -491,7 +569,7 @@ internal static class MediaBufferProxyBridge
 
                         // 音频走自己那条登记的备用地址：音频故障只恢复音频，
                         // 不碰视频登记、不降视频画质（§5.5）.
-                        BackupUrls = PlayUrlOptimizer.GetSameEntityAlternates(request.AudioUrl),
+                        BackupUrls = MergeBackupUrls(request.AudioUrl, request.AudioBackupUrls),
 
                         // 音频也各自续期：音频轨会随同一份签名一起失效，A/V 两条登记互不牵连.
                         RefreshAddressAsync = request.AudioRefreshAddress,
@@ -561,22 +639,22 @@ internal static class MediaBufferProxyBridge
                     request.DisplayName);
             }
 
+            var ownerSlot = TryExtractOwnerSlot(request.OwnerKey) ?? request.Bvid;
             string? previousOwner = null;
             lock (Gate)
             {
-                _state?.ActiveOwnerKeyByBvid.TryGetValue(request.Bvid, out previousOwner);
+                _state?.ActiveOwnerKeyByBvid.TryGetValue(ownerSlot, out previousOwner);
             }
 
             if (!string.IsNullOrEmpty(previousOwner) && !string.Equals(previousOwner, request.OwnerKey, StringComparison.Ordinal))
             {
-                // 同一视频换了分 P / 换源：上一路的登记与它的缓存租约在这里释放.
-                // 但同一个 bvid 也可能被**另一个播放窗口**正在播（归属键里没有窗口身份），
-                // 所以只释放「最近没被读过」的那些（见 LiveRouteGrace）：活着的那一路保留，
-                // 真正的旧路由等 Janitor 回收，不会把别人的播放打断.
+                // 同一窗口/实例在同一视频内换了分 P / 换源：上一路的登记与它的缓存租约在这里释放.
+                // ownerSlot 已包含实例标识（{bvid}:{instanceToken}），多窗口同播一个视频时互不干扰；
+                // 对遗留 3 段式键仍保留 LiveRouteGrace 兜底.
                 if (proxy.HasRecentAccess(previousOwner, LiveRouteGrace))
                 {
                     logger?.LogInformation(
-                        "媒体代理：同一视频的另一路（{Previous}）最近仍在读，判定为另一个播放窗口，保留其登记；本次接管记在 {Owner}",
+                        "媒体代理：同路上一条（{Previous}）最近仍在读，保留在播登记；本次接管记在 {Owner}",
                         previousOwner,
                         request.OwnerKey);
                 }
@@ -584,15 +662,13 @@ internal static class MediaBufferProxyBridge
                 var released = proxy.ReleaseAllOwnedBy(previousOwner, null, LiveRouteGrace);
                 if (released > 0)
                 {
-                    logger?.LogInformation("媒体代理释放同一视频的上一路登记：{Owner}（{Count} 条）", previousOwner, released);
+                    logger?.LogInformation("媒体代理释放同一路的上一条登记：{Owner}（{Count} 条）", previousOwner, released);
                 }
             }
             else
             {
                 // 同一归属键重复包装（换画质 / 换播放地址）：旧的那几条已经没有播放器在用，
                 // 只留这次刚登记的两条，避免同一集攒下多份租约。
-                // 同样带 LiveRouteGrace：同 bvid 同 cid 的第二个播放窗口用的就是这个键，
-                // 它刚读过的登记不能被对方摘掉.
                 var keep = new List<string>(2);
                 if (videoRegistration is not null)
                 {
@@ -611,7 +687,7 @@ internal static class MediaBufferProxyBridge
             {
                 lock (Gate)
                 {
-                    _state.ActiveOwnerKeyByBvid[request.Bvid] = request.OwnerKey;
+                    _state.ActiveOwnerKeyByBvid[ownerSlot] = request.OwnerKey;
                 }
             }
 
@@ -642,7 +718,7 @@ internal static class MediaBufferProxyBridge
     /// 解析器只负责在 Initialize 里报一次「这一路是谁」。
     /// </para>
     /// </summary>
-    /// <param name="nextOwnerKey">这一路的归属键，形如 <c>player:{bvid}:{cid}</c>.</param>
+    /// <param name="nextOwnerKey">这一路的归属键，形如 <c>player:{bvid}:{cid}:{instanceToken}</c>.</param>
     public static void ReleasePreviousOwner(string nextOwnerKey)
     {
         if (string.IsNullOrEmpty(nextOwnerKey))
@@ -650,18 +726,19 @@ internal static class MediaBufferProxyBridge
             return;
         }
 
-        // 归属键形如 player:{bvid}:{cid}；按 bvid 取「这一路」的上一条，别牵连别的播放窗口.
-        var bvid = TryExtractBvid(nextOwnerKey);
+        // 归属键形如 player:{bvid}:{cid}:{instanceToken}；按 {bvid}:{instanceToken} 槽位取
+        // 「本窗口这一路」的上一条，确保多窗口同播同一个 bvid:cid 时互不干扰.
+        var ownerSlot = TryExtractOwnerSlot(nextOwnerKey);
         string? previous;
         lock (Gate)
         {
-            if (bvid is null || _state is null)
+            if (ownerSlot is null || _state is null)
             {
                 previous = null;
             }
             else
             {
-                _state.ActiveOwnerKeyByBvid.TryGetValue(bvid, out previous);
+                _state.ActiveOwnerKeyByBvid.TryGetValue(ownerSlot, out previous);
             }
         }
 
@@ -676,8 +753,6 @@ internal static class MediaBufferProxyBridge
             return;
         }
 
-        // 同一个 bvid 也可能被另一个播放窗口正在用（归属键里没有窗口身份）：这里只释放「最近没被读过」的
-        // 那一路，正在播的保留（见 LiveRouteGrace）；它自己的窗口关闭时会走 ReleaseOwner 做最终释放.
         var released = proxy.ReleaseAllOwnedBy(previous, null, LiveRouteGrace);
         if (released == 0)
         {
@@ -686,24 +761,41 @@ internal static class MediaBufferProxyBridge
 
         lock (Gate)
         {
-            if (_state is not null && bvid is not null
-                && _state.ActiveOwnerKeyByBvid.TryGetValue(bvid, out var active)
+            if (_state is not null && ownerSlot is not null
+                && _state.ActiveOwnerKeyByBvid.TryGetValue(ownerSlot, out var active)
                 && string.Equals(active, previous, StringComparison.Ordinal))
             {
-                _state.ActiveOwnerKeyByBvid.Remove(bvid);
+                _state.ActiveOwnerKeyByBvid.Remove(ownerSlot);
             }
         }
     }
 
     /// <summary>
-    /// 从归属键里取 bvid：<c>player:BV1xx:12345</c> → <c>BV1xx</c>.
+    /// 从归属键里取 bvid：<c>player:BV1xx:12345</c> 或 <c>player:BV1xx:12345:w123</c> → <c>BV1xx</c>.
     /// </summary>
     /// <param name="ownerKey">归属键.</param>
     /// <returns>bvid；格式不对时返回 null.</returns>
-    private static string? TryExtractBvid(string ownerKey)
+    internal static string? TryExtractBvid(string ownerKey)
     {
         var parts = ownerKey.Split(':');
         return parts.Length >= 2 && !string.IsNullOrEmpty(parts[1]) ? parts[1] : null;
+    }
+
+    /// <summary>
+    /// 从归属键里提取多窗口隔离槽位：含实例标识时返回 <c>{bvid}:{instanceToken}</c>，
+    /// 兼容旧 3 段式键时退回 <c>{bvid}</c>.
+    /// </summary>
+    internal static string? TryExtractOwnerSlot(string ownerKey)
+    {
+        var parts = ownerKey.Split(':');
+        if (parts.Length < 2 || string.IsNullOrEmpty(parts[1]))
+        {
+            return null;
+        }
+
+        return parts.Length >= 4 && !string.IsNullOrEmpty(parts[3])
+            ? string.Concat(parts[1], ":", parts[3])
+            : parts[1];
     }
 
     /// <summary>
@@ -721,11 +813,11 @@ internal static class MediaBufferProxyBridge
         proxy.ReleaseAllOwnedBy(ownerKey);
         lock (Gate)
         {
-            if (_state is not null && TryExtractBvid(ownerKey) is { } bvid
-                && _state.ActiveOwnerKeyByBvid.TryGetValue(bvid, out var active)
+            if (_state is not null && TryExtractOwnerSlot(ownerKey) is { } ownerSlot
+                && _state.ActiveOwnerKeyByBvid.TryGetValue(ownerSlot, out var active)
                 && string.Equals(active, ownerKey, StringComparison.Ordinal))
             {
-                _state.ActiveOwnerKeyByBvid.Remove(bvid);
+                _state.ActiveOwnerKeyByBvid.Remove(ownerSlot);
             }
         }
     }

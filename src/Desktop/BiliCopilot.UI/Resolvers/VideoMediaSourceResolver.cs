@@ -45,11 +45,16 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     }
 
     /// <summary>
-    /// 媒体代理的归属键：稳定形如 <c>player:{bvid}:{cid}</c>。
-    /// 换集释放、播放器销毁释放、应用退出释放都用同一个格式，三处必须一致.
+    /// 媒体代理的归属键：稳定形如 <c>player:{bvid}:{cid}:{instanceToken}</c>。
+    /// 换集释放、播放器销毁释放都带上窗口/解析器实例标识，避免多窗口同播一个视频时互踢.
     /// </summary>
-    private static string BuildProxyOwnerKey(MediaSnapshot snapshot, VideoPart? part)
-        => $"player:{snapshot.Video?.Identifier.Id}:{part?.Identifier.Id}";
+    internal override string? ProxyOwnerKey
+        => _snapshot?.Video?.Identifier.Id is { Length: > 0 } && _part?.Identifier.Id is { Length: > 0 }
+            ? BuildProxyOwnerKey(_snapshot, _part)
+            : null;
+
+    private string BuildProxyOwnerKey(MediaSnapshot snapshot, VideoPart? part)
+        => $"player:{snapshot.Video?.Identifier.Id}:{part?.Identifier.Id}:{GetProxyInstanceToken()}";
 
     internal void ResetSnapshot(MediaSnapshot snapshot)
     {
@@ -192,18 +197,19 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
         await LoadMediaInfoAsync();
 
+        // 续期成功后的一次"快速重载"：直接用新地址，不再重解析 playurl（见 TryStageRefreshedAddress 注释）.
+        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
+
         // t116 P1：「续期载体」挂在媒体源上，与代理开关无关。
+        // 放在 GetPlayUrlsAsync 之后，确保 ActualQuality 反映真实生效的 qn（含解锁画质，避免误绑低档）。
         // 快照（qn / codecid / 清晰度签名）由 CreatePlaybackRecovery 从 _playbackInfo 里按同一套选段规则取，
-        // 续期时只读快照、不重跑选择逻辑，所以不会因为用户中途改画质偏好而换档.
+        // 若当前实际画质不在常规 playurl 里（如第三方解锁的高画质），CreatePlaybackRecovery 会返回 null，绝不静默降档.
         Recovery = MediaBufferProxyBridge.CreatePlaybackRecovery(
             _playbackInfo,
             ActualQuality,
             AppToolkit.GetPreferCodecId(),
             _snapshot.Video.Identifier.Title,
             RefreshPlaybackInfoAsync);
-
-        // 续期成功后的一次"快速重载"：直接用新地址，不再重解析 playurl（见 TryStageRefreshedAddress 注释）.
-        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
 
         // 媒体字节范围代理（设置里默认关闭）：把地址换成 127.0.0.1 上的 Range 代理，
         // 代理负责缓存 + 合并并发请求 + 只补缺失块。关着、或代理起不来时 TryWrap 原样返回，

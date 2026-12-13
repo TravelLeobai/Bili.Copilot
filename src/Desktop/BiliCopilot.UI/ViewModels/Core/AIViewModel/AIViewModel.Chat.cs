@@ -421,8 +421,8 @@ public sealed partial class AIViewModel
     private string GetArticlePlainText()
     {
         var html = _articleDetail.HtmlContent;
-        html = Regex.Replace(html, "<[^>]+>", string.Empty);
-        html = Regex.Replace(html, @"\s+", " ");
+        html = HtmlTagRegex().Replace(html, string.Empty);
+        html = WhitespaceRegex().Replace(html, " ");
         if (string.IsNullOrEmpty(html.Trim()))
         {
             throw new Exception(ResourceToolkit.GetLocalizedString(StringNames.ArticleContentEmpty));
@@ -430,6 +430,12 @@ public sealed partial class AIViewModel
 
         return html;
     }
+
+    [GeneratedRegex("<[^>]+>")]
+    private static partial Regex HtmlTagRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhitespaceRegex();
 
     private void OnStreaming(string text)
     {

@@ -13,6 +13,7 @@ using Richasy.BiliKernel.Bili.User;
 using Richasy.WinUIKernel.Share.ViewModels;
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace BiliCopilot.UI.ViewModels.Components;
 
@@ -601,7 +602,10 @@ public sealed partial class LiveMomentSectionDetailViewModel : LayoutPageViewMod
     private static string CleanHtml(string? text)
         => string.IsNullOrEmpty(text)
             ? string.Empty
-            : System.Text.RegularExpressions.Regex.Replace(text, "<.*?>", string.Empty);
+            : HtmlTagRegex().Replace(text, string.Empty);
+
+    [GeneratedRegex("<.*?>")]
+    private static partial Regex HtmlTagRegex();
 
     private static Uri? ToUri(string? url)
     {

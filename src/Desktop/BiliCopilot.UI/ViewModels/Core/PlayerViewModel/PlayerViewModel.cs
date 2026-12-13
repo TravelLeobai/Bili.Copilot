@@ -195,18 +195,30 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     }
 
     /// <summary>
-    /// 释放当前播放对应的媒体代理登记：按 <c>player:{bvid}:{cid}</c> 精确释放，
-    /// 拿不到 cid 时按 <c>player:{bvid}:</c> 前缀把整个视频的登记一起释放.
+    /// 释放当前播放对应的媒体代理登记：优先按当前解析器的唯一归属键释放（含窗口/解析器实例标识），
+    /// 避免多窗口同时播放同一视频时误伤另一路.
     /// </summary>
     private void ReleaseMediaProxyRegistration()
     {
+        if (_sourceResolver?.ProxyOwnerKey is { Length: > 0 } ownerKey)
+        {
+            MediaBufferProxyBridge.ReleaseOwner(ownerKey);
+            return;
+        }
+
         if (_snapshot is null)
         {
             return;
         }
 
-        // 归属键必须和 Video/PgcMediaSourceResolver.Initialize 里的格式、取值顺序完全一致，
-        // 否则释放不到那条登记（只能等空闲回收兜底）.
+        // 兜底：当解析器尚未建好或未暴露归属键时，仅在具备窗口句柄与 cid 时精准释放本窗口这一路，
+        // 绝不按跨窗口共享的 player:{mediaId}: 前缀整片误杀.
+        var handle = Window?.Handle ?? IntPtr.Zero;
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
         string mediaId;
         string cid;
         switch (Connector)
@@ -233,18 +245,13 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 break;
         }
 
-        if (string.IsNullOrEmpty(mediaId))
+        if (string.IsNullOrEmpty(mediaId) || string.IsNullOrEmpty(cid))
         {
             return;
         }
 
-        if (string.IsNullOrEmpty(cid))
-        {
-            MediaBufferProxyBridge.ReleaseOwnerPrefix($"player:{mediaId}:");
-            return;
-        }
-
-        MediaBufferProxyBridge.ReleaseOwner($"player:{mediaId}:{cid}");
+        var windowToken = string.Create(CultureInfo.InvariantCulture, $"w{handle.ToInt64()}");
+        MediaBufferProxyBridge.ReleaseOwner($"player:{mediaId}:{cid}:{windowToken}");
     }
 
     [RelayCommand]
@@ -523,12 +530,15 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         };
 
         // TODO: 创建源处理器
+        var previousOwnerKey = _sourceResolver?.ProxyOwnerKey;
+        var windowHandle = Window?.Handle ?? IntPtr.Zero;
         switch (_snapshot.Type)
         {
             case BiliMediaType.Video:
                 {
                     var resolver = this.Get<VideoMediaSourceResolver>();
                     var connector = Connector as VideoConnectorViewModel;
+                    resolver.WindowHandle = windowHandle;
                     resolver.Initialize(_snapshot, connector._part);
                     _sourceResolver = resolver;
                 }
@@ -537,6 +547,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 {
                     var resolver = this.Get<PgcMediaSourceResolver>();
                     var connector = Connector as PgcConnectorViewModel;
+                    resolver.WindowHandle = windowHandle;
                     resolver.Initialize(_snapshot, connector._episode);
                     _sourceResolver = resolver;
                 }
@@ -544,6 +555,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             case BiliMediaType.Live:
                 {
                     var resolver = this.Get<LiveMediaSourceResolver>();
+                    resolver.WindowHandle = windowHandle;
                     resolver.Initialize(_snapshot.Live!);
                     _sourceResolver = resolver;
                     _ = ConnectLiveAsync(default);
@@ -554,7 +566,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 break;
         }
 
-        _sourceResolver.WindowHandle = Window!.Handle;
+        var nextOwnerKey = _sourceResolver?.ProxyOwnerKey;
+        if (!string.IsNullOrEmpty(previousOwnerKey)
+            && !string.Equals(previousOwnerKey, nextOwnerKey, StringComparison.Ordinal))
+        {
+            MediaBufferProxyBridge.ReleaseOwner(previousOwnerKey);
+        }
 
         // 解析器就绪后再跑空降检查：音频识别要用它取音轨地址.
         if (snapshot.Type == BiliMediaType.Video)

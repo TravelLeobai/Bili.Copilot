@@ -121,6 +121,19 @@ internal static class MediaRecoveryTests
             state.NoteAttempt();
             Assert.Equal(TimeSpan.FromMilliseconds(400), state.NextDelay(), "第二次失败后退 400ms");
         });
+
+        TestHost.Add("恢复：签名新鲜但备用节点用尽仍 403 → 触发续期拿新签名", () =>
+        {
+            var address = new MediaUpstreamAddress(UrlFor(DateTimeOffset.UtcNow.AddSeconds(3600)));
+            var state = new MediaUpstreamRecoveryState(new MediaUpstreamRecoveryOptions { RetryBackoff = TimeSpan.Zero });
+
+            state.NoteAttempt();
+            Assert.Equal(MediaUpstreamRecoveryAction.RotateAddress, state.NoteFailure(MediaUpstreamFailureKind.Retryable, address, hasAlternate: true, canRefresh: true), "第 1 次换节点");
+            state.NoteAttempt();
+            Assert.Equal(MediaUpstreamRecoveryAction.RotateAddress, state.NoteFailure(MediaUpstreamFailureKind.Retryable, address, hasAlternate: true, canRefresh: true), "第 2 次换节点");
+            state.NoteAttempt();
+            Assert.Equal(MediaUpstreamRecoveryAction.RefreshAddress, state.NoteFailure(MediaUpstreamFailureKind.Retryable, address, hasAlternate: true, canRefresh: true), "备用节点全 403 后应触发续期");
+        });
     }
 
     private static void RegisterProxyTests()
@@ -343,6 +356,132 @@ internal static class MediaRecoveryTests
             Assert.Equal(0, audio.AddressRefreshes, "音频也不该续期");
             Assert.False(audio.HasUpstreamEvidence, "音频一次都没读，仍然没有证据");
             Assert.True(audio.DescribeRecovery().StartsWith("audio", StringComparison.Ordinal), "诊断行要标出这是音频轨");
+        });
+
+        TestHost.Add("轨道：音频失败且无可用备用/续期时，视频正常播放且不降档", async () =>
+        {
+            var videoPayload = FakeCdn.CreatePayload(2 * BlockSize, seed: 404);
+            using var videoCdn = new FakeCdn(videoPayload, "/media/video-120.m4s");
+            using var audioCdn = new FakeCdn(FakeCdn.CreatePayload(BlockSize, seed: 405), "/media/audio.m4s");
+            audioCdn.FailNextRequests(1000);
+
+            using var proxy = CreateProxy();
+            proxy.Start();
+
+            var video = proxy.Register(new MediaStreamSourceDescriptor(videoCdn.Url, IdentityOf("120"))
+            {
+                OwnerKey = "player:BV1audiofail:1:w1",
+            });
+            video.Lease.Length = 2 * BlockSize;
+
+            var audio = proxy.Register(new MediaStreamSourceDescriptor(audioCdn.Url, AudioIdentityOf())
+            {
+                OwnerKey = "player:BV1audiofail:1:w1",
+                BackupUrls = [],
+                RefreshAddressAsync = _ => Task.FromResult<string?>(null),
+            });
+            audio.Lease.Length = BlockSize;
+
+            using var client = ProxyLifecycleTests.CreateClient();
+            try
+            {
+                _ = await ProxyLifecycleTests.GetRangeAsync(client, audio.ProxyUrl, 0, 1023);
+            }
+            catch
+            {
+                // 音频失败会断流，属如实失败
+            }
+
+            var (videoResponse, videoBody) = await ProxyLifecycleTests.GetRangeAsync(client, video.ProxyUrl, 0, 1023);
+            Assert.True(videoResponse.IsSuccessStatusCode, "音频失败绝不能拖垮视频");
+            Assert.True(videoBody.AsSpan().SequenceEqual(videoPayload.AsSpan(0, 1024)), "视频字节完整");
+            Assert.Equal("120", video.Identity.QualityId, "视频画质标识绝不降档");
+            Assert.Equal(0, video.AddressRotations, "视频不因音频失败换节点");
+            Assert.Equal(0, video.AddressRefreshes, "视频不因音频失败续期");
+            Assert.Equal(MediaUpstreamFailureKind.None, video.LastFailureKind, "视频未失败");
+        });
+
+        TestHost.Add("恢复：续期返回不同路径（低画质降档地址）时拒绝替换，守住不降档底线", async () =>
+        {
+            using var expiredHigh = new FakeCdn(FakeCdn.CreatePayload(2 * BlockSize, seed: 501), "/media/video-120.m4s");
+            using var downgradeLow = new FakeCdn(FakeCdn.CreatePayload(2 * BlockSize, seed: 502), "/media/video-80.m4s");
+            expiredHigh.FailNextRequests(1000);
+
+            var expiredUrl = string.Create(
+                CultureInfo.InvariantCulture,
+                $"http://127.0.0.1:{expiredHigh.Port}/media/video-120.m4s?deadline={DateTimeOffset.UtcNow.AddSeconds(-30).ToUnixTimeSeconds()}&upsig=old");
+            var downgradeUrl = string.Create(
+                CultureInfo.InvariantCulture,
+                $"http://127.0.0.1:{downgradeLow.Port}/media/video-80.m4s?deadline={DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds()}&upsig=low");
+
+            using var proxy = CreateProxy();
+            proxy.Start();
+
+            var descriptor = new MediaStreamSourceDescriptor(expiredUrl, IdentityOf("120"))
+            {
+                OwnerKey = "player:BV1nodowngrade:1:w1",
+                RefreshAddressAsync = _ => Task.FromResult<string?>(downgradeUrl),
+            };
+            var registration = proxy.Register(descriptor);
+            registration.Lease.Length = 2 * BlockSize;
+
+            using var client = ProxyLifecycleTests.CreateClient();
+            try
+            {
+                _ = await ProxyLifecycleTests.GetRangeAsync(client, registration.ProxyUrl, 0, 1023);
+            }
+            catch
+            {
+                // 拒绝降档后如实失败断流
+            }
+
+            Assert.Equal(0, registration.AddressRefreshes, "降档路径必须被拒绝，不得记为续期成功");
+            Assert.Equal(expiredUrl, registration.Source.Url, "原地址不得被替换为不同画质路径");
+            Assert.False(registration.Lease.TryGetBlock(0, out _), "未通过校验的数据不得写入缓存");
+        });
+
+        TestHost.Add("恢复：续期后不会换回到旧的已过期备用地址", async () =>
+        {
+            using var expiredPrimary = new FakeCdn(FakeCdn.CreatePayload(2 * BlockSize, seed: 601), EntityPath);
+            using var expiredBackup = new FakeCdn(FakeCdn.CreatePayload(2 * BlockSize, seed: 601), EntityPath);
+            using var freshPrimary = new FakeCdn(FakeCdn.CreatePayload(2 * BlockSize, seed: 601), EntityPath);
+            expiredPrimary.FailNextRequests(1000);
+            expiredBackup.FailNextRequests(1000);
+
+            var past = DateTimeOffset.UtcNow.AddSeconds(-30).ToUnixTimeSeconds();
+            var future = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+            var expiredUrl = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{expiredPrimary.Port}{EntityPath}?deadline={past}&upsig=old");
+            var expiredBackupUrl = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{expiredBackup.Port}{EntityPath}?deadline={past}&upsig=old2");
+            var freshUrl = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{freshPrimary.Port}{EntityPath}?deadline={future}&upsig=new");
+
+            using var proxy = CreateProxy();
+            proxy.Start();
+
+            var registration = proxy.Register(new MediaStreamSourceDescriptor(expiredUrl, IdentityOf("refresh-no-stale-backup"))
+            {
+                OwnerKey = "player:BV1stalebak:1:w1",
+                BackupUrls = [expiredBackupUrl],
+                RefreshAddressAsync = _ => Task.FromResult<string?>(freshUrl),
+            });
+            registration.Lease.Length = 2 * BlockSize;
+
+            using var client = ProxyLifecycleTests.CreateClient();
+            var (res1, _) = await ProxyLifecycleTests.GetRangeAsync(client, registration.ProxyUrl, 0, 1023);
+            Assert.True(res1.IsSuccessStatusCode, "续期后首块应成功");
+            Assert.Equal(1, registration.AddressRefreshes, "应走一次续期");
+
+            // 续期后如果再次 403，不得回退到旧的已过期备用地址
+            freshPrimary.FailNextRequests(1000);
+            try
+            {
+                _ = await ProxyLifecycleTests.GetRangeAsync(client, registration.ProxyUrl, BlockSize, BlockSize + 1023);
+            }
+            catch
+            {
+            }
+
+            Assert.Equal(0, expiredBackup.RequestCount, "已过期的备用节点绝不能被轮换使用");
+            Assert.Equal(0, registration.AddressRotations, "不该换到过期备用地址");
         });
     }
 

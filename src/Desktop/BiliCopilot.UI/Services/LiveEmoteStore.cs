@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace BiliCopilot.UI.Services;
 
@@ -139,7 +140,7 @@ internal static class LiveEmoteStore
                 if (File.Exists(path))
                 {
                     var json = File.ReadAllText(path);
-                    _state = JsonSerializer.Deserialize<EmoteState>(json) ?? new EmoteState();
+                    _state = JsonSerializer.Deserialize(json, LiveEmoteJsonContext.Default.EmoteState) ?? new EmoteState();
                 }
             }
             catch (Exception ex)
@@ -162,7 +163,7 @@ internal static class LiveEmoteStore
                 _ = Directory.CreateDirectory(folder);
             }
 
-            var json = JsonSerializer.Serialize(_state, new JsonSerializerOptions { WriteIndented = false });
+            var json = JsonSerializer.Serialize(_state, LiveEmoteJsonContext.Default.EmoteState);
             File.WriteAllText(path, json);
         }
         catch (Exception ex)
@@ -176,12 +177,19 @@ internal static class LiveEmoteStore
             Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalFolder.Path,
             FileName);
 
-    private sealed class EmoteState
+    internal sealed class EmoteState
     {
         public List<StoredEmote> Mine { get; set; } = [];
 
         public List<StoredEmote> Recent { get; set; } = [];
     }
+}
+
+[JsonSourceGenerationOptions(WriteIndented = false)]
+[JsonSerializable(typeof(LiveEmoteStore.EmoteState))]
+[JsonSerializable(typeof(StoredEmote))]
+internal sealed partial class LiveEmoteJsonContext : JsonSerializerContext
+{
 }
 
 /// <summary>

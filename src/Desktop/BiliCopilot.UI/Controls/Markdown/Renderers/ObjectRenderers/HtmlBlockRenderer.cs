@@ -8,7 +8,7 @@ using Markdig.Syntax;
 
 namespace BiliCopilot.UI.Controls.Markdown.Renderers.ObjectRenderers;
 
-internal class HtmlBlockRenderer : WinUIObjectRenderer<HtmlBlock>
+internal partial class HtmlBlockRenderer : WinUIObjectRenderer<HtmlBlock>
 {
     protected override void Write(WinUIRenderer renderer, HtmlBlock obj)
     {
@@ -34,10 +34,16 @@ internal class HtmlBlockRenderer : WinUIObjectRenderer<HtmlBlock>
             stringBuilder.AppendLine(lineText);
         }
 
-        var html = Regex.Replace(stringBuilder.ToString(), @"\t|\n|\r", string.Empty, RegexOptions.Compiled);
-        html = Regex.Replace(html, @"&nbsp;", " ", RegexOptions.Compiled);
+        var html = ControlWhitespaceRegex().Replace(stringBuilder.ToString(), string.Empty);
+        html = NbspEntityRegex().Replace(html, " ");
         var doc = new HtmlDocument();
         doc.LoadHtml(html);
         HtmlWriter.WriteHtml(renderer, doc.DocumentNode.ChildNodes);
     }
+
+    [GeneratedRegex(@"\t|\n|\r")]
+    private static partial Regex ControlWhitespaceRegex();
+
+    [GeneratedRegex(@"&nbsp;")]
+    private static partial Regex NbspEntityRegex();
 }
