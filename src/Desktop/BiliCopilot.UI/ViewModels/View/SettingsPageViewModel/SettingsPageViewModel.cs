@@ -194,6 +194,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         DownloadWithDanmaku = SettingsToolkit.ReadLocalSetting(SettingNames.DownloadWithDanmaku, false);
         UseWebPlayerWhenLive = SettingsToolkit.ReadLocalSetting(SettingNames.UseWebPlayerWhenLive, false);
         ShowSearchRecommend = SettingsToolkit.ReadLocalSetting(SettingNames.ShowSearchRecommend, false);
+        RestoreInvalidFavoriteVideos = SettingsToolkit.ReadLocalSetting(SettingNames.RestoreInvalidFavoriteVideos, Services.Favorites.InvalidFavoriteRestoreService.DefaultRestoreEnabled);
 
         ScreenshotAction = SettingsToolkit.ReadLocalSetting(SettingNames.ScreenshotAction, ScreenshotAction.Open);
         var customScreenshotFolderPath = SettingsToolkit.ReadLocalSetting(SettingNames.CustomScreenshotFolderPath, string.Empty);
@@ -286,6 +287,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         {
             var cacheFolder = await Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalCacheFolder.CreateFolderAsync("ImageExCache", CreationCollisionOption.OpenIfExists);
             await cacheFolder.DeleteAsync(StorageDeleteOption.PermanentDelete);
+            this.Get<Services.Favorites.IInvalidFavoriteRestoreService>().ClearCache();
             await LoadCacheSizeAsync();
         }
     }
@@ -963,6 +965,15 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnShowSearchRecommendChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.ShowSearchRecommend, value);
+
+    partial void OnRestoreInvalidFavoriteVideosChanged(bool value)
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.RestoreInvalidFavoriteVideos, value);
+        if (!value)
+        {
+            this.Get<Services.Favorites.IInvalidFavoriteRestoreService>().ClearCache();
+        }
+    }
 
     partial void OnIsPopularNavVisibleChanged(bool value)
         => WriteNavVisibleSetting(typeof(PopularPage), value);

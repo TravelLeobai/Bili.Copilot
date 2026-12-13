@@ -21,7 +21,7 @@ namespace BiliCopilot.UI.Reactor;
 /// 合集内视频页外壳：顶栏（合集名 + 订阅按钮 + 播放全部 + 刷新）+ 视频网格.
 /// 布局照个人空间那套来，网格里的卡片仍是原来的 XAML 视频卡片.
 /// </summary>
-public sealed class SeasonDetailShell : Component
+public sealed class SeasonDetailShell : ReactiveComponentBase
 {
     private readonly VideoFavoriteFolder _folder;
     private readonly UgcSeasonFavoriteSectionDetailViewModel _section;
@@ -54,7 +54,8 @@ public sealed class SeasonDetailShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var vm = UseObservableTree(_section);
+        var vm = _section;
+        UsePropertySubscription(vm, nameof(UgcSeasonFavoriteSectionDetailViewModel.TotalCount));
         var countText = vm.TotalCount > 0 ? $"共 {vm.TotalCount} 个视频" : "合集";
 
         return Grid(

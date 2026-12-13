@@ -1,0 +1,99 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using System.Collections.Specialized;
+using System.ComponentModel;
+using Microsoft.UI.Reactor.Core;
+
+namespace BiliCopilot.UI.Reactor;
+
+/// <summary>
+/// 提供细粒度属性与集合订阅钩子的 Reactor 组件基类，替代会整树遍历订阅的 <c>UseObservableTree</c>.
+/// </summary>
+public abstract class ReactiveComponentBase : Component
+{
+    private int _subscriptionVersion;
+
+    /// <summary>
+    /// 订阅单个属性变更（<see cref="INotifyPropertyChanged"/>）.
+    /// </summary>
+    /// <param name="source">属性变更源.</param>
+    /// <param name="propertyName">触发重渲染的属性名.</param>
+    protected void UsePropertySubscription(INotifyPropertyChanged source, string propertyName)
+    {
+        var (version, setVersion) = UseState(0);
+        _ = version;
+        UseEffect(
+            () =>
+            {
+                void OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName)
+                        || string.Equals(e.PropertyName, propertyName, StringComparison.Ordinal))
+                    {
+                        setVersion(++_subscriptionVersion);
+                    }
+                }
+
+                source.PropertyChanged += OnPropertyChanged;
+                return () => source.PropertyChanged -= OnPropertyChanged;
+            },
+            source);
+    }
+
+    /// <summary>
+    /// 订阅白名单内的属性变更（<see cref="INotifyPropertyChanged"/>）.
+    /// </summary>
+    /// <param name="source">属性变更源.</param>
+    /// <param name="propertyNames">触发重渲染的属性名集合.</param>
+    protected void UsePropertySubscription(INotifyPropertyChanged source, IReadOnlySet<string> propertyNames)
+    {
+        var (version, setVersion) = UseState(0);
+        _ = version;
+        UseEffect(
+            () =>
+            {
+                void OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName) || propertyNames.Contains(e.PropertyName))
+                    {
+                        setVersion(++_subscriptionVersion);
+                    }
+                }
+
+                source.PropertyChanged += OnPropertyChanged;
+                return () => source.PropertyChanged -= OnPropertyChanged;
+            },
+            source);
+    }
+
+    /// <summary>
+    /// 订阅集合增删变更（<see cref="INotifyCollectionChanged"/>）.
+    /// </summary>
+    /// <param name="collection">可观察集合.</param>
+    /// <param name="onChanged">可选附加回调（如队列预取检查）.</param>
+    protected void UseCollectionSubscription(INotifyCollectionChanged collection, Action? onChanged = null)
+    {
+        var (version, setVersion) = UseState(0);
+        _ = version;
+        UseEffect(
+            () =>
+            {
+                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+                {
+                    onChanged?.Invoke();
+                    setVersion(++_subscriptionVersion);
+                }
+
+                collection.CollectionChanged += OnCollectionChanged;
+                return () => collection.CollectionChanged -= OnCollectionChanged;
+            },
+            collection);
+    }
+
+    /// <summary>
+    /// 手动触发一次组件重渲染（供外部事件钩子调用）.
+    /// </summary>
+    /// <param name="setVersion">状态更新委托.</param>
+    protected void BumpSubscriptionVersion(Action<int> setVersion)
+        => setVersion(++_subscriptionVersion);
+}

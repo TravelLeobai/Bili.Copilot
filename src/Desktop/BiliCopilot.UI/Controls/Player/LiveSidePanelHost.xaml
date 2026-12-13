@@ -3,9 +3,12 @@
     x:Class="BiliCopilot.UI.Controls.Player.LiveSidePanelHost"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:animatedvisuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:ext="using:BiliCopilot.UI.Extensions"
     xmlns:ic="using:FluentIcons.WinUI"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
     mc:Ignorable="d">
 
     <!--  外层不铺底色：只有面板本体和顶部按钮条的底色与面板一致  -->
@@ -103,6 +106,7 @@
             Padding="0"
             HorizontalAlignment="Right"
             VerticalAlignment="Center"
+            ext:AnimatedIconHelper.TargetIcon="{x:Bind ExpandAnimatedIcon}"
             Background="{ThemeResource ControlFillColorDefaultBrush}"
             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
             BorderThickness="1"
@@ -111,7 +115,23 @@
             Foreground="{ThemeResource TextFillColorPrimaryBrush}"
             ToolTipService.ToolTip="展开直播面板"
             Visibility="Collapsed">
-            <ic:SymbolIcon FontSize="12" Symbol="ChevronLeft" />
+            <AnimatedIcon
+                x:Name="ExpandAnimatedIcon"
+                Width="12"
+                Height="12"
+                muxc:AnimatedIcon.State="Normal"
+                RenderTransformOrigin="0.5,0.5">
+                <AnimatedIcon.RenderTransform>
+                    <RotateTransform Angle="90" />
+                </AnimatedIcon.RenderTransform>
+                <animatedvisuals:AnimatedChevronDownSmallVisualSource />
+                <AnimatedIcon.FallbackIconSource>
+                    <FontIconSource
+                        FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                        FontSize="12"
+                        Glyph="&#xE70D;" />
+                </AnimatedIcon.FallbackIconSource>
+            </AnimatedIcon>
         </Button>
     </Grid>
 </UserControl>

@@ -16,8 +16,14 @@ namespace BiliCopilot.UI.Reactor;
 /// 播放器弹幕列表.
 /// 卡片样式与评论卡片保持一致：头像 + 昵称 + 时间戳 + 内容 + 操作按钮.
 /// </summary>
-public sealed class DanmakuPanel : Component
+public sealed class DanmakuPanel : ReactiveComponentBase
 {
+    private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
+    {
+        nameof(VideoPlayerDanmakuSectionDetailViewModel.IsLoading),
+        nameof(VideoPlayerDanmakuSectionDetailViewModel.IsEmpty),
+    };
+
     private readonly VideoPlayerDanmakuSectionDetailViewModel _viewModel;
     private int _version;
 
@@ -29,21 +35,12 @@ public sealed class DanmakuPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+        UsePropertySubscription(viewModel, PanelProperties);
+        UseCollectionSubscription(viewModel.Items);
+        UseUsersResolvedSubscription(viewModel);
         var (version, setVersion) = UseState(0);
         _ = version;
-
-        UseEffect(
-            () =>
-            {
-                // 只订 Items.CollectionChanged：上面的 UseObservableTree 已经在订 PropertyChanged 并触发重渲染，
-                // 这里再订一次 PropertyChanged 会让「属性变化」这条路重渲染两遍.
-                // （Items 的增删由下面这条覆盖；IsLoading/IsEmpty 之类的属性由 tree 订阅覆盖.）
-                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
-                viewModel.Items.CollectionChanged += OnCollectionChanged;
-                return () => viewModel.Items.CollectionChanged -= OnCollectionChanged;
-            },
-            Array.Empty<object>());
 
         void Refresh() => setVersion(++_version);
 
@@ -188,6 +185,20 @@ public sealed class DanmakuPanel : Component
             .Padding(12)
             .Margin(0, 0, 0, 8)
             .WithKey(key);
+    }
+
+    private void UseUsersResolvedSubscription(VideoPlayerDanmakuSectionDetailViewModel viewModel)
+    {
+        var (version, setVersion) = UseState(0);
+        _ = version;
+        UseEffect(
+            () =>
+            {
+                void OnUsersResolved(object? sender, EventArgs e) => BumpSubscriptionVersion(setVersion);
+                viewModel.UsersResolved += OnUsersResolved;
+                return () => viewModel.UsersResolved -= OnUsersResolved;
+            },
+            viewModel);
     }
 
     private static Brush ResolveBrush(string name)

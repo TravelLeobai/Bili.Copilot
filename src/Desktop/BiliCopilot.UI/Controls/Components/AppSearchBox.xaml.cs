@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Extensions;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
 using Microsoft.UI.Xaml.Media;
@@ -23,6 +24,7 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
     private bool _suppressSuggestions;
     private bool _lifecycleHooked;
     private bool _isLoaded;
+    private bool _queryButtonHooked;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AppSearchBox"/> class.
@@ -123,7 +125,7 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
 
     private bool TrySelectAllText()
     {
-        var textBox = FindInnerTextBox(Box);
+        var textBox = FindDescendant<TextBox>(Box);
         if (textBox is null)
         {
             return false;
@@ -135,10 +137,11 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
     }
 
     /// <summary>
-    /// WinUI 3 的 AutoSuggestBox 没有公开的 TextBox 属性（已核对 Microsoft.WinUI 1.8 元数据），
-    /// 全选只能从模板树里把那个 TextBox 找出来.
+    /// WinUI 3 的 AutoSuggestBox 没有公开的 TextBox / QueryButton 属性，
+    /// 从模板树里按类型（与可选条件）广度优先查找子控件.
     /// </summary>
-    private static TextBox? FindInnerTextBox(DependencyObject root)
+    private static T? FindDescendant<T>(DependencyObject root, Func<T, bool>? predicate = null)
+        where T : DependencyObject
     {
         var pending = new Queue<DependencyObject>();
         pending.Enqueue(root);
@@ -149,9 +152,9 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
             for (var i = 0; i < count; i++)
             {
                 var child = VisualTreeHelper.GetChild(node, i);
-                if (child is TextBox textBox)
+                if (child is T target && (predicate is null || predicate(target)))
                 {
-                    return textBox;
+                    return target;
                 }
 
                 pending.Enqueue(child);
@@ -193,6 +196,38 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
 
         _isLoaded = true;
         EnsureListSources();
+        AttachQueryButtonAnimatedIcon();
+    }
+
+    private void AttachQueryButtonAnimatedIcon()
+    {
+        if (_queryButtonHooked || Box is null || SearchQueryAnimatedIcon is null)
+        {
+            return;
+        }
+
+        var queryButton = FindDescendant<Button>(Box, static button => string.Equals(button.Name, "QueryButton", StringComparison.Ordinal));
+        if (queryButton is not null)
+        {
+            _queryButtonHooked = true;
+            AnimatedIconHelper.Attach(queryButton, SearchQueryAnimatedIcon);
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_queryButtonHooked || Box is null || SearchQueryAnimatedIcon is null)
+            {
+                return;
+            }
+
+            var deferredButton = FindDescendant<Button>(Box, static button => string.Equals(button.Name, "QueryButton", StringComparison.Ordinal));
+            if (deferredButton is not null)
+            {
+                _queryButtonHooked = true;
+                AnimatedIconHelper.Attach(deferredButton, SearchQueryAnimatedIcon);
+            }
+        });
     }
 
     private void OnSearchBoxUnloaded(object sender, RoutedEventArgs e)

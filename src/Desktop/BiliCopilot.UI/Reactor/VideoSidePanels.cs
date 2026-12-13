@@ -23,8 +23,15 @@ namespace BiliCopilot.UI.Reactor;
 /// 视频合集（分 P）面板.
 /// 列表部分用 Reactor 重画，顶部的「仅显示序号」开关沿用原 XAML 控件.
 /// </summary>
-public sealed class VideoPartsPanel : Component
+public sealed class VideoPartsPanel : ReactiveComponentBase
 {
+    private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
+    {
+        nameof(VideoPlayerPartSectionDetailViewModel.OnlyIndex),
+        nameof(VideoPlayerPartSectionDetailViewModel.Parts),
+        nameof(VideoPlayerPartSectionDetailViewModel.SelectedPart),
+    };
+
     private readonly VideoPlayerPartSectionDetailViewModel _viewModel;
 
     /// <summary>
@@ -35,7 +42,8 @@ public sealed class VideoPartsPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+        UsePropertySubscription(viewModel, PanelProperties);
 
         var toggle = new XamlHostElement(
             () =>
@@ -242,8 +250,21 @@ public sealed class VideoInfoPanel : Component
 /// 视频合集（UGC 合集）面板.
 /// 合集下拉与视频卡片沿用原有 XAML 控件，滚动与列表结构由 Reactor 组装.
 /// </summary>
-public sealed class VideoSeasonPanel : Component
+public sealed class VideoSeasonPanel : ReactiveComponentBase
 {
+    private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
+    {
+        nameof(VideoPlayerSeasonSectionDetailViewModel.Seasons),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.SelectedSeason),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.VisibleItems),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.SeasonTitle),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.SeasonMetaText),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.SubscriptionButtonText),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.IsSubscribed),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.CanSubscribe),
+        nameof(VideoPlayerSeasonSectionDetailViewModel.IsSubscriptionBusy),
+    };
+
     private readonly VideoPlayerSeasonSectionDetailViewModel _viewModel;
 
     /// <summary>上次触发补载时的滚动偏移，用来保证"用户真的又滚了一段"才继续补.</summary>
@@ -272,7 +293,8 @@ public sealed class VideoSeasonPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+        UsePropertySubscription(viewModel, PanelProperties);
 
         // 只有一个分组（绝大多数合集都只有「正片」）时就不摆下拉框，省得占位还误导.
         var showCombo = viewModel.Seasons.Count > 1;
@@ -565,7 +587,7 @@ public sealed class VideoSeasonPanel : Component
 /// 播放列表（合订集）面板.
 /// 卡片沿用原有 XAML 控件，列表结构由 Reactor 组装.
 /// </summary>
-public sealed class VideoPlaylistPanel : Component
+public sealed class VideoPlaylistPanel : ReactiveComponentBase
 {
     private readonly VideoPlayerPlaylistSectionDetailViewModel _viewModel;
 
@@ -577,7 +599,8 @@ public sealed class VideoPlaylistPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+        UsePropertySubscription(viewModel, nameof(VideoPlayerPlaylistSectionDetailViewModel.Items));
 
         var cards = new List<Element>();
         foreach (var item in viewModel.Items)

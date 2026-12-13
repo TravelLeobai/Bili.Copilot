@@ -80,6 +80,7 @@ public sealed class SettingsShell : Component
             new(null, () => new ThemeSettingControl(), "settings-ThemeSettingControl"),
             new(null, () => new LayoutSettingSection(), "settings-LayoutSettingSection"),
             new(null, () => new CacheSettingControl(), "settings-CacheSettingControl"),
+            new(null, () => new InvalidFavoriteRestoreSettingSection(), "settings-InvalidFavoriteRestoreSettingSection"),
             new(null, () => new NavigationSettingControl(), "settings-NavigationSettingControl"),
             new(null, () => new ScrollSettingControl(), "settings-ScrollSettingControl"),
             new(null, () => new NotificationSettingControl(), "settings-NotificationSettingControl"),

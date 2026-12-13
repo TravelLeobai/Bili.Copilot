@@ -178,6 +178,7 @@ internal static class GlobalDependencies
         // 容器里没有，this.Get 会抛出未注册异常.
         builder.Services.AddSingleton<Services.SeasonSubscriptionService>();
         builder.Services.AddSingleton<Services.VideoChapterService>();
+        builder.Services.AddSingleton<Services.Favorites.IInvalidFavoriteRestoreService, Services.Favorites.InvalidFavoriteRestoreService>();
         return builder;
     }
 

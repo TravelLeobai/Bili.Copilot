@@ -30,7 +30,8 @@ public sealed class MessageShell : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        UseObservableTree(_viewModel);
+        // 外壳不订阅任何 VM 属性：四个子控件均继承 MessagePageControlBase 并各自 x:Bind，
+        // 本壳只负责固定双栏结构，避免在列表/会话变化时触发整页布局重建。
 
         var side = Grid(
             columns: [GridSize.Star()],

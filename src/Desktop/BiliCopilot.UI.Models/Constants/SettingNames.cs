@@ -327,6 +327,11 @@ public enum SettingNames
     /// </para>
     /// </summary>
     SponsorBlockAllowHttpMirror,
+
+    /// <summary>
+    /// 是否自动还原失效收藏视频的原标题、封面与简介.
+    /// </summary>
+    RestoreInvalidFavoriteVideos,
 }
 
 

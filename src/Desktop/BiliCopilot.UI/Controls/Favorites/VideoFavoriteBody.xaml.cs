@@ -36,7 +36,9 @@ public sealed partial class VideoFavoriteBody : VideoFavoriteControlBase
             return;
         }
 
+        View.ResetScrollPosition();
         newValue.ListUpdated += OnVideoListUpdatedAsync;
+        _ = View.DelayCheckItemsAsync();
     }
 
     private async void OnVideoListUpdatedAsync(object? sender, EventArgs e)

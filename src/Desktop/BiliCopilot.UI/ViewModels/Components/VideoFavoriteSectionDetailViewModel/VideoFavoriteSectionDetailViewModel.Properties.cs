@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Services.Favorites;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
@@ -15,8 +16,10 @@ public sealed partial class VideoFavoriteSectionDetailViewModel
 {
     private readonly IFavoriteService _service;
     private readonly ILogger<VideoFavoriteSectionDetailViewModel> _logger;
+    private readonly InvalidFavoriteFolderRestoreScope _restoreScope = new();
 
     private int _pageNumber;
+    private int _loadGeneration;
     private bool _preventLoadMore;
 
     [ObservableProperty]
