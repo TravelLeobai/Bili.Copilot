@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>rife-lab</AssemblyName>
+    <RootNamespace>RifeLab</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.ML.OnnxRuntime">
+      <HintPath>E:\Documents\deepseek-harness\default-workspace\bili-copilot-v2\src\_build\x64\Debug\BiliCopilot.UI\bin\Microsoft.ML.OnnxRuntime.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
