@@ -1502,3 +1502,18 @@ proc=1  ws=1823MB
 
 **已闭环项**（详见上文各节）：属性浮层、Reactor 外壳整树订阅、媒体块 64 KiB、后台通知日志、空降链路、pri 部署、发布工程 2.2.0.0。
 **已回退项**：Win2D 画布暂停、LOH 泄漏假设、通知修复第一版。
+
+### AnimatedIcon 收尾 —— Not Applicable（2026-12-13 调查结案）
+
+**调查结论**：`rg "AnimatedIcon|AnimatedVisuals\."` 全仓库只有 `Styles/Overrides.xaml` 命中（10 处），
+全部是**控件模板层面的声明**：附加属性 `AnimatedIcon.State` 与模板部件 `<AnimatedIcon>`、VisualState 里的 State 切换。
+
+**没有一处在 Reactor 的 `Render()` 里创建 AnimatedIcon。** 因此：
+- 不存在「每次 Render 新建 AnimatedIcon → 实例泄漏」这类问题；
+- `AnimatedIcon.State` 是附加属性，切状态不创建新控件；
+- 生命周期跟随控件模板实例，不是逐帧对象。
+
+⇒ **原待办「Reactort/AnimatedIcon 收尾」没有可做的对象，判 Not Applicable**，不再作为未完成项挂账。
+
+**未证部分（如实保留）**：这只证明「Reactor 路径不创建 AnimatedIcon」，不证明「模板实例化时的动画资源加载零开销」。
+要证后者需要实例计数或 ETW，当前无采样依据，不做推断。
