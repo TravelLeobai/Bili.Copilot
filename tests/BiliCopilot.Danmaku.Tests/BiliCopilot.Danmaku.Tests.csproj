@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <LangVersion>preview</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Danmaku.Share" Version="0.0.1-preview6" />
+    <PackageReference Include="Richasy.BiliKernel.Abstractions" Version="0.0.2-preview1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Controls\Danmaku\NativeDanmakuEngine.cs" Link="Product\NativeDanmakuEngine.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Controls\Danmaku\CommonDanmakuParser.cs" Link="Product\CommonDanmakuParser.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Toolkits\DanmakuDensityCurveToolkit.cs" Link="Product\DanmakuDensityCurveToolkit.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
+          Link="bilicopilot_native.dll"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

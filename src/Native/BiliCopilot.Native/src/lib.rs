@@ -18,6 +18,8 @@ use core::slice;
 use std::cell::RefCell;
 use std::panic::catch_unwind;
 
+pub mod danmaku;
+
 /// 一段字节区间 `[start, start+len)`，与托管侧 `RangeNative` 逐字段对应。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

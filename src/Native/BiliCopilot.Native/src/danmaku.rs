@@ -1,0 +1,1638 @@
+//! 原生弹幕计算引擎。
+//!
+//! 职责：
+//! - 批量去重（20,000ms 滑动窗口 + 64-bit 文本哈希）与 O(n log n) 排序；
+//! - 弹幕密度分桶（`start_ms` -> `u32` 桶计数）；
+//! - 高级弹幕轨迹与透明度插值计算；
+//! - 持久化 `BiliDanmakuEngine` 状态机（紧凑 SoA 存储、模式/关键词/颜色过滤、
+//!   滚动/逆向/顶部/底部轨道分配与防重叠碰撞检测、Seek 重建轨道、二分查找可见窗口输出渲染指令）。
+//!
+//! 跨边界约束：
+//! - 纯 Rust `std`（零外部 crate 依赖）；
+//! - 全 `#[repr(C)]` 定长结构 + 编译期尺寸/对齐断言；
+//! - 所有 FFI 出口包在 `catch_unwind`（`guard`）内，panic 不穿过 C ABI 边界。
+
+use core::hash::{BuildHasherDefault, Hasher};
+use core::panic::AssertUnwindSafe;
+use core::slice;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::panic::catch_unwind;
+
+use crate::{ERR_CAPACITY, ERR_NULL, ERR_PANIC};
+
+/// 无效参数错误码。
+pub const ERR_INVALID_ARG: i64 = -4;
+
+/// 弹幕模式常量（与 B 站协议及 `Richasy.Danmaku.Enums.DanmakuMode` 一致）。
+pub const MODE_UNKNOWN: u8 = 0;
+pub const MODE_ROLLING: u8 = 1;
+pub const MODE_BOTTOM: u8 = 4;
+pub const MODE_TOP: u8 = 5;
+pub const MODE_REVERSE_ROLLING: u8 = 6;
+pub const MODE_ADVANCED: u8 = 7;
+
+/// 同一文本合并去重的时间窗口（毫秒）。
+pub const DUPLICATE_MERGE_WINDOW_MS: u32 = 20_000;
+
+/// 过滤标志位。
+pub const FILTER_NONE: u8 = 0;
+pub const FILTER_MODE: u8 = 1 << 0;
+pub const FILTER_KEYWORD: u8 = 1 << 1;
+pub const FILTER_COLOR: u8 = 1 << 2;
+pub const FILTER_DENSITY: u8 = 1 << 3;
+
+/// 输入标记位（`DanmakuNativeInput.flags`）。
+pub const INPUT_FLAG_HAS_OUTLINE: u8 = 1 << 0;
+pub const INPUT_FLAG_IS_REALTIME: u8 = 1 << 1;
+pub const INPUT_FLAG_ALLOW_DENSITY: u8 = 1 << 2;
+pub const INPUT_FLAG_NO_MERGE: u8 = 1 << 3;
+
+/// 64 位整数快速哈希器（输入已是 `u64` 哈希或颜色值，用 SplitMix64 一步混淆即可，零 SipHash 开销）。
+#[derive(Default)]
+struct FastU64Hasher {
+    state: u64,
+}
+
+impl Hasher for FastU64Hasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut x = self.state;
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        self.state = self.state.wrapping_add(h);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.state = i;
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.state = i as u64;
+    }
+}
+
+type FastHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FastU64Hasher>>;
+type FastHashSet<K> = HashSet<K, BuildHasherDefault<FastU64Hasher>>;
+
+/// 跨边界弹幕输入结构（48 字节，8 字节对齐）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DanmakuNativeInput {
+    pub id: u64,
+    pub text_hash: u64,
+    pub source_index: u32,
+    pub start_ms: u32,
+    pub duration_ms: u32,
+    pub color: u32,
+    pub font_size: f32,
+    pub measured_width: f32,
+    pub measured_height: f32,
+    pub mode: u8,
+    pub flags: u8,
+    pub _pad: [u8; 2],
+}
+
+const _: () = assert!(core::mem::size_of::<DanmakuNativeInput>() == 48);
+const _: () = assert!(core::mem::align_of::<DanmakuNativeInput>() == 8);
+
+/// 批量去重排序输出条目（16 字节，4 字节对齐）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DanmakuBatchResult {
+    pub source_index: u32,
+    pub start_ms: u32,
+    pub duplicate_count: u32,
+    pub mode: u8,
+    pub _pad: [u8; 3],
+}
+
+const _: () = assert!(core::mem::size_of::<DanmakuBatchResult>() == 16);
+const _: () = assert!(core::mem::align_of::<DanmakuBatchResult>() == 4);
+
+/// 引擎配置参数（48 字节，4 字节对齐）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DanmakuEngineConfig {
+    pub viewport_width: f32,
+    pub viewport_height: f32,
+    pub rolling_area_ratio: f32,
+    pub rolling_speed: f32,
+    pub font_size_scale: f32,
+    pub text_opacity: f32,
+    pub lane_height: f32,
+    pub rolling_duration_ms: u32,
+    pub static_duration_ms: u32,
+    pub rolling_density: i32,
+    pub enable_rolling: u8,
+    pub enable_top: u8,
+    pub enable_bottom: u8,
+    pub enable_reverse: u8,
+    pub enable_advanced: u8,
+    pub filter_colorful: u8,
+    pub _pad: [u8; 2],
+}
+
+impl Default for DanmakuEngineConfig {
+    fn default() -> Self {
+        Self {
+            viewport_width: 1920.0,
+            viewport_height: 1080.0,
+            rolling_area_ratio: 1.0,
+            rolling_speed: 6.0,
+            font_size_scale: 1.0,
+            text_opacity: 0.8,
+            lane_height: 0.0,
+            rolling_duration_ms: 8000,
+            static_duration_ms: 4000,
+            rolling_density: -1,
+            enable_rolling: 1,
+            enable_top: 1,
+            enable_bottom: 1,
+            enable_reverse: 1,
+            enable_advanced: 1,
+            filter_colorful: 0,
+            _pad: [0; 2],
+        }
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<DanmakuEngineConfig>() == 48);
+const _: () = assert!(core::mem::align_of::<DanmakuEngineConfig>() == 4);
+
+/// 可见窗口渲染指令输出（32 字节，4 字节对齐）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DanmakuRenderCommand {
+    pub source_index: u32,
+    pub track_index: i32,
+    pub x: f32,
+    pub y: f32,
+    pub alpha: f32,
+    pub width: f32,
+    pub height: f32,
+    pub mode: u8,
+    pub visible: u8,
+    pub _pad: [u8; 2],
+}
+
+const _: () = assert!(core::mem::size_of::<DanmakuRenderCommand>() == 32);
+const _: () = assert!(core::mem::align_of::<DanmakuRenderCommand>() == 4);
+
+/// 高级弹幕轨迹与透明度插值输入参数（64 字节，8 字节对齐，无隐式填充）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AdvancedDanmakuParams {
+    pub duration_ms: u64,
+    pub trans_duration_ms: u64,
+    pub trans_delay_ms: u64,
+    pub alpha_duration_ms: u64,
+    pub alpha_delay_ms: u64,
+    pub start_x: f32,
+    pub start_y: f32,
+    pub end_x: f32,
+    pub end_y: f32,
+    pub start_alpha: f32,
+    pub end_alpha: f32,
+}
+
+const _: () = assert!(core::mem::size_of::<AdvancedDanmakuParams>() == 64);
+const _: () = assert!(core::mem::align_of::<AdvancedDanmakuParams>() == 8);
+
+/// 高级弹幕插值输出状态（16 字节，4 字节对齐）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AdvancedDanmakuState {
+    pub x: f32,
+    pub y: f32,
+    pub alpha: f32,
+    pub visible: u8,
+    pub _pad: [u8; 3],
+}
+
+const _: () = assert!(core::mem::size_of::<AdvancedDanmakuState>() == 16);
+const _: () = assert!(core::mem::align_of::<AdvancedDanmakuState>() == 4);
+
+/// SoA（Structure-of-Arrays）紧凑弹幕存储，保证按时间查询与轨道分配的缓存局部性。
+#[derive(Default)]
+struct DanmakuStore {
+    id: Vec<u64>,
+    text_hash: Vec<u64>,
+    source_index: Vec<u32>,
+    start_ms: Vec<u32>,
+    duration_ms: Vec<u32>,
+    effective_duration_ms: Vec<u32>,
+    end_ms: Vec<u32>,
+    duplicate_count: Vec<u32>,
+    color: Vec<u32>,
+    font_size: Vec<f32>,
+    measured_width: Vec<f32>,
+    measured_height: Vec<f32>,
+    mode: Vec<u8>,
+    flags: Vec<u8>,
+    filter_flags: Vec<u8>,
+    track_index: Vec<i32>,
+    advanced_params: FastHashMap<u32, AdvancedDanmakuParams>,
+}
+
+impl DanmakuStore {
+    fn clear(&mut self) {
+        self.id.clear();
+        self.text_hash.clear();
+        self.source_index.clear();
+        self.start_ms.clear();
+        self.duration_ms.clear();
+        self.effective_duration_ms.clear();
+        self.end_ms.clear();
+        self.duplicate_count.clear();
+        self.color.clear();
+        self.font_size.clear();
+        self.measured_width.clear();
+        self.measured_height.clear();
+        self.mode.clear();
+        self.flags.clear();
+        self.filter_flags.clear();
+        self.track_index.clear();
+        self.advanced_params.clear();
+    }
+
+    fn reserve_exact_clean(&mut self, cap: usize) {
+        self.clear();
+        self.id.reserve(cap);
+        self.text_hash.reserve(cap);
+        self.source_index.reserve(cap);
+        self.start_ms.reserve(cap);
+        self.duration_ms.reserve(cap);
+        self.effective_duration_ms.reserve(cap);
+        self.end_ms.reserve(cap);
+        self.duplicate_count.reserve(cap);
+        self.color.reserve(cap);
+        self.font_size.reserve(cap);
+        self.measured_width.reserve(cap);
+        self.measured_height.reserve(cap);
+        self.mode.reserve(cap);
+        self.flags.reserve(cap);
+        self.filter_flags.reserve(cap);
+        self.track_index.reserve(cap);
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.start_ms.len()
+    }
+
+    #[inline]
+    fn push(&mut self, item: &DanmakuNativeInput, duplicate_count: u32) {
+        self.id.push(item.id);
+        self.text_hash.push(item.text_hash);
+        self.source_index.push(item.source_index);
+        self.start_ms.push(item.start_ms);
+        self.duration_ms.push(item.duration_ms);
+        self.effective_duration_ms.push(item.duration_ms);
+        self.end_ms.push(item.start_ms.saturating_add(item.duration_ms));
+        self.duplicate_count.push(duplicate_count);
+        self.color.push(item.color & 0x00FF_FFFF);
+        self.font_size.push(item.font_size);
+        self.measured_width.push(item.measured_width);
+        self.measured_height.push(item.measured_height);
+        self.mode.push(item.mode);
+        self.flags.push(item.flags);
+        self.filter_flags.push(FILTER_NONE);
+        self.track_index.push(-1);
+    }
+}
+
+/// 轨道占位状态：记录该轨道最后一条弹幕的退出时间与入场完毕时间。
+#[derive(Clone, Copy, Debug, Default)]
+struct RollingLaneState {
+    /// 上一条弹幕尾部完全进入屏幕（含水平间距）的最早可放置时间戳（ms）。
+    tail_entered_ms: u32,
+    /// 上一条弹幕尾部离开屏幕的时间戳（ms）。
+    exit_ms: u32,
+}
+
+/// 持久化原生弹幕计算引擎（不透明 FFI 句柄）。
+pub struct BiliDanmakuEngine {
+    store: DanmakuStore,
+    config: DanmakuEngineConfig,
+    blocked_keywords: FastHashSet<u64>,
+    blocked_colors: FastHashSet<u32>,
+    max_duration_ms: u32,
+    last_seek_ms: u32,
+    rolling_lanes: Vec<RollingLaneState>,
+    reverse_lanes: Vec<RollingLaneState>,
+    top_release_ms: Vec<u32>,
+    bottom_release_ms: Vec<u32>,
+}
+
+impl Default for BiliDanmakuEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BiliDanmakuEngine {
+    pub fn new() -> Self {
+        Self {
+            store: DanmakuStore::default(),
+            config: DanmakuEngineConfig::default(),
+            blocked_keywords: FastHashSet::default(),
+            blocked_colors: FastHashSet::default(),
+            max_duration_ms: 0,
+            last_seek_ms: 0,
+            rolling_lanes: Vec::new(),
+            reverse_lanes: Vec::new(),
+            top_release_ms: Vec::new(),
+            bottom_release_ms: Vec::new(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.store.clear();
+        self.max_duration_ms = 0;
+        self.last_seek_ms = 0;
+        self.rolling_lanes.clear();
+        self.reverse_lanes.clear();
+        self.top_release_ms.clear();
+        self.bottom_release_ms.clear();
+    }
+
+    /// 装载批量弹幕：按 `(start_ms, id, source_index)` 排序并在 20,000ms 滑动窗口内 O(n) 合并重复弹幕。
+    pub fn load_batch(&mut self, items: &[DanmakuNativeInput], merge_duplicates: bool) -> usize {
+        self.store.clear();
+        self.max_duration_ms = 0;
+        if items.is_empty() {
+            return 0;
+        }
+
+        SCRATCH_INPUT.with(|scratch| {
+            let mut sorted = scratch.borrow_mut();
+            sorted.clear();
+            sorted.extend_from_slice(items);
+            sorted.sort_unstable_by_key(|x| (x.start_ms, x.id, x.source_index));
+
+            self.store.reserve_exact_clean(sorted.len());
+
+            if !merge_duplicates {
+                for item in sorted.iter() {
+                    self.store.push(item, 1);
+                }
+            } else {
+                let mut last_rep: FastHashMap<u64, usize> =
+                    FastHashMap::with_capacity_and_hasher(sorted.len().min(8192), Default::default());
+
+                for item in sorted.iter() {
+                    if is_mergeable_mode(item.mode) && (item.flags & INPUT_FLAG_NO_MERGE) == 0 {
+                        if let Some(&rep_idx) = last_rep.get(&item.text_hash) {
+                            let rep_start = self.store.start_ms[rep_idx];
+                            if item.start_ms.saturating_sub(rep_start) <= DUPLICATE_MERGE_WINDOW_MS {
+                                self.store.duplicate_count[rep_idx] =
+                                    self.store.duplicate_count[rep_idx].saturating_add(1);
+                                continue;
+                            }
+                        }
+                        let out_idx = self.store.len();
+                        self.store.push(item, 1);
+                        last_rep.insert(item.text_hash, out_idx);
+                    } else {
+                        self.store.push(item, 1);
+                    }
+                }
+            }
+        });
+
+        self.apply_filters_and_durations();
+        self.rebuild_tracks(self.last_seek_ms);
+        self.store.len()
+    }
+
+    pub fn set_config(
+        &mut self,
+        config: DanmakuEngineConfig,
+        keyword_hashes: &[u64],
+        blocked_colors: &[u32],
+    ) {
+        self.config = config;
+        self.blocked_keywords.clear();
+        for &h in keyword_hashes {
+            self.blocked_keywords.insert(h);
+        }
+        self.blocked_colors.clear();
+        for &c in blocked_colors {
+            self.blocked_colors.insert(c & 0x00FF_FFFF);
+        }
+        self.apply_filters_and_durations();
+    }
+
+    /// 计算每条弹幕的过滤标记位、有效显示尺寸与生命周期。
+    fn apply_filters_and_durations(&mut self) {
+        let n = self.store.len();
+        let viewport_w = self.config.viewport_width.max(1.0);
+        let speed_factor = (self.config.rolling_speed / 6.0).clamp(0.1, 10.0);
+        let base_rolling_ms = if self.config.rolling_duration_ms > 0 {
+            self.config.rolling_duration_ms as f32
+        } else {
+            8000.0
+        } / speed_factor;
+        let static_ms = if self.config.static_duration_ms > 0 {
+            self.config.static_duration_ms
+        } else {
+            4000
+        };
+
+        let mut max_dur = 0u32;
+        for i in 0..n {
+            let mode = self.store.mode[i];
+            let mut f = FILTER_NONE;
+
+            let mode_ok = match mode {
+                MODE_ROLLING => self.config.enable_rolling != 0,
+                MODE_TOP => self.config.enable_top != 0,
+                MODE_BOTTOM => self.config.enable_bottom != 0,
+                MODE_REVERSE_ROLLING => self.config.enable_reverse != 0,
+                MODE_ADVANCED => self.config.enable_advanced != 0,
+                _ => false,
+            };
+            if !mode_ok {
+                f |= FILTER_MODE;
+            }
+
+            if !self.blocked_keywords.is_empty()
+                && self.blocked_keywords.contains(&self.store.text_hash[i])
+            {
+                f |= FILTER_KEYWORD;
+            }
+
+            let color = self.store.color[i];
+            if (self.config.filter_colorful != 0 && color != 0x00FF_FFFF)
+                || (!self.blocked_colors.is_empty() && self.blocked_colors.contains(&color))
+            {
+                f |= FILTER_COLOR;
+            }
+
+            self.store.filter_flags[i] = f;
+
+            let eff_dur = if self.store.duration_ms[i] > 0 {
+                self.store.duration_ms[i]
+            } else {
+                match mode {
+                    MODE_ROLLING | MODE_REVERSE_ROLLING => {
+                        let w = self.effective_width(i);
+                        let ms = base_rolling_ms * ((viewport_w + w) / viewport_w);
+                        (ms.round() as u32).max(500)
+                    }
+                    MODE_TOP | MODE_BOTTOM => static_ms,
+                    _ => static_ms,
+                }
+            };
+
+            self.store.effective_duration_ms[i] = eff_dur;
+            self.store.end_ms[i] = self.store.start_ms[i].saturating_add(eff_dur);
+            if eff_dur > max_dur {
+                max_dur = eff_dur;
+            }
+        }
+        self.max_duration_ms = max_dur;
+    }
+
+    #[inline]
+    fn effective_width(&self, idx: usize) -> f32 {
+        let w = self.store.measured_width[idx];
+        if w > 0.0 && w.is_finite() {
+            w
+        } else {
+            let fs = self.store.font_size[idx].max(12.0) * self.config.font_size_scale.max(0.5);
+            fs * 5.0
+        }
+    }
+
+    #[inline]
+    fn effective_height(&self, idx: usize) -> f32 {
+        let h = self.store.measured_height[idx];
+        if h > 0.0 && h.is_finite() {
+            h
+        } else {
+            self.lane_height()
+        }
+    }
+
+    #[inline]
+    fn lane_height(&self) -> f32 {
+        if self.config.lane_height > 0.0 && self.config.lane_height.is_finite() {
+            self.config.lane_height
+        } else {
+            (25.0 * self.config.font_size_scale.clamp(0.5, 4.0)) + 6.0
+        }
+    }
+
+    /// 从 `seek_ms` 开始重新分配各轨道，跳过已在 `seek_ms` 之前结束的历史弹幕。
+    pub fn rebuild_tracks(&mut self, seek_ms: u32) -> usize {
+        self.last_seek_ms = seek_ms;
+        let n = self.store.len();
+        if n == 0 {
+            return 0;
+        }
+
+        // 先清除旧轨道分配与密度过滤位
+        for i in 0..n {
+            self.store.track_index[i] = -1;
+            self.store.filter_flags[i] &= !FILTER_DENSITY;
+        }
+
+        let viewport_w = self.config.viewport_width.max(1.0);
+        let viewport_h = self.config.viewport_height.max(1.0);
+        let lane_h = self.lane_height();
+        let total_lanes = ((viewport_h / lane_h).floor() as usize).max(1);
+
+        let ratio = self.config.rolling_area_ratio.clamp(0.0, 1.0);
+        let rolling_lane_count = if ratio <= 0.0 {
+            0
+        } else {
+            ((total_lanes as f32 * ratio).ceil() as usize).clamp(1, total_lanes)
+        };
+        let static_lane_count = rolling_lane_count.max(1);
+
+        self.rolling_lanes.clear();
+        self.rolling_lanes
+            .resize(rolling_lane_count, RollingLaneState::default());
+        self.reverse_lanes.clear();
+        self.reverse_lanes
+            .resize(rolling_lane_count, RollingLaneState::default());
+        self.top_release_ms.clear();
+        self.top_release_ms.resize(static_lane_count, 0);
+        self.bottom_release_ms.clear();
+        self.bottom_release_ms.resize(static_lane_count, 0);
+
+        let min_start = seek_ms.saturating_sub(self.max_duration_ms);
+        let start_idx = self.store.start_ms.partition_point(|&s| s < min_start);
+
+        // 可选同屏滚动密度上限（`rolling_density > 0` 时启用滑动窗口活跃计数）
+        let density_cap = if self.config.rolling_density > 0 {
+            Some(self.config.rolling_density as usize)
+        } else {
+            None
+        };
+        let mut active_rolling_ends: Vec<u32> = Vec::new();
+        let mut assigned_count = 0usize;
+        const HORIZONTAL_GAP_PX: f32 = 16.0;
+
+        for i in start_idx..n {
+            if self.store.end_ms[i] <= seek_ms {
+                continue;
+            }
+            if (self.store.filter_flags[i] & !FILTER_DENSITY) != 0 {
+                continue;
+            }
+
+            let start_ms = self.store.start_ms[i];
+            let dur_ms = self.store.effective_duration_ms[i].max(1);
+            let end_ms = self.store.end_ms[i];
+            let mode = self.store.mode[i];
+
+            match mode {
+                MODE_ROLLING | MODE_REVERSE_ROLLING => {
+                    if rolling_lane_count == 0 {
+                        self.store.filter_flags[i] |= FILTER_DENSITY;
+                        continue;
+                    }
+
+                    if let Some(cap) = density_cap {
+                        active_rolling_ends.retain(|&e| e > start_ms);
+                        if active_rolling_ends.len() >= cap
+                            && (self.store.flags[i] & INPUT_FLAG_IS_REALTIME) == 0
+                        {
+                            self.store.filter_flags[i] |= FILTER_DENSITY;
+                            continue;
+                        }
+                    }
+
+                    let w = self.effective_width(i);
+                    let w_with_gap = w + HORIZONTAL_GAP_PX;
+                    let transit_only_ms = ((dur_ms as f64) * (viewport_w as f64)
+                        / ((viewport_w + w) as f64))
+                        .round() as u32;
+                    let tail_enter_offset_ms = ((dur_ms as f64) * (w_with_gap as f64)
+                        / ((viewport_w + w) as f64))
+                        .round() as u32;
+
+                    let lanes = if mode == MODE_ROLLING {
+                        &mut self.rolling_lanes
+                    } else {
+                        &mut self.reverse_lanes
+                    };
+
+                    let mut chosen: Option<usize> = None;
+                    for (lane_idx, lane) in lanes.iter().enumerate() {
+                        // 条件 1：前一条尾部已完全进入画布（含间距）；
+                        // 条件 2：当前这条弹幕头到达对岸之前追不上前一条尾部。
+                        if start_ms >= lane.tail_entered_ms
+                            && start_ms.saturating_add(transit_only_ms) >= lane.exit_ms
+                        {
+                            chosen = Some(lane_idx);
+                            break;
+                        }
+                    }
+
+                    if let Some(lane_idx) = chosen {
+                        lanes[lane_idx] = RollingLaneState {
+                            tail_entered_ms: start_ms.saturating_add(tail_enter_offset_ms),
+                            exit_ms: end_ms,
+                        };
+                        self.store.track_index[i] = lane_idx as i32;
+                        assigned_count += 1;
+                        if density_cap.is_some() {
+                            active_rolling_ends.push(end_ms);
+                        }
+                    } else {
+                        self.store.filter_flags[i] |= FILTER_DENSITY;
+                    }
+                }
+                MODE_TOP => {
+                    let mut chosen = None;
+                    for (lane_idx, &release) in self.top_release_ms.iter().enumerate() {
+                        if release <= start_ms {
+                            chosen = Some(lane_idx);
+                            break;
+                        }
+                    }
+                    if let Some(lane_idx) = chosen {
+                        self.top_release_ms[lane_idx] = end_ms;
+                        self.store.track_index[i] = lane_idx as i32;
+                        assigned_count += 1;
+                    } else {
+                        self.store.filter_flags[i] |= FILTER_DENSITY;
+                    }
+                }
+                MODE_BOTTOM => {
+                    let mut chosen = None;
+                    for (lane_idx, &release) in self.bottom_release_ms.iter().enumerate() {
+                        if release <= start_ms {
+                            chosen = Some(lane_idx);
+                            break;
+                        }
+                    }
+                    if let Some(lane_idx) = chosen {
+                        self.bottom_release_ms[lane_idx] = end_ms;
+                        self.store.track_index[i] = lane_idx as i32;
+                        assigned_count += 1;
+                    } else {
+                        self.store.filter_flags[i] |= FILTER_DENSITY;
+                    }
+                }
+                MODE_ADVANCED => {
+                    self.store.track_index[i] = 0;
+                    assigned_count += 1;
+                }
+                _ => {}
+            }
+        }
+
+        assigned_count
+    }
+
+    /// 二分查找当前时刻 `current_ms` 可见窗口，输出 `DanmakuRenderCommand` 列表。
+    pub fn query_visible(
+        &self,
+        current_ms: u32,
+        output: &mut [DanmakuRenderCommand],
+    ) -> Result<usize, i64> {
+        let n = self.store.len();
+        if n == 0 {
+            return Ok(0);
+        }
+
+        let hi = self.store.start_ms.partition_point(|&s| s <= current_ms);
+        let min_start = current_ms.saturating_sub(self.max_duration_ms);
+        let lo = self.store.start_ms[..hi].partition_point(|&s| s < min_start);
+
+        let viewport_w = self.config.viewport_width.max(1.0);
+        let viewport_h = self.config.viewport_height.max(1.0);
+        let lane_h = self.lane_height();
+        let opacity = self.config.text_opacity.clamp(0.0, 1.0);
+
+        let mut written = 0usize;
+        for i in lo..hi {
+            if self.store.filter_flags[i] != 0 {
+                continue;
+            }
+            if current_ms >= self.store.end_ms[i] {
+                continue;
+            }
+            let track = self.store.track_index[i];
+            if track < 0 {
+                continue;
+            }
+
+            let start_ms = self.store.start_ms[i];
+            let dur_ms = self.store.effective_duration_ms[i].max(1);
+            let elapsed_ms = (current_ms - start_ms) as f32;
+            let progress = (elapsed_ms / dur_ms as f32).clamp(0.0, 1.0);
+            let w = self.effective_width(i);
+            let h = self.effective_height(i);
+            let mode = self.store.mode[i];
+
+            let (x, y, alpha, visible) = match mode {
+                MODE_ROLLING => {
+                    let x = viewport_w - (viewport_w + w) * progress;
+                    let y = track as f32 * lane_h;
+                    (x, y, opacity, 1u8)
+                }
+                MODE_REVERSE_ROLLING => {
+                    let x = -w + (viewport_w + w) * progress;
+                    let y = track as f32 * lane_h;
+                    (x, y, opacity, 1u8)
+                }
+                MODE_TOP => {
+                    let x = (viewport_w - w) * 0.5;
+                    let y = track as f32 * lane_h;
+                    (x, y, opacity, 1u8)
+                }
+                MODE_BOTTOM => {
+                    let x = (viewport_w - w) * 0.5;
+                    let y = (viewport_h - (track + 1) as f32 * lane_h).max(0.0);
+                    (x, y, opacity, 1u8)
+                }
+                MODE_ADVANCED => {
+                    if let Some(adv) = self.store.advanced_params.get(&(i as u32)) {
+                        let st = eval_advanced_inner(adv, elapsed_ms as f64);
+                        let px = if adv.start_x <= 1.0 && adv.end_x <= 1.0 {
+                            st.x * viewport_w
+                        } else {
+                            st.x
+                        };
+                        let py = if adv.start_y <= 1.0 && adv.end_y <= 1.0 {
+                            st.y * viewport_h
+                        } else {
+                            st.y
+                        };
+                        (px, py, (st.alpha * opacity).clamp(0.0, 1.0), st.visible)
+                    } else {
+                        (0.0, 0.0, opacity, 1u8)
+                    }
+                }
+                _ => continue,
+            };
+
+            if visible == 0 {
+                continue;
+            }
+
+            if written >= output.len() {
+                return Err(ERR_CAPACITY);
+            }
+
+            output[written] = DanmakuRenderCommand {
+                source_index: self.store.source_index[i],
+                track_index: track,
+                x,
+                y,
+                alpha,
+                width: w,
+                height: h,
+                mode,
+                visible,
+                _pad: [0; 2],
+            };
+            written += 1;
+        }
+
+        Ok(written)
+    }
+}
+
+#[inline]
+fn is_mergeable_mode(mode: u8) -> bool {
+    mode == MODE_ROLLING || mode == MODE_TOP || mode == MODE_BOTTOM
+}
+
+thread_local! {
+    static SCRATCH_INPUT: RefCell<Vec<DanmakuNativeInput>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 无状态批量排序 + 20,000ms 滑动窗口去重合并。
+pub fn merge_duplicates_sorted_into(
+    items: &[DanmakuNativeInput],
+    merge_duplicates: bool,
+    output: &mut [DanmakuBatchResult],
+) -> Result<usize, i64> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+
+    SCRATCH_INPUT.with(|scratch| {
+        let mut sorted = scratch.borrow_mut();
+        sorted.clear();
+        sorted.extend_from_slice(items);
+        sorted.sort_unstable_by_key(|x| (x.start_ms, x.id, x.source_index));
+
+        if !merge_duplicates {
+            if sorted.len() > output.len() {
+                return Err(ERR_CAPACITY);
+            }
+            for (i, item) in sorted.iter().enumerate() {
+                output[i] = DanmakuBatchResult {
+                    source_index: item.source_index,
+                    start_ms: item.start_ms,
+                    duplicate_count: 1,
+                    mode: item.mode,
+                    _pad: [0; 3],
+                };
+            }
+            return Ok(sorted.len());
+        }
+
+        let mut last_rep: FastHashMap<u64, usize> =
+            FastHashMap::with_capacity_and_hasher(sorted.len().min(8192), Default::default());
+        let mut written = 0usize;
+
+        for item in sorted.iter() {
+            if is_mergeable_mode(item.mode) && (item.flags & INPUT_FLAG_NO_MERGE) == 0 {
+                if let Some(&rep_idx) = last_rep.get(&item.text_hash) {
+                    let rep_start = output[rep_idx].start_ms;
+                    if item.start_ms.saturating_sub(rep_start) <= DUPLICATE_MERGE_WINDOW_MS {
+                        output[rep_idx].duplicate_count =
+                            output[rep_idx].duplicate_count.saturating_add(1);
+                        continue;
+                    }
+                }
+                if written >= output.len() {
+                    return Err(ERR_CAPACITY);
+                }
+                output[written] = DanmakuBatchResult {
+                    source_index: item.source_index,
+                    start_ms: item.start_ms,
+                    duplicate_count: 1,
+                    mode: item.mode,
+                    _pad: [0; 3],
+                };
+                last_rep.insert(item.text_hash, written);
+                written += 1;
+            } else {
+                if written >= output.len() {
+                    return Err(ERR_CAPACITY);
+                }
+                output[written] = DanmakuBatchResult {
+                    source_index: item.source_index,
+                    start_ms: item.start_ms,
+                    duplicate_count: 1,
+                    mode: item.mode,
+                    _pad: [0; 3],
+                };
+                written += 1;
+            }
+        }
+
+        Ok(written)
+    })
+}
+
+/// 密度曲线分桶：统计有效弹幕落在各 `bucket_ms` 桶中的数量，返回有效桶数（`last_bucket + 1`）。
+pub fn compute_density_buckets(
+    start_ms: &[u32],
+    bucket_ms: u32,
+    max_supported_ms: u32,
+    buckets_out: &mut [u32],
+) -> Result<(usize, u32), i64> {
+    if bucket_ms == 0 {
+        return Err(ERR_INVALID_ARG);
+    }
+    if start_ms.is_empty() {
+        return Ok((0, 0));
+    }
+
+    let max_bucket_count = (max_supported_ms / bucket_ms) as usize + 1;
+    let zero_len = buckets_out.len().min(max_bucket_count);
+    buckets_out[..zero_len].fill(0);
+
+    let mut last_bucket: isize = -1;
+    let mut total: u32 = 0;
+
+    for &ms in start_ms {
+        if ms > max_supported_ms {
+            continue;
+        }
+        let bucket = (ms / bucket_ms) as usize;
+        if bucket >= buckets_out.len() {
+            return Err(ERR_CAPACITY);
+        }
+        buckets_out[bucket] = buckets_out[bucket].saturating_add(1);
+        total = total.saturating_add(1);
+        if bucket as isize > last_bucket {
+            last_bucket = bucket as isize;
+        }
+    }
+
+    let active_buckets = if last_bucket < 0 {
+        0
+    } else {
+        (last_bucket + 1) as usize
+    };
+    Ok((active_buckets, total))
+}
+
+/// 高级弹幕平移与透明度线性插值。
+#[inline]
+pub fn eval_advanced_inner(params: &AdvancedDanmakuParams, elapsed_ms: f64) -> AdvancedDanmakuState {
+    if !elapsed_ms.is_finite() || elapsed_ms < 0.0 || params.duration_ms == 0 {
+        return AdvancedDanmakuState {
+            x: params.start_x,
+            y: params.start_y,
+            alpha: 0.0,
+            visible: 0,
+            _pad: [0; 3],
+        };
+    }
+
+    if elapsed_ms >= params.duration_ms as f64 {
+        return AdvancedDanmakuState {
+            x: params.end_x,
+            y: params.end_y,
+            alpha: 0.0,
+            visible: 0,
+            _pad: [0; 3],
+        };
+    }
+
+    let trans_delay = params.trans_delay_ms as f64;
+    let t_pos = if elapsed_ms <= trans_delay {
+        0.0f64
+    } else if params.trans_duration_ms == 0 {
+        1.0f64
+    } else {
+        ((elapsed_ms - trans_delay) / params.trans_duration_ms as f64).clamp(0.0, 1.0)
+    };
+
+    let alpha_delay = params.alpha_delay_ms as f64;
+    let t_alpha = if elapsed_ms <= alpha_delay {
+        0.0f64
+    } else if params.alpha_duration_ms == 0 {
+        1.0f64
+    } else {
+        ((elapsed_ms - alpha_delay) / params.alpha_duration_ms as f64).clamp(0.0, 1.0)
+    };
+
+    let x = params.start_x + (params.end_x - params.start_x) * (t_pos as f32);
+    let y = params.start_y + (params.end_y - params.start_y) * (t_pos as f32);
+    let alpha = (params.start_alpha + (params.end_alpha - params.start_alpha) * (t_alpha as f32))
+        .clamp(0.0, 1.0);
+
+    AdvancedDanmakuState {
+        x,
+        y,
+        alpha,
+        visible: 1,
+        _pad: [0; 3],
+    }
+}
+
+#[inline]
+fn guard<F: FnOnce() -> i64>(body: F) -> i64 {
+    match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(code) => code,
+        Err(_) => ERR_PANIC,
+    }
+}
+
+#[inline]
+fn guard_ptr<T, F: FnOnce() -> *mut T>(body: F) -> *mut T {
+    match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(ptr) => ptr,
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+/// 弹幕引擎子模块 ABI 版本。
+#[no_mangle]
+pub extern "C" fn bili_danmaku_abi_version() -> u32 {
+    1
+}
+
+/// 创建持久化弹幕计算引擎实例；调用方负责在结束时调用 [`bili_danmaku_engine_destroy`]。
+#[no_mangle]
+pub extern "C" fn bili_danmaku_engine_create() -> *mut BiliDanmakuEngine {
+    guard_ptr(|| Box::into_raw(Box::new(BiliDanmakuEngine::new())))
+}
+
+/// 销毁弹幕计算引擎实例（允许传 null，安全空操作）。
+///
+/// # Safety
+/// `engine` 必须是由 [`bili_danmaku_engine_create`] 返回的有效指针或 null，且不得重复释放。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_destroy(engine: *mut BiliDanmakuEngine) {
+    if engine.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        drop(Box::from_raw(engine));
+    }));
+}
+
+/// 清空引擎内全部弹幕与轨道状态。
+///
+/// # Safety
+/// `engine` 必须指向有效的 [`BiliDanmakuEngine`]。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_clear(engine: *mut BiliDanmakuEngine) -> i64 {
+    if engine.is_null() {
+        return ERR_NULL;
+    }
+    guard(|| {
+        (*engine).clear();
+        0
+    })
+}
+
+/// 返回当前引擎内保留的弹幕总数。
+///
+/// # Safety
+/// `engine` 必须指向有效的 [`BiliDanmakuEngine`]。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_item_count(engine: *const BiliDanmakuEngine) -> i64 {
+    if engine.is_null() {
+        return ERR_NULL;
+    }
+    guard(|| (*engine).store.len() as i64)
+}
+
+/// 装载一批弹幕到持久化引擎：排序、可选 20s 去重合并、过滤并初始化轨道。
+///
+/// # Safety
+/// `engine` 必须有效；当 `len > 0` 时 `items` 必须指向至少 `len` 个 [`DanmakuNativeInput`]。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_load_batch(
+    engine: *mut BiliDanmakuEngine,
+    items: *const DanmakuNativeInput,
+    len: usize,
+    merge_duplicates: u8,
+) -> i64 {
+    if engine.is_null() || (len > 0 && items.is_null()) {
+        return ERR_NULL;
+    }
+    let slice = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(items, len)
+    };
+    guard(|| (*engine).load_batch(slice, merge_duplicates != 0) as i64)
+}
+
+/// 更新引擎配置（画布尺寸、速度、区域比例、密度、启用模式、屏蔽关键词哈希与屏蔽颜色）。
+///
+/// # Safety
+/// `engine` 与 `config` 必须非空；当长度 > 0 时对应指针必须有效。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_set_config(
+    engine: *mut BiliDanmakuEngine,
+    config: *const DanmakuEngineConfig,
+    keyword_hashes: *const u64,
+    keyword_len: usize,
+    blocked_colors: *const u32,
+    blocked_color_len: usize,
+) -> i64 {
+    if engine.is_null()
+        || config.is_null()
+        || (keyword_len > 0 && keyword_hashes.is_null())
+        || (blocked_color_len > 0 && blocked_colors.is_null())
+    {
+        return ERR_NULL;
+    }
+    let kw = if keyword_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(keyword_hashes, keyword_len)
+    };
+    let colors = if blocked_color_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(blocked_colors, blocked_color_len)
+    };
+    guard(|| {
+        (*engine).set_config(*config, kw, colors);
+        0
+    })
+}
+
+/// 为引擎内已排序条目附加高级弹幕插值参数（按 `item_indices` 指定存储索引）。
+///
+/// # Safety
+/// `engine` 必须有效；当 `len > 0` 时 `item_indices` 与 `params` 必须指向至少 `len` 个元素。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_set_advanced_params(
+    engine: *mut BiliDanmakuEngine,
+    item_indices: *const u32,
+    params: *const AdvancedDanmakuParams,
+    len: usize,
+) -> i64 {
+    if engine.is_null() || (len > 0 && (item_indices.is_null() || params.is_null())) {
+        return ERR_NULL;
+    }
+    if len == 0 {
+        return 0;
+    }
+    let idx_slice = slice::from_raw_parts(item_indices, len);
+    let param_slice = slice::from_raw_parts(params, len);
+    guard(|| {
+        let eng = &mut *engine;
+        let total = eng.store.len();
+        for (&idx, &p) in idx_slice.iter().zip(param_slice.iter()) {
+            if (idx as usize) < total {
+                eng.store.advanced_params.insert(idx, p);
+            }
+        }
+        0
+    })
+}
+
+/// 从 `seek_ms` 重建弹幕轨道并返回成功分配轨道的条目数。
+///
+/// # Safety
+/// `engine` 必须有效。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_rebuild_tracks(
+    engine: *mut BiliDanmakuEngine,
+    seek_ms: u32,
+) -> i64 {
+    if engine.is_null() {
+        return ERR_NULL;
+    }
+    guard(|| (*engine).rebuild_tracks(seek_ms) as i64)
+}
+
+/// Seek 到目标时间戳并重建当前时间窗口及后续轨道（与 [`bili_danmaku_engine_rebuild_tracks`] 等价）。
+///
+/// # Safety
+/// `engine` 必须有效。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_seek(
+    engine: *mut BiliDanmakuEngine,
+    seek_ms: u32,
+) -> i64 {
+    bili_danmaku_engine_rebuild_tracks(engine, seek_ms)
+}
+
+/// 查询 `current_ms` 时刻的可见弹幕并输出平铺 [`DanmakuRenderCommand`] 缓冲区。
+///
+/// # Safety
+/// `engine` 必须有效；当 `output_cap > 0` 时 `output` 必须指向至少 `output_cap` 个可写元素。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_query_visible(
+    engine: *const BiliDanmakuEngine,
+    current_ms: u32,
+    output: *mut DanmakuRenderCommand,
+    output_cap: usize,
+) -> i64 {
+    if engine.is_null() || (output_cap > 0 && output.is_null()) {
+        return ERR_NULL;
+    }
+    let out = if output_cap == 0 {
+        &mut []
+    } else {
+        slice::from_raw_parts_mut(output, output_cap)
+    };
+    guard(|| match (*engine).query_visible(current_ms, out) {
+        Ok(n) => n as i64,
+        Err(code) => code,
+    })
+}
+
+/// 读取引擎内已去重排序的结果条目（用于验证或托管侧同步构建）。
+///
+/// # Safety
+/// `engine` 必须有效；当 `output_cap > 0` 时 `output` 必须指向至少 `output_cap` 个元素。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_get_items(
+    engine: *const BiliDanmakuEngine,
+    output: *mut DanmakuBatchResult,
+    output_cap: usize,
+) -> i64 {
+    if engine.is_null() || (output_cap > 0 && output.is_null()) {
+        return ERR_NULL;
+    }
+    guard(|| {
+        let eng = &*engine;
+        let n = eng.store.len();
+        if n > output_cap {
+            return ERR_CAPACITY;
+        }
+        if n == 0 {
+            return 0;
+        }
+        let out = slice::from_raw_parts_mut(output, output_cap);
+        for i in 0..n {
+            out[i] = DanmakuBatchResult {
+                source_index: eng.store.source_index[i],
+                start_ms: eng.store.start_ms[i],
+                duplicate_count: eng.store.duplicate_count[i],
+                mode: eng.store.mode[i],
+                _pad: [0; 3],
+            };
+        }
+        n as i64
+    })
+}
+
+/// 无状态批量排序 + 20,000ms 滑动窗口去重合并。
+///
+/// # Safety
+/// `items` 与 `output` 非空（当对应长度 > 0 时）；两块内存不得重叠。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_merge_duplicates_sorted(
+    items: *const DanmakuNativeInput,
+    len: usize,
+    merge_duplicates: u8,
+    output: *mut DanmakuBatchResult,
+    output_cap: usize,
+) -> i64 {
+    if items.is_null() || output.is_null() {
+        return ERR_NULL;
+    }
+    let input = slice::from_raw_parts(items, len);
+    let out = slice::from_raw_parts_mut(output, output_cap);
+    guard(|| match merge_duplicates_sorted_into(input, merge_duplicates != 0, out) {
+        Ok(n) => n as i64,
+        Err(code) => code,
+    })
+}
+
+/// 计算弹幕密度分桶：把 `start_ms` 累加进 `bucket_ms` 宽的桶，返回有效桶数（`last_bucket + 1`）。
+///
+/// # Safety
+/// `start_ms` 与 `buckets_out` 指针有效，`total_valid_out` 可为 null 或有效可写指针。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_compute_density_curve(
+    start_ms: *const u32,
+    len: usize,
+    bucket_ms: u32,
+    max_supported_ms: u32,
+    buckets_out: *mut u32,
+    buckets_cap: usize,
+    total_valid_out: *mut u32,
+) -> i64 {
+    if (len > 0 && start_ms.is_null()) || (buckets_cap > 0 && buckets_out.is_null()) {
+        return ERR_NULL;
+    }
+    let input = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(start_ms, len)
+    };
+    let out = if buckets_cap == 0 {
+        &mut []
+    } else {
+        slice::from_raw_parts_mut(buckets_out, buckets_cap)
+    };
+    guard(|| match compute_density_buckets(input, bucket_ms, max_supported_ms, out) {
+        Ok((active, total)) => {
+            if !total_valid_out.is_null() {
+                *total_valid_out = total;
+            }
+            active as i64
+        }
+        Err(code) => code,
+    })
+}
+
+/// 高级弹幕平移与透明度插值求值。
+///
+/// # Safety
+/// `params` 与 `out_state` 必须非空。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_eval_advanced(
+    params: *const AdvancedDanmakuParams,
+    elapsed_ms: f64,
+    out_state: *mut AdvancedDanmakuState,
+) -> i64 {
+    if params.is_null() || out_state.is_null() {
+        return ERR_NULL;
+    }
+    guard(|| {
+        *out_state = eval_advanced_inner(&*params, elapsed_ms);
+        0
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_input(
+        source_index: u32,
+        id: u64,
+        start_ms: u32,
+        mode: u8,
+        text_hash: u64,
+        width: f32,
+    ) -> DanmakuNativeInput {
+        DanmakuNativeInput {
+            id,
+            text_hash,
+            source_index,
+            start_ms,
+            duration_ms: 0,
+            color: 0xFFFFFF,
+            font_size: 25.0,
+            measured_width: width,
+            measured_height: 30.0,
+            mode,
+            flags: INPUT_FLAG_HAS_OUTLINE | INPUT_FLAG_ALLOW_DENSITY,
+            _pad: [0; 2],
+        }
+    }
+
+    #[test]
+    fn merge_duplicates_respects_20s_window_and_sorts() {
+        let items = [
+            make_input(0, 30, 25_000, MODE_ROLLING, 111, 100.0),
+            make_input(1, 10, 5_000, MODE_ROLLING, 111, 100.0),
+            make_input(2, 20, 12_000, MODE_ROLLING, 111, 100.0),
+            make_input(3, 40, 26_000, MODE_ROLLING, 111, 100.0), // > 20s from 5_000 -> new rep
+            make_input(4, 5, 5_000, MODE_REVERSE_ROLLING, 111, 100.0), // reverse mode not merged
+            make_input(5, 1, 5_000, MODE_TOP, 222, 100.0),
+            make_input(6, 2, 10_000, MODE_TOP, 222, 100.0),
+        ];
+        let mut out = vec![DanmakuBatchResult::default(); items.len()];
+        let n = unsafe {
+            bili_danmaku_merge_duplicates_sorted(
+                items.as_ptr(),
+                items.len(),
+                1,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(n, 4);
+        let res = &out[..4];
+        // Sorted order: (5000, id=1), (5000, id=5), (5000, id=10), (26000, id=40)
+        assert_eq!(res[0].source_index, 5);
+        assert_eq!(res[0].duplicate_count, 2);
+        assert_eq!(res[1].source_index, 4);
+        assert_eq!(res[1].duplicate_count, 1);
+        assert_eq!(res[2].source_index, 1);
+        assert_eq!(res[2].duplicate_count, 3);
+        assert_eq!(res[3].source_index, 3);
+        assert_eq!(res[3].duplicate_count, 1);
+    }
+
+    #[test]
+    fn merge_duplicates_disabled_keeps_all_sorted() {
+        let items = [
+            make_input(0, 20, 10_000, MODE_ROLLING, 111, 100.0),
+            make_input(1, 10, 5_000, MODE_ROLLING, 111, 100.0),
+            make_input(2, 5, 5_000, MODE_ROLLING, 111, 100.0),
+        ];
+        let mut out = vec![DanmakuBatchResult::default(); items.len()];
+        let n = unsafe {
+            bili_danmaku_merge_duplicates_sorted(
+                items.as_ptr(),
+                items.len(),
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(n, 3);
+        assert_eq!(out[0].source_index, 2);
+        assert_eq!(out[1].source_index, 1);
+        assert_eq!(out[2].source_index, 0);
+        assert!(out.iter().all(|x| x.duplicate_count == 1));
+    }
+
+    #[test]
+    fn rolling_collision_assigns_different_lanes_then_reuses_after_entry() {
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1000.0,
+            viewport_height: 300.0,
+            rolling_area_ratio: 1.0,
+            rolling_speed: 6.0,
+            font_size_scale: 1.0,
+            text_opacity: 0.9,
+            lane_height: 30.0,
+            rolling_duration_ms: 8000,
+            static_duration_ms: 4000,
+            rolling_density: -1,
+            ..Default::default()
+        };
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_set_config(engine, &cfg, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+        }
+
+        let items = [
+            make_input(0, 1, 1000, MODE_ROLLING, 10, 200.0),
+            make_input(1, 2, 1100, MODE_ROLLING, 11, 200.0), // overlaps lane 0 -> lane 1
+            make_input(2, 3, 5000, MODE_ROLLING, 12, 200.0), // lane 0 has entered -> reuses lane 0
+        ];
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 1),
+                3
+            );
+        }
+
+        let mut cmds = vec![DanmakuRenderCommand::default(); 8];
+        let vis1 = unsafe {
+            bili_danmaku_engine_query_visible(engine, 1500, cmds.as_mut_ptr(), cmds.len())
+        };
+        assert_eq!(vis1, 2);
+        assert_eq!(cmds[0].source_index, 0);
+        assert_eq!(cmds[0].track_index, 0);
+        assert_eq!(cmds[1].source_index, 1);
+        assert_eq!(cmds[1].track_index, 1);
+        assert!(cmds[0].x < 1000.0 && cmds[0].x > 800.0);
+
+        let vis2 = unsafe {
+            bili_danmaku_engine_query_visible(engine, 5500, cmds.as_mut_ptr(), cmds.len())
+        };
+        assert_eq!(vis2, 3);
+        assert_eq!(cmds[2].source_index, 2);
+        assert_eq!(cmds[2].track_index, 0);
+
+        unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    #[test]
+    fn seek_rebuilds_tracks_without_expired_ghosts() {
+        let engine = bili_danmaku_engine_create();
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1000.0,
+            viewport_height: 60.0,
+            rolling_area_ratio: 1.0,
+            lane_height: 30.0, // 2 lanes only
+            static_duration_ms: 4000,
+            ..Default::default()
+        };
+        unsafe {
+            bili_danmaku_engine_set_config(engine, &cfg, core::ptr::null(), 0, core::ptr::null(), 0);
+        }
+
+        let items = [
+            make_input(0, 1, 1_000, MODE_TOP, 1, 100.0),  // 1000..5000
+            make_input(1, 2, 1_500, MODE_TOP, 2, 100.0),  // 1500..5500
+            make_input(2, 3, 2_000, MODE_TOP, 3, 100.0),  // dropped at t=0 (only 2 lanes)
+            make_input(3, 4, 20_000, MODE_TOP, 4, 100.0), // 20000..24000
+        ];
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 1),
+                4
+            );
+            assert_eq!(bili_danmaku_engine_seek(engine, 20_000), 1);
+        }
+
+        let mut cmds = vec![DanmakuRenderCommand::default(); 8];
+        let vis = unsafe {
+            bili_danmaku_engine_query_visible(engine, 21_000, cmds.as_mut_ptr(), cmds.len())
+        };
+        assert_eq!(vis, 1);
+        assert_eq!(cmds[0].source_index, 3);
+        assert_eq!(cmds[0].track_index, 0);
+
+        unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    #[test]
+    fn keyword_color_and_mode_filtering_works() {
+        let engine = bili_danmaku_engine_create();
+        let mut i0 = make_input(0, 1, 1000, MODE_ROLLING, 999, 100.0);
+        let mut i1 = make_input(1, 2, 1000, MODE_TOP, 100, 100.0);
+        let mut i2 = make_input(2, 3, 1000, MODE_ROLLING, 200, 100.0);
+        i1.color = 0xFF0000;
+        i2.color = 0xFFFFFF;
+        i0.color = 0xFFFFFF;
+
+        let kw = [999u64];
+        let blocked_colors = [0xFF0000u32];
+        let cfg = DanmakuEngineConfig {
+            enable_top: 1,
+            enable_rolling: 1,
+            ..Default::default()
+        };
+        unsafe {
+            bili_danmaku_engine_set_config(
+                engine,
+                &cfg,
+                kw.as_ptr(),
+                kw.len(),
+                blocked_colors.as_ptr(),
+                blocked_colors.len(),
+            );
+            bili_danmaku_engine_load_batch(engine, [i0, i1, i2].as_ptr(), 3, 1);
+        }
+
+        let mut cmds = vec![DanmakuRenderCommand::default(); 8];
+        let vis = unsafe {
+            bili_danmaku_engine_query_visible(engine, 1500, cmds.as_mut_ptr(), cmds.len())
+        };
+        assert_eq!(vis, 1);
+        assert_eq!(cmds[0].source_index, 2);
+
+        unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    #[test]
+    fn eval_advanced_interpolates_position_and_alpha() {
+        let params = AdvancedDanmakuParams {
+            duration_ms: 4000,
+            trans_duration_ms: 2000,
+            trans_delay_ms: 1000,
+            alpha_duration_ms: 4000,
+            alpha_delay_ms: 0,
+            start_x: 0.1,
+            start_y: 0.2,
+            end_x: 0.9,
+            end_y: 0.6,
+            start_alpha: 1.0,
+            end_alpha: 0.0,
+        };
+        let mut st = AdvancedDanmakuState::default();
+        unsafe {
+            assert_eq!(bili_danmaku_eval_advanced(&params, 2000.0, &mut st), 0);
+        }
+        assert_eq!(st.visible, 1);
+        assert!((st.x - 0.5).abs() < 1e-5);
+        assert!((st.y - 0.4).abs() < 1e-5);
+        assert!((st.alpha - 0.5).abs() < 1e-5);
+
+        unsafe {
+            assert_eq!(bili_danmaku_eval_advanced(&params, 4000.0, &mut st), 0);
+        }
+        assert_eq!(st.visible, 0);
+    }
+
+    #[test]
+    fn density_curve_buckets_match_expected_counts() {
+        let times = [0u32, 4999, 5000, 10_000, 14_999, 50_000_000];
+        let mut buckets = [0u32; 16];
+        let mut total = 0u32;
+        let active = unsafe {
+            bili_danmaku_compute_density_curve(
+                times.as_ptr(),
+                times.len(),
+                5000,
+                43_200_000,
+                buckets.as_mut_ptr(),
+                buckets.len(),
+                &mut total,
+            )
+        };
+        assert_eq!(active, 3);
+        assert_eq!(total, 5);
+        assert_eq!(&buckets[..3], &[2, 1, 2]);
+    }
+
+    #[test]
+    fn ffi_null_and_capacity_checks() {
+        unsafe {
+            assert_eq!(
+                bili_danmaku_merge_duplicates_sorted(
+                    core::ptr::null(),
+                    0,
+                    1,
+                    core::ptr::null_mut(),
+                    0
+                ),
+                ERR_NULL
+            );
+            assert_eq!(bili_danmaku_engine_clear(core::ptr::null_mut()), ERR_NULL);
+            assert_eq!(
+                bili_danmaku_engine_query_visible(
+                    core::ptr::null(),
+                    0,
+                    core::ptr::null_mut(),
+                    0
+                ),
+                ERR_NULL
+            );
+
+            let items = [make_input(0, 1, 100, MODE_ROLLING, 1, 50.0)];
+            let mut out = [DanmakuBatchResult::default(); 0];
+            assert_eq!(
+                bili_danmaku_merge_duplicates_sorted(
+                    items.as_ptr(),
+                    1,
+                    1,
+                    out.as_mut_ptr(),
+                    0
+                ),
+                ERR_CAPACITY
+            );
+        }
+    }
+}

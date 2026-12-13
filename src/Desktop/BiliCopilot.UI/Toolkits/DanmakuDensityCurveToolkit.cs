@@ -1,6 +1,8 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Danmaku;
 using Richasy.BiliKernel.Models.Danmaku;
+using System.Buffers;
 
 namespace BiliCopilot.UI.Toolkits;
 
@@ -59,6 +61,109 @@ internal static class DanmakuDensityCurveToolkit
     /// <param name="danmakus">已经拉下来的弹幕列表。</param>
     /// <returns>按时间升序的采样点；样本不足时返回空列表（调用方据此不画）。</returns>
     internal static IReadOnlyList<Point> Sample(IList<DanmakuInformation>? danmakus)
+    {
+        if (danmakus is null || danmakus.Count < MinimumDanmakuCount)
+        {
+            return [];
+        }
+
+        if (NativeDanmakuEngine.Available && TrySampleNative(danmakus, out var nativePoints))
+        {
+            return nativePoints;
+        }
+
+        return SampleManagedOnly(danmakus);
+    }
+
+    private static bool TrySampleNative(IList<DanmakuInformation> danmakus, out IReadOnlyList<Point> points)
+    {
+        points = [];
+        const uint bucketMs = (uint)(BucketSeconds * 1000);
+        const uint maxSupportedMs = (uint)(MaxSupportedSeconds * 1000);
+        const int maxBucketBuffer = (int)(maxSupportedMs / bucketMs) + 1;
+
+        var startPool = ArrayPool<uint>.Shared;
+        var startMs = startPool.Rent(danmakus.Count);
+        var buckets = startPool.Rent(maxBucketBuffer);
+        try
+        {
+            for (var i = 0; i < danmakus.Count; i++)
+            {
+                var seconds = danmakus[i].StartPosition;
+                startMs[i] = !(seconds >= 0) || seconds > MaxSupportedSeconds
+                    ? uint.MaxValue
+                    : (uint)(seconds * 1000d);
+            }
+
+            if (!NativeDanmakuEngine.TryComputeDensityBuckets(
+                    startMs.AsSpan(0, danmakus.Count),
+                    bucketMs,
+                    maxSupportedMs,
+                    buckets.AsSpan(0, maxBucketBuffer),
+                    out var bucketCount,
+                    out var total))
+            {
+                return false;
+            }
+
+            if (total < MinimumDanmakuCount || bucketCount < 2)
+            {
+                points = [];
+                return true;
+            }
+
+            uint max = 0;
+            for (var i = 0; i < bucketCount; i++)
+            {
+                if (buckets[i] > max)
+                {
+                    max = buckets[i];
+                }
+            }
+
+            if (max == 0)
+            {
+                points = [];
+                return true;
+            }
+
+            var pointCount = Math.Min(bucketCount, MaxPointCount);
+            var result = new Point[pointCount];
+            for (var i = 0; i < pointCount; i++)
+            {
+                var from = (int)((long)i * bucketCount / pointCount);
+                var to = (int)((long)(i + 1) * bucketCount / pointCount);
+                if (to <= from)
+                {
+                    to = from + 1;
+                }
+
+                var peak = from;
+                for (var j = from + 1; j < to; j++)
+                {
+                    if (buckets[j] > buckets[peak])
+                    {
+                        peak = j;
+                    }
+                }
+
+                result[i] = new Point((peak + 0.5) * BucketSeconds, Math.Sqrt((double)buckets[peak] / max));
+            }
+
+            points = result;
+            return true;
+        }
+        finally
+        {
+            startPool.Return(startMs);
+            startPool.Return(buckets);
+        }
+    }
+
+    /// <summary>
+    /// 托管回退分桶实现（与原生分桶等价，并供差分测试与性能基准对比）。
+    /// </summary>
+    internal static IReadOnlyList<Point> SampleManagedOnly(IList<DanmakuInformation>? danmakus)
     {
         if (danmakus is null || danmakus.Count < MinimumDanmakuCount)
         {

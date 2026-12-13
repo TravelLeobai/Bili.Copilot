@@ -14,6 +14,7 @@ using Richasy.Danmaku;
 using Richasy.Danmaku.Enums;
 using Richasy.Danmaku.Legacy;
 using Richasy.Danmaku.Models;
+using System.Buffers;
 using System.ComponentModel;
 
 namespace BiliCopilot.UI.Controls.Danmaku;
@@ -26,6 +27,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private int _lastProgress;
     private DanmakuFrostMaster? _danmakuMaster;
     private DanmakuRenderer? _danmakuRenderer;
+    private NativeDanmakuEngine? _nativeEngine;
+    private DanmakuRenderCommand[] _nativeVisibleBuffer = new DanmakuRenderCommand[256];
+    private uint _lastNativeProgressMs;
+    private int _lastNativeVisibleCount;
 
     // 弹幕画布与「窗口所在显示器」的刷新率.
     // Win2D 的画布默认按 1/60 秒一步推进（CanvasAnimatedControl.TargetElapsedTime），
@@ -67,6 +72,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 计时埋点：弹幕面板首次加载（渲染器/图层创建）耗时.
         // 先挂观察者再建渲染器：建画布时就要按当前显示器定步长，不能等下一次窗口事件.
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        _nativeEngine ??= NativeDanmakuEngine.Create();
         AttachHostObservers();
         ReloadRenderer();
         ResetDanmakuStyle();
@@ -118,6 +124,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         _danmakuMaster?.Close();
         _danmakuRenderer?.Dispose();
+        _nativeEngine?.Dispose();
+        _nativeEngine = null;
     }
 
     /// <inheritdoc/>
@@ -371,6 +379,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         _danmakuMaster?.Clear();
         _danmakuRenderer?.Clear();
+        _nativeEngine?.Clear();
+        _lastNativeProgressMs = 0;
+        _lastNativeVisibleCount = 0;
     }
 
     private void OnRequestResetStyle(object? sender, EventArgs e)
@@ -441,6 +452,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         ResetSpeed();
+        SyncNativeEngineConfig();
     }
 
     private void ResetSpeed()
@@ -448,6 +460,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         var finalSpeed = ViewModel.DanmakuSpeed * 5 * ViewModel.ExtraSpeed;
         _danmakuMaster?.SetRollingSpeed(finalSpeed);
         _danmakuRenderer?.UpdateConfiguration(new DanmakuConfiguration { RollingSpeedBase = (float)finalSpeed });
+        SyncNativeEngineConfig();
     }
 
     private async void Redraw()
@@ -507,6 +520,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     if (_danmakuRenderer is { } renderer && rendererList is not null)
                     {
                         renderer.SetDanmakuList(rendererList);
+                    }
+
+                    var indexSource = masterList ?? rendererList;
+                    if (indexSource is not null)
+                    {
+                        SyncNativeEngineBatch(indexSource, Convert.ToUInt32(Math.Max(0, _lastProgress) * 1000));
                     }
 
                     timings.WriteMilliseconds = DanmakuRebuildTimings.Elapsed(writeStartedAt);
@@ -596,8 +615,154 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             return;
         }
 
-        _danmakuRenderer?.UpdateTime(Convert.ToUInt32(pos * 1000));
-        _danmakuMaster?.UpdateTime(Convert.ToUInt32(pos * 1000));
+        var posMs = Convert.ToUInt32(pos * 1000);
+        UpdateNativeDanmakuWindow(posMs);
+        _danmakuRenderer?.UpdateTime(posMs);
+        _danmakuMaster?.UpdateTime(posMs);
+    }
+
+    private void SyncNativeEngineConfig()
+    {
+        if (ViewModel is null || _nativeEngine is not { IsNativeActive: true } engine)
+        {
+            return;
+        }
+
+        var width = RootGrid.ActualWidth > 1 ? (float)RootGrid.ActualWidth : 1920f;
+        var height = RootGrid.ActualHeight > 1 ? (float)RootGrid.ActualHeight : 1080f;
+        var finalSpeed = (float)Math.Max(0.5, ViewModel.DanmakuSpeed * 5 * ViewModel.ExtraSpeed);
+        var config = new DanmakuEngineConfig
+        {
+            ViewportWidth = width,
+            ViewportHeight = height,
+            RollingAreaRatio = (float)Math.Clamp(ViewModel.DanmakuArea, 0d, 1d),
+            RollingSpeed = finalSpeed,
+            FontSizeScale = (float)Math.Clamp(ViewModel.DanmakuFontSize, 0.5d, 3d),
+            TextOpacity = (float)Math.Clamp(ViewModel.DanmakuOpacity, 0d, 1d),
+            LaneHeight = 0f,
+            RollingDurationMs = 8000,
+            StaticDurationMs = 4000,
+            RollingDensity = ViewModel.IsDanmakuLimit ? 120 : -1,
+            EnableRolling = ViewModel.IsRollingEnabled ? (byte)1 : (byte)0,
+            EnableTop = ViewModel.IsTopEnabled ? (byte)1 : (byte)0,
+            EnableBottom = ViewModel.IsBottomEnabled ? (byte)1 : (byte)0,
+            EnableReverse = ViewModel.IsRollingEnabled ? (byte)1 : (byte)0,
+            EnableAdvanced = 1,
+            FilterColorful = 0,
+        };
+
+        engine.SetConfig(in config);
+        if (engine.ItemCount > 0)
+        {
+            _ = engine.RebuildTracks(_lastNativeProgressMs);
+        }
+    }
+
+    private void SyncNativeEngineBatch(IReadOnlyList<DanmakuItem> items, uint seekMs)
+    {
+        if (_nativeEngine is not { IsNativeActive: true } engine || items.Count == 0)
+        {
+            return;
+        }
+
+        SyncNativeEngineConfig();
+
+        var inputPool = ArrayPool<DanmakuNativeInput>.Shared;
+        var inputs = inputPool.Rent(items.Count);
+        var advIndices = new List<uint>();
+        var advParams = new List<AdvancedDanmakuParams>();
+        try
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                var color = ((uint)item.TextColor.R << 16) | ((uint)item.TextColor.G << 8) | item.TextColor.B;
+                var durationMs = item.DurationMs > 0 ? (uint)Math.Min(item.DurationMs, uint.MaxValue) : 0u;
+                byte flags = 0;
+                if (item.HasOutline)
+                {
+                    flags |= NativeDanmakuEngine.InputFlagHasOutline;
+                }
+
+                if (item.AllowDensityControl)
+                {
+                    flags |= NativeDanmakuEngine.InputFlagAllowDensity;
+                }
+
+                inputs[i] = new DanmakuNativeInput
+                {
+                    Id = ulong.TryParse(item.Id, out var parsedId) ? parsedId : (ulong)i,
+                    TextHash = NativeDanmakuEngine.ComputeTextHash(item.Text),
+                    SourceIndex = (uint)i,
+                    StartMs = item.StartMs,
+                    DurationMs = durationMs,
+                    Color = color,
+                    FontSize = (float)item.BaseFontSize,
+                    MeasuredWidth = 0f,
+                    MeasuredHeight = 0f,
+                    Mode = (byte)item.Mode,
+                    Flags = flags,
+                };
+
+                if (item.Mode == DanmakuMode.Advanced)
+                {
+                    advIndices.Add((uint)i);
+                    advParams.Add(new AdvancedDanmakuParams
+                    {
+                        DurationMs = item.DurationMs,
+                        TransDurationMs = item.TranslationDurationMs,
+                        TransDelayMs = item.TranslationDelayMs,
+                        AlphaDurationMs = item.AlphaDurationMs,
+                        AlphaDelayMs = item.AlphaDelayMs,
+                        StartX = item.StartX,
+                        StartY = item.StartY,
+                        EndX = item.EndX,
+                        EndY = item.EndY,
+                        StartAlpha = item.StartAlpha / 255f,
+                        EndAlpha = item.EndAlpha / 255f,
+                    });
+                }
+            }
+
+            _ = engine.LoadBatch(inputs.AsSpan(0, items.Count), mergeDuplicates: false);
+            if (advIndices.Count > 0)
+            {
+                _ = engine.SetAdvancedParams(
+                    System.Runtime.InteropServices.CollectionsMarshal.AsSpan(advIndices),
+                    System.Runtime.InteropServices.CollectionsMarshal.AsSpan(advParams));
+            }
+
+            _lastNativeProgressMs = seekMs;
+            _ = engine.RebuildTracks(seekMs);
+        }
+        finally
+        {
+            inputPool.Return(inputs);
+        }
+    }
+
+    private void UpdateNativeDanmakuWindow(uint posMs)
+    {
+        if (_nativeEngine is not { IsNativeActive: true } engine || engine.ItemCount == 0)
+        {
+            _lastNativeVisibleCount = 0;
+            return;
+        }
+
+        if (posMs < _lastNativeProgressMs || posMs - _lastNativeProgressMs > 2000)
+        {
+            _ = engine.Seek(posMs);
+        }
+
+        _lastNativeProgressMs = posMs;
+        if (!engine.TryQueryVisible(posMs, _nativeVisibleBuffer, out _lastNativeVisibleCount))
+        {
+            if (_nativeVisibleBuffer.Length < 4096)
+            {
+                _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(_nativeVisibleBuffer.Length * 2, 4096)];
+                _ = engine.TryQueryVisible(posMs, _nativeVisibleBuffer, out _lastNativeVisibleCount);
+            }
+        }
     }
 }
 

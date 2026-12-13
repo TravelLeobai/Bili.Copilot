@@ -3,6 +3,7 @@
 using Richasy.BiliKernel.Models.Danmaku;
 using Richasy.Danmaku.Enums;
 using Richasy.Danmaku.Models;
+using System.Buffers;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
@@ -21,83 +22,197 @@ public static class BilibiliDanmakuParser
     /// <returns>弹幕条目列表.</returns>
     public static List<DanmakuItem> GetDanmakuList(IEnumerable<DanmakuInformation> danmakuElems, bool mergeDuplicate)
     {
-        var list = new List<DanmakuItem>();
-        var duplicatedDanmakuDict = new Dictionary<string, List<DuplicatedDanmakuItem>>();
-
-        foreach (var danmakuElem in danmakuElems)
+        var elems = danmakuElems as IReadOnlyList<DanmakuInformation> ?? danmakuElems.ToList();
+        if (elems.Count == 0)
         {
-            var mode = DanmakuMode.Unknown;
-            if (mergeDuplicate)
+            return [];
+        }
+
+        if (NativeDanmakuEngine.Available && TryGetDanmakuListNative(elems, mergeDuplicate, out var nativeList))
+        {
+            return nativeList;
+        }
+
+        return GetDanmakuListManagedOnly(elems, mergeDuplicate);
+    }
+
+    /// <summary>
+    /// 使用 Rust 原生引擎完成批量 O(n log n) 排序与 20,000ms 滑动窗口去重，仅对保留条目构造托管对象.
+    /// </summary>
+    private static bool TryGetDanmakuListNative(
+        IReadOnlyList<DanmakuInformation> elems,
+        bool mergeDuplicate,
+        out List<DanmakuItem> list)
+    {
+        list = [];
+        var count = elems.Count;
+        var inputPool = ArrayPool<DanmakuNativeInput>.Shared;
+        var resultPool = ArrayPool<DanmakuBatchResult>.Shared;
+        var inputs = inputPool.Rent(count);
+        var results = resultPool.Rent(count);
+        try
+        {
+            for (var i = 0; i < count; i++)
             {
-                mode = (DanmakuMode)danmakuElem.Mode;
-                if ((mode == DanmakuMode.Rolling || mode == DanmakuMode.Top || mode == DanmakuMode.Bottom) && danmakuElem.StartPosition >= 0)
+                var elem = elems[i];
+                var startPos = elem.StartPosition;
+                var startMs = startPos < 0 ? 0u : (uint)(startPos * 1000d);
+                inputs[i] = new DanmakuNativeInput
                 {
-                    var startMs = (uint)(danmakuElem.StartPosition * 1000);
-
-                    if (!duplicatedDanmakuDict.TryGetValue(danmakuElem.Content, out var duplicatedDanmakuList))
-                    {
-                        duplicatedDanmakuDict.Add(danmakuElem.Content, [new DuplicatedDanmakuItem() { StartMs = startMs, Count = 1 }]);
-                    }
-                    else
-                    {
-                        var merged = false;
-                        foreach (var duplicatedDanmaku in duplicatedDanmakuList)
-                        {
-                            if (Math.Abs((int)(startMs - duplicatedDanmaku.StartMs)) <= 20000) // Merge duplicate danmaku in timeframe of 20s
-                            {
-                                merged = true;
-                                duplicatedDanmaku.Count++;
-                                break;
-                            }
-                        }
-
-                        if (merged)
-                        {
-                            continue;
-                        }
-                        else
-                        {
-                            duplicatedDanmakuList.Add(new DuplicatedDanmakuItem() { StartMs = startMs, Count = 1 });
-                        }
-                    }
-                }
+                    Id = ParseIdFast(elem.Id),
+                    TextHash = NativeDanmakuEngine.ComputeTextHash(elem.Content),
+                    SourceIndex = (uint)i,
+                    StartMs = startMs,
+                    DurationMs = 0,
+                    Color = elem.Color & 0xFFFFFFu,
+                    FontSize = elem.FontSize,
+                    MeasuredWidth = 0f,
+                    MeasuredHeight = 0f,
+                    Mode = NativeDanmakuEngine.MapProtocolMode(elem.Mode),
+                    Flags = startPos < 0 ? NativeDanmakuEngine.InputFlagNoMerge : (byte)0,
+                };
             }
 
-            var item = ParseDanmakuItem(danmakuElem);
-            if (item != null)
+            if (!NativeDanmakuEngine.TryMergeAndSort(
+                    inputs.AsSpan(0, count),
+                    mergeDuplicate,
+                    results.AsSpan(0, count),
+                    out var written))
             {
+                return false;
+            }
+
+            list = new List<DanmakuItem>(written);
+            for (var i = 0; i < written; i++)
+            {
+                ref readonly var r = ref results[i];
+                var item = ParseDanmakuItem(elems[(int)r.SourceIndex]);
+                if (item is null)
+                {
+                    Debug.WriteLine($"Failed to create danmaku: {elems[(int)r.SourceIndex].Content}");
+                    continue;
+                }
+
+                if (r.DuplicateCount > 1
+                    && (item.Mode == DanmakuMode.Rolling || item.Mode == DanmakuMode.Top || item.Mode == DanmakuMode.Bottom))
+                {
+                    item.Text = $"{item.Text}\u00D7{r.DuplicateCount}";
+                }
+
                 list.Add(item);
             }
-            else
-            {
-                Debug.WriteLine($"Failed to create danmaku: {danmakuElem.Content}");
-            }
+
+            return true;
+        }
+        finally
+        {
+            inputPool.Return(inputs);
+            resultPool.Return(results);
+        }
+    }
+
+    /// <summary>
+    /// 托管回退路径：用 ArrayPool 索引排序 + 单趟滑动窗口去重，消除递归归并的数组分配与二次全表扫描.
+    /// </summary>
+    internal static List<DanmakuItem> GetDanmakuListManagedOnly(
+        IReadOnlyList<DanmakuInformation> elems,
+        bool mergeDuplicate)
+    {
+        var count = elems.Count;
+        if (count == 0)
+        {
+            return [];
         }
 
-        if (duplicatedDanmakuDict.Count > 0)
+        var entryPool = ArrayPool<ManagedSortEntry>.Shared;
+        var dupPool = ArrayPool<uint>.Shared;
+        var entries = entryPool.Rent(count);
+        var dupCounts = dupPool.Rent(count);
+        try
         {
-            foreach (var item in list)
+            for (var i = 0; i < count; i++)
             {
-                if (item.Mode == DanmakuMode.Rolling || item.Mode == DanmakuMode.Top || item.Mode == DanmakuMode.Bottom)
+                var elem = elems[i];
+                var startMs = elem.StartPosition < 0 ? 0u : (uint)(elem.StartPosition * 1000d);
+                entries[i] = new ManagedSortEntry(startMs, ParseIdFast(elem.Id), i);
+            }
+
+            Array.Sort(entries, 0, count);
+
+            var list = new List<DanmakuItem>(count);
+            var lastRep = mergeDuplicate
+                ? new Dictionary<string, (int ListIndex, uint StartMs)>(Math.Min(count, 4096), StringComparer.Ordinal)
+                : null;
+
+            for (var i = 0; i < count; i++)
+            {
+                var entry = entries[i];
+                var elem = elems[entry.SourceIndex];
+
+                if (mergeDuplicate && lastRep is not null && elem.StartPosition >= 0)
                 {
-                    if (duplicatedDanmakuDict.TryGetValue(item.Text, out var value))
+                    var mode = (DanmakuMode)elem.Mode;
+                    if (mode == DanmakuMode.Rolling || mode == DanmakuMode.Top || mode == DanmakuMode.Bottom)
                     {
-                        foreach (var duplicatedDanmaku in value)
+                        var key = elem.Content ?? string.Empty;
+                        if (lastRep.TryGetValue(key, out var rep)
+                            && entry.StartMs - rep.StartMs <= NativeDanmakuEngine.DuplicateMergeWindowMs)
                         {
-                            if (duplicatedDanmaku.Count > 1 && item.StartMs == duplicatedDanmaku.StartMs)
-                            {
-                                item.Text = $"{item.Text}\u00D7{duplicatedDanmaku.Count}";
-                                break;
-                            }
+                            dupCounts[rep.ListIndex]++;
+                            continue;
                         }
+
+                        var parsed = ParseDanmakuItem(elem);
+                        if (parsed is null)
+                        {
+                            Debug.WriteLine($"Failed to create danmaku: {elem.Content}");
+                            continue;
+                        }
+
+                        var listIdx = list.Count;
+                        dupCounts[listIdx] = 1;
+                        list.Add(parsed);
+                        lastRep[key] = (listIdx, entry.StartMs);
+                        continue;
+                    }
+                }
+
+                var item = ParseDanmakuItem(elem);
+                if (item is not null)
+                {
+                    dupCounts[list.Count] = 1;
+                    list.Add(item);
+                }
+                else
+                {
+                    Debug.WriteLine($"Failed to create danmaku: {elem.Content}");
+                }
+            }
+
+            if (mergeDuplicate)
+            {
+                for (var i = 0; i < list.Count; i++)
+                {
+                    if (dupCounts[i] > 1)
+                    {
+                        list[i].Text = $"{list[i].Text}\u00D7{dupCounts[i]}";
                     }
                 }
             }
-        }
 
-        BilibiliDanmakuSorter.Sort(list);
-        return list;
+            return list;
+        }
+        finally
+        {
+            entryPool.Return(entries);
+            dupPool.Return(dupCounts);
+        }
     }
+
+    private static ulong ParseIdFast(string? id)
+        => ulong.TryParse(id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 0UL;
 
     /// <summary>
     /// Return null if danmaku can't be parsed.
@@ -282,77 +397,22 @@ public static class BilibiliDanmakuParser
         return Color.FromArgb(byte.MaxValue, (byte)r, (byte)g, (byte)b);
     }
 
-    private static class BilibiliDanmakuSorter
+    private readonly struct ManagedSortEntry(uint startMs, ulong id, int sourceIndex) : IComparable<ManagedSortEntry>
     {
-        public static void Sort(IList<DanmakuItem> list)
-            => Merge(list, 0, list.Count - 1);
+        public readonly uint StartMs = startMs;
+        public readonly ulong Id = id;
+        public readonly int SourceIndex = sourceIndex;
 
-        private static void Merge(IList<DanmakuItem> list, int p, int r)
+        public int CompareTo(ManagedSortEntry other)
         {
-            if (p < r)
+            var cmp = StartMs.CompareTo(other.StartMs);
+            if (cmp != 0)
             {
-                var mid = (p + r) / 2;
-                Merge(list, p, mid);
-                Merge(list, mid + 1, r);
-                MergeArray(list, p, mid, r);
+                return cmp;
             }
+
+            cmp = Id.CompareTo(other.Id);
+            return cmp != 0 ? cmp : SourceIndex.CompareTo(other.SourceIndex);
         }
-
-        private static void MergeArray(IList<DanmakuItem> list, int p, int mid, int r)
-        {
-            var tmp = new DanmakuItem[r - p + 1];
-            int i = p, j = mid + 1;
-            int m = mid, n = r;
-            var k = 0;
-
-            while (i <= m && j <= n)
-            {
-                if (list[i].StartMs < list[j].StartMs)
-                {
-                    tmp[k++] = list[i++];
-                }
-                else if (list[i].StartMs > list[j].StartMs)
-                {
-                    tmp[k++] = list[j++];
-                }
-                else if (list[i].Mode == DanmakuMode.Advanced)
-                {
-                    // Compare Id
-                    if (Convert.ToUInt64(list[i].Id) <= Convert.ToUInt64(list[j].Id))
-                    {
-                        tmp[k++] = list[i++];
-                    }
-                    else
-                    {
-                        tmp[k++] = list[j++];
-                    }
-                }
-                else
-                {
-                    tmp[k++] = list[i++];
-                }
-            }
-
-            while (i <= m)
-            {
-                tmp[k++] = list[i++];
-            }
-
-            while (j <= n)
-            {
-                tmp[k++] = list[j++];
-            }
-
-            for (i = 0; i < r - p + 1; i++)
-            {
-                list[p + i] = tmp[i];
-            }
-        }
-    }
-
-    private sealed class DuplicatedDanmakuItem
-    {
-        public uint StartMs { get; set; }
-        public uint Count { get; set; }
     }
 }
