@@ -9,7 +9,7 @@ namespace BiliCopilot.UI.Reactor;
 /// <summary>
 /// 提供细粒度属性与集合订阅钩子的 Reactor 组件基类，替代会整树遍历订阅的 <c>UseObservableTree</c>.
 /// </summary>
-public abstract class ReactiveComponentBase : Component
+public abstract class ReactiveComponentBase : Microsoft.UI.Reactor.Core.Component
 {
     private int _subscriptionVersion;
 

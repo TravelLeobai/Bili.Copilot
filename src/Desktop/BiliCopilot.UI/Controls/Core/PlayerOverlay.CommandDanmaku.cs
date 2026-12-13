@@ -4,6 +4,7 @@ using BiliCopilot.UI.Controls.Danmaku;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services.Danmaku;
 using BiliCopilot.UI.ViewModels.Core;
+using Richasy.WinUIKernel.Share.Base;
 
 namespace BiliCopilot.UI.Controls.Core;
 

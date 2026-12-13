@@ -651,7 +651,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             FilterColorful = 0,
         };
 
-        engine.SetConfig(in config);
+        engine.SetConfig(config);
         if (engine.ItemCount > 0)
         {
             _ = engine.RebuildTracks(_lastNativeProgressMs);

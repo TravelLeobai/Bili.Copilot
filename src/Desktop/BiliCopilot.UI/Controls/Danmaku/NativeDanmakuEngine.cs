@@ -256,19 +256,16 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// <summary>
     /// 计算高级弹幕在指定经过时间下的位置与透明度；原生不可用时自动走托管等价实现。
     /// </summary>
-    internal static unsafe AdvancedDanmakuState EvalAdvanced(in AdvancedDanmakuParams parameters, double elapsedMs)
+    internal static unsafe AdvancedDanmakuState EvalAdvanced(AdvancedDanmakuParams parameters, double elapsedMs)
     {
         if (IsAvailable)
         {
             try
             {
                 AdvancedDanmakuState state = default;
-                fixed (AdvancedDanmakuParams* pParams = &parameters)
+                if (NativeEvalAdvanced(&parameters, elapsedMs, &state) == 0)
                 {
-                    if (NativeEvalAdvanced(pParams, elapsedMs, &state) == 0)
-                    {
-                        return state;
-                    }
+                    return state;
                 }
             }
             catch (Exception ex) when (IsNativeLoadException(ex))
@@ -277,13 +274,13 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
             }
         }
 
-        return EvalAdvancedManaged(in parameters, elapsedMs);
+        return EvalAdvancedManaged(parameters, elapsedMs);
     }
 
     /// <summary>
     /// 托管等价实现（供原生不可用回退或差分测试对拍）。
     /// </summary>
-    internal static AdvancedDanmakuState EvalAdvancedManaged(in AdvancedDanmakuParams parameters, double elapsedMs)
+    internal static AdvancedDanmakuState EvalAdvancedManaged(AdvancedDanmakuParams parameters, double elapsedMs)
     {
         if (!double.IsFinite(elapsedMs) || elapsedMs < 0d || parameters.DurationMs == 0)
         {
@@ -368,7 +365,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// 更新持久化引擎的画布尺寸、速度、区域比例、启用模式、屏蔽关键词哈希与屏蔽颜色。
     /// </summary>
     internal unsafe bool SetConfig(
-        in DanmakuEngineConfig config,
+        DanmakuEngineConfig config,
         ReadOnlySpan<ulong> blockedKeywordHashes = default,
         ReadOnlySpan<uint> blockedColors = default)
     {
@@ -380,13 +377,12 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
 
         try
         {
-            fixed (DanmakuEngineConfig* pConfig = &config)
             fixed (ulong* pKw = blockedKeywordHashes)
             fixed (uint* pColors = blockedColors)
             {
                 return NativeSetConfig(
                     handle,
-                    pConfig,
+                    &config,
                     blockedKeywordHashes.IsEmpty ? null : pKw,
                     (nuint)blockedKeywordHashes.Length,
                     blockedColors.IsEmpty ? null : pColors,

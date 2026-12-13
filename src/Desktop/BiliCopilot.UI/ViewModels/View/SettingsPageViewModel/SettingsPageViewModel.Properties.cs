@@ -578,12 +578,6 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial bool DanmakuJumpEnabled { get; set; }
 
-    /// <summary>
-    /// 是否自动还原失效收藏视频信息.
-    /// </summary>
-    [ObservableProperty]
-    public partial bool RestoreInvalidFavoriteVideos { get; set; } = true;
-
     [ObservableProperty]
     public partial string D3D11AdapterName { get; set; }
 

@@ -178,8 +178,8 @@ RunTest("高级弹幕数学插值：500 组随机参数原生与托管等价", (
         };
 
         var elapsed = rng.NextDouble() * 9000.0 - 500.0;
-        var expected = NativeDanmakuEngine.EvalAdvancedManaged(in p, elapsed);
-        var actual = NativeDanmakuEngine.EvalAdvanced(in p, elapsed);
+        var expected = NativeDanmakuEngine.EvalAdvancedManaged(p, elapsed);
+        var actual = NativeDanmakuEngine.EvalAdvanced(p, elapsed);
 
         AssertEqual(expected.Visible, actual.Visible, $"adv#{i} visible");
         AssertTrue(Math.Abs(expected.X - actual.X) < 1e-5f, $"adv#{i} X");
@@ -212,7 +212,7 @@ RunTest("持久化引擎：轨道分配 / 碰撞不重叠 / 过滤 / Seek 重建
 
     var blockedKw = new[] { NativeDanmakuEngine.ComputeTextHash("剧透") };
     var blockedColors = new[] { 0xFF0000u };
-    AssertTrue(engine.SetConfig(in cfg, blockedKw, blockedColors), "SetConfig 成功");
+    AssertTrue(engine.SetConfig(cfg, blockedKw, blockedColors), "SetConfig 成功");
 
     var inputs = new List<DanmakuNativeInput>();
     for (var i = 0; i < 40; i++)
@@ -428,7 +428,7 @@ static void RunEngineQueryBenchmark(int n)
 
     using var engine = NativeDanmakuEngine.Create();
     var cfg = DanmakuEngineConfig.CreateDefault();
-    engine.SetConfig(in cfg);
+    engine.SetConfig(cfg);
 
     var (loadMs, loadBytes) = Measure(2, 10, () => _ = engine.LoadBatch(inputs, mergeDuplicates: true));
     var (seekMs, _) = Measure(2, 20, () => _ = engine.Seek(900_000));
@@ -472,7 +472,7 @@ static void RunEvalAdvancedBenchmark(int n)
         float acc = 0;
         for (var i = 0; i < n; i++)
         {
-            acc += NativeDanmakuEngine.EvalAdvancedManaged(in p, i % 4000).X;
+            acc += NativeDanmakuEngine.EvalAdvancedManaged(p, i % 4000).X;
         }
 
         if (acc < 0)
@@ -486,7 +486,7 @@ static void RunEvalAdvancedBenchmark(int n)
         float acc = 0;
         for (var i = 0; i < n; i++)
         {
-            acc += NativeDanmakuEngine.EvalAdvanced(in p, i % 4000).X;
+            acc += NativeDanmakuEngine.EvalAdvanced(p, i % 4000).X;
         }
 
         if (acc < 0)

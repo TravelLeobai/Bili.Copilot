@@ -617,7 +617,7 @@ internal sealed class MediaRangeIndex : IDisposable
 
         if (_managed is null || _managed.Count == 0)
         {
-            return [window];
+            return new[] { window };
         }
 
         var first = LowerBoundByEnd(_managed, window.Start);

@@ -132,7 +132,7 @@ internal static partial class NativeLiveParser
 
                     if (m.Kind is >= KindDanmaku and <= KindSystem)
                     {
-                        sink.Add(Materialize(in m, arenaSpan));
+                        sink.Add(Materialize(m, arenaSpan));
                     }
                 }
 
@@ -245,7 +245,7 @@ internal static partial class NativeLiveParser
                 return true;
             }
 
-            item = Materialize(in msg, arena.AsSpan(0, (int)Math.Min(used, (nuint)arena.Length)));
+            item = Materialize(msg, arena.AsSpan(0, (int)Math.Min(used, (nuint)arena.Length)));
             return true;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -258,7 +258,7 @@ internal static partial class NativeLiveParser
         }
     }
 
-    private static LiveInteractionItem Materialize(in LiveParsedMessageNative m, ReadOnlySpan<byte> arena)
+    private static LiveInteractionItem Materialize(LiveParsedMessageNative m, ReadOnlySpan<byte> arena)
     {
         var kind = (LiveInteractionKind)m.Kind;
         var command = kind switch
