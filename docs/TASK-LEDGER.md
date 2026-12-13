@@ -1400,3 +1400,18 @@ alloc-rate 对照作废，需按上述规程重跑。
 - mpv 属性回调 55% 分配：在 Richasy.MpvKernel 包内，需授权建本地分支
 - RIFE 1080p：模型侧阻塞（需原生 FP16 导出或更轻结构）
 - MSIX 安装验证：证书 B1F108E7… 未被信任
+
+### 后台通知 —— Accepted（2026-12-13，commit e3a3884）
+
+| 判据 | 结果 |
+|---|---|
+| 链路可运行 | 全天有真实轮询；检查关注主播开播状态 有完整调用链日志 |
+| 失败不静默 | [ERR] 检查关注主播开播状态失败 + 完整堆栈（TaskCanceledException ⊂ TimeoutException/ConnectTimeout） |
+| 失败不崩溃 | 异常后进程持续运行，功能继续 |
+| 日志不误报 | e3a3884 区分「用户取消」与「超时」：catch (OperationCanceledException ex) when (ex.InnerException is not TimeoutException) |
+
+**修复中的坑（值得记住）**：HttpClient 的超时**也抛 TaskCanceledException**（内层套 TimeoutException，
+见 dotnet/runtime HttpClient.cs timeout 分支）。第一版直接 catch (OperationCanceledException) 会把真超时
+静默成 Information —— 那等于用消除日志噪音的名义掩盖真故障。必须用 InnerException 过滤。
+
+**部署验证**：新版启动后 28 秒内 [ERR] 计数 0，进程 ws 624MB 正常；历史那条 03:50 记录仍在（不改写历史日志）。
