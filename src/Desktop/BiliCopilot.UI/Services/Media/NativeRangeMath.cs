@@ -32,6 +32,8 @@ internal static partial class NativeRangeMath
     private const string LibraryName = "bilicopilot_native";
     private const uint ExpectedAbiVersion = 1;
 
+    private static int _fallbackLogged;
+
     /// <summary>
     /// 关闭原生加速的开关。诊断用：设成 1 就完全走 C# 路径。
     /// </summary>
@@ -98,6 +100,9 @@ internal static partial class NativeRangeMath
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
             // 运行期才发现 DLL 不匹配：继续走 C# 实现，不把异常抛给调用链。
+            // 但必须留下一次性诊断 —— 否则「原生层静默失效」和「区间算法本身变慢」在日志里长得一模一样，
+            // 这正是本仓库发过陈旧 DLL 的同类问题（文件在、行为是旧的、没人报错）。
+            LogFallbackOnce("native-unavailable", ex);
             return false;
         }
         finally
@@ -184,6 +189,23 @@ internal static partial class NativeRangeMath
             pool.Return(payload);
             pool.Return(buffer);
         }
+    }
+
+    /// <summary>原生层不可用的诊断只记一次，避免每次区间调用都刷日志.</summary>
+    /// <param name="reason">原因码.</param>
+    /// <param name="error">触发异常（可为 null）.</param>
+    private static void LogFallbackOnce(string reason, Exception? error)
+    {
+        if (Interlocked.Exchange(ref _fallbackLogged, 1) == 1)
+        {
+            return;
+        }
+
+        Serilog.Log.Warning(
+            "原生区间加速不可用，已回退 C# 实现：原因={Reason} 异常={ErrorType} 消息={Message}（后续同类失败不再重复记录）",
+            reason,
+            error?.GetType().Name ?? "-",
+            error?.Message ?? "-");
     }
 
     private static IReadOnlyList<MediaByteRange> Materialize(RangeNative[] buffer, int written)
