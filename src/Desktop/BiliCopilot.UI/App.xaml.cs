@@ -272,6 +272,30 @@ public partial class App : Application
             {
                 this.Get<AppViewModel>().OpenPlayerCommand.Execute(
                     new MediaSnapshot(new VideoInformation(identifier, default)));
+
+                // 自动化验收：BILICOPILOT_OPEN_STATS=1 时，等播放器起来后自动打开「属性」浮层。
+                // 用途：本机合成鼠标点不进播放器右键 flyout，属性面板的可见性无法靠点击验证。
+                if (Environment.GetEnvironmentVariable("BILICOPILOT_OPEN_STATS") == "1")
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(7000);
+                        _dispatcherQueue.TryEnqueue(() =>
+                        {
+                            try
+                            {
+                                var app = this.Get<AppViewModel>();
+                                var player = app.Players.LastOrDefault();
+                                player?.ToggleStatisticsCommand.Execute(default);
+                                Serilog.Log.Information("诊断：已自动切换属性浮层（player={Found}）", player is not null);
+                            }
+                            catch (Exception ex)
+                            {
+                                Serilog.Log.Warning("诊断：自动打开属性浮层失败 {Message}", ex.Message);
+                            }
+                        });
+                    });
+                }
             }
             catch (Exception ex)
             {
