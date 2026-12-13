@@ -86,3 +86,19 @@ Start-Process .\mpv.exe -ArgumentList "--config-dir=$PWD\cfgbench","--script=$PW
 **Failed（当前）**：1080p、`scale=1.0`、`multiplier=2` 下，单对推理最快也是 79–83ms 量级，是 33.3ms 预算的 2.4 倍；
 四个方向里 1/2 在我们这层不可达、3 没有更小模型可测、4 只能算用户可选降级且 720p 档仍差 2.5ms。
 不造假：本轮没有达到目标，也没有引入任何生产代码改动。
+
+---
+
+## 7. 后续更新：Mixed-FP16 模型层攻坚结果（2026-12-13，`perf/rife-fp16-dml`）
+
+通过 `tools/rife-inference-bench/optimize_fp16.py` 构造 **Mixed-FP16** 模型（折叠 `convblock` 的 `Conv*beta`、CNN 主体走 FP16、`GridSample`/网格坐标/融合保留 FP32、清空失效 `graph.value_info` 消除 DirectML `0x80070057`），在同机 RTX 3070 Laptop + 无头 `mpv.exe`（`vf_rife` + ORT 1.24.4 DirectML）重测：
+
+| 用例 | 模型 | scale | 路径 | infer P50 | infer P95 | 输出 fps | 精度 vs FP32 (1088×1920) |
+|---|---|---|---|---|---|---|---|
+| B-fp16 | `rife_lite_fp16.onnx` (5.03 MB) | 1.0 (1080p) | zerocopy | **42.49 ms** | 50.42 ms | 46.40 | PSNR 66.99–67.01 dB (MAE 0.000180) |
+| B2-fp16 | `rife_lite_fp16.onnx` | 1.0 (1080p) | 保守 (nozc) | 66.51 ms | 79.83 ms | 19.17 | 同上 |
+| G-fp16 | `rife_fp16.onnx` (10.85 MB) | 1.0 (1080p) | zerocopy | **56.44 ms** | 71.34 ms | 35.06 | PSNR 67.35–67.49 dB (MAE 0.000182) |
+| C-fp16 | `rife_lite_fp16.onnx` | 0.667 (720p) | zerocopy | **26.54 ms** | **30.10 ms** | **60.05** | 同上 |
+
+- **关键突破**：1080p `scale=1.0` + `zerocopy` 不再崩溃且从 83.40ms 降至 **42.49 ms**（纯 DML GPU IO-Bind **38.18 ms**）；720p 预处理档已稳定跑满 **60.05 fps**（P95 30.10 ms ≤ 33.3 ms）。
+- **诚实结论**：在保持 RIFE v4.25-lite 原有网络深度与分辨率（`scale=1.0`，1920×1080 padded 1920×1088）的前提下，RTX 3070 Laptop DirectML 上 Mixed-FP16 的实测稳态为 **42.49 ms**（纯 DML 计算 **38.18 ms**），仍高于 33.3 ms（30→60fps）硬预算，要进一步达标需更浅/更窄的轻量模型架构。

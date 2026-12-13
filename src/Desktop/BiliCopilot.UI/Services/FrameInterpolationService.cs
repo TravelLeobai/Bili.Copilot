@@ -831,7 +831,7 @@ internal static class FrameInterpolationService
         return scale.ToString("F2", CultureInfo.InvariantCulture);
     }
 
-    /// <summary>按档位选模型文件：Lite/Fast 走 lite 权重，Quality 走标准权重.</summary>
+    /// <summary>按档位选模型文件：Lite/Fast 优先走 Mixed-FP16 lite 权重，Quality 优先走 Mixed-FP16 标准权重，缺失时回退 FP32.</summary>
     private static string ResolveModelPath(FrameInterpolationModel model)
     {
         var configured = BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(
@@ -843,17 +843,28 @@ internal static class FrameInterpolationService
         }
 
         var dir = Path.Combine(AppContext.BaseDirectory, "Assets", "libmpv", "x64", "models");
+        return ResolveModelPathFromDirectory(model, dir);
+    }
+
+    internal static string ResolveModelPathFromDirectory(FrameInterpolationModel model, string dir)
+    {
+        var liteFp16 = Path.Combine(dir, "rife_lite_fp16.onnx");
         var lite = Path.Combine(dir, "rife_lite.onnx");
+        var qualityFp16 = Path.Combine(dir, "rife_fp16.onnx");
         var quality = Path.Combine(dir, "rife.onnx");
         var preferLite = model is FrameInterpolationModel.Lite or FrameInterpolationModel.Fast;
-        var first = preferLite ? lite : quality;
-        var second = preferLite ? quality : lite;
-        if (File.Exists(first))
+        string[] candidates = preferLite
+            ? [liteFp16, lite, qualityFp16, quality]
+            : [qualityFp16, quality, liteFp16, lite];
+        foreach (var candidate in candidates)
         {
-            return first;
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
         }
 
-        return File.Exists(second) ? second : first;
+        return preferLite ? lite : quality;
     }
 
     /// <summary>
@@ -944,7 +955,13 @@ internal static class FrameInterpolationService
             // 跨盘等情况下退到拷贝.
         }
 
-        var fallback = Path.Combine(Environment.CurrentDirectory, "rife.onnx");
+        var fileName = Path.GetFileName(sourcePath);
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            fileName = "rife.onnx";
+        }
+
+        var fallback = Path.Combine(Environment.CurrentDirectory, fileName);
         try
         {
             if (!File.Exists(fallback) || new FileInfo(fallback).Length != new FileInfo(sourcePath).Length)
@@ -952,7 +969,7 @@ internal static class FrameInterpolationService
                 File.Copy(sourcePath, fallback, overwrite: true);
             }
 
-            return "rife.onnx";
+            return fileName;
         }
         catch
         {
