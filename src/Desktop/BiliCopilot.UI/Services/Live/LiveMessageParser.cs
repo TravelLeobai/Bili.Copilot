@@ -1,5 +1,8 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace BiliCopilot.UI.Services.Live;
@@ -91,6 +94,541 @@ public static class LiveMessageParser
     /// 提取成静态字段，避免每条弹幕都分配一个新数组.
     /// </summary>
     private static readonly int[] EmoteIndexProbe = [12, 13, 11, 14];
+
+    private const int PacketHeaderLength = 16;
+    private const int OperationMessage = 5;
+    private const int OperationAuthReply = 8;
+    private const int MaxPacketNestDepth = 8;
+    private const int MaxPooledDecompressBytes = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// 批量解析原始直播数据包（优先走 Rust 原生引擎，Brotli 解压与不可用/溢出回退走池化 C# 实现）.
+    /// </summary>
+    public static bool TryParsePackets(
+        ReadOnlySpan<byte> packetBytes,
+        List<LiveInteractionItem> sink,
+        out bool sawAuthReply)
+    {
+        sawAuthReply = false;
+        if (packetBytes.IsEmpty)
+        {
+            return true;
+        }
+
+        var usedNative = false;
+        var offset = 0;
+        while (offset + PacketHeaderLength <= packetBytes.Length)
+        {
+            var packetLength = ReadInt32BigEndian(packetBytes, offset);
+            var headerLength = ReadUInt16BigEndian(packetBytes, offset + 4);
+            var protoVersion = ReadUInt16BigEndian(packetBytes, offset + 6);
+            var operation = ReadInt32BigEndian(packetBytes, offset + 8);
+            if (packetLength < PacketHeaderLength
+                || headerLength < PacketHeaderLength
+                || headerLength > packetLength
+                || offset + packetLength > packetBytes.Length)
+            {
+                break;
+            }
+
+            if (operation == OperationMessage && protoVersion == 3)
+            {
+                var body = packetBytes.Slice(offset + headerLength, packetLength - headerLength);
+                offset += packetLength;
+
+                if (TryDecompressBrotliPooled(body, out var rented, out var written))
+                {
+                    try
+                    {
+                        if (TryParsePackets(rented.AsSpan(0, written), sink, out var innerAuth))
+                        {
+                            usedNative = true;
+                        }
+
+                        sawAuthReply |= innerAuth;
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(rented);
+                    }
+                }
+
+                continue;
+            }
+
+            // 当前帧起若余下全非 Brotli，可直接把整段交由 Rust 一次性批处理（帧切分 + Zlib 解压 + JSON 提取）。
+            var remaining = packetBytes[offset..];
+            if (!ContainsTopLevelBrotli(remaining))
+            {
+                if (NativeLiveParser.TryParseBatch(remaining, sink, out var batchAuth, out _))
+                {
+                    sawAuthReply |= batchAuth;
+                    return true;
+                }
+
+                ParsePacketsManaged(remaining, sink, out var managedAuth);
+                sawAuthReply |= managedAuth;
+                return usedNative;
+            }
+
+            // 当前帧非 Brotli 但后面还有 Brotli：只把当前单帧送进原生层，再继续迭代。
+            var singleFrame = packetBytes.Slice(offset, packetLength);
+            if (NativeLiveParser.TryParseBatch(singleFrame, sink, out var frameAuth, out _))
+            {
+                usedNative = true;
+                sawAuthReply |= frameAuth;
+            }
+            else
+            {
+                ParsePacketsManaged(singleFrame, sink, out var managedAuth);
+                sawAuthReply |= managedAuth;
+            }
+
+            offset += packetLength;
+        }
+
+        return usedNative;
+    }
+
+    /// <summary>
+    /// 直接从 UTF-8 JSON 字节解析单条互动消息（优先原生引擎，回退零 DOM 的 <see cref="Utf8JsonReader"/>）.
+    /// </summary>
+    public static LiveInteractionItem? ParseUtf8(ReadOnlySpan<byte> utf8Json)
+    {
+        if (NativeLiveParser.TryParseSingleJson(utf8Json, out var item))
+        {
+            return item;
+        }
+
+        return ParseUtf8Managed(utf8Json);
+    }
+
+    /// <summary>
+    /// 迭代式（栈驱动、零 MemoryStream）C# 批解析实现，用于原生层不可用时的安全回退与对拍基准.
+    /// </summary>
+    internal static void ParsePacketsManaged(
+        ReadOnlySpan<byte> packetBytes,
+        List<LiveInteractionItem> sink,
+        out bool sawAuthReply)
+    {
+        sawAuthReply = false;
+        if (packetBytes.IsEmpty)
+        {
+            return;
+        }
+
+        var stack = new Stack<(byte[]? OwnedBuffer, int Offset, int End, int Depth)>(4);
+        stack.Push((null, 0, packetBytes.Length, 0));
+
+        try
+        {
+            while (stack.Count > 0)
+            {
+                var (ownedBuffer, offset, end, depth) = stack.Pop();
+                try
+                {
+                    var span = ownedBuffer is null ? packetBytes : ownedBuffer.AsSpan();
+                    var returnedOwnershipToStack = false;
+
+                    while (offset + PacketHeaderLength <= end)
+                    {
+                        var packetLength = ReadInt32BigEndian(span, offset);
+                        var headerLength = ReadUInt16BigEndian(span, offset + 4);
+                        var protoVersion = ReadUInt16BigEndian(span, offset + 6);
+                        var operation = ReadInt32BigEndian(span, offset + 8);
+                        if (packetLength < PacketHeaderLength
+                            || headerLength < PacketHeaderLength
+                            || headerLength > packetLength
+                            || offset + packetLength > end)
+                        {
+                            break;
+                        }
+
+                        var body = span.Slice(offset + headerLength, packetLength - headerLength);
+                        var nextOffset = offset + packetLength;
+
+                        if (operation == OperationAuthReply)
+                        {
+                            sawAuthReply = true;
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        if (operation != OperationMessage)
+                        {
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        if (protoVersion is 2 or 3)
+                        {
+                            if (depth >= MaxPacketNestDepth)
+                            {
+                                offset = nextOffset;
+                                continue;
+                            }
+
+                            byte[]? childBuf;
+                            int childLen;
+                            var ok = protoVersion == 3
+                                ? TryDecompressBrotliPooled(body, out childBuf, out childLen)
+                                : TryDecompressZlibPooled(body, out childBuf, out childLen);
+
+                            if (ok && childBuf is not null && childLen > 0)
+                            {
+                                if (nextOffset + PacketHeaderLength <= end)
+                                {
+                                    stack.Push((ownedBuffer, nextOffset, end, depth));
+                                    returnedOwnershipToStack = true;
+                                }
+
+                                stack.Push((childBuf, 0, childLen, depth + 1));
+                                break;
+                            }
+
+                            if (childBuf is not null)
+                            {
+                                ArrayPool<byte>.Shared.Return(childBuf);
+                            }
+
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        try
+                        {
+                            var parsed = ParseUtf8Managed(body);
+                            if (parsed is not null)
+                            {
+                                sink.Add(parsed);
+                            }
+                        }
+                        catch (JsonException)
+                        {
+                        }
+
+                        offset = nextOffset;
+                    }
+
+                    if (returnedOwnershipToStack)
+                    {
+                        ownedBuffer = null;
+                    }
+                }
+                finally
+                {
+                    if (ownedBuffer is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(ownedBuffer);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            while (stack.Count > 0)
+            {
+                var (leftover, _, _, _) = stack.Pop();
+                if (leftover is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(leftover);
+                }
+            }
+        }
+    }
+
+    internal static bool TryDecompressBrotliPooled(ReadOnlySpan<byte> source, out byte[] rentedBuffer, out int totalWritten)
+    {
+        rentedBuffer = Array.Empty<byte>();
+        totalWritten = 0;
+        if (source.IsEmpty)
+        {
+            return false;
+        }
+
+        var pool = ArrayPool<byte>.Shared;
+        var cap = Math.Clamp(source.Length * 4, 4096, 1024 * 1024);
+        var buf = pool.Rent(cap);
+
+        try
+        {
+            using var decoder = new BrotliDecoder();
+            var inputOffset = 0;
+            while (true)
+            {
+                var status = decoder.Decompress(
+                    source[inputOffset..],
+                    buf.AsSpan(totalWritten),
+                    out var bytesConsumed,
+                    out var bytesWritten);
+                inputOffset += bytesConsumed;
+                totalWritten += bytesWritten;
+
+                if (status == OperationStatus.Done)
+                {
+                    rentedBuffer = buf;
+                    return totalWritten > 0;
+                }
+
+                if (status == OperationStatus.DestinationTooSmall)
+                {
+                    if (buf.Length >= MaxPooledDecompressBytes)
+                    {
+                        pool.Return(buf);
+                        totalWritten = 0;
+                        return false;
+                    }
+
+                    var nextCap = Math.Min(buf.Length * 2, MaxPooledDecompressBytes);
+                    var nextBuf = pool.Rent(nextCap);
+                    buf.AsSpan(0, totalWritten).CopyTo(nextBuf);
+                    pool.Return(buf);
+                    buf = nextBuf;
+                    continue;
+                }
+
+                pool.Return(buf);
+                totalWritten = 0;
+                return false;
+            }
+        }
+        catch
+        {
+            pool.Return(buf);
+            totalWritten = 0;
+            return false;
+        }
+    }
+
+    internal static bool TryDecompressZlibPooled(ReadOnlySpan<byte> source, out byte[] rentedBuffer, out int totalWritten)
+    {
+        rentedBuffer = Array.Empty<byte>();
+        totalWritten = 0;
+        if (source.IsEmpty)
+        {
+            return false;
+        }
+
+        var pool = ArrayPool<byte>.Shared;
+        var cap = Math.Clamp(source.Length * 4, 4096, 1024 * 1024);
+        var buf = pool.Rent(cap);
+
+        try
+        {
+            unsafe
+            {
+                fixed (byte* pSrc = source)
+                {
+                    using var input = new UnmanagedMemoryStream(pSrc, source.Length);
+                    using var zlib = new ZLibStream(input, CompressionMode.Decompress, leaveOpen: true);
+                    while (true)
+                    {
+                        if (totalWritten == buf.Length)
+                        {
+                            if (buf.Length >= MaxPooledDecompressBytes)
+                            {
+                                pool.Return(buf);
+                                totalWritten = 0;
+                                return false;
+                            }
+
+                            var nextCap = Math.Min(buf.Length * 2, MaxPooledDecompressBytes);
+                            var nextBuf = pool.Rent(nextCap);
+                            buf.AsSpan(0, totalWritten).CopyTo(nextBuf);
+                            pool.Return(buf);
+                            buf = nextBuf;
+                        }
+
+                        var read = zlib.Read(buf, totalWritten, buf.Length - totalWritten);
+                        if (read <= 0)
+                        {
+                            break;
+                        }
+
+                        totalWritten += read;
+                    }
+                }
+            }
+
+            if (totalWritten == 0)
+            {
+                pool.Return(buf);
+                return false;
+            }
+
+            rentedBuffer = buf;
+            return true;
+        }
+        catch
+        {
+            pool.Return(buf);
+            totalWritten = 0;
+            return false;
+        }
+    }
+
+    internal static LiveInteractionItem? ParseUtf8Managed(ReadOnlySpan<byte> utf8Json)
+    {
+        if (utf8Json.IsEmpty)
+        {
+            return null;
+        }
+
+        var reader = new Utf8JsonReader(utf8Json, new JsonReaderOptions
+        {
+            CommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        });
+
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        {
+            return null;
+        }
+
+        string? command = null;
+        var infoOffset = -1;
+        var dataOffset = -1;
+
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                break;
+            }
+
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("cmd"u8))
+            {
+                if (!reader.Read())
+                {
+                    return null;
+                }
+
+                if (reader.TokenType == JsonTokenType.String)
+                {
+                    command = reader.GetString();
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else if (reader.ValueTextEquals("info"u8))
+            {
+                if (!reader.Read())
+                {
+                    return null;
+                }
+
+                if (reader.TokenType == JsonTokenType.StartArray)
+                {
+                    infoOffset = (int)reader.TokenStartIndex;
+                }
+
+                reader.Skip();
+            }
+            else if (reader.ValueTextEquals("data"u8))
+            {
+                if (!reader.Read())
+                {
+                    return null;
+                }
+
+                if (reader.TokenType == JsonTokenType.StartObject)
+                {
+                    dataOffset = (int)reader.TokenStartIndex;
+                }
+
+                reader.Skip();
+            }
+            else
+            {
+                if (!reader.Read())
+                {
+                    return null;
+                }
+
+                reader.Skip();
+            }
+        }
+
+        if (string.IsNullOrEmpty(command))
+        {
+            return null;
+        }
+
+        var head = command.AsSpan();
+        var colon = head.IndexOf(':');
+        if (colon >= 0)
+        {
+            head = head[..colon];
+        }
+
+        if (head.SequenceEqual("DANMU_MSG"))
+        {
+            return infoOffset >= 0 ? ParseDanmakuReader(utf8Json[infoOffset..]) : null;
+        }
+
+        if (head.SequenceEqual("SEND_GIFT"))
+        {
+            return dataOffset >= 0 ? ParseGiftReader(utf8Json[dataOffset..]) : null;
+        }
+
+        if (head.SequenceEqual("SUPER_CHAT_MESSAGE") || head.SequenceEqual("SUPER_CHAT_MESSAGE_JPN"))
+        {
+            return dataOffset >= 0 ? ParseSuperChatReader(utf8Json[dataOffset..]) : null;
+        }
+
+        if (head.SequenceEqual("GUARD_BUY"))
+        {
+            return dataOffset >= 0 ? ParseGuardReader(utf8Json[dataOffset..]) : null;
+        }
+
+        if (head.SequenceEqual("INTERACT_WORD") || head.SequenceEqual("INTERACT_WORD_V2"))
+        {
+            return dataOffset >= 0 ? ParseInteractReader(utf8Json[dataOffset..]) : null;
+        }
+
+        return null;
+    }
+
+    private static bool ContainsTopLevelBrotli(ReadOnlySpan<byte> data)
+    {
+        var offset = 0;
+        while (offset + PacketHeaderLength <= data.Length)
+        {
+            var packetLength = ReadInt32BigEndian(data, offset);
+            var headerLength = ReadUInt16BigEndian(data, offset + 4);
+            var protoVersion = ReadUInt16BigEndian(data, offset + 6);
+            var operation = ReadInt32BigEndian(data, offset + 8);
+            if (packetLength < PacketHeaderLength
+                || headerLength < PacketHeaderLength
+                || headerLength > packetLength
+                || offset + packetLength > data.Length)
+            {
+                break;
+            }
+
+            if (operation == OperationMessage && protoVersion == 3)
+            {
+                return true;
+            }
+
+            offset += packetLength;
+        }
+
+        return false;
+    }
+
+    private static int ReadInt32BigEndian(ReadOnlySpan<byte> data, int offset)
+        => (data[offset] << 24) | (data[offset + 1] << 16) | (data[offset + 2] << 8) | data[offset + 3];
+
+    private static int ReadUInt16BigEndian(ReadOnlySpan<byte> data, int offset)
+        => (data[offset] << 8) | data[offset + 1];
 
     /// <summary>
     /// 解析一条消息；不认识的命令返回 null.
@@ -207,11 +745,7 @@ public static class LiveMessageParser
                 }
 
                 // 接口给的是 http，WinUI 加载会被拦，统一换成 https.
-                item.EmoteUrl = emoteUrl.StartsWith("//", StringComparison.Ordinal)
-                    ? "https:" + emoteUrl
-                    : emoteUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                        ? "https://" + emoteUrl["http://".Length..]
-                        : emoteUrl;
+                item.EmoteUrl = NormalizeEmoteUrl(emoteUrl);
                 break;
             }
         }
@@ -327,23 +861,7 @@ public static class LiveMessageParser
             && data.TryGetProperty("pb", out var pbNode)
             && pbNode.ValueKind == JsonValueKind.String)
         {
-            foreach (var text in LiveProtobufHelper.ExtractStrings(pbNode.GetString() ?? string.Empty))
-            {
-                if (text.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (string.IsNullOrEmpty(item.Avatar))
-                    {
-                        item.Avatar = text;
-                    }
-
-                    continue;
-                }
-
-                if (string.IsNullOrEmpty(item.UserName) && !text.Contains('/') && text.Length <= 40)
-                {
-                    item.UserName = text;
-                }
-            }
+            ApplyInteractProtobuf(pbNode.GetString() ?? string.Empty, item);
         }
 
         if (string.IsNullOrEmpty(item.UserName))
@@ -352,17 +870,714 @@ public static class LiveMessageParser
         }
 
         var msgType = ReadInt(data, "msg_type");
-        item.Text = msgType switch
-        {
-            1 => $"{item.UserName} 进入了直播间",
-            2 => $"{item.UserName} 关注了主播",
-            3 => $"{item.UserName} 分享了直播间",
-            4 => $"{item.UserName} 特别关注了主播",
-            5 => $"{item.UserName} 和主播互粉了",
-            _ => $"{item.UserName} 进入了直播间",
-        };
+        item.Text = FormatInteractText(item.UserName, msgType);
 
         return item;
+    }
+
+    private static string NormalizeEmoteUrl(string emoteUrl)
+        => emoteUrl.StartsWith("//", StringComparison.Ordinal)
+            ? "https:" + emoteUrl
+            : emoteUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                ? "https://" + emoteUrl["http://".Length..]
+                : emoteUrl;
+
+    private static void ApplyInteractProtobuf(string pbBase64, LiveInteractionItem item)
+    {
+        foreach (var text in LiveProtobufHelper.ExtractStrings(pbBase64))
+        {
+            if (text.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrEmpty(item.Avatar))
+                {
+                    item.Avatar = text;
+                }
+
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(item.UserName) && !text.Contains('/') && text.Length <= 40)
+            {
+                item.UserName = text;
+            }
+        }
+    }
+
+    private static string FormatInteractText(string userName, int msgType)
+        => msgType switch
+        {
+            1 => $"{userName} 进入了直播间",
+            2 => $"{userName} 关注了主播",
+            3 => $"{userName} 分享了直播间",
+            4 => $"{userName} 特别关注了主播",
+            5 => $"{userName} 和主播互粉了",
+            _ => $"{userName} 进入了直播间",
+        };
+
+    private static LiveInteractionItem? ParseDanmakuReader(ReadOnlySpan<byte> infoSlice)
+    {
+        var reader = new Utf8JsonReader(infoSlice);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
+        {
+            return null;
+        }
+
+        var item = new LiveInteractionItem
+        {
+            Kind = LiveInteractionKind.Danmaku,
+            Command = "DANMU_MSG",
+        };
+
+        var idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            switch (idx)
+            {
+                case 0:
+                    if (reader.TokenType == JsonTokenType.StartArray)
+                    {
+                        ReadDanmakuUserInfoReader(ref reader, item);
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+
+                    break;
+                case 1:
+                    item.Text = reader.TokenType == JsonTokenType.String ? reader.GetString() ?? string.Empty : string.Empty;
+                    if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                    {
+                        reader.Skip();
+                    }
+
+                    break;
+                case 2:
+                    if (reader.TokenType == JsonTokenType.StartArray)
+                    {
+                        var subIdx = 0;
+                        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                        {
+                            if (subIdx == 1 && reader.TokenType == JsonTokenType.String)
+                            {
+                                item.UserName = reader.GetString() ?? string.Empty;
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+
+                            subIdx++;
+                        }
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+
+                    break;
+                case 3:
+                    if (reader.TokenType == JsonTokenType.StartArray)
+                    {
+                        var subIdx = 0;
+                        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                        {
+                            if (subIdx == 0 && reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var lvl))
+                            {
+                                item.MedalLevel = lvl;
+                            }
+                            else if (subIdx == 1 && reader.TokenType == JsonTokenType.String)
+                            {
+                                item.MedalName = reader.GetString() ?? string.Empty;
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+
+                            subIdx++;
+                        }
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+
+                    break;
+                case 4:
+                    if (reader.TokenType == JsonTokenType.StartArray)
+                    {
+                        var subIdx = 0;
+                        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                        {
+                            if (subIdx == 0 && reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var ulvl))
+                            {
+                                item.UserLevel = ulvl;
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+
+                            subIdx++;
+                        }
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
+
+            idx++;
+        }
+
+        return idx < 3 ? null : item;
+    }
+
+    private static void ReadDanmakuUserInfoReader(ref Utf8JsonReader reader, LiveInteractionItem item)
+    {
+        string? emote11 = null;
+        string? emote12 = null;
+        string? emote13 = null;
+        string? emote14 = null;
+
+        var idx = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (idx is >= 11 and <= 14 && reader.TokenType == JsonTokenType.StartObject)
+            {
+                var url = ReadEmoteObjectUrl(ref reader);
+                switch (idx)
+                {
+                    case 11:
+                        emote11 = url;
+                        break;
+                    case 12:
+                        emote12 = url;
+                        break;
+                    case 13:
+                        emote13 = url;
+                        break;
+                    case 14:
+                        emote14 = url;
+                        break;
+                }
+            }
+            else if (idx == 15 && reader.TokenType == JsonTokenType.StartObject)
+            {
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                {
+                    if (reader.TokenType != JsonTokenType.PropertyName)
+                    {
+                        continue;
+                    }
+
+                    if (reader.ValueTextEquals("user"u8))
+                    {
+                        if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                        {
+                            ReadDanmakuUserFace(ref reader, item);
+                        }
+                        else
+                        {
+                            reader.Skip();
+                        }
+                    }
+                    else
+                    {
+                        reader.Read();
+                        reader.Skip();
+                    }
+                }
+            }
+            else
+            {
+                reader.Skip();
+            }
+
+            idx++;
+        }
+
+        var chosen = emote12 ?? emote13 ?? emote11 ?? emote14;
+        if (!string.IsNullOrEmpty(chosen))
+        {
+            item.EmoteUrl = NormalizeEmoteUrl(chosen);
+        }
+    }
+
+    private static string? ReadEmoteObjectUrl(ref Utf8JsonReader reader)
+    {
+        var hasUnique = false;
+        string? url = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("emoticon_unique"u8))
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.String)
+                {
+                    hasUnique = !string.IsNullOrEmpty(reader.GetString());
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else if (reader.ValueTextEquals("url"u8))
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.String)
+                {
+                    var u = reader.GetString();
+                    if (!string.IsNullOrEmpty(u))
+                    {
+                        url = u;
+                    }
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+
+        return hasUnique ? url : null;
+    }
+
+    private static void ReadDanmakuUserFace(ref Utf8JsonReader reader, LiveInteractionItem item)
+    {
+        var baseFace = string.Empty;
+        var directFace = string.Empty;
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("base"u8))
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                    {
+                        if (reader.TokenType != JsonTokenType.PropertyName)
+                        {
+                            continue;
+                        }
+
+                        if (reader.ValueTextEquals("face"u8))
+                        {
+                            baseFace = ReadReaderString(ref reader);
+                        }
+                        else
+                        {
+                            reader.Read();
+                            reader.Skip();
+                        }
+                    }
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else if (reader.ValueTextEquals("face"u8))
+            {
+                directFace = ReadReaderString(ref reader);
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+
+        item.Avatar = !string.IsNullOrEmpty(baseFace) ? baseFace : directFace;
+    }
+
+    private static LiveInteractionItem? ParseGiftReader(ReadOnlySpan<byte> dataSlice)
+    {
+        var reader = new Utf8JsonReader(dataSlice);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        {
+            return null;
+        }
+
+        var item = new LiveInteractionItem
+        {
+            Kind = LiveInteractionKind.Gift,
+            Command = "SEND_GIFT",
+        };
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("uname"u8))
+            {
+                item.UserName = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("giftName"u8))
+            {
+                item.GiftName = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("num"u8))
+            {
+                item.GiftCount = ReadReaderInt(ref reader);
+            }
+            else if (reader.ValueTextEquals("price"u8))
+            {
+                item.GiftPrice = ReadReaderInt(ref reader);
+            }
+            else if (reader.ValueTextEquals("coin_type"u8))
+            {
+                item.CoinType = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("face"u8))
+            {
+                item.Avatar = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("medal_info"u8))
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    ReadMedalInfoReader(ref reader, item);
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+
+        return item;
+    }
+
+    private static LiveInteractionItem? ParseSuperChatReader(ReadOnlySpan<byte> dataSlice)
+    {
+        var reader = new Utf8JsonReader(dataSlice);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        {
+            return null;
+        }
+
+        var item = new LiveInteractionItem
+        {
+            Kind = LiveInteractionKind.SuperChat,
+            Command = "SUPER_CHAT_MESSAGE",
+        };
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("message"u8))
+            {
+                item.Text = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("price"u8))
+            {
+                item.GiftPrice = ReadReaderInt(ref reader);
+            }
+            else if (reader.ValueTextEquals("background_color"u8))
+            {
+                item.BackgroundColor = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("user_info"u8))
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                    {
+                        if (reader.TokenType != JsonTokenType.PropertyName)
+                        {
+                            continue;
+                        }
+
+                        if (reader.ValueTextEquals("uname"u8))
+                        {
+                            item.UserName = ReadReaderString(ref reader);
+                        }
+                        else if (reader.ValueTextEquals("face"u8))
+                        {
+                            item.Avatar = ReadReaderString(ref reader);
+                        }
+                        else
+                        {
+                            reader.Read();
+                            reader.Skip();
+                        }
+                    }
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else if (reader.ValueTextEquals("medal_info"u8))
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    ReadMedalInfoReader(ref reader, item);
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+
+        return item;
+    }
+
+    private static LiveInteractionItem? ParseGuardReader(ReadOnlySpan<byte> dataSlice)
+    {
+        var reader = new Utf8JsonReader(dataSlice);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        {
+            return null;
+        }
+
+        var item = new LiveInteractionItem
+        {
+            Kind = LiveInteractionKind.Guard,
+            Command = "GUARD_BUY",
+        };
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("uname"u8))
+            {
+                item.UserName = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("gift_name"u8))
+            {
+                item.GiftName = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("num"u8))
+            {
+                item.GiftCount = ReadReaderInt(ref reader);
+            }
+            else if (reader.ValueTextEquals("price"u8))
+            {
+                item.GiftPrice = ReadReaderInt(ref reader);
+            }
+            else if (reader.ValueTextEquals("guard_level"u8))
+            {
+                item.GuardLevel = ReadReaderInt(ref reader);
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+
+        return item;
+    }
+
+    private static LiveInteractionItem? ParseInteractReader(ReadOnlySpan<byte> dataSlice)
+    {
+        var reader = new Utf8JsonReader(dataSlice);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        {
+            return null;
+        }
+
+        var item = new LiveInteractionItem
+        {
+            Kind = LiveInteractionKind.Enter,
+            Command = "INTERACT_WORD",
+        };
+        var pb = string.Empty;
+        var unameFallback = string.Empty;
+        var msgType = 0;
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("uinfo"u8))
+            {
+                if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                    {
+                        if (reader.TokenType != JsonTokenType.PropertyName)
+                        {
+                            continue;
+                        }
+
+                        if (reader.ValueTextEquals("base"u8))
+                        {
+                            if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                            {
+                                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+                                {
+                                    if (reader.TokenType != JsonTokenType.PropertyName)
+                                    {
+                                        continue;
+                                    }
+
+                                    if (reader.ValueTextEquals("name"u8))
+                                    {
+                                        item.UserName = ReadReaderString(ref reader);
+                                    }
+                                    else if (reader.ValueTextEquals("face"u8))
+                                    {
+                                        item.Avatar = ReadReaderString(ref reader);
+                                    }
+                                    else
+                                    {
+                                        reader.Read();
+                                        reader.Skip();
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                reader.Skip();
+                            }
+                        }
+                        else
+                        {
+                            reader.Read();
+                            reader.Skip();
+                        }
+                    }
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+            else if (reader.ValueTextEquals("pb"u8))
+            {
+                pb = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("uname"u8))
+            {
+                unameFallback = ReadReaderString(ref reader);
+            }
+            else if (reader.ValueTextEquals("msg_type"u8))
+            {
+                msgType = ReadReaderInt(ref reader);
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+
+        if (string.IsNullOrEmpty(item.UserName) && !string.IsNullOrEmpty(pb))
+        {
+            ApplyInteractProtobuf(pb, item);
+        }
+
+        if (string.IsNullOrEmpty(item.UserName))
+        {
+            item.UserName = unameFallback;
+        }
+
+        item.Text = FormatInteractText(item.UserName, msgType);
+        return item;
+    }
+
+    private static void ReadMedalInfoReader(ref Utf8JsonReader reader, LiveInteractionItem item)
+    {
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            if (reader.ValueTextEquals("medal_level"u8))
+            {
+                item.MedalLevel = ReadReaderInt(ref reader);
+            }
+            else if (reader.ValueTextEquals("medal_name"u8))
+            {
+                item.MedalName = ReadReaderString(ref reader);
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+    }
+
+    private static string ReadReaderString(ref Utf8JsonReader reader)
+    {
+        if (!reader.Read())
+        {
+            return string.Empty;
+        }
+
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            return reader.GetString() ?? string.Empty;
+        }
+
+        reader.Skip();
+        return string.Empty;
+    }
+
+    private static int ReadReaderInt(ref Utf8JsonReader reader)
+    {
+        if (!reader.Read())
+        {
+            return 0;
+        }
+
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var value))
+        {
+            return value;
+        }
+
+        reader.Skip();
+        return 0;
     }
 
     private static string ReadString(JsonElement element, string name)

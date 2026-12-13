@@ -18,6 +18,8 @@ use core::slice;
 use std::cell::RefCell;
 use std::panic::catch_unwind;
 
+pub mod live;
+
 /// 一段字节区间 `[start, start+len)`，与托管侧 `RangeNative` 逐字段对应。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,7 +302,7 @@ fn subtract_sorted_into<I: Iterator<Item = BRange>>(
 /// 注意：真正的 `abort`（栈溢出、分配失败、`panic = "abort"` 的构建）拦不住，
 /// 那些属于进程级故障；这里挡的是可恢复的实现 bug（越界、算术、`unwrap`）。
 #[inline]
-fn guard<F: FnOnce() -> i64>(body: F) -> i64 {
+pub(crate) fn guard<F: FnOnce() -> i64>(body: F) -> i64 {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(code) => code,
         Err(_) => ERR_PANIC,

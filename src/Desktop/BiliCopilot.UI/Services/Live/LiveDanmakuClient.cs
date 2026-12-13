@@ -1,6 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
-using System.IO.Compression;
+using System.Buffers;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -20,6 +20,7 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
     private const int OperationMessage = 5;
     private const int OperationAuth = 7;
     private const int OperationAuthReply = 8;
+    private const int MaxNestDepth = 8;
 
     private readonly HttpClient _httpClient = new(new SocketsHttpHandler { ConnectCallback = IpV4Connector.ConnectAsync }) { Timeout = TimeSpan.FromSeconds(15) };
     private int _loggedPackets;
@@ -37,6 +38,11 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
     /// </para>
     /// </summary>
     public event EventHandler<(string Command, JsonElement Data)>? MessageReceived;
+
+    /// <summary>
+    /// 批量结构化消息事件（走 Rust 原生批解析 / 池化零流解压路径）.
+    /// </summary>
+    public event EventHandler<IReadOnlyList<LiveInteractionItem>>? BatchParsed;
 
     /// <summary>
     /// 连接状态变化.
@@ -269,8 +275,8 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
                     continue;
                 }
 
-                // 切片视图交给解析，解析完（await 返回）才会再次写入 message，不会踩数据.
-                await ParsePacketsAsync(message.AsMemory(0, filled), logger).ConfigureAwait(false);
+                // 切片视图交给解析，解析完才会再次写入 message，不会踩数据.
+                ProcessPackets(message.AsMemory(0, filled), logger);
                 filled = 0;
             }
         }
@@ -284,113 +290,200 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
         }
     }
 
-    private async Task ParsePacketsAsync(ReadOnlyMemory<byte> data, ILogger? logger)
+    internal void ProcessPackets(ReadOnlyMemory<byte> data, ILogger? logger = null)
     {
-        var offset = 0;
-        while (offset + HeaderLength <= data.Length)
+        if (BatchParsed is not null && MessageReceived is null)
         {
-            var packetLength = ReadInt32(data, offset);
-            var headerLength = ReadUInt16(data, offset + 4);
-            var protoVersion = ReadUInt16(data, offset + 6);
-            var operation = ReadInt32(data, offset + 8);
-            if (packetLength <= 0 || offset + packetLength > data.Length)
+            ProcessPacketsBatch(data.Span, logger);
+            return;
+        }
+
+        ParsePacketsIterative(data, logger);
+    }
+
+    internal void ProcessPacketsBatch(ReadOnlySpan<byte> data, ILogger? logger = null)
+    {
+        if (data.IsEmpty)
+        {
+            return;
+        }
+
+        var items = new List<LiveInteractionItem>(16);
+        LiveMessageParser.TryParsePackets(data, items, out var sawAuthReply);
+
+        if (sawAuthReply)
+        {
+            StateChanged?.Invoke(this, "弹幕认证成功");
+        }
+
+        if (_loggedPackets < 12 && items.Count > 0)
+        {
+            for (var i = 0; i < items.Count && _loggedPackets < 12; i++)
             {
-                break;
+                _loggedPackets++;
+                logger?.LogInformation("弹幕消息：{Cmd}", items[i].Command);
             }
+        }
 
-            var bodyLength = packetLength - headerLength;
-            if (bodyLength < 0)
-            {
-                break;
-            }
-
-            // 包体用切片视图，不再每包 new byte[] + BlockCopy.
-            var body = data.Slice(offset + headerLength, bodyLength);
-            offset += packetLength;
-
-            if (_loggedPackets++ < 5)
-            {
-                logger?.LogInformation("弹幕包：op={Op} proto={Proto} len={Len}", operation, protoVersion, packetLength);
-            }
-
-            if (operation == OperationAuthReply)
-            {
-                StateChanged?.Invoke(this, "弹幕认证成功");
-                continue;
-            }
-
-            if (operation != OperationMessage)
-            {
-                continue;
-            }
-
-            // protover 2/3 是压缩包，里面还套着多个包.
-            if (protoVersion is 2 or 3)
-            {
-                try
-                {
-                    var decompressed = await DecompressAsync(body, protoVersion == 3).ConfigureAwait(false);
-                    if (decompressed is not null)
-                    {
-                        var (payload, length) = decompressed.Value;
-
-                        // 解压缓冲是新分配的，解析完就可以丢，不受 message 复用影响.
-                        await ParsePacketsAsync(payload.AsMemory(0, length), logger).ConfigureAwait(false);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    logger?.LogDebug(ex, "直播弹幕解压失败");
-                }
-
-                continue;
-            }
-
-            try
-            {
-                // 直接对 UTF-8 字节解析，省掉「解码成 string 再 Parse」的中间字符串.
-                using var document = JsonDocument.Parse(body);
-                var root = document.RootElement;
-                if (!root.TryGetProperty("cmd", out var cmdNode))
-                {
-                    continue;
-                }
-
-                var command = cmdNode.GetString() ?? string.Empty;
-                if (_loggedPackets < 12)
-                {
-                    logger?.LogInformation("弹幕消息：{Cmd}", command);
-                }
-
-                // 直接把切片上的 root 交出去：Clone() 会把整份 JSON 再复制一遍字节，
-                // 而唯一的订阅方（PlayerViewModel）在回调里同步读完就丢。
-                // 事件约定已写明「只在回调期间有效」.
-                MessageReceived?.Invoke(this, (command, root));
-            }
-            catch (Exception ex)
-            {
-                logger?.LogDebug(ex, "直播弹幕 JSON 解析失败");
-            }
+        if (items.Count > 0)
+        {
+            BatchParsed?.Invoke(this, items);
         }
     }
 
-    private static async Task<(byte[] Buffer, int Length)?> DecompressAsync(ReadOnlyMemory<byte> body, bool isBrotli)
+    private void ParsePacketsIterative(ReadOnlyMemory<byte> data, ILogger? logger)
     {
-        // 只读视图直接喂给解压流，省掉包体的一次 ToArray 拷贝.
-        using var input = new ReadOnlyMemoryStream(body);
-        using var output = new MemoryStream();
-        using (Stream decompressor = isBrotli ? new BrotliStream(input, CompressionMode.Decompress) : new ZLibStream(input, CompressionMode.Decompress))
-        {
-            await decompressor.CopyToAsync(output).ConfigureAwait(false);
-        }
+        var stack = new Stack<(byte[]? OwnedBuffer, ReadOnlyMemory<byte> Buffer, int Offset, int Depth)>(4);
+        stack.Push((null, data, 0, 0));
+        var batchSink = BatchParsed is not null ? new List<LiveInteractionItem>(8) : null;
 
-        if (output.Length == 0)
+        try
         {
-            return null;
-        }
+            while (stack.Count > 0)
+            {
+                var (ownedBuffer, buffer, offset, depth) = stack.Pop();
+                try
+                {
+                    var returnedOwnershipToStack = false;
+                    while (offset + HeaderLength <= buffer.Length)
+                    {
+                        var packetLength = ReadInt32(buffer, offset);
+                        var headerLength = ReadUInt16(buffer, offset + 4);
+                        var protoVersion = ReadUInt16(buffer, offset + 6);
+                        var operation = ReadInt32(buffer, offset + 8);
+                        if (packetLength < HeaderLength
+                            || headerLength < HeaderLength
+                            || headerLength > packetLength
+                            || offset + packetLength > buffer.Length)
+                        {
+                            break;
+                        }
 
-        // GetBuffer() 拿内部缓冲区，省掉 ToArray 的第二次拷贝；调用方需要一起带上有效长度.
-        return (output.GetBuffer(), (int)output.Length);
+                        var bodyLength = packetLength - headerLength;
+                        var body = buffer.Slice(offset + headerLength, bodyLength);
+                        var nextOffset = offset + packetLength;
+
+                        if (_loggedPackets++ < 5)
+                        {
+                            logger?.LogInformation("弹幕包：op={Op} proto={Proto} len={Len}", operation, protoVersion, packetLength);
+                        }
+
+                        if (operation == OperationAuthReply)
+                        {
+                            StateChanged?.Invoke(this, "弹幕认证成功");
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        if (operation != OperationMessage)
+                        {
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        if (protoVersion is 2 or 3)
+                        {
+                            if (depth >= MaxNestDepth)
+                            {
+                                offset = nextOffset;
+                                continue;
+                            }
+
+                            try
+                            {
+                                byte[]? childBuf;
+                                int childLen;
+                                var ok = protoVersion == 3
+                                    ? LiveMessageParser.TryDecompressBrotliPooled(body.Span, out childBuf, out childLen)
+                                    : LiveMessageParser.TryDecompressZlibPooled(body.Span, out childBuf, out childLen);
+
+                                if (ok && childBuf is not null && childLen > 0)
+                                {
+                                    if (nextOffset + HeaderLength <= buffer.Length)
+                                    {
+                                        stack.Push((ownedBuffer, buffer, nextOffset, depth));
+                                        returnedOwnershipToStack = true;
+                                    }
+
+                                    stack.Push((childBuf, childBuf.AsMemory(0, childLen), 0, depth + 1));
+                                    break;
+                                }
+
+                                if (childBuf is not null)
+                                {
+                                    ArrayPool<byte>.Shared.Return(childBuf);
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                logger?.LogDebug(ex, "直播弹幕解压失败");
+                            }
+
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        try
+                        {
+                            using var document = JsonDocument.Parse(body);
+                            var root = document.RootElement;
+                            if (root.TryGetProperty("cmd", out var cmdNode))
+                            {
+                                var command = cmdNode.GetString() ?? string.Empty;
+                                if (_loggedPackets < 12)
+                                {
+                                    logger?.LogInformation("弹幕消息：{Cmd}", command);
+                                }
+
+                                MessageReceived?.Invoke(this, (command, root));
+                                if (batchSink is not null)
+                                {
+                                    var parsed = LiveMessageParser.Parse(command, root);
+                                    if (parsed is not null)
+                                    {
+                                        batchSink.Add(parsed);
+                                    }
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            logger?.LogDebug(ex, "直播弹幕 JSON 解析失败");
+                        }
+
+                        offset = nextOffset;
+                    }
+
+                    if (returnedOwnershipToStack)
+                    {
+                        ownedBuffer = null;
+                    }
+                }
+                finally
+                {
+                    if (ownedBuffer is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(ownedBuffer);
+                    }
+                }
+            }
+
+            if (batchSink is { Count: > 0 })
+            {
+                BatchParsed?.Invoke(this, batchSink);
+            }
+        }
+        finally
+        {
+            while (stack.Count > 0)
+            {
+                var (leftover, _, _, _) = stack.Pop();
+                if (leftover is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(leftover);
+                }
+            }
+        }
     }
 
     private static async Task SendAsync(ClientWebSocket socket, int operation, byte[] body)
@@ -429,69 +522,5 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
     {
         data[offset] = (byte)(value >> 8);
         data[offset + 1] = (byte)value;
-    }
-
-    /// <summary>
-    /// 只读、不可寻址的 <see cref="Stream"/> 视图，把包头里的包体直接喂给 Brotli/ZLib 解压流，
-    /// 省掉每包一次 ToArray 拷贝.
-    /// </summary>
-    private sealed class ReadOnlyMemoryStream : Stream
-    {
-        private readonly ReadOnlyMemory<byte> _buffer;
-        private int _position;
-
-        public ReadOnlyMemoryStream(ReadOnlyMemory<byte> buffer) => _buffer = buffer;
-
-        public override bool CanRead => true;
-
-        public override bool CanSeek => false;
-
-        public override bool CanWrite => false;
-
-        public override long Length => _buffer.Length;
-
-        public override long Position
-        {
-            get => _position;
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            var remaining = _buffer.Length - _position;
-            if (remaining <= 0)
-            {
-                return 0;
-            }
-
-            var toCopy = Math.Min(count, remaining);
-            _buffer.Slice(_position, toCopy).Span.CopyTo(buffer.AsSpan(offset, toCopy));
-            _position += toCopy;
-            return toCopy;
-        }
-
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            var remaining = _buffer.Length - _position;
-            if (remaining <= 0)
-            {
-                return ValueTask.FromResult(0);
-            }
-
-            var toCopy = Math.Min(buffer.Length, remaining);
-            _buffer.Slice(_position, toCopy).CopyTo(buffer);
-            _position += toCopy;
-            return ValueTask.FromResult(toCopy);
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }
