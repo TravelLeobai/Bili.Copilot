@@ -94,31 +94,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             // 弹幕内核把 CanvasAnimatedControl 塞进 RootGrid，步长由本面板管（见 SyncDanmakuFrameRate）.
             _danmakuCanvas = RootGrid.Children.OfType<CanvasAnimatedControl>().FirstOrDefault();
             SyncDanmakuFrameRate(announce: true);
-
-            // 隐藏/显示弹幕时同步暂停画布：RootGrid 折叠后 CanvasAnimatedControl 仍会按帧 tick，
-            // 每帧 new 一个 CanvasAnimatedUpdateEventArgs 并驱动一次绘制（dotnet-trace 实测占播放态托管分配 9.61%）。
-            // 折叠时 Paused=true，既省 CPU 也省 GPU，不影响任何可见帧。
-            RootGrid.RegisterPropertyChangedCallback(
-                UIElement.VisibilityProperty,
-                (_, _) => SyncCanvasPaused());
-            SyncCanvasPaused();
         }
     }
-
-    /// <summary>按 RootGrid 可见性暂停/恢复 Win2D 画布.</summary>
-    private void SyncCanvasPaused()
-    {
-        if (_danmakuCanvas is null)
-        {
-            return;
-        }
-
-        var paused = RootGrid.Visibility != Visibility.Visible;
-        if (_danmakuCanvas.Paused != paused)
-        {
-            _danmakuCanvas.Paused = paused;
-        }
-        }
 
     /// <inheritdoc/>
     protected override void OnControlUnloaded()
