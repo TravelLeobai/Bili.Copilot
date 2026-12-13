@@ -1273,3 +1273,19 @@ payload 1012 文件 / 612.4 MB，收集补齐 52 项，警告 0；原生 DLL 与
 `MpvClient.HandleObservePropertyChanged` 16.65% + `DefaultComWrappers.CreateObject` 22.19%
 + `ComWrappers.CreateAndRegisterObjectForCom` 6.92% + `MpvPlayer.OnDataNotify` 9.88% ≈ **55%**。
 ⇒ 唯一路径：建 `Richasy/mpv-kernel` 本地分支修掉每回调一次的分配。**属结构性改动，待用户授权。**
+
+### 属性浮层「右键无界面」—— Accepted（2026-12-13，有截图物证）
+
+**根因**（`4310e57`）：`StatisticsLayer` 的卡片 `MaxHeight` 绑到 `StatisticsLayer.ActualHeight`。
+该层初始 `Collapsed` ⇒ `ActualHeight=0` ⇒ 成为卡片高度上限；卡片按零期望尺寸测量后不复测。
+所以命令一直执行成功（`IsStatisticsVisible` false→true 的日志早就存在），只是**布局把卡片压没了**。
+修复：`MaxHeight` 改固定 720（卡片内部本就有 ScrollViewer）。
+
+**为什么拖了三天**：`resources.pri` 被 AppX 布局映射占用，`Copy-Item` 报「用户映射区域」，
+XAML 改动从未进包 —— 期间所有 XAML 修复都等于没改。解法：停进程 → `Remove-Item` 删掉 deploy 里的 pri
+→ 再复制新的（已记进 `procedures/_inbox.md`）。
+
+**验收证据**：`BILICOPILOT_OPEN_BV` + 新增 `BILICOPILOT_OPEN_STATS` 自动开播并切换浮层，
+日志 `属性浮层：命令已执行，IsStatisticsVisible=true` + 截图 `E:\rife-lab\stats-panel4.png` 显示面板完整：
+3840×1920 / 11133 Kbps 实时 / qn=120 第三方解锁 / 59.94fps / 前向缓存 74.8MB / 缓存时长 51.2s / 补帧运行中。
+⇒ 顺带确认 4K 超宽 + 高码率解锁 + mpv 内置补帧在 1.28 包上真实生效。
