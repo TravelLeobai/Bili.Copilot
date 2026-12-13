@@ -1247,3 +1247,29 @@ payload 1012 文件 / 612.4 MB，收集补齐 52 项，警告 0；原生 DLL 与
 **已实施的改动 `1ef8a0e`（条件性）**：弹幕隐藏时 `Paused` 掉 `CanvasAnimatedControl`。
 实测改动后 alloc 1,106 KB/s、gen0 92.35/s —— **这不是收益**：`IsShowDanmaku` 默认可见，改动分支未被执行，两次差异在负载噪声内。
 ⇒ 该改动**未验证**；需要在「隐藏弹幕」条件下复测才能判定，否则应回退。
+
+### 性能专项三条动作的结算（2026-12-13）
+
+**① Reactor 外壳整树订阅 —— 完成，有量化对比**
+4 个外壳（Popular / VideoPartition / Cinema / Anime）原来都用 `UseObservableTree(_vm)`。
+子视图全是 XAML 控件、各自 x:Bind，外壳重渲只重建固定控件引用，画面无变化。
+- `f8c7e22` PopularShell：**占比 95.1% → 0%**（23126/24311 → 60 秒内 0 次）
+- `daed339` 其余三个：改为基类 `UseSelectedSubscription(propertyName)`，只订 SelectedPartition/SelectedSection
+- ⚠️ Reactor 分析器硬约束：自定义 hook 必须以 `Use` 开头，否则 `REACTOR_HOOKS_005` 编译失败
+- ⚠️ 改这类带 XML 文档注释的类**不能用行号切片**：一次 `errors=230`，改用结构化编辑才对
+
+**② Win2D 每帧事件参数 —— 代码完成，收益待测**
+`CanvasAnimatedUpdateEventArgs` 占播放态托管分配 9.61%。
+- 第一版 `1ef8a0e` 用 `RegisterPropertyChangedCallback(VisibilityProperty)` → `15e0a85` 回退：
+  依赖「绑定更新」与「DP 回调」的先后顺序，未经验证
+- 第二版 `c152cd1` 改监听 `DanmakuRenderViewModel.IsShowDanmaku` 的 PropertyChanged（面板本就订阅）：
+  关弹幕 `Paused=true`，与画面严格一致
+- **收益未测**：需在「关闭弹幕」条件下对比 alloc-rate / gen0，否则不得声称优化
+- 附：Win2D CHANGELOG 记载 `CanvasAnimatedControl` 在 WinUI3 上曾移除后恢复，属部分支持；
+  且 paused 状态下 resize 仍会重绘 ⇒ 暂停省的是每帧 Update/Draw 与事件参数，不是全部开销
+
+**③ mpv 属性回调降频 —— 应用层做不到，需改包**
+`Models/PlayerSurface.cs:242` 是纯转发、零分配。分配全在包与 COM 边界：
+`MpvClient.HandleObservePropertyChanged` 16.65% + `DefaultComWrappers.CreateObject` 22.19%
++ `ComWrappers.CreateAndRegisterObjectForCom` 6.92% + `MpvPlayer.OnDataNotify` 9.88% ≈ **55%**。
+⇒ 唯一路径：建 `Richasy/mpv-kernel` 本地分支修掉每回调一次的分配。**属结构性改动，待用户授权。**
