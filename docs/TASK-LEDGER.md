@@ -1322,3 +1322,21 @@ alloc-rate 对照作废，需按上述规程重跑。
 按 .NET 官方文档，LOH 分配的主要代价是**清零内存**（16 MB 对象在 2 GHz 机器上约 16 ms），
 且 LOH 默认不压缩、碎片只增不减。最可能是媒体代理每搬一段视频数据就新建大 byte[]。
 ⇒ 下一个优化目标：媒体代理缓冲区改 `ArrayPool<byte>.Shared` 租借，或走 `Memory<byte>` 切片。
+
+### 媒体缓存块 64 KiB —— 部分达成（2026-12-13，commit 67752b3）
+
+**改动**：`MediaRangeCache.DefaultBlockSize` 256 KiB → 64 KiB。LOH 阈值 85,000 字节，256 KiB 块必然进大对象堆，而 LOH 只在 Gen2 回收。
+
+| 指标（同视频、播放 72s 起采 20s） | 256 KiB | 64 KiB |
+|---|---|---|
+| alloc-rate | 6,207 KB/s | **2,124 KB/s（−66%）** |
+| GC 堆 | 195.9→235.7 MB（20s **+40MB**） | 66.2→79.7 MB |
+| gen0 / gen2 | 0 / 0 | 1 / 0 |
+
+**吞吐未退化**（这是最担心的副作用）：`传输采样 netLimited=True rate=631KiB/s stalls=0`，瓶颈在网络不在块大小。
+
+**未达成：堆没有走平**
+播放 120 秒时堆已从 80 MB 涨到 111 MB，约 **0.78 MB/s**，速率与短窗口一致，看不到平台期。
+两个已知增长源仍在：① 前向缓存目标 256 MiB，现在才 111 MB 远未到顶；② **gen2 仍为 0**，说明仍有东西在进 LOH 且从不回收 —— 嫌疑是 `MediaBufferProxy.ReadExactAsync` 的 `new byte[length]`（HTTP range 请求常见几百 KB）。
+
+⇒ 判定：**分配量与峰值下降成立，内存不涨的结论不成立**。下一目标：确认堆是否随缓存封顶走平；若仍线性增长，改 `ReadExactAsync` 为流式转发（`ArrayPool` + 用完归还）。
