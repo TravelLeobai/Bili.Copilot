@@ -872,7 +872,7 @@
                 x:Name="StatisticsCard"
                 MinWidth="560"
                 MaxWidth="1200"
-                MaxHeight="{Binding ActualHeight, ElementName=StatisticsLayer}"
+                MaxHeight="720"
                 Margin="24"
                 Padding="0,0,0,10"
                 HorizontalAlignment="Stretch"
