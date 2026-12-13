@@ -115,6 +115,14 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
     private void ResetOptions()
     {
         IsShowDanmaku = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsShowDanmaku, true);
+
+        // 验收开关：BILICOPILOT_HIDE_DANMAKU=1 时强制关闭弹幕，用于对比「画布暂停」的收益。
+        // 本机合成点击切不了开关，只能靠环境变量；未设置时零行为差异。
+        if (Environment.GetEnvironmentVariable("BILICOPILOT_HIDE_DANMAKU") == "1")
+        {
+            IsShowDanmaku = false;
+        }
+
         DanmakuOpacity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuOpacity, 0.8);
         DanmakuFontSize = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuFontSize, 1.2d);
         DanmakuArea = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuArea, 1d);
