@@ -78,6 +78,15 @@ public sealed partial class NotificationViewModel
 
             SaveLiveRoomIds(currentIds);
         }
+        catch (OperationCanceledException ex) when (ex.InnerException is not TimeoutException)
+        {
+            // 只有「非超时」的取消才走这里：用户退出/切页取消时 HttpClient 抛 TaskCanceledException，
+            // 那不是故障，记 ERR 会在每次正常退出时留一条像崩溃的日志。
+            // 注意：HttpClient 的超时**也**会抛 TaskCanceledException（内层套 TimeoutException，
+            // 见 dotnet/runtime HttpClient.cs），所以必须用 InnerException 把超时排除掉，
+            // 否则真超时会被当成正常取消静默掉。
+            _logger.LogInformation("检查关注主播开播状态被取消（非超时，属正常退出路径）");
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "检查关注主播开播状态失败");
