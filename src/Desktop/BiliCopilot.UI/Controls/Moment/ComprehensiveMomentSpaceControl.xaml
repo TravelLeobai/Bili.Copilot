@@ -30,31 +30,31 @@
                     </Grid.ColumnDefinitions>
                     <repeater:AppRepeater x:Name="FirstRepeater" Grid.Column="0">
                         <repeater:AppRepeater.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate x:DataType="items:MomentItemViewModel">
                                 <components:MomentCardControl
                                     Margin="0,6"
                                     Style="{StaticResource PersonalFullMomentCardStyle}"
-                                    ViewModel="{Binding}" />
+                                    ViewModel="{x:Bind}" />
                             </DataTemplate>
                         </repeater:AppRepeater.ItemTemplate>
                     </repeater:AppRepeater>
                     <repeater:AppRepeater x:Name="SecondRepeater" Grid.Column="1">
                         <repeater:AppRepeater.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate x:DataType="items:MomentItemViewModel">
                                 <components:MomentCardControl
                                     Margin="0,6"
                                     Style="{StaticResource PersonalFullMomentCardStyle}"
-                                    ViewModel="{Binding}" />
+                                    ViewModel="{x:Bind}" />
                             </DataTemplate>
                         </repeater:AppRepeater.ItemTemplate>
                     </repeater:AppRepeater>
                     <repeater:AppRepeater x:Name="ThirdRepeater" Grid.Column="2">
                         <repeater:AppRepeater.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate x:DataType="items:MomentItemViewModel">
                                 <components:MomentCardControl
                                     Margin="0,6"
                                     Style="{StaticResource PersonalFullMomentCardStyle}"
-                                    ViewModel="{Binding}" />
+                                    ViewModel="{x:Bind}" />
                             </DataTemplate>
                         </repeater:AppRepeater.ItemTemplate>
                     </repeater:AppRepeater>
