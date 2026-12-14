@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
 using Microsoft.Extensions.Logging;
 
 namespace BiliCopilot.UI.Services;
@@ -12,7 +13,7 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : ILogger
 {
-    private static readonly string[] SuspectKeywords =
+    private static readonly SearchValues<string> SuspectValues = SearchValues.Create(
     [
         "Device lost",
         "DEVICE_RESET",
@@ -45,7 +46,8 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
         // 播放器每次都是「Failed to open」然后直接收工）。
         "Failed to open",
         "Could not resolve hostname",
-    ];
+    ],
+    StringComparison.OrdinalIgnoreCase);
 
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull
@@ -101,13 +103,12 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
             // 外部只能从 mpv 日志看出来（"Disabling filter bili-rife" / VapourSynth 异常）。
             FrameInterpolationService.NoteMpvLog(text);
 
-            foreach (var keyword in SuspectKeywords)
+            // SearchValues<string>（.NET 8+，.NET 11 下走 SIMD 多子串搜索）一次扫描替代 12 次 Contains：
+            // mpv 每条日志都会走这里，旧写法对每条普通日志做 12 遍全文 OrdinalIgnoreCase 扫描。
+            if (text.AsSpan().ContainsAny(SuspectValues))
             {
-                if (text.Contains(keyword, StringComparison.OrdinalIgnoreCase))
-                {
-                    onSuspect(text);
-                    return;
-                }
+                onSuspect(text);
+                return;
             }
         }
         catch
