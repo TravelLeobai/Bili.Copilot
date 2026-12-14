@@ -72,7 +72,13 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>最多几张图集页（按需开页；2048 DIP 页实测单页 ~173 条，6 页可装 ~1040 条）.</summary>
     private const int MaxAtlasPages = 6;
 
-    private readonly CanvasAnimatedControl _canvas;
+    private readonly CanvasAnimatedControl? _canvas;
+
+    /// <summary>Reactor.Advanced 宿主（走 <c>Win2DAnimatedCanvas</c> 时存在，旧路径为 null）.</summary>
+    private readonly Microsoft.UI.Reactor.Hosting.ReactorHostControl? _reactorHost;
+
+    /// <summary>画布所在显示器的 DPI 缩放（Reactor 路径没有 sender.Dpi 可读，构造时从 XamlRoot 取）.</summary>
+    private readonly double _dpi;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SpriteEntry> _sprites = new(StringComparer.Ordinal);
     private readonly List<(SpriteEntry Sprite, Rect Destination, float Alpha)> _pending = [];
@@ -186,13 +192,37 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// </summary>
     /// <param name="rootGrid">宿主网格.</param>
     public NativeDanmakuCanvas(Grid rootGrid)
+        : this(rootGrid, useReactorCanvas: false)
+    {
+    }
+
+    /// <summary>
+    /// 构造并在 <paramref name="rootGrid"/> 上挂一张只读绘制的 Win2D 画布.
+    /// <para>
+    /// <paramref name="useReactorCanvas"/> = true 时改用 Reactor.Advanced 的 <c>Win2DAnimatedCanvas</c>
+    /// （经 <c>ReactorHostControl</c> 挂到同一个 Grid）；false 时保留原来的 <c>new CanvasAnimatedControl</c> 路径作回退.
+    /// 弹幕绘制逻辑（图集 / SpriteBatch / 防崩守卫）两路共用 <see cref="DrawWith"/>，不改.
+    /// </para>
+    /// </summary>
+    /// <param name="rootGrid">宿主网格.</param>
+    /// <param name="useReactorCanvas">是否走 Reactor.Advanced 画布.</param>
+    public NativeDanmakuCanvas(Grid rootGrid, bool useReactorCanvas)
     {
         ArgumentNullException.ThrowIfNull(rootGrid);
+        _dpi = rootGrid.XamlRoot?.RasterizationScale ?? 1.0;
         rootGrid.Children.Clear();
+        if (useReactorCanvas)
+        {
+            _reactorHost = new Microsoft.UI.Reactor.Hosting.ReactorHostControl();
+            rootGrid.Children.Add(_reactorHost);
+            _reactorHost.Mount(new DanmakuCanvasBody(this));
+            return;
+        }
+
         _canvas = new CanvasAnimatedControl
         {
             UseSharedDevice = true,
-            DpiScale = (float)(rootGrid.XamlRoot?.RasterizationScale ?? 1.0),
+            DpiScale = (float)_dpi,
             ClearColor = Colors.Transparent,
             Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.Transparent),
         };
@@ -200,8 +230,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         rootGrid.Children.Add(_canvas);
     }
 
-    /// <summary>底层的画布控件（面板用来同步刷新率步长）.</summary>
-    public CanvasAnimatedControl Canvas => _canvas;
+    /// <summary>底层的画布控件（面板用来同步刷新率步长）；走 Reactor 画布时为 null.</summary>
+    public CanvasAnimatedControl? Canvas => _canvas;
+
+    /// <summary>Reactor 画布的 Update 回调（面板用它接 <c>OnDanmakuCanvasUpdate</c>，等价旧路径的 <c>Canvas.Update +=</c>）.</summary>
+    public Action<CanvasAnimatedUpdateEventArgs>? ReactorUpdateHandler { get; set; }
 
     /// <summary>批次内容：按 <c>source_index</c> 排好的可绘制条目（换批次/换集时调）.</summary>
     /// <param name="items">绘制条目（长度 = Rust 批次条目数）.</param>
@@ -278,7 +311,10 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
 
         _paused = paused;
-        _canvas.Paused = paused;
+        if (_canvas is not null)
+        {
+            _canvas.Paused = paused;
+        }
     }
 
     /// <summary>样式：透明度 / 字号缩放 / 字体 / 加粗 / 描边宽度 / 描边色（与旧渲染器同名参数语义一致）.</summary>
@@ -445,7 +481,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>
     /// 确保图集页存在（DPI 变化时重建）。页 = 一张 CanvasRenderTarget，所有文字纹理都画在里面.
     /// </summary>
-    private void EnsureAtlasLocked(ICanvasAnimatedControl sender, float dpi)
+    private void EnsureAtlasLocked(ICanvasResourceCreator sender, float dpi)
     {
         var scale = dpi / 96f;
         if (_atlases.Count > 0 && Math.Abs(_atlasScale - scale) < 0.001f)
@@ -474,7 +510,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     }
 
     /// <summary>加一张新页并把笔移到页首.</summary>
-    private void AddAtlasPageLocked(ICanvasAnimatedControl sender, float dpi)
+    private void AddAtlasPageLocked(ICanvasResourceCreator sender, float dpi)
     {
         _atlases.Add(new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi));
         _atlasPageLastUsed.Add(0);
@@ -487,7 +523,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>
     /// 货架装箱：把一块 w×h（DIP）的纹理放到图集页上；放不下返回 false（本帧跳过这条）.
     /// </summary>
-    private bool TryPlaceInAtlasLocked(ICanvasAnimatedControl sender, float dpi, float width, float height, out int page, out float x, out float y)
+    private bool TryPlaceInAtlasLocked(ICanvasResourceCreator sender, float dpi, float width, float height, out int page, out float x, out float y)
     {
         // 1 DIP 的 gutter，避免相邻纹理线性采样时互相渗色.
         const float gutter = 1f;
@@ -541,12 +577,21 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     public void RecordUpdate(double elapsedMs) => _meter.RecordUpdate(elapsedMs);
 
     private void OnDraw(ICanvasAnimatedControl sender, CanvasAnimatedDrawEventArgs args)
+        => DrawWith(sender, (float)sender.Dpi, args);
+
+    /// <summary>Reactor.Advanced 的 onDraw 入口（session 也是 ICanvasResourceCreator；DPI 用构造时保存的 _dpi）.</summary>
+    /// <param name="session">绘图会话.</param>
+    /// <param name="args">Win2D 绘制参数.</param>
+    internal void DrawFromReactor(CanvasDrawingSession session, CanvasAnimatedDrawEventArgs args)
+        => DrawWith(session, (float)_dpi, args);
+
+    private void DrawWith(ICanvasResourceCreator sender, float dpi, CanvasAnimatedDrawEventArgs args)
     {
         var startedAt = Stopwatch.GetTimestamp();
         var drawn = 0;
         try
         {
-            DrawCore(sender, args, ref drawn);
+            DrawCore(sender, dpi, args, ref drawn);
         }
         catch (Exception ex)
         {
@@ -586,7 +631,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _sprites.Count);
     }
 
-    private void DrawCore(ICanvasAnimatedControl sender, CanvasAnimatedDrawEventArgs args, ref int drawn)
+    private void DrawCore(ICanvasResourceCreator sender, float dpi, CanvasAnimatedDrawEventArgs args, ref int drawn)
     {
         lock (_gate)
         {
@@ -595,7 +640,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 return;
             }
 
-            var dpi = sender.Dpi;
             if (Math.Abs(dpi - _spriteDpi) > 0.01f)
             {
                 // DPI 变了（换屏/缩放）：之前按旧 DPI 栅格化的纹理作废.
@@ -700,7 +744,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>
     /// 取或建一条文字的纹理：key = 文本 + 字体 + 字号 + 加粗 + 描边宽 + 文字色 + 描边色 + DPI.
     /// </summary>
-    private SpriteEntry? GetOrCreateSpriteLocked(ICanvasAnimatedControl sender, NativeDanmakuDrawItem item, float dpi)
+    private SpriteEntry? GetOrCreateSpriteLocked(ICanvasResourceCreator sender, NativeDanmakuDrawItem item, float dpi)
     {
         var fontSize = item.FontSize;
         if (!item.KeepDefinedFontSize)
@@ -878,8 +922,13 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _commandCount = 0;
         }
 
-        _canvas.Draw -= OnDraw;
-        _canvas.Paused = true;
+        if (_canvas is not null)
+        {
+            _canvas.Draw -= OnDraw;
+            _canvas.Paused = true;
+        }
+
+        _reactorHost?.Dispose();
     }
 }
 

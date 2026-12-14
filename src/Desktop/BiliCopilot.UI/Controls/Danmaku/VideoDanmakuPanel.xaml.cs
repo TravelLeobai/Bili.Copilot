@@ -30,6 +30,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private DanmakuFrostMaster? _danmakuMaster;
     private DanmakuRenderer? _danmakuRenderer;
     private NativeDanmakuEngine? _nativeEngine;
+    /// <summary>
+    /// 是否让 Reactor.Advanced 的 <c>Win2DAnimatedCanvas</c> 接管弹幕画布（t150）.
+    /// 默认关：新路径的高刷步长同步（旧路径是 <c>CanvasAnimatedControl.TargetElapsedTime</c>）与 1000 密度档数字
+    /// 还没在真机验收，先当实验开关；设 <c>BILICOPILOT_DANMAKU_REACTOR_CANVAS=1</c> 走 Reactor 画布，设 0 走旧路.
+    /// </summary>
+    private static readonly bool UseReactorDanmakuCanvas =
+        string.Equals(Environment.GetEnvironmentVariable("BILICOPILOT_DANMAKU_REACTOR_CANVAS"), "1", StringComparison.Ordinal);
+
     private NativeDanmakuCanvas? _nativeCanvas;
     private List<DanmakuItem> _nativeItems = [];
     private DanmakuRenderCommand[] _nativeVisibleBuffer = new DanmakuRenderCommand[256];
@@ -142,8 +150,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 // t117：Win2D 路径由 Rust 引擎接管「排序/过滤/时间索引/轨道分配/碰撞检测」，
                 // 这里只是一张「只画不计算」的 Win2D 画布：按 Rust 返回的指令坐标画文字.
                 // 旧渲染器（DanmakuFrostMaster）在原生路径下也不再创建、不再有 UpdateTime —— 双重计算即消除.
-                _nativeCanvas = new NativeDanmakuCanvas(RootGrid);
+                _nativeCanvas = new NativeDanmakuCanvas(RootGrid, UseReactorDanmakuCanvas);
                 _danmakuCanvas = _nativeCanvas.Canvas;
+
+                // Reactor.Advanced 画布路径（BILICOPILOT_DANMAKU_REACTOR_CANVAS=1）：没有 CanvasAnimatedControl 可挂事件，
+                // 走 Reactor 组件的 onUpdate 回调（等价旧路径的 `_danmakuCanvas.Update += OnDanmakuCanvasUpdate`）.
+                if (_danmakuCanvas is null)
+                {
+                    _nativeCanvas.ReactorUpdateHandler = args => OnDanmakuCanvasUpdate(null, args);
+                }
                 SyncDanmakuFrameRate(announce: true);
             }
         }

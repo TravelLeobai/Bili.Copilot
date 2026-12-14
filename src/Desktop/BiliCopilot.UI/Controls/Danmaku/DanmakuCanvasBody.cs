@@ -1,0 +1,42 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI;
+using Microsoft.UI.Reactor.Core;
+using static Microsoft.UI.Reactor.Advanced.Factories;
+
+namespace BiliCopilot.UI.Controls.Danmaku;
+
+/// <summary>
+/// Reactor.Advanced 的 <c>Win2DAnimatedCanvas</c> 宿主：把 <see cref="NativeDanmakuCanvas"/> 接到
+/// <c>onDraw(session, args, state)</c> 与 <c>onUpdate(args, state)</c> 上.
+/// <para>
+/// 绘制本体仍然是 <see cref="NativeDanmakuCanvas"/> 里的那一套（图集 / SpriteBatch / 防崩守卫原样）：
+/// 这里只是把它从「<c>new CanvasAnimatedControl</c> + <c>RootGrid.Children.Add</c>」换成 Reactor 的声明式画布.
+/// state 直接传 <see cref="NativeDanmakuCanvas"/> 实例（组件实例在挂载期间不变，等价 UseDrawState 的稳态）.
+/// </para>
+/// </summary>
+internal sealed class DanmakuCanvasBody : Component
+{
+    private readonly NativeDanmakuCanvas _owner;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DanmakuCanvasBody"/> class.
+    /// </summary>
+    /// <param name="owner">绘制本体.</param>
+    public DanmakuCanvasBody(NativeDanmakuCanvas owner)
+        => _owner = owner;
+
+    /// <inheritdoc/>
+    public override Element Render()
+    {
+        // preview.17 里 Win2DAnimatedCanvasElement 的 ClearColor / UseSharedDevice 是 init-only 属性，
+        // 只能在对象初始值设定项里设；工厂方法返回的实例改不了它们 —— 这里不加，画布用控件默认值
+        // （透明背景），真机若发现合成不对再改成 new Win2DAnimatedCanvasElement { ... } 直接构造.
+        return Win2DAnimatedCanvas(
+            onUpdate: static (args, state) => ((NativeDanmakuCanvas)state!).ReactorUpdateHandler?.Invoke(args),
+            onDraw: static (session, args, state) => ((NativeDanmakuCanvas)state!).DrawFromReactor(session, args),
+            drawState: _owner);
+    }
+}
