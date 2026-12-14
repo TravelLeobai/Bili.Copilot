@@ -52,8 +52,19 @@ internal readonly record struct NativeDanmakuDrawItem(
 /// </summary>
 internal sealed class NativeDanmakuCanvas : IDisposable
 {
-    /// <summary>纹理缓存上限（超过就淘汰最久未用的一半）；每条弹幕一条纹理，512 条足够覆盖一屏可见.</summary>
-    private const int MaxSprites = 512;
+    /// <summary>
+    /// 纹理缓存下限（超过就淘汰最久未用的一半）. 实际上限按本帧可见条数抬高（见 <see cref="GetOrCreateSpriteLocked"/>）.
+    /// <para>
+    /// 原来是 512 硬顶：1000 条同时可见（t124 合成密度档）时每帧都在「建 512 条 → 淘汰 256 条 → 再建」地抖，
+    /// 而且被淘汰的纹理里混着**本帧刚放进 <c>_pending</c> 等着贴图的那批** —— Dispose 之后同一帧里
+    /// <c>SpriteBatch.DrawFromSpriteSheet</c> 画已释放的 CanvasRenderTarget，异常从 Win2D 的 Draw 回调漏出去，
+    /// 进程直接 0xc000027b（stowed exception）崩溃（2026-12-14 1000 条档 2/2）.
+    /// </para>
+    /// </summary>
+    private const int MaxSprites = 2048;
+
+    /// <summary>纹理缓存硬上限：到了就不再新建（宁可本帧少画一条，也不无限吃显存）.</summary>
+    private const int HardMaxSprites = 8192;
 
     private readonly CanvasAnimatedControl _canvas;
     private readonly object _gate = new();
@@ -76,6 +87,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     private float _spriteDpi;
     private long _frame;
+
+    /// <summary>上一次记绘制异常的时间（<see cref="Environment.TickCount64"/>），用于日志节流.</summary>
+    private long _lastDrawErrorTick;
 
     /// <summary>
     /// 一条弹幕文字对应的纹理缓存项.
@@ -237,10 +251,42 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         {
             DrawCore(sender, args, ref drawn);
         }
+        catch (Exception ex)
+        {
+            // Win2D 的 Draw 回调里抛出去的异常没人接（游戏线程 → WinRT ABI 边界）→ 进程 0xc000027b failfast 崩掉.
+            // 这里兜底：丢掉纹理表（下一帧重建）并记一行（最多 5 秒一条），别让坏状态每帧重复也绝不带崩进程.
+            lock (_gate)
+            {
+                if (!_disposed)
+                {
+                    ReleaseSpritesLocked();
+                }
+
+                LogDrawErrorLocked(ex);
+            }
+        }
         finally
         {
             _meter.RecordFrame(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, drawn);
         }
+    }
+
+    private void LogDrawErrorLocked(Exception ex)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastDrawErrorTick < 5000)
+        {
+            return;
+        }
+
+        _lastDrawErrorTick = now;
+        Serilog.Log.Warning(
+            ex,
+            "DANMAKU | native-draw-error frame={Frame} commands={Commands} items={Items} sprites={Sprites}",
+            _frame,
+            _commandCount,
+            _items.Length,
+            _sprites.Count);
     }
 
     private void DrawCore(ICanvasAnimatedControl sender, CanvasAnimatedDrawEventArgs args, ref int drawn)
@@ -336,9 +382,18 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
 
         // 超上限：按「最近最少用」淘汰一半，避免整表清空后每帧重建.
-        if (_sprites.Count >= MaxSprites)
+        // 上限随本帧可见条数抬高（1000 条可见就要 1000 条纹理；512 条硬顶会让 1000 条档每帧「建→淘汰→再建」抖动，
+        // 而且旧实现会把本帧已经进了 _pending 的纹理 Dispose 掉 —— t124 1000 条档崩溃的根因）.
+        var limit = Math.Max(MaxSprites, _commandCount + 64);
+        if (_sprites.Count >= limit)
         {
-            EvictOldestLocked(MaxSprites / 2);
+            if (_sprites.Count >= HardMaxSprites)
+            {
+                // 到硬顶就不再建纹理：本帧宁可少画这一条，也不把显存无上限吃下去.
+                return null;
+            }
+
+            EvictOldestLocked(limit / 2);
         }
 
         CanvasTextFormat? format = null;
@@ -403,6 +458,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
     }
 
+    /// <summary>
+    /// 淘汰最久未用的纹理. 只挑「本帧没用到」的（<c>LastUsed &lt; _frame</c>）：
+    /// 本帧用过的 sprite 已经进了 <c>_pending</c>，要在同一帧的 SpriteBatch 里贴图，
+    /// 中途 Dispose 掉它的 CanvasRenderTarget 会让 DrawFromSpriteSheet 抛异常 → Draw 回调 → 进程 0xc000027b 崩溃.
+    /// </summary>
     private void EvictOldestLocked(int take)
     {
         if (take <= 0 || _sprites.Count == 0)
@@ -410,7 +470,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             return;
         }
 
+        var frame = _frame;
         var victims = _sprites
+            .Where(pair => pair.Value.LastUsed < frame)
             .OrderBy(static pair => pair.Value.LastUsed)
             .Take(take)
             .Select(static pair => pair.Key)

@@ -36,6 +36,13 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private uint _lastNativeProgressMs;
     private int _lastNativeVisibleCount;
 
+    /// <summary>
+    /// 「推进弹幕时间」这条路的串行锁（t123 后有两个线程会进来：UI 线程的 mpv Position 事件、Win2D 游戏线程的 Update 回调）.
+    /// Rust 引擎/可见缓冲/时钟/上一帧进度都不是线程安全的，同一时刻只允许一个线程推进.
+    /// 加锁顺序固定为 _nativeGate →（画布内部）_gate，Draw 只拿 _gate，不会反向.
+    /// </summary>
+    private readonly object _nativeGate = new();
+
     /// <summary>合成密度数据集开关（t124 基线）：N = 同时可见的模拟条数.</summary>
     private const string SyntheticDensityEnvName = "BILICOPILOT_DANMAKU_SYNTH";
 
@@ -97,6 +104,11 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private void ReloadRenderer()
     {
         // 换渲染器时 RootGrid 会被清空重建：旧画布一律作废，只在建出 Win2D 画布时重新取.
+        if (_danmakuCanvas is not null)
+        {
+            _danmakuCanvas.Update -= OnDanmakuCanvasUpdate;
+        }
+
         _danmakuCanvas = null;
         var type = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
         if (type == DanmakuRendererType.DirectX && _danmakuRenderer == null)
@@ -122,6 +134,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 _danmakuCanvas = RootGrid.Children.OfType<CanvasAnimatedControl>().FirstOrDefault();
                 SyncDanmakuFrameRate(announce: true);
             }
+        }
+
+        if (_danmakuCanvas is not null && _nativeCanvas is not null)
+        {
+            // t123 补漏：只写了卸载时的 `-=`，这里的 `+=` 一直没挂 —— OnDanmakuCanvasUpdate 是死代码，
+            // 弹幕时间实际只靠 mpv Position 事件（约 12~14 次/秒）驱动，播放一停（playback_stall）就没有更新，
+            // update 计量也跟着归零（t124 500 条档「update 样本 0~3/5s」的直接原因）。
+            // 只挂原生画布：旧渲染器分支的 UpdateTime 不在游戏线程上调（t123 以来一直如此，保持不动）.
+            _danmakuCanvas.Update += OnDanmakuCanvasUpdate;
         }
     }
 
@@ -452,14 +473,18 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         // 真实播放位置（mpv 事件，约 20~60 次/秒）作为锚点；两帧之间由单调时钟外推（见 OnDanmakuCanvasUpdate）.
-        var jumped = _clock.Anchor(e * 1000d, ViewModel?.ExtraSpeed ?? 1d);
-        if (jumped)
+        // 和游戏线程的 Update 回调同一把锁：时钟 / Rust 引擎 / 可见缓冲都不是线程安全的（见 _nativeGate）.
+        lock (_nativeGate)
         {
-            // Seek / 换集：让 native 窗口走 Seek 分支，别按旧窗口插值.
-            _lastNativeProgressMs = 0;
-        }
+            var jumped = _clock.Anchor(e * 1000d, ViewModel?.ExtraSpeed ?? 1d);
+            if (jumped)
+            {
+                // Seek / 换集：让 native 窗口走 Seek 分支，别按旧窗口插值.
+                _lastNativeProgressMs = 0;
+            }
 
-        UpdateDanmakuTime(e);
+            UpdateDanmakuTimeLocked(e);
+        }
     }
 
     /// <summary>
@@ -473,13 +498,16 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             return;
         }
 
-        var nowMs = _clock.Now();
-        if (double.IsNaN(nowMs) || nowMs < 0)
+        lock (_nativeGate)
         {
-            return;
-        }
+            var nowMs = _clock.Now();
+            if (double.IsNaN(nowMs) || nowMs < 0)
+            {
+                return;
+            }
 
-        UpdateDanmakuTime(nowMs / 1000d);
+            UpdateDanmakuTimeLocked(nowMs / 1000d);
+        }
     }
 
     /// <summary>
@@ -500,13 +528,16 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         _danmakuCanvas.Paused = paused;
-        if (paused)
+        lock (_nativeGate)
         {
-            _clock.Pause();
-        }
-        else
-        {
-            _clock.Resume();
+            if (paused)
+            {
+                _clock.Pause();
+            }
+            else
+            {
+                _clock.Resume();
+            }
         }
     }
 
@@ -745,6 +776,20 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     }
 
     private void UpdateDanmakuTime(double pos)
+    {
+        lock (_nativeGate)
+        {
+            UpdateDanmakuTimeLocked(pos);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="UpdateDanmakuTime"/> 的锁内版本（调用方已持 <see cref="_nativeGate"/>）.
+    /// 必须和「查可见窗口 → SetFrame」在同一把锁里：否则一个线程刚换掉 <c>_nativeVisibleBuffer</c>，
+    /// 另一个线程拿旧计数去 SetFrame，轻则画错一帧，重则把 Rust 引擎/缓冲写坏.
+    /// </summary>
+    /// <param name="pos">播放位置（秒）.</param>
+    private void UpdateDanmakuTimeLocked(double pos)
     {
         if (pos < 0 || double.IsNaN(pos))
         {
