@@ -129,15 +129,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         /// <summary>纹理整张的源矩形（像素）.</summary>
         public required Rect Source { get; init; }
 
-        /// <summary>墨迹相对文字布局原点的偏移 X（DIP）：贴图落点要减掉它才能和 DrawTextLayout 对齐.</summary>
-        public required float InkX { get; init; }
-
-        /// <summary>墨迹相对文字布局原点的偏移 Y（DIP）.</summary>
-        public required float InkY { get; init; }
-
-        /// <summary>栅格化时四周留的描边宽度（DIP）.</summary>
-        public required float Outline { get; init; }
-
         /// <summary>纹理宽度（DIP）.</summary>
         public required float Width { get; init; }
 
@@ -437,13 +428,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
                 sprite.LastUsed = _frame;
                 var alpha = Math.Clamp(command.Alpha * opacity, 0f, 1f);
-                // 纹理的左上角对应「布局原点 + (墨迹偏移 - 描边留边)」；把墨迹原点放回 (command.X + InkX, command.Y + InkY)，
-                // 与原 DrawTextLayout(layout, command.X, command.Y) 的落点一致.
-                var destination = new Rect(
-                    command.X + sprite.InkX - sprite.Outline,
-                    command.Y + sprite.InkY - sprite.Outline,
-                    sprite.Width,
-                    sprite.Height);
+                var destination = new Rect(command.X, command.Y, sprite.Width, sprite.Height);
                 _pending.Add((sprite, destination, alpha));
                 drawn++;
             }
@@ -527,20 +512,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             };
 
             layout = new CanvasTextLayout(sender, item.Text, format, 4096f, 0f);
-
-            // 用 DrawBounds（文字实际画出来的墨迹区），不能用 LayoutBounds：
-            // NoWrap + requestedWidth=4096 时 LayoutBounds.Width 是「布局盒宽」（≈4096），
-            // 于是每张纹理都被撑成整页宽 → 图集一页只装得下约 72 条（t133 回归的根因）.
-            var bounds = layout.DrawBounds;
+            var bounds = layout.LayoutBounds;
             var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
             var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
 
             EnsureAtlasLocked(sender, dpi);
-            if (width > _atlasPageWidth || height > _atlasPageHeight)
-            {
-                // 单条比整页还大（超长弹幕）：本帧跳过，不能让它把整页挤满.
-                return null;
-            }
             if (_atlas is null || !TryPlaceInAtlasLocked(width, height, out var slotX, out var slotY))
             {
                 // 图集页满了：不重建整页（重建会把本帧已排队的纹理作废），本帧跳过这一条.
@@ -567,9 +543,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             var sprite = new SpriteEntry
             {
                 Source = new Rect(slotX * scale, slotY * scale, width * scale, height * scale),
-                InkX = (float)bounds.X,
-                InkY = (float)bounds.Y,
-                Outline = outline,
                 Width = width,
                 Height = height,
                 LastUsed = _frame,
