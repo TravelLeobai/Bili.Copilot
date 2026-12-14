@@ -195,18 +195,23 @@ internal static class MpvSurfaceService
     private static List<IntPtr> FindChildrenByClass(IntPtr parent, string className)
     {
         var result = new List<IntPtr>(2);
-        _ = EnumChildWindows(
-            parent,
-            (handle, _) =>
-            {
-                if (string.Equals(ReadClassName(handle), className, StringComparison.OrdinalIgnoreCase))
-                {
-                    result.Add(handle);
-                }
 
-                return true;
-            },
-            IntPtr.Zero);
+        // 回调委托必须用局部变量显式持有，并在 P/Invoke 返回后再 GC.KeepAlive：
+        // EnumChildWindows 在**本次同步调用内**回调这个委托，若委托只以临时 lambda 形式出现，
+        // 后面没有任何人引用它 —— 托管对象在调用进行中就可能被回收，native 侧回调到已回收的 thunk
+        // 就是访问冲突（回调生命周期，t126）.
+        EnumChildProc callback = (handle, _) =>
+        {
+            if (string.Equals(ReadClassName(handle), className, StringComparison.OrdinalIgnoreCase))
+            {
+                result.Add(handle);
+            }
+
+            return true;
+        };
+
+        _ = EnumChildWindows(parent, callback, IntPtr.Zero);
+        GC.KeepAlive(callback);
         return result;
     }
 
@@ -225,25 +230,27 @@ internal static class MpvSurfaceService
         var lastAny = IntPtr.Zero;
         var lastVisible = IntPtr.Zero;
         var count = 0;
-        _ = EnumChildWindows(
-            parent,
-            (handle, _) =>
-            {
-                var buffer = new StringBuilder(64);
-                _ = GetClassName(handle, buffer, buffer.Capacity);
-                if (string.Equals(buffer.ToString(), className, StringComparison.OrdinalIgnoreCase))
-                {
-                    count++;
-                    lastAny = handle;
-                    if (IsWindowVisible(handle) && GetClientRect(handle, out var rect) && rect.Right > 0 && rect.Bottom > 0)
-                    {
-                        lastVisible = handle;
-                    }
-                }
 
-                return true;
-            },
-            IntPtr.Zero);
+        // 同 FindChildrenByClass：委托用局部变量显式持有 + 调用后 GC.KeepAlive，保证同步回调期间不被回收.
+        EnumChildProc callback = (handle, _) =>
+        {
+            var buffer = new StringBuilder(64);
+            _ = GetClassName(handle, buffer, buffer.Capacity);
+            if (string.Equals(buffer.ToString(), className, StringComparison.OrdinalIgnoreCase))
+            {
+                count++;
+                lastAny = handle;
+                if (IsWindowVisible(handle) && GetClientRect(handle, out var rect) && rect.Right > 0 && rect.Bottom > 0)
+                {
+                    lastVisible = handle;
+                }
+            }
+
+            return true;
+        };
+
+        _ = EnumChildWindows(parent, callback, IntPtr.Zero);
+        GC.KeepAlive(callback);
 
         if (count > 1)
         {
