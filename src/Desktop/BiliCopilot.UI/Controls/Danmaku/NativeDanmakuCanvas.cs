@@ -66,14 +66,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>纹理缓存硬上限：到了就不再新建（宁可本帧少画一条，也不无限吃显存）.</summary>
     private const int HardMaxSprites = 8192;
 
-    /// <summary>文字纹理图集单页尺寸（像素）；一页 2048² = 16MB 显存，多页扩容.</summary>
-    private const int AtlasPageWidthPixels = 2048;
+    /// <summary>文字纹理图集单页边长（DIP）：CanvasRenderTarget 的构造尺寸是 DIP，像素 = DIP × dpi/96.</summary>
+    private const float AtlasPageDip = 2048f;
 
-    /// <summary>图集页高度（像素）.</summary>
-    private const int AtlasPageHeightPixels = 2048;
-
-    /// <summary>最多几张图集页（6 页 ≈ 96MB 显存，按墨迹尺寸能装下几千条弹幕）.</summary>
-    private const int MaxAtlasPages = 6;
+    /// <summary>最多几张图集页（按需开页；2048 DIP 页在 2.25× 缩放下 4608px 见方，单页可装 ~850 条）.</summary>
+    private const int MaxAtlasPages = 4;
 
     private readonly CanvasAnimatedControl _canvas;
     private readonly object _gate = new();
@@ -82,6 +79,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     /// <summary>按 source_index 的精灵快路径：命中时免掉每帧的 key 字符串拼装 + 字典哈希.</summary>
     private SpriteEntry?[] _spriteByItem = [];
+
+    /// <summary>按 source_index 记「本批放不进图集」的条目：本帧直接跳过，不再每帧重建 layout.</summary>
+    private bool[] _skippedByItem = [];
     private readonly NativeDanmakuPerfMeter _meter = new();
 
     private NativeDanmakuDrawItem[] _items = [];
@@ -198,6 +198,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             _items = items is NativeDanmakuDrawItem[] array ? array : [.. items];
             _spriteByItem = new SpriteEntry?[_items.Length];
+            _skippedByItem = new bool[_items.Length];
         }
     }
 
@@ -304,6 +305,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     {
         _sprites.Clear();
         Array.Clear(_spriteByItem);
+        Array.Clear(_skippedByItem);
         foreach (var page in _atlases)
         {
             page.Dispose();
@@ -334,8 +336,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
         _atlases.Clear();
         _atlasScale = scale;
-        _atlasPageWidth = AtlasPageWidthPixels / scale;
-        _atlasPageHeight = AtlasPageHeightPixels / scale;
+        // 页尺寸直接按 DIP 给（不是像素）：CanvasRenderTarget(creator, w, h, dpi) 的 w/h 是 DIP，
+        // 像素 = DIP × dpi/96。之前写成 2048/scale，等于把页缩成 2048 像素（2.25× 下只有 910 DIP），
+        // 单页容量被砍掉 4 倍多（verify-d 的 pageW=910 就是它）。
+        _atlasPageWidth = AtlasPageDip;
+        _atlasPageHeight = AtlasPageDip;
         _atlasPageIndex = 0;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
@@ -487,12 +492,23 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 }
 
                 var itemIndex = (int)command.SourceIndex;
+                if ((uint)itemIndex < (uint)_skippedByItem.Length && _skippedByItem[itemIndex])
+                {
+                    // 本批这条已经命过图集满：本帧直接跳过（不再每帧重建 layout）.
+                    continue;
+                }
+
                 SpriteEntry? sprite = (uint)itemIndex < (uint)_spriteByItem.Length ? _spriteByItem[itemIndex] : null;
                 if (sprite is null)
                 {
                     sprite = GetOrCreateSpriteLocked(sender, item, dpi);
                     if (sprite is null)
                     {
+                        if ((uint)itemIndex < (uint)_skippedByItem.Length)
+                        {
+                            _skippedByItem[itemIndex] = true;
+                        }
+
                         continue;
                     }
 
@@ -592,41 +608,17 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 Options = CanvasDrawTextOptions.NoPixelSnap,
             };
 
-            layout = new CanvasTextLayout(sender, item.Text, format, 4096f, 0f);
-
-            // 尺寸用字符区间（GetCharacterRegions）的并集：
-            //  - LayoutBounds 在 NoWrap + requestedWidth=4096 时返回「布局盒宽」≈ 4096（t133 第一次回归）；
-            //  - DrawBounds 实测也偏大（300 条档仍只装 ~105 条，t133 第二次）；
-            // 逐字区间是每个字形实际占的矩形，不受 requestedWidth 影响，结果就是真实墨迹框.
-            var regions = layout.GetCharacterRegions(0, item.Text.Length);
-            var inkLeft = float.MaxValue;
-            var inkTop = float.MaxValue;
-            var inkRight = float.MinValue;
-            var inkBottom = float.MinValue;
-            foreach (var region in regions)
-            {
-                var r = region.LayoutBounds;
-                if (r.Width <= 0 && r.Height <= 0)
-                {
-                    continue;
-                }
-
-                inkLeft = Math.Min(inkLeft, (float)r.X);
-                inkTop = Math.Min(inkTop, (float)r.Y);
-                inkRight = Math.Max(inkRight, (float)(r.X + r.Width));
-                inkBottom = Math.Max(inkBottom, (float)(r.Y + r.Height));
-            }
-
-            if (inkLeft > inkRight || inkTop > inkBottom)
-            {
-                // 没有任何可见字形（空白串/零宽字符）：本帧跳过.
-                return null;
-            }
-
-            var inkX = inkLeft;
-            var inkY = inkTop;
-            var width = Math.Max(1f, (float)Math.Ceiling(inkRight - inkLeft + (2 * outline)));
-            var height = Math.Max(1f, (float)Math.Ceiling(inkBottom - inkTop + (2 * outline)));
+            // requestedWidth/Height 用 0（NoWrap + requestedWidth 0 是 Win2D 官方口径的测量写法）：
+            // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。
+            // 之前传 4096f：LayoutBounds 是布局盒宽 ≈4096、DrawBounds 宽度也 ≈4096、GetCharacterRegions 并集也偏大，
+            // 三重回归（72 / 105 / 172）同一个根因 —— 都将「一行只能放一张」当成了容量。
+            layout = new CanvasTextLayout(sender, item.Text, format, 0f, 0f);
+            layout.WordWrapping = CanvasWordWrapping.NoWrap;
+            var bounds = layout.LayoutBounds;
+            var inkX = (float)bounds.X;
+            var inkY = (float)bounds.Y;
+            var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
+            var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
 
             EnsureAtlasLocked(sender, dpi);
             if (width > _atlasPageWidth || height > _atlasPageHeight)
