@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -23,13 +23,13 @@ public sealed partial class PopularPageViewModel
     private Models.Constants.MomentVideoOpenedMarkStyle _openedMarkStyle;
 
     [ObservableProperty]
-    private bool _isPartitionLoading;
+    public partial bool IsPartitionLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isVideoLoading;
+    public partial bool IsVideoLoading { get; set; }
 
     [ObservableProperty]
-    private IPopularSectionItemViewModel _selectedSection;
+    public partial IPopularSectionItemViewModel SelectedSection { get; set; }
 
     /// <summary>
     /// 区块加载完成.

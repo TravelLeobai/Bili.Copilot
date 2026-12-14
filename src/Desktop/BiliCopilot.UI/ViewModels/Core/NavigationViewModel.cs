@@ -25,23 +25,23 @@ public sealed partial class NavigationViewModel : ViewModelBase, INavServiceView
     private OverlayFrame? _overFrame;
 
     [ObservableProperty]
-    private bool _isOverlayOpen;
+    public partial bool IsOverlayOpen { get; set; }
 
     /// <summary>
     /// 导航条目列表.
     /// </summary>
     [ObservableProperty]
-    private List<AppNavigationItemViewModel> _menuItems;
+    public partial List<AppNavigationItemViewModel> MenuItems { get; set; }
 
 
     /// <summary>
     /// 导航项可见性版本号，变化时触发外壳重新渲染.
     /// </summary>
     [ObservableProperty]
-    private int _navItemsVersion;
+    public partial int NavItemsVersion { get; set; }
 
     [ObservableProperty]
-    private bool _isTopNavBarShown;
+    public partial bool IsTopNavBarShown { get; set; }
 
     /// <summary>
     /// 当前页面全名（含 overlay 页），供壳层同步导航项的选中态.
@@ -49,13 +49,13 @@ public sealed partial class NavigationViewModel : ViewModelBase, INavServiceView
     public string? CurrentPageKey { get; private set; }
 
     [ObservableProperty]
-    private bool _isFavoritesPage;
+    public partial bool IsFavoritesPage { get; set; }
 
     [ObservableProperty]
-    private bool _isHistoryPage;
+    public partial bool IsHistoryPage { get; set; }
 
     [ObservableProperty]
-    private bool _isViewLaterPage;
+    public partial bool IsViewLaterPage { get; set; }
 
     [ObservableProperty]
     public partial bool IsTemporaryOverlayClosed { get; set; }

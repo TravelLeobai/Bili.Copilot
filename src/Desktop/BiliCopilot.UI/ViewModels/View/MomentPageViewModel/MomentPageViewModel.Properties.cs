@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
@@ -15,13 +15,13 @@ public sealed partial class MomentPageViewModel
     private readonly IMomentDiscoveryService _momentDiscoveryService;
 
     [ObservableProperty]
-    private List<IMomentSectionDetailViewModel> _sections;
+    public partial List<IMomentSectionDetailViewModel> Sections { get; set; }
 
     [ObservableProperty]
-    private IMomentSectionDetailViewModel _selectedSection;
+    public partial IMomentSectionDetailViewModel SelectedSection { get; set; }
 
     [ObservableProperty]
-    private bool _isCommentsOpened;
+    public partial bool IsCommentsOpened { get; set; }
 
     /// <summary>
     /// 评论面板的「打开请求」版本号：每点一次评论按钮就加一.
@@ -32,7 +32,7 @@ public sealed partial class MomentPageViewModel
     /// 这里只表达「用户又请求打开了」，宿主看到版本变了就把面板打开.
     /// </remarks>
     [ObservableProperty]
-    private int _commentsOpenVersion;
+    public partial int CommentsOpenVersion { get; set; }
 
     /// <summary>
     /// 区块初始化完成.

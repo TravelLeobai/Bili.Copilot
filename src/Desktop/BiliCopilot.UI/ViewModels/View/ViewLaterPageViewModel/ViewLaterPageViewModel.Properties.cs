@@ -19,13 +19,13 @@ public sealed partial class ViewLaterPageViewModel
     private int _pageNumber;
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     [ObservableProperty]
-    private int _totalCount;
+    public partial int TotalCount { get; set; }
 
     /// <summary>
     /// 是否处于多选态.
@@ -35,11 +35,11 @@ public sealed partial class ViewLaterPageViewModel
     /// </para>
     /// </summary>
     [ObservableProperty]
-    private bool _isSelectionMode;
+    public partial bool IsSelectionMode { get; set; }
 
     /// <summary>已选中的条数（与 <see cref="SelectedItems"/> 同步维护，供按钮可用性绑定）.</summary>
     [ObservableProperty]
-    private int _selectedCount;
+    public partial int SelectedCount { get; set; }
 
     /// <summary>
     /// 已经选中的视频（按选中顺序，不代表列表顺序）.

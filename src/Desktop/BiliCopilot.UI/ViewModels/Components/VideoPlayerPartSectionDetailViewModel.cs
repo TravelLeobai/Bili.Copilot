@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -18,13 +18,13 @@ public sealed partial class VideoPlayerPartSectionDetailViewModel : ViewModelBas
     private readonly Action<VideoPart> _partSelectedAction;
 
     [ObservableProperty]
-    private List<VideoPart> _parts;
+    public partial List<VideoPart> Parts { get; set; }
 
     [ObservableProperty]
-    private VideoPart _selectedPart;
+    public partial VideoPart SelectedPart { get; set; }
 
     [ObservableProperty]
-    private bool _onlyIndex;
+    public partial bool OnlyIndex { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoPlayerPartSectionDetailViewModel"/> class.

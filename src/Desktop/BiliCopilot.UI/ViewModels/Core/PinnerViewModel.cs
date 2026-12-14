@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
@@ -24,13 +24,13 @@ public sealed partial class PinnerViewModel : ViewModelBase
     private readonly ILogger<PinnerViewModel> _logger;
 
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isFlyoutOpened;
+    public partial bool IsFlyoutOpened { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PinnerViewModel"/> class.

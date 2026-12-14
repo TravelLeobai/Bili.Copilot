@@ -28,10 +28,10 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
     private bool _isInitialized;
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoPlayerDanmakuSectionDetailViewModel"/> class.

@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -15,10 +15,10 @@ public sealed partial class IndexFilterViewModel : ViewModelBase<Filter>
     private readonly Action? _reloadAction;
 
     [ObservableProperty]
-    private List<Condition>? _conditions;
+    public partial List<Condition>? Conditions { get; set; }
 
     [ObservableProperty]
-    private Condition? _currentCondition;
+    public partial Condition? CurrentCondition { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IndexFilterViewModel"/> class.

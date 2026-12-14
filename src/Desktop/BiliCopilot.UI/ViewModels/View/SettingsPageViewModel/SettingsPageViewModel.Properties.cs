@@ -20,74 +20,74 @@ public sealed partial class SettingsPageViewModel
     public partial bool IsRestartTipShown { get; set; }
 
     [ObservableProperty]
-    private ElementTheme _appTheme;
+    public partial ElementTheme AppTheme { get; set; }
 
     [ObservableProperty]
-    private string _appThemeText;
+    public partial string AppThemeText { get; set; }
 
 
     [ObservableProperty]
-    private bool _isAcrylicBackdropEnabled;
+    public partial bool IsAcrylicBackdropEnabled { get; set; }
 
     [ObservableProperty]
-    private bool _isSponsorBlockEnabled;
+    public partial bool IsSponsorBlockEnabled { get; set; }
 
     [ObservableProperty]
-    private int _momentVideoLayoutPreset;
+    public partial int MomentVideoLayoutPreset { get; set; }
 
     [ObservableProperty]
-    private MomentVideoOpenedMarkStyle _momentVideoOpenedMarkStyle;
+    public partial MomentVideoOpenedMarkStyle MomentVideoOpenedMarkStyle { get; set; }
 
     [ObservableProperty]
-    private List<MomentVideoOpenedMarkStyle> _momentVideoOpenedMarkStyleCollection;
+    public partial List<MomentVideoOpenedMarkStyle> MomentVideoOpenedMarkStyleCollection { get; set; }
 
     [ObservableProperty]
-    private bool _isAutoPlayNextRecommendVideo;
+    public partial bool IsAutoPlayNextRecommendVideo { get; set; }
 
     [ObservableProperty]
-    private PlayerDisplayMode _defaultPlayerDisplayMode;
+    public partial PlayerDisplayMode DefaultPlayerDisplayMode { get; set; }
 
     [ObservableProperty]
-    private bool _playNextWithoutTip;
+    public partial bool PlayNextWithoutTip { get; set; }
 
     [ObservableProperty]
-    private bool _endWithPlaylist;
+    public partial bool EndWithPlaylist { get; set; }
 
     [ObservableProperty]
-    private bool _isMpvCustomOptionVisible;
+    public partial bool IsMpvCustomOptionVisible { get; set; }
 
     [ObservableProperty]
-    private PreferCodecType _preferCodec;
+    public partial PreferCodecType PreferCodec { get; set; }
 
     [ObservableProperty]
-    private PreferQualityType _preferQuality;
+    public partial PreferQualityType PreferQuality { get; set; }
 
     [ObservableProperty]
-    private PreferDecodeType _preferDecode;
+    public partial PreferDecodeType PreferDecode { get; set; }
 
     [ObservableProperty]
-    private MTCBehavior _mTCBehavior;
+    public partial MTCBehavior MTCBehavior { get; set; }
 
     [ObservableProperty]
-    private bool _playerSpeedEnhancement;
+    public partial bool PlayerSpeedEnhancement { get; set; }
 
     [ObservableProperty]
-    private bool _globalPlayerSpeed;
+    public partial bool GlobalPlayerSpeed { get; set; }
 
     [ObservableProperty]
-    private string _packageVersion;
+    public partial string PackageVersion { get; set; }
 
     [ObservableProperty]
-    private string _copyright;
+    public partial string Copyright { get; set; }
 
     [ObservableProperty]
-    private bool _isCopyScreenshot;
+    public partial bool IsCopyScreenshot { get; set; }
 
     [ObservableProperty]
-    private bool _isOpenScreenshotFile;
+    public partial bool IsOpenScreenshotFile { get; set; }
 
     [ObservableProperty]
-    private bool _hideWhenCloseWindow;
+    public partial bool HideWhenCloseWindow { get; set; }
 
     [ObservableProperty]
     public partial bool RestoreInvalidFavoriteVideos { get; set; }
@@ -95,218 +95,218 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationToggleEnabled))]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationDetailEnabled))]
-    private bool _isNotificationEnabled;
+    public partial bool IsNotificationEnabled { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationToggleEnabled))]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationDetailEnabled))]
-    private bool _isVideoMomentNotificationEnabled;
+    public partial bool IsVideoMomentNotificationEnabled { get; set; }
 
 
     [ObservableProperty]
-    private bool _isSeasonUpdateNotificationEnabled;
+    public partial bool IsSeasonUpdateNotificationEnabled { get; set; }
 
     [ObservableProperty]
-    private bool _isLiveStartNotificationEnabled;
+    public partial bool IsLiveStartNotificationEnabled { get; set; }
 
     [ObservableProperty]
-    private bool _isReplyNotificationEnabled;
+    public partial bool IsReplyNotificationEnabled { get; set; }
 
     [ObservableProperty]
-    private bool _bottomProgressVisible;
+    public partial bool BottomProgressVisible { get; set; }
 
     [ObservableProperty]
-    private bool _noP2P;
+    public partial bool NoP2P { get; set; }
 
     [ObservableProperty]
-    private string _cdnServer;
+    public partial string CdnServer { get; set; }
 
     [ObservableProperty]
-    private bool _qualityUnlockEnabled;
+    public partial bool QualityUnlockEnabled { get; set; }
 
     [ObservableProperty]
-    private UnlockQualityPreference _unlockQualityPreference = UnlockQualityPreference.AutoHighest;
-
-
-    [ObservableProperty]
-    private string _qualityUnlockServer = string.Empty;
-
-    [ObservableProperty]
-    private string _qualityUnlockHomePage = string.Empty;
+    public partial UnlockQualityPreference UnlockQualityPreference { get; set; } = UnlockQualityPreference.AutoHighest;
 
 
     [ObservableProperty]
-    private string _qualityUnlockStatusText = string.Empty;
+    public partial string QualityUnlockServer { get; set; } = string.Empty;
 
     [ObservableProperty]
-    private bool _isQualityUnlockExpanded;
-    [ObservableProperty]
-    private bool _rememberPlaybackEnhancements = true;
+    public partial string QualityUnlockHomePage { get; set; } = string.Empty;
+
 
     [ObservableProperty]
-    private bool _preferWebEngine;
+    public partial string QualityUnlockStatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
-    private bool _autoFallbackToWeb;
+    public partial bool IsQualityUnlockExpanded { get; set; }
     [ObservableProperty]
-    private bool _proxyEnabled;
+    public partial bool RememberPlaybackEnhancements { get; set; } = true;
 
     [ObservableProperty]
-    private string _proxyServer;
+    public partial bool PreferWebEngine { get; set; }
 
     [ObservableProperty]
-    private string _proxyServerHk;
+    public partial bool AutoFallbackToWeb { get; set; }
+    [ObservableProperty]
+    public partial bool ProxyEnabled { get; set; }
 
     [ObservableProperty]
-    private string _proxyServerTw;
+    public partial string ProxyServer { get; set; }
 
     [ObservableProperty]
-    private string _proxyServerCn;
+    public partial string ProxyServerHk { get; set; }
+
+    [ObservableProperty]
+    public partial string ProxyServerTw { get; set; }
+
+    [ObservableProperty]
+    public partial string ProxyServerCn { get; set; }
 
     /// <summary>
     /// 媒体字节范围代理（本机回环 Range 代理 + 字节缓存），默认关闭.
     /// </summary>
     [ObservableProperty]
-    private bool _prefetchProxyEnabled;
+    public partial bool PrefetchProxyEnabled { get; set; }
 
     /// <summary>
     /// 主动预取（实验性），默认关闭。需要同时打开「媒体字节缓存代理」.
     /// </summary>
     [ObservableProperty]
-    private bool _prefetchEnabled;
+    public partial bool PrefetchEnabled { get; set; }
 
     /// <summary>
     /// 预取目标秒数（5 / 10 / 30）.
     /// </summary>
     [ObservableProperty]
-    private int _prefetchSeconds = 5;
+    public partial int PrefetchSeconds { get; set; } = 5;
 
     /// <summary>
     /// 预取秒数下拉框的选中项（0=5s，1=10s，2=30s）.
     /// </summary>
     [ObservableProperty]
-    private int _prefetchSecondsIndex;
+    public partial int PrefetchSecondsIndex { get; set; }
 
     /// <summary>
     /// 预取全局并发上限.
     /// </summary>
     [ObservableProperty]
-    private int _prefetchMaxConcurrent = 2;
+    public partial int PrefetchMaxConcurrent { get; set; } = 2;
 
     /// <summary>
     /// 预取账本预算（MiB）.
     /// </summary>
     [ObservableProperty]
-    private int _prefetchBudgetMiB = 256;
+    public partial int PrefetchBudgetMiB { get; set; } = 256;
 
     /// <summary>
     /// 卡片滚出视口后的保留时间（秒）.
     /// </summary>
     [ObservableProperty]
-    private int _prefetchRetentionSeconds = 30;
+    public partial int PrefetchRetentionSeconds { get; set; } = 30;
 
     /// <summary>
     /// 计量网络下是否预取.
     /// </summary>
     [ObservableProperty]
-    private bool _prefetchOnMeteredNetwork;
+    public partial bool PrefetchOnMeteredNetwork { get; set; }
 
     /// <summary>
     /// 播放中是否暂停其它卡片的预取.
     /// </summary>
     [ObservableProperty]
-    private bool _prefetchPauseDuringPlayback = true;
+    public partial bool PrefetchPauseDuringPlayback { get; set; } = true;
 
     /// <summary>
     /// 画质解锁开着时是否也做预取（默认关：解锁档位可能与本地不一致，预取会白拉）.
     /// </summary>
     [ObservableProperty]
-    private bool _prefetchWhenQualityUnlocked;
+    public partial bool PrefetchWhenQualityUnlocked { get; set; }
 
     /// <summary>
     /// 预取统计摘要（诊断用）.
     /// </summary>
     [ObservableProperty]
-    private string _prefetchStatusText = "点右侧「刷新统计」查看当前预取状态";
+    public partial string PrefetchStatusText { get; set; } = "点右侧「刷新统计」查看当前预取状态";
 
     [ObservableProperty]
-    private bool _replaceCdnEnabled;
+    public partial bool ReplaceCdnEnabled { get; set; }
 
     [ObservableProperty]
-    private CdnReplaceMode _cdnReplaceMode;
+    public partial CdnReplaceMode CdnReplaceMode { get; set; }
 
     [ObservableProperty]
-    private bool _cdnAutoSelect;
+    public partial bool CdnAutoSelect { get; set; }
 
     [ObservableProperty]
-    private bool _cdnFilterPort;
+    public partial bool CdnFilterPort { get; set; }
 
     [ObservableProperty]
-    private bool _cdnRewriteAkamai;
+    public partial bool CdnRewriteAkamai { get; set; }
 
     [ObservableProperty]
-    private bool _cdnStallSwitch;
+    public partial bool CdnStallSwitch { get; set; }
 
     [ObservableProperty]
-    private int _cdnReplaceModeIndex;
+    public partial int CdnReplaceModeIndex { get; set; }
 
     [ObservableProperty]
-    private int _cdnServerIndex;
+    public partial int CdnServerIndex { get; set; }
 
     [ObservableProperty]
-    private int _sponsorServerIndex;
+    public partial int SponsorServerIndex { get; set; }
 
     [ObservableProperty]
-    private string _sponsorServerCustom;
+    public partial string SponsorServerCustom { get; set; }
 
     [ObservableProperty]
-    private bool _sponsorManualMode;
+    public partial bool SponsorManualMode { get; set; }
 
     [ObservableProperty]
-    private double _sponsorMinDuration;
+    public partial double SponsorMinDuration { get; set; }
 
     [ObservableProperty]
-    private bool _sponsorIncludeSelfPromo;
+    public partial bool SponsorIncludeSelfPromo { get; set; }
 
     [ObservableProperty]
-    private bool _sponsorIncludeIntro;
+    public partial bool SponsorIncludeIntro { get; set; }
 
     [ObservableProperty]
-    private bool _sponsorIncludeOutro;
+    public partial bool SponsorIncludeOutro { get; set; }
 
     [ObservableProperty]
-    private bool _adCloudEnabled;
+    public partial bool AdCloudEnabled { get; set; }
 
     [ObservableProperty]
-    private string _adCloudUrl;
+    public partial string AdCloudUrl { get; set; }
 
     [ObservableProperty]
-    private bool _aiAdEnabled;
+    public partial bool AiAdEnabled { get; set; }
 
     [ObservableProperty]
-    private bool _aiInterestEnabled = true;
+    public partial bool AiInterestEnabled { get; set; } = true;
 
 
     /// <summary>
     /// AI 分析正文的字数上限（20~200）.
     /// </summary>
     [ObservableProperty]
-    private int _aiInterestMaxLength = 60;
+    public partial int AiInterestMaxLength { get; set; } = 60;
 
     [ObservableProperty]
-    private bool _aiAutoSave = true;
+    public partial bool AiAutoSave { get; set; } = true;
 
     [ObservableProperty]
-    private string _aiTestStatusText;
+    public partial string AiTestStatusText { get; set; }
 
     [ObservableProperty]
-    private string _aiAdEndpoint;
+    public partial string AiAdEndpoint { get; set; }
 
     [ObservableProperty]
-    private string _aiAdKey;
+    public partial string AiAdKey { get; set; }
 
     [ObservableProperty]
-    private string _aiAdModel;
+    public partial string AiAdModel { get; set; }
 
     /// <summary>
     /// 联网查到的可用模型列表（点「检测可用模型」后填充）.
@@ -317,35 +317,35 @@ public sealed partial class SettingsPageViewModel
     /// 下拉里选中的模型，选中即写回 <see cref="AiAdModel"/>.
     /// </summary>
     [ObservableProperty]
-    private string _aiModelPicked;
+    public partial string AiModelPicked { get; set; }
 
     /// <summary>
     /// 检测模型列表的过程状态.
     /// </summary>
     [ObservableProperty]
-    private string _aiModelDetectStatusText;
+    public partial string AiModelDetectStatusText { get; set; }
 
     [ObservableProperty]
-    private string _aiAdPrompt;
+    public partial string AiAdPrompt { get; set; }
 
     [ObservableProperty]
-    private bool _audioAdEnabled;
+    public partial bool AudioAdEnabled { get; set; }
 
     [ObservableProperty]
-    private string _dashScopeKey;
+    public partial string DashScopeKey { get; set; }
 
     [ObservableProperty]
-    private string _dashScopeModel;
+    public partial string DashScopeModel { get; set; }
 
     [ObservableProperty]
-    private string _adSkipStatusText;
+    public partial string AdSkipStatusText { get; set; }
     [ObservableProperty]
-    private string _cdnServerSelected;
+    public partial string CdnServerSelected { get; set; }
 
     [ObservableProperty]
-    private string _cdnLatencyText;
+    public partial string CdnLatencyText { get; set; }
     [ObservableProperty]
-    private string _cdnPoolStatusText;
+    public partial string CdnPoolStatusText { get; set; }
 
     /// <summary>
     /// CDN 替换模式可选项.
@@ -363,91 +363,91 @@ public sealed partial class SettingsPageViewModel
     public System.Collections.ObjectModel.ObservableCollection<ViewModels.Items.CdnLatencyItem> CdnLatencyItems { get; } = new();
 
     [ObservableProperty]
-    private string _defaultDownloadPath;
+    public partial string DefaultDownloadPath { get; set; }
 
     [ObservableProperty]
-    private bool _downloadWithDanmaku;
+    public partial bool DownloadWithDanmaku { get; set; }
 
     [ObservableProperty]
-    private bool _openFolderAfterDownload;
+    public partial bool OpenFolderAfterDownload { get; set; }
 
     [ObservableProperty]
-    private bool _useExternalBBDown;
+    public partial bool UseExternalBBDown { get; set; }
 
     [ObservableProperty]
-    private bool _onlyCopyCommandWhenDownload;
+    public partial bool OnlyCopyCommandWhenDownload { get; set; }
 
     [ObservableProperty]
-    private bool _withoutCredentialWhenGenDownloadCommand;
+    public partial bool WithoutCredentialWhenGenDownloadCommand { get; set; }
 
     [ObservableProperty]
-    private bool _filterAISubtitle;
+    public partial bool FilterAISubtitle { get; set; }
 
     [ObservableProperty]
-    private bool _isAIStreamingResponse;
+    public partial bool IsAIStreamingResponse { get; set; }
 
     [ObservableProperty]
-    private bool _isWebDavEnabled;
+    public partial bool IsWebDavEnabled { get; set; }
 
     [ObservableProperty]
-    private bool _isWebDavEmpty;
+    public partial bool IsWebDavEmpty { get; set; }
 
     [ObservableProperty]
-    private List<PlayerDisplayMode> _playerDisplayModeCollection;
+    public partial List<PlayerDisplayMode> PlayerDisplayModeCollection { get; set; }
 
     [ObservableProperty]
-    private List<PreferCodecType> _preferCodecCollection;
+    public partial List<PreferCodecType> PreferCodecCollection { get; set; }
 
     [ObservableProperty]
-    private List<PreferQualityType> _preferQualityCollection;
+    public partial List<PreferQualityType> PreferQualityCollection { get; set; }
 
     /// <summary>
     /// 画质偏好的可选项（自动最高 / 1080P60 / 1080P 高码率）.
     /// </summary>
     [ObservableProperty]
-    private List<UnlockQualityPreference> _unlockQualityPreferenceCollection = [];
+    public partial List<UnlockQualityPreference> UnlockQualityPreferenceCollection { get; set; } = [];
 
     [ObservableProperty]
-    private List<PreferDecodeType> _preferDecodeCollection;
+    public partial List<PreferDecodeType> PreferDecodeCollection { get; set; }
 
     [ObservableProperty]
-    private List<ExternalPlayerType> _externalPlayerTypeCollection;
+    public partial List<ExternalPlayerType> ExternalPlayerTypeCollection { get; set; }
 
     [ObservableProperty]
-    private List<MTCBehavior> _mTCBehaviorCollection;
+    public partial List<MTCBehavior> MTCBehaviorCollection { get; set; }
 
     [ObservableProperty]
-    private bool _useWebPlayerWhenLive;
+    public partial bool UseWebPlayerWhenLive { get; set; }
 
     [ObservableProperty]
-    private bool _showSearchRecommend;
+    public partial bool ShowSearchRecommend { get; set; }
 
     [ObservableProperty]
-    private bool _isPopularNavVisible;
+    public partial bool IsPopularNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isMomentNavVisible;
+    public partial bool IsMomentNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isVideoNavVisible;
+    public partial bool IsVideoNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isLiveNavVisible;
+    public partial bool IsLiveNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isSearchHomeNavVisible;
+    public partial bool IsSearchHomeNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isAnimeNavVisible;
+    public partial bool IsAnimeNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isCinemaNavVisible;
+    public partial bool IsCinemaNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isArticleNavVisible;
+    public partial bool IsArticleNavVisible { get; set; }
 
     [ObservableProperty]
-    private bool _isTopNavShown;
+    public partial bool IsTopNavShown { get; set; }
 
     [ObservableProperty]
     public partial ScreenshotAction ScreenshotAction { get; set; }

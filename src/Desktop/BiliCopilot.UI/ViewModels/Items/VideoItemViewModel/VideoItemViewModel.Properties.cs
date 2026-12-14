@@ -162,10 +162,10 @@ public sealed partial class VideoItemViewModel
     public partial bool IsSelectionMode { get; set; }
 
     [ObservableProperty]
-    private bool _isLastOpened;
+    public partial bool IsLastOpened { get; set; }
 
     [ObservableProperty]
-    private MomentVideoOpenedMarkStyle _openedMarkStyle;
+    public partial MomentVideoOpenedMarkStyle OpenedMarkStyle { get; set; }
 
     /// <summary>
     /// 是否显示强调色边框标记.

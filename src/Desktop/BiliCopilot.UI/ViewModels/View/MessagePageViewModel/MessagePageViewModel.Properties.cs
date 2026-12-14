@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -20,13 +20,13 @@ public sealed partial class MessagePageViewModel
     private long? _chatSessionOffset;
 
     [ObservableProperty]
-    private IMessageSectionDetailViewModel _currentSection;
+    public partial IMessageSectionDetailViewModel CurrentSection { get; set; }
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isChatSessionLoading;
+    public partial bool IsChatSessionLoading { get; set; }
 
     /// <summary>
     /// 分区初始化完成.

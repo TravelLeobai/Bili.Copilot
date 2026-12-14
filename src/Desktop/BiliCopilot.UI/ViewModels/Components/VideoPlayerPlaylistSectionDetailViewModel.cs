@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
@@ -19,7 +19,7 @@ public sealed partial class VideoPlayerPlaylistSectionDetailViewModel : ViewMode
     private readonly string _videoId;
 
     [ObservableProperty]
-    private List<VideoItemViewModel> _items;
+    public partial List<VideoItemViewModel> Items { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoPlayerPlaylistSectionDetailViewModel"/> class.

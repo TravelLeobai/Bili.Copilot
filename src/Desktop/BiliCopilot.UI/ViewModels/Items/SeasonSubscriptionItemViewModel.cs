@@ -53,7 +53,7 @@ public sealed partial class SeasonSubscriptionItemViewModel : ViewModelBase<Vide
     /// 最近更新时间文案，拿不到就先空着.
     /// </summary>
     [ObservableProperty]
-    private string _updateText = string.Empty;
+    public partial string UpdateText { get; set; } = string.Empty;
 
     /// <summary>
     /// 打开这个合集.

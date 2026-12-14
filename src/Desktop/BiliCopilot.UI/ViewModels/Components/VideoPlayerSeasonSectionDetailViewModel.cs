@@ -27,25 +27,25 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
     private const int BatchSize = 6;
 
     [ObservableProperty]
-    private List<VideoSeason> _seasons;
+    public partial List<VideoSeason> Seasons { get; set; }
 
     [ObservableProperty]
-    private List<VideoItemViewModel> _items;
+    public partial List<VideoItemViewModel> Items { get; set; }
 
     [ObservableProperty]
-    private VideoSeason _selectedSeason;
+    public partial VideoSeason SelectedSeason { get; set; }
 
     /// <summary>
     /// 当前已经铺到界面上的卡片（分批加载，避免一次性建几十张封面卡）.
     /// </summary>
     [ObservableProperty]
-    private List<VideoItemViewModel> _visibleItems = [];
+    public partial List<VideoItemViewModel> VisibleItems { get; set; } = [];
 
     /// <summary>
     /// 是否还有没铺完的卡片.
     /// </summary>
     [ObservableProperty]
-    private bool _hasMoreItems;
+    public partial bool HasMoreItems { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoPlayerSeasonSectionDetailViewModel"/> class.
@@ -69,19 +69,19 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
     /// 合集 id（订阅用）；空表示当前视频不属于可订阅的合集.
     /// </summary>
     [ObservableProperty]
-    private string _seasonId = string.Empty;
+    public partial string SeasonId { get; set; } = string.Empty;
 
     /// <summary>
     /// 合集标题（顶栏第一行，粗体）.
     /// </summary>
     [ObservableProperty]
-    private string _seasonTitle = string.Empty;
+    public partial string SeasonTitle { get; set; } = string.Empty;
 
     /// <summary>
     /// 合集副标题（顶栏第二行：总播放 · 更新时间）.
     /// </summary>
     [ObservableProperty]
-    private string _seasonMetaText = string.Empty;
+    public partial string SeasonMetaText { get; set; } = string.Empty;
 
     /// <summary>
     /// 合集里是否有多于一个分组（有才显示分组下拉框）.
@@ -92,19 +92,19 @@ public sealed partial class VideoPlayerSeasonSectionDetailViewModel : ViewModelB
     /// 是否已经订阅了这个合集.
     /// </summary>
     [ObservableProperty]
-    private bool _isSubscribed;
+    public partial bool IsSubscribed { get; set; }
 
     /// <summary>
     /// 能不能订阅（有合集 id 才显示按钮）.
     /// </summary>
     [ObservableProperty]
-    private bool _canSubscribe;
+    public partial bool CanSubscribe { get; set; }
 
     /// <summary>
     /// 正在查/正在提交，避免连点.
     /// </summary>
     [ObservableProperty]
-    private bool _isSubscriptionBusy;
+    public partial bool IsSubscriptionBusy { get; set; }
 
     /// <summary>
     /// 订阅按钮上的文字.

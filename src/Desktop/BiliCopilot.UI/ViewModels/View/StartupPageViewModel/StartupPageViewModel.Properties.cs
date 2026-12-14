@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
@@ -19,13 +19,13 @@ public sealed partial class StartupPageViewModel
     private CancellationTokenSource? _cancellationTokenSource;
 
     [ObservableProperty]
-    private string _version;
+    public partial string Version { get; set; }
 
     [ObservableProperty]
-    private string _errorTip;
+    public partial string ErrorTip { get; set; }
 
     [ObservableProperty]
-    private bool _isQRCodeLoading;
+    public partial bool IsQRCodeLoading { get; set; }
 
     /// <summary>
     /// 二维码图片控件.

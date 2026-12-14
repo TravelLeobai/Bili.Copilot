@@ -52,31 +52,31 @@ public sealed partial class VideoMomentSectionDetailViewModel
     private CancellationTokenSource? _interestCts;
 
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isHistoryLoading;
+    public partial bool IsHistoryLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isWatchedEmpty = true;
+    public partial bool IsWatchedEmpty { get; set; } = true;
 
     [ObservableProperty]
-    private bool _isUnwatchedEmpty;
+    public partial bool IsUnwatchedEmpty { get; set; }
 
     [ObservableProperty]
-    private string? _timelineTip;
+    public partial string? TimelineTip { get; set; }
 
     [ObservableProperty]
-    private bool _hasHistoryError;
+    public partial bool HasHistoryError { get; set; }
 
     /// <summary>
     /// 当前按 UP 主过滤的作者名，为空表示全部动态.
     /// </summary>
     [ObservableProperty]
-    private string? _selectedAuthor;
+    public partial string? SelectedAuthor { get; set; }
 
     /// <summary>
     /// 关注 UP 主头像条，第一条为全部动态.
@@ -110,13 +110,13 @@ public sealed partial class VideoMomentSectionDetailViewModel
     /// 已看过视频的观看兴趣分析（由大模型生成）.
     /// </summary>
     [ObservableProperty]
-    private string _watchedInterestText;
+    public partial string WatchedInterestText { get; set; }
 
     /// <summary>
     /// 是否正在分析观看兴趣.
     /// </summary>
     [ObservableProperty]
-    private bool _isInterestAnalyzing;
+    public partial bool IsInterestAnalyzing { get; set; }
 
     /// <summary>
     /// 是否已有兴趣分析结果.

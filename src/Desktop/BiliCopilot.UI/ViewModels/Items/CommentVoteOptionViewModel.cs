@@ -79,48 +79,48 @@ public sealed partial class CommentVoteOptionViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsResult))]
-    private bool _isChoice;
+    public partial bool IsChoice { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether 现在能不能勾选或取消它.
     /// </summary>
     [ObservableProperty]
-    private bool _canChoose;
+    public partial bool CanChoose { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether 用户已经把它勾上了（还没提交）.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Glyph), nameof(GlyphVariant))]
-    private bool _isChecked;
+    public partial bool IsChecked { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether 这是登录用户投过的那一项.
     /// </summary>
     [ObservableProperty]
-    private bool _isMine;
+    public partial bool IsMine { get; set; }
 
     /// <summary>
     /// Gets or sets 票数.
     /// </summary>
     [ObservableProperty]
-    private long _count;
+    public partial long Count { get; set; }
 
     /// <summary>
     /// Gets or sets 占总票数的百分比（0-100）.
     /// </summary>
     [ObservableProperty]
-    private double _percent;
+    public partial double Percent { get; set; }
 
     /// <summary>
     /// Gets or sets 票数与占比，直接显示.
     /// </summary>
     [ObservableProperty]
-    private string _stats;
+    public partial string Stats { get; set; }
 
     /// <summary>
     /// Gets or sets 读屏念这一行的结果时说的话.
     /// </summary>
     [ObservableProperty]
-    private string _resultName;
+    public partial string ResultName { get; set; }
 }

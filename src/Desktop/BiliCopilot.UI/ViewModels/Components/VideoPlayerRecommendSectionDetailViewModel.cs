@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
@@ -18,7 +18,7 @@ namespace BiliCopilot.UI.ViewModels.Components;
 public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewModelBase, IPlayerSectionDetailViewModel
 {
     [ObservableProperty]
-    private List<VideoItemViewModel> _items;
+    public partial List<VideoItemViewModel> Items { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoPlayerRecommendSectionDetailViewModel"/> class.

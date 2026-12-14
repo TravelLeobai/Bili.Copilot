@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,10 +18,10 @@ public sealed partial class EmoteModuleViewModel : ViewModelBase
     private readonly ILogger<EmoteModuleViewModel> _logger;
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private List<EmotePackage>? _packages;
+    public partial List<EmotePackage>? Packages { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EmoteModuleViewModel"/> class.

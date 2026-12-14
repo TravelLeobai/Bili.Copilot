@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
@@ -16,13 +16,13 @@ public sealed partial class AppViewModel : ViewModelBase
     private readonly IBiliTokenResolver _tokenResolver;
 
     [ObservableProperty]
-    private Window _activatedWindow;
+    public partial Window ActivatedWindow { get; set; }
 
     [ObservableProperty]
-    private bool _isInitialLoading;
+    public partial bool IsInitialLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isUpdateShown;
+    public partial bool IsUpdateShown { get; set; }
 
     public List<PlayerViewModel> Players { get; } = [];
 

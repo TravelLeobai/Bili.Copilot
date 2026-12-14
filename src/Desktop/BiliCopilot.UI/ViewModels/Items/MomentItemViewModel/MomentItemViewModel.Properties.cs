@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -20,22 +20,22 @@ public sealed partial class MomentItemViewModel
     private readonly Action<MomentItemViewModel>? _openedAction;
 
     [ObservableProperty]
-    private double? _likeCount;
+    public partial double? LikeCount { get; set; }
 
     [ObservableProperty]
-    private double? _commentCount;
+    public partial double? CommentCount { get; set; }
 
     [ObservableProperty]
-    private bool _isLiked;
+    public partial bool IsLiked { get; set; }
 
     [ObservableProperty]
-    private bool _isPgc;
+    public partial bool IsPgc { get; set; }
 
     [ObservableProperty]
-    private bool _isLastOpened;
+    public partial bool IsLastOpened { get; set; }
 
     [ObservableProperty]
-    private MomentVideoOpenedMarkStyle _openedMarkStyle;
+    public partial MomentVideoOpenedMarkStyle OpenedMarkStyle { get; set; }
 
     /// <summary>
     /// 作者.

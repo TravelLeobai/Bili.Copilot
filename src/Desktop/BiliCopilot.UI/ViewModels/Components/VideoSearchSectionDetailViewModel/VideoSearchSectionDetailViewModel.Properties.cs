@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.ViewModels.Items;
@@ -32,16 +32,16 @@ public sealed partial class VideoSearchSectionDetailViewModel
     private int _loadToken;
 
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private ComprehensiveSearchSortType _sort;
+    public partial ComprehensiveSearchSortType Sort { get; set; }
 
     [ObservableProperty]
-    private List<ComprehensiveSearchSortType> _sorts;
+    public partial List<ComprehensiveSearchSortType> Sorts { get; set; }
 
     /// <summary>
     /// 列表已完成更新.

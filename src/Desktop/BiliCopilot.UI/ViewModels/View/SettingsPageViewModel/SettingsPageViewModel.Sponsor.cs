@@ -17,26 +17,26 @@ public sealed partial class SettingsPageViewModel
     /// 是否允许只读回退官方明文 HTTP 镜像（默认关）.
     /// </summary>
     [ObservableProperty]
-    private bool _allowHttpMirrorFallback;
+    public partial bool AllowHttpMirrorFallback { get; set; }
 
     /// <summary>
     /// 空降助手当前节点链摘要.
     /// </summary>
     [ObservableProperty]
-    private string _sponsorServerStatusText;
+    public partial string SponsorServerStatusText { get; set; }
 
     /// <summary>
     /// 应用自定义地址 / 更新清单之后的一句回显.
     /// </summary>
     [ObservableProperty]
-    private string _sponsorServerFeedbackText;
+    public partial string SponsorServerFeedbackText { get; set; }
 
     /// <summary>
     /// 是否正在更新节点清单.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRefreshSponsorServers))]
-    private bool _isRefreshingSponsorServers;
+    public partial bool IsRefreshingSponsorServers { get; set; }
 
     /// <summary>
     /// 「更新节点清单」按钮是否可点（初始化完成且没有正在刷新）.

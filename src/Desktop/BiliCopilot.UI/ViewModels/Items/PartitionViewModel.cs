@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using Richasy.BiliKernel.Models;
@@ -15,7 +15,7 @@ public sealed partial class PartitionViewModel : ViewModelBase<Partition>
     /// 子分区.
     /// </summary>
     [ObservableProperty]
-    private List<PartitionViewModel>? _children;
+    public partial List<PartitionViewModel>? Children { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PopularRankPartitionViewModel"/> class.

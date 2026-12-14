@@ -82,97 +82,97 @@ public sealed partial class PlayerViewModel
     /// 表情面板是否展开.
     /// </summary>
     [ObservableProperty]
-    private bool _isLiveEmotePanelVisible;
+    public partial bool IsLiveEmotePanelVisible { get; set; }
 
     /// <summary>
     /// 当前是否在播放直播.
     /// </summary>
     [ObservableProperty]
-    private bool _isLive;
+    public partial bool IsLive { get; set; }
 
     /// <summary>
     /// 直播标题.
     /// </summary>
     [ObservableProperty]
-    private string _liveTitle = string.Empty;
+    public partial string LiveTitle { get; set; } = string.Empty;
 
     /// <summary>
     /// 直播 UP 主.
     /// </summary>
     [ObservableProperty]
-    private UserProfile? _liveUser;
+    public partial UserProfile? LiveUser { get; set; }
 
     /// <summary>
     /// 在线人气.
     /// </summary>
     [ObservableProperty]
-    private string _liveOnlineText = "0";
+    public partial string LiveOnlineText { get; set; } = "0";
 
     /// <summary>
     /// 粉丝数.
     /// </summary>
     [ObservableProperty]
-    private string _liveFansText = "0";
+    public partial string LiveFansText { get; set; } = "0";
 
     /// <summary>
     /// 直播已播时长.
     /// </summary>
     [ObservableProperty]
-    private string _liveUptimeText = "00:00:00";
+    public partial string LiveUptimeText { get; set; } = "00:00:00";
 
     /// <summary>
     /// 直播弹幕输入内容.
     /// </summary>
     [ObservableProperty]
-    private string _liveDanmakuInput = string.Empty;
+    public partial string LiveDanmakuInput { get; set; } = string.Empty;
 
     /// <summary>
     /// 是否已关注主播.
     /// </summary>
     [ObservableProperty]
-    private bool _isLiveUserFollowed;
+    public partial bool IsLiveUserFollowed { get; set; }
 
     /// <summary>
     /// 直播状态提示.
     /// </summary>
     [ObservableProperty]
-    private string _liveStatusText = string.Empty;
+    public partial string LiveStatusText { get; set; } = string.Empty;
 
     /// <summary>
     /// 是否显示直播弹幕浮层.
     /// </summary>
     [ObservableProperty]
-    private bool _isLiveDanmakuVisible = true;
+    public partial bool IsLiveDanmakuVisible { get; set; } = true;
 
     /// <summary>
     /// 当前画质文本.
     /// </summary>
     [ObservableProperty]
-    private string _liveQualityText = "原画";
+    public partial string LiveQualityText { get; set; } = "原画";
 
     /// <summary>
     /// 当前线路文本.
     /// </summary>
     [ObservableProperty]
-    private string _liveLineText = "线路1";
+    public partial string LiveLineText { get; set; } = "线路1";
 
     /// <summary>
     /// 当前选中的直播流.
     /// </summary>
     [ObservableProperty]
-    private LiveStreamOptionViewModel? _selectedLiveStream;
+    public partial LiveStreamOptionViewModel? SelectedLiveStream { get; set; }
 
     /// <summary>
     /// 金瓜子余额.
     /// </summary>
     [ObservableProperty]
-    private string _liveGoldText = "0";
+    public partial string LiveGoldText { get; set; } = "0";
 
     /// <summary>
     /// 银瓜子余额.
     /// </summary>
     [ObservableProperty]
-    private string _liveSilverText = "0";
+    public partial string LiveSilverText { get; set; } = "0";
 
     private string LiveRoomId => _snapshot?.Live?.Identifier.Id ?? string.Empty;
 
@@ -180,13 +180,13 @@ public sealed partial class PlayerViewModel
     /// 直播面板当前分区（0 互动 / 1 榜单 / 2 大航海）.
     /// </summary>
     [ObservableProperty]
-    private int _livePanelTab;
+    public partial int LivePanelTab { get; set; }
 
     /// <summary>
     /// 过滤 B 站等级小于 3 的弹幕.
     /// </summary>
     [ObservableProperty]
-    private bool _isLiveDanmakuLevelFilterEnabled
+    public partial bool IsLiveDanmakuLevelFilterEnabled { get; set; }
         = Toolkits.SettingsToolkit.ReadLocalSetting(
             Models.Constants.SettingNames.LiveDanmakuLevelFilter,
             false);
@@ -195,7 +195,7 @@ public sealed partial class PlayerViewModel
     /// 过滤没有粉丝牌的弹幕.
     /// </summary>
     [ObservableProperty]
-    private bool _isLiveDanmakuMedalFilterEnabled
+    public partial bool IsLiveDanmakuMedalFilterEnabled { get; set; }
         = Toolkits.SettingsToolkit.ReadLocalSetting(
             Models.Constants.SettingNames.LiveDanmakuMedalFilter,
             false);

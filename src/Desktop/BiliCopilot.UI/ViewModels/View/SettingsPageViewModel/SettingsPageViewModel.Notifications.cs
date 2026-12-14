@@ -23,25 +23,25 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationToggleEnabled))]
     [NotifyPropertyChangedFor(nameof(IsBackgroundNotificationDetailEnabled))]
-    private bool _isBackgroundNotificationEnabled;
+    public partial bool IsBackgroundNotificationEnabled { get; set; }
 
     /// <summary>
     /// 检查间隔下拉框下标（0=30 分钟 / 1=1 小时 / 2=2 小时 / 3=4 小时）.
     /// </summary>
     [ObservableProperty]
-    private int _backgroundNotificationIntervalIndex;
+    public partial int BackgroundNotificationIntervalIndex { get; set; }
 
     /// <summary>
     /// 省电模式时是否暂停后台检查.
     /// </summary>
     [ObservableProperty]
-    private bool _pauseBackgroundNotificationOnBatterySaver;
+    public partial bool PauseBackgroundNotificationOnBatterySaver { get; set; }
 
     /// <summary>
     /// 系统通知/后台权限状态文案.
     /// </summary>
     [ObservableProperty]
-    private string _notificationSystemStatusText;
+    public partial string NotificationSystemStatusText { get; set; }
 
     /// <summary>
     /// 后台通知开关是否可点：总开关与视频动态开关都开着才有意义.

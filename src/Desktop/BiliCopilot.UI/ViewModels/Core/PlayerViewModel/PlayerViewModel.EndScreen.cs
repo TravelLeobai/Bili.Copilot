@@ -25,7 +25,7 @@ public sealed partial class PlayerViewModel
     /// 是否处于"播放已结束"状态.
     /// </summary>
     [ObservableProperty]
-    private bool _isPlaybackEnded;
+    public partial bool IsPlaybackEnded { get; set; }
 
     /// <summary>
     /// 结束页底部的相关推荐.

@@ -10,16 +10,16 @@ namespace BiliCopilot.UI.ViewModels.Items;
 public sealed partial class DanmakuListItemViewModel : ObservableObject
 {
     [ObservableProperty]
-    private string _userName;
+    public partial string UserName { get; set; }
 
     [ObservableProperty]
-    private Uri? _avatar;
+    public partial Uri? Avatar { get; set; }
 
     [ObservableProperty]
-    private int _level;
+    public partial int Level { get; set; }
 
     [ObservableProperty]
-    private bool _isBlocked;
+    public partial bool IsBlocked { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DanmakuListItemViewModel"/> class.

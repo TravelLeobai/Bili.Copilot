@@ -41,7 +41,10 @@
          会以告警形式暴露（审计配置见 Directory.Build.props 的 WarningsNotAsErrors）。
       ── CS1591 保留理由：只有「缺文档注释」这一件事，无正确性/安全含义；本轮不动 2006 处文档。
     -->
-    <NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591;IDE0005;MVVMTK0045;MVVMTK0046</NoWarn>
+    <!-- t125 第二笔：partial 属性迁移完成后 MVVMTK0045 归零，已从此处删除；MVVMTK0046（102 条，
+         [RelayCommand] 与 [GeneratedBindableCustomProperty] 同类型互斥）需要手动声明命令属性，本轮不做，
+         保留抑制并在严格模式下可见。 -->
+    <NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591;IDE0005;MVVMTK0046</NoWarn>
     <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
     <AllowUnsafe>True</AllowUnsafe>
     <!--

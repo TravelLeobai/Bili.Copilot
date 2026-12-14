@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -22,16 +22,16 @@ public sealed partial class CommentDetailViewModel
     private CommentItemViewModel? _replyItem;
 
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private string _replyTarget;
+    public partial string ReplyTarget { get; set; }
 
     [ObservableProperty]
-    private bool _isReplying;
+    public partial bool IsReplying { get; set; }
 
     /// <summary>
     /// 列表已更新.

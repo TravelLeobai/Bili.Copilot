@@ -23,7 +23,7 @@ public sealed partial class PlayerViewModel
     /// 统计浮层是否显示.
     /// </summary>
     [ObservableProperty]
-    private bool _isStatisticsVisible;
+    public partial bool IsStatisticsVisible { get; set; }
 
     /// <summary>
     /// 统计浮层里的行.
@@ -45,7 +45,7 @@ public sealed partial class PlayerViewModel
     /// 诊断区下面那行提示：导出结果或目录情况.
     /// </summary>
     [ObservableProperty]
-    private string _diagnosticsNote = string.Empty;
+    public partial string DiagnosticsNote { get; set; } = string.Empty;
 
     /// <summary>
     /// 打开播放停滞 dump 目录.

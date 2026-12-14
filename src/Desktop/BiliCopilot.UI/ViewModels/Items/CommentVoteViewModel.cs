@@ -99,80 +99,80 @@ public sealed partial class CommentVoteViewModel : ObservableObject
     /// Gets or sets 入口第一行：投票标题，没有标题就是「投票」.
     /// </summary>
     [ObservableProperty]
-    private string _entryTitle;
+    public partial string EntryTitle { get; set; }
 
     /// <summary>
     /// Gets or sets 入口第二行.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasEntryCaption))]
-    private string _entryCaption;
+    public partial string EntryCaption { get; set; }
 
     /// <summary>
     /// Gets or sets 读屏念入口时说的话.
     /// </summary>
     [ObservableProperty]
-    private string _entryName;
+    public partial string EntryName { get; set; }
 
     /// <summary>
     /// Gets or sets 面板现在是什么状态.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLoading), nameof(IsReady), nameof(IsFailed), nameof(IsUnavailable))]
-    private CommentVotePhase _phase;
+    public partial CommentVotePhase Phase { get; set; }
 
     /// <summary>
     /// Gets or sets 投票标题.
     /// </summary>
     [ObservableProperty]
-    private string _title;
+    public partial string Title { get; set; }
 
     /// <summary>
     /// Gets or sets 发起人的说明.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasDescription))]
-    private string _description;
+    public partial string Description { get; set; }
 
     /// <summary>
     /// Gets or sets 「单选/多选 · 人数 · 截止」那一行.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasMeta))]
-    private string _meta;
+    public partial string Meta { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether 现在能勾选并提交；否则显示结果.
     /// </summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SubmitCommand))]
-    private bool _isChoosing;
+    public partial bool IsChoosing { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether 正在提交.
     /// </summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SubmitCommand))]
-    private bool _isSubmitting;
+    public partial bool IsSubmitting { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether 匿名投票.
     /// </summary>
     [ObservableProperty]
-    private bool _isAnonymous;
+    public partial bool IsAnonymous { get; set; }
 
     /// <summary>
     /// Gets or sets 选项下面那行字：还能选几项、正在提交、哪里失败了.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasStatus))]
-    private string _status;
+    public partial string Status { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether <see cref="Status"/> 说的是「没投成」.
     /// </summary>
     [ObservableProperty]
-    private bool _isStatusFailure;
+    public partial bool IsStatusFailure { get; set; }
 
     /// <summary>
     /// 勾选/取消一个选项。单选时是互斥的，多选选满了就不许再勾.

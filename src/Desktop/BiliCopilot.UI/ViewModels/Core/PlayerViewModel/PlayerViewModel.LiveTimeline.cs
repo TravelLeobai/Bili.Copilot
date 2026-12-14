@@ -14,13 +14,13 @@ namespace BiliCopilot.UI.ViewModels.Core;
 public sealed partial class PlayerViewModel
 {
     [ObservableProperty]
-    private double _liveLatencySeconds;
+    public partial double LiveLatencySeconds { get; set; }
 
     [ObservableProperty]
-    private string _liveLatencyText = "直播中";
+    public partial string LiveLatencyText { get; set; } = "直播中";
 
     [ObservableProperty]
-    private bool _isLiveBehind;
+    public partial bool IsLiveBehind { get; set; }
 
     private bool _liveBehindSticky;
 
@@ -28,10 +28,10 @@ public sealed partial class PlayerViewModel
     /// 当前进度在可播放窗口里的位置，1 = 贴合最新.
     /// </summary>
     [ObservableProperty]
-    private double _liveEdgeRatio = 1d;
+    public partial double LiveEdgeRatio { get; set; } = 1d;
 
     [ObservableProperty]
-    private bool _isLiveSeekable;
+    public partial bool IsLiveSeekable { get; set; }
 
     /// <summary>
     /// 刷新直播延迟显示（由每秒的计时器驱动）.

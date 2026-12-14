@@ -58,7 +58,7 @@ public sealed partial class LiveSectionUperViewModel : ViewModelBase
     public bool IsTotal => string.IsNullOrEmpty(UserId);
 
     [ObservableProperty]
-    private bool _isSelected;
+    public partial bool IsSelected { get; set; }
 
     /// <summary>
     /// 选中命令.

@@ -87,16 +87,16 @@ public sealed partial class LiveMomentSectionDetailViewModel : LayoutPageViewMod
     /// 内容类型过滤：全部 / 直播 / 回放.
     /// </summary>
     [ObservableProperty]
-    private LiveFilterType _filterType = LiveFilterType.All;
+    public partial LiveFilterType FilterType { get; set; } = LiveFilterType.All;
 
     [ObservableProperty]
-    private LiveSectionUperViewModel? _selectedUper;
+    public partial LiveSectionUperViewModel? SelectedUper { get; set; }
 
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     /// <inheritdoc/>
     protected override string GetPageKey() => "LiveMoment";

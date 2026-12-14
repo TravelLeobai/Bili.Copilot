@@ -16,26 +16,26 @@ public sealed partial class SearchPageViewModel
     private readonly ILogger<SearchPageViewModel> _logger;
 
     [ObservableProperty]
-    private string _keyword;
+    public partial string Keyword { get; set; }
 
     [ObservableProperty]
-    private bool _isSearching;
+    public partial bool IsSearching { get; set; }
 
     /// <summary>
     /// 首屏搜索是否失败（网络/接口异常）。
     /// 失败后结果区渲染错误态并提供重试，而不是留一片空白.
     /// </summary>
     [ObservableProperty]
-    private bool _hasError;
+    public partial bool HasError { get; set; }
 
     [ObservableProperty]
-    private ISearchSectionDetailViewModel _selectedSection;
+    public partial ISearchSectionDetailViewModel SelectedSection { get; set; }
 
     /// <summary>
     /// 详情分区列表.
     /// </summary>
     [ObservableProperty]
-    private List<ISearchSectionDetailViewModel>? _sections;
+    public partial List<ISearchSectionDetailViewModel>? Sections { get; set; }
 
     /// <summary>
     /// 分区初始化完成.

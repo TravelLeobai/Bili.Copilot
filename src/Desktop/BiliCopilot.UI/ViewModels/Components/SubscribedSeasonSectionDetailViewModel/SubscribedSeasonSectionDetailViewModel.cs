@@ -64,13 +64,13 @@ public sealed partial class SubscribedSeasonSectionDetailViewModel : ViewModelBa
     /// 没有内容.
     /// </summary>
     [ObservableProperty]
-    private bool _isEmpty;
+    public partial bool IsEmpty { get; set; }
 
     /// <summary>
     /// 正在加载.
     /// </summary>
     [ObservableProperty]
-    private bool _isLoading;
+    public partial bool IsLoading { get; set; }
 
     /// <inheritdoc/>
     [RelayCommand]

@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -24,13 +24,13 @@ public sealed partial class LivePartitionDetailViewModel
     private int _activeLoadCount;
 
     [ObservableProperty]
-    private List<LiveTag>? _children;
+    public partial List<LiveTag>? Children { get; set; }
 
     [ObservableProperty]
-    private bool _isLiveLoading;
+    public partial bool IsLiveLoading { get; set; }
 
     [ObservableProperty]
-    private LiveTag? _currentTag;
+    public partial LiveTag? CurrentTag { get; set; }
 
     /// <summary>
     /// 初始化完成.

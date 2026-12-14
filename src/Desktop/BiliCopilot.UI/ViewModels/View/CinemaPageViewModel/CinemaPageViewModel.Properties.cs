@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Components;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -16,10 +16,10 @@ public sealed partial class CinemaPageViewModel
     private readonly ILogger<CinemaPageViewModel> _logger;
 
     [ObservableProperty]
-    private List<EntertainmentIndexViewModel>? _sections;
+    public partial List<EntertainmentIndexViewModel>? Sections { get; set; }
 
     [ObservableProperty]
-    private EntertainmentIndexViewModel? _selectedSection;
+    public partial EntertainmentIndexViewModel? SelectedSection { get; set; }
 
     /// <summary>
     /// 区块加载完成.

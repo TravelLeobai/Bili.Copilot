@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -25,19 +25,19 @@ public sealed partial class SubtitleViewModel : ViewModelBase
     private Action? _initializedAction;
 
     [ObservableProperty]
-    private bool _isAvailable;
+    public partial bool IsAvailable { get; set; }
 
     [ObservableProperty]
-    private bool _isEnabled;
+    public partial bool IsEnabled { get; set; }
 
     [ObservableProperty]
-    private List<SubtitleMeta>? _metas;
+    public partial List<SubtitleMeta>? Metas { get; set; }
 
     [ObservableProperty]
-    private SubtitleMeta? _selectedMeta;
+    public partial SubtitleMeta? SelectedMeta { get; set; }
 
     [ObservableProperty]
-    private string? _currentSubtitle;
+    public partial string? CurrentSubtitle { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtitleViewModel"/> class.
