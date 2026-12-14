@@ -36,6 +36,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private uint _lastNativeProgressMs;
     private int _lastNativeVisibleCount;
 
+    /// <summary>合成密度数据集开关（t124 基线）：N = 同时可见的模拟条数.</summary>
+    private const string SyntheticDensityEnvName = "BILICOPILOT_DANMAKU_SYNTH";
+
     // 弹幕画布与「窗口所在显示器」的刷新率.
     // Win2D 的画布默认按 1/60 秒一步推进（CanvasAnimatedControl.TargetElapsedTime），
     // 在高刷屏上和屏幕刷新对不齐，看起来就是「按 60Hz 一跳一跳」；把步长对齐显示器周期，
@@ -618,7 +621,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             // 注意：这里不 catch —— 渲染层抛异常的行为必须和改动前一致（仍然往上抛）.
             try
             {
-                if (ViewModel.GetCachedDanmakus().Count > 0)
+                var synthetic = _nativeCanvas is null ? null : TryBuildSyntheticDanmaku();
+                if (ViewModel.GetCachedDanmakus().Count > 0 || synthetic is not null)
                 {
                     // build：缓存条目 → 渲染器弹幕对象. 仍然按原来的「每个渲染器各转一次」，
                     // 不合并成一份共享列表（渲染层可能改动自己那份，合并就是行为变更）.
@@ -632,7 +636,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                         : BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true);
                     var nativeList = _nativeCanvas is null
                         ? null
-                        : BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true);
+                        : (synthetic ?? BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true));
                     if (nativeList is not null)
                     {
                         _nativeItems = nativeList;
@@ -991,6 +995,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             return;
         }
 
+        var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+
         if (posMs < _lastNativeProgressMs || posMs - _lastNativeProgressMs > 2000)
         {
             _ = engine.Seek(posMs);
@@ -1005,6 +1011,43 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 _ = engine.TryQueryVisible(posMs, _nativeVisibleBuffer, out _lastNativeVisibleCount);
             }
         }
+
+        _nativeCanvas?.RecordUpdate(System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+    }
+
+    /// <summary>
+    /// 合成密度数据集入口（t124 基线用）：<c>BILICOPILOT_DANMAKU_SYNTH=100|300|500|1000</c> 时
+    /// 造出对应条数的滚动弹幕，全部落在同一可见窗口内（起始时间挤在 600ms 内、时长 9s），
+    /// 用来量「N 条同时可见」时 Rust 查询与 Win2D 绘制的帧耗时。未设变量时返回 null，零行为差异.
+    /// </summary>
+    /// <returns>合成批次；未设/无效时为 null.</returns>
+    private static List<DanmakuItem>? TryBuildSyntheticDanmaku()
+    {
+        var raw = Environment.GetEnvironmentVariable(SyntheticDensityEnvName);
+        if (!int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var count) || count <= 0)
+        {
+            return null;
+        }
+
+        count = Math.Min(count, 4000);
+        var colors = new[] { Colors.White, Colors.Yellow, Colors.Cyan, Colors.LightGreen, Colors.Salmon };
+        var items = new List<DanmakuItem>(count);
+        const int spreadMs = 600;
+        for (var i = 0; i < count; i++)
+        {
+            items.Add(new DanmakuItem
+            {
+                Id = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Text = "密度合成 " + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + new string('弹', 6 + (i % 12)),
+                StartMs = (uint)(i * spreadMs / count),
+                Mode = DanmakuMode.Rolling,
+                TextColor = colors[i % colors.Length],
+                BaseFontSize = 24,
+                HasOutline = true,
+            });
+        }
+
+        return items;
     }
 }
 

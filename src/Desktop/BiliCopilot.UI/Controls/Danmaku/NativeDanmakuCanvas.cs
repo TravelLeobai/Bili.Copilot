@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Text;
@@ -47,6 +48,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private readonly CanvasAnimatedControl _canvas;
     private readonly object _gate = new();
     private readonly List<CanvasTextLayout> _layouts = [];
+    private readonly NativeDanmakuPerfMeter _meter = new();
 
     private NativeDanmakuDrawItem[] _items = [];
     private DanmakuRenderCommand[] _commands = new DanmakuRenderCommand[512];
@@ -183,7 +185,27 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         _layouts.Clear();
     }
 
+    /// <summary>
+    /// 记录一次 Update（Rust query_visible）耗时，与 Draw 分开统计（t124 基线计量）.
+    /// </summary>
+    /// <param name="elapsedMs">耗时毫秒.</param>
+    public void RecordUpdate(double elapsedMs) => _meter.RecordUpdate(elapsedMs);
+
     private void OnDraw(ICanvasAnimatedControl sender, CanvasAnimatedDrawEventArgs args)
+    {
+        var startedAt = Stopwatch.GetTimestamp();
+        var drawn = 0;
+        try
+        {
+            DrawCore(sender, args, ref drawn);
+        }
+        finally
+        {
+            _meter.RecordFrame(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, drawn);
+        }
+    }
+
+    private void DrawCore(ICanvasAnimatedControl sender, CanvasAnimatedDrawEventArgs args, ref int drawn)
     {
         lock (_gate)
         {
@@ -235,6 +257,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 }
 
                 session.DrawTextLayout(layout, command.X, command.Y, textColor);
+                drawn++;
             }
         }
     }
@@ -319,5 +342,130 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
         _canvas.Draw -= OnDraw;
         _canvas.Paused = true;
+    }
+}
+
+/// <summary>
+/// 原生弹幕绘制的轻量计量（t124 基线）：Update 与 Draw 分开统计，每 N 秒打一行 p50/p95/p99 + 超预算计数.
+/// <para>
+/// GPU 帧时间拿不到：Win2D 的 <c>CanvasAnimatedDrawEventArgs</c>/<c>CanvasDrawingSession</c> 不暴露
+/// "提交结束到呈现"的时间戳，所以日志里如实写 <c>gpu=unavailable</c>，不编数字.
+/// </para>
+/// </summary>
+internal sealed class NativeDanmakuPerfMeter
+{
+    private const int FlushIntervalMs = 5000;
+    private const double FrameBudgetMs = 4.167;
+    private const int Capacity = 8192;
+
+    private readonly object _sync = new();
+    private readonly double[] _draw = new double[Capacity];
+    private readonly double[] _update = new double[Capacity];
+    private int _drawCount;
+    private int _updateCount;
+    private int _frames;
+    private int _drawOverBudget;
+    private int _updateOverBudget;
+    private long _submittedTotal;
+    private int _submittedMax;
+    private long _windowStart = Stopwatch.GetTimestamp();
+
+    /// <summary>记录一帧 Draw 耗时（毫秒）与本次提交条数.</summary>
+    /// <param name="elapsedMs">Draw 回调耗时.</param>
+    /// <param name="submitted">本帧提交给绘图会话的条数.</param>
+    public void RecordFrame(double elapsedMs, int submitted)
+    {
+        lock (_sync)
+        {
+            _frames++;
+            if (elapsedMs > FrameBudgetMs)
+            {
+                _drawOverBudget++;
+            }
+
+            if (_submittedTotal >= 0)
+            {
+                _submittedTotal += submitted;
+                if (submitted > _submittedMax)
+                {
+                    _submittedMax = submitted;
+                }
+            }
+
+            if (_drawCount < Capacity)
+            {
+                _draw[_drawCount++] = elapsedMs;
+            }
+
+            FlushIfDueLocked();
+        }
+    }
+
+    /// <summary>记录一次 Update（Rust query_visible）耗时（毫秒）.</summary>
+    /// <param name="elapsedMs">Update 耗时.</param>
+    public void RecordUpdate(double elapsedMs)
+    {
+        lock (_sync)
+        {
+            if (elapsedMs > FrameBudgetMs)
+            {
+                _updateOverBudget++;
+            }
+
+            if (_updateCount < Capacity)
+            {
+                _update[_updateCount++] = elapsedMs;
+            }
+        }
+    }
+
+    private void FlushIfDueLocked()
+    {
+        var elapsed = Stopwatch.GetElapsedTime(_windowStart).TotalMilliseconds;
+        if (elapsed < FlushIntervalMs || _frames == 0)
+        {
+            return;
+        }
+
+        Percentiles(_draw, _drawCount, out var d50, out var d95, out var d99);
+        Percentiles(_update, _updateCount, out var u50, out var u95, out var u99);
+        var seconds = elapsed / 1000d;
+        Serilog.Log.Information(
+            "DANMAKU | native-perf window={Window:F1}s frames={Frames} fps={Fps:F1} submit-avg={Avg:F1} submit-max={Max} draw-ms p50={D50:F2} p95={D95:F2} p99={D99:F2} over-4.17ms={DrawOver}/{Frames} update-ms p50={U50:F2} p95={U95:F2} p99={U99:F2} update-over-4.17ms={UpdateOver}/{UpdateSamples} gpu=unavailable",
+            seconds,
+            _frames,
+            _frames / Math.Max(0.001, seconds),
+            _submittedTotal / (double)_frames,
+            _submittedMax,
+            d50, d95, d99,
+            _drawOverBudget,
+            u50, u95, u99,
+            _updateOverBudget,
+            _updateCount);
+
+        _drawCount = 0;
+        _updateCount = 0;
+        _frames = 0;
+        _drawOverBudget = 0;
+        _updateOverBudget = 0;
+        _submittedTotal = 0;
+        _submittedMax = 0;
+        _windowStart = Stopwatch.GetTimestamp();
+    }
+
+    private static void Percentiles(double[] samples, int count, out double p50, out double p95, out double p99)
+    {
+        if (count <= 0)
+        {
+            p50 = p95 = p99 = 0d;
+            return;
+        }
+
+        var copy = new double[count];
+        Array.Copy(samples, copy, count);
+        Array.Sort(copy);
+        p50 = copy[(int)((count - 1) * 0.50)];
+        p95 = copy[(int)((count - 1) * 0.95)];
+        p99 = copy[(int)((count - 1) * 0.99)];
     }
 }
