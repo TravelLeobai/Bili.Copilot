@@ -37,7 +37,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
 
     private readonly ILogger<MediaPrefetchScheduler> _logger;
     private readonly MediaPreResolver _resolver;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, OwnerState> _owners = new(StringComparer.Ordinal);
 
     private MediaPrefetchService? _service;

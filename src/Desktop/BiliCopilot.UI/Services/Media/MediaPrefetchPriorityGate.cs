@@ -91,7 +91,7 @@ public sealed class MediaPrefetchCandidate
 public sealed class MediaPrefetchPriorityGate : IDisposable
 {
     private readonly TimeSpan _debounce;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private CancellationTokenSource? _pending;
     private IReadOnlyList<MediaPrefetchCandidate> _last = [];
     private string _lastSignature = string.Empty;

@@ -35,7 +35,7 @@ public sealed partial class ShimmerLayout : LayoutControlBase
 
     private static readonly UISettings SystemUiSettings = new();
 
-    private static readonly object InstancesLock = new();
+    private static readonly Lock InstancesLock = new();
 
     private static readonly List<WeakReference<ShimmerLayout>> LiveInstances = [];
 

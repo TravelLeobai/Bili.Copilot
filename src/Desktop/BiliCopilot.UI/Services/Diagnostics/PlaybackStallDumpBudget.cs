@@ -27,7 +27,7 @@ internal sealed class PlaybackStallDumpBudget
     /// </summary>
     public const int DefaultMaximumAttempts = 5;
 
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
     private readonly long _minimumInterval;
     private readonly Func<long> _clock;
     private readonly int _maximumAttempts;

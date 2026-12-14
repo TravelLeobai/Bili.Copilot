@@ -22,7 +22,7 @@ internal sealed partial class UriToBitmapConverter : IValueConverter
     private const int MinDecodePixelWidth = 16;
     private const int MaxDecodePixelWidth = 4096;
 
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static readonly Dictionary<string, LinkedListNode<CacheEntry>> Lookup = new(StringComparer.Ordinal);
     private static readonly LinkedList<CacheEntry> Order = new();
 

@@ -14,7 +14,7 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 public static class AppStateStore
 {
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static Dictionary<string, string>? _cache;
 
     private static string FilePath

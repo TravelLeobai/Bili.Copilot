@@ -88,7 +88,7 @@ public sealed class RelayThroughputMeter
     /// </summary>
     public static readonly TimeSpan WindowSpan = TimeSpan.FromSeconds(2);
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
 
     private long _windowBytes;
     private double _windowWallMs;

@@ -71,7 +71,7 @@ internal sealed class PlaybackStallProbe
 {
     private readonly Func<long> _clock;
     private readonly Func<PlaybackStallGcCounts> _collections;
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
     private PlaybackStallSnapshot _current;
     private long _nextReadId;
     private long _advanceId;

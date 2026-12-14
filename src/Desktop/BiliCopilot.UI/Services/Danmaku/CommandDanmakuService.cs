@@ -40,7 +40,7 @@ public sealed class CommandDanmakuService
 
     private readonly IBiliCookiesResolver _cookies;
     private readonly Dictionary<string, (DateTime LoadedAt, IReadOnlyList<CommandDanmakuItem> Items)> _cache = new(StringComparer.Ordinal);
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CommandDanmakuService"/> class.

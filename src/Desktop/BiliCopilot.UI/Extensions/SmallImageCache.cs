@@ -16,7 +16,7 @@ internal static class SmallImageCache
     /// </summary>
     private const int Capacity = 192;
 
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
 
     private static readonly Dictionary<string, LinkedListNode<CacheEntry>> Lookup = new(StringComparer.Ordinal);
 

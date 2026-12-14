@@ -50,7 +50,7 @@ internal static partial class PlaybackStallDump
     private const string DumpSearchPattern = "stall-*.dmp";
 
     // DbgHelp 全家（含 MiniDumpWriteDump）都是单线程实现，多线程并发调用会互相踩内存.
-    private static readonly object DbgHelpSync = new();
+    private static readonly Lock DbgHelpSync = new();
 
     /// <summary>
     /// 往目录里写一个 dump.

@@ -25,7 +25,7 @@ namespace BiliCopilot.UI.Services;
 /// </remarks>
 internal static class CdnStatusBus
 {
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
 
     private static readonly List<WeakReference<IStatusListener>> Listeners = [];
 

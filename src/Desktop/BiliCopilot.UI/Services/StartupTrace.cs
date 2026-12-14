@@ -13,7 +13,7 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 public static class StartupTrace
 {
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static bool _initialized;
 
     private static string? _root;

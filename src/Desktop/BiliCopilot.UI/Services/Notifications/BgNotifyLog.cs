@@ -17,7 +17,7 @@ internal static class BgNotifyLog
     private const long MaxLogBytes = 512 * 1024;
     private const string FileName = "bg-notify.log";
 
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
 
     /// <summary>
     /// 写一行日志.

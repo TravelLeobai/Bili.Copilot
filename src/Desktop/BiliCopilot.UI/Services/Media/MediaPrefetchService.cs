@@ -415,7 +415,7 @@ public sealed class MediaPrefetchService : IDisposable
     private readonly MediaBufferProxy _proxy;
     private readonly MediaPrefetchOptions _options;
     private readonly HttpClient _client;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly List<MediaPrefetchTarget> _targets = [];
 
     private long _sequence;

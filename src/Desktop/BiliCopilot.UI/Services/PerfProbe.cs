@@ -110,7 +110,7 @@ public static class PerfProbe
 
     private static readonly Dictionary<string, List<double>> Samples = [];
     private static readonly Dictionary<string, int> Counters = [];
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static DateTimeOffset _lastFlush = DateTimeOffset.Now;
     private static CancellationTokenSource? _uiLagCts;
     private static int _uiLagStarted;

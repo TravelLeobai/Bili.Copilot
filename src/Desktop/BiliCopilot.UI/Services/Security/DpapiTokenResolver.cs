@@ -21,7 +21,7 @@ namespace BiliCopilot.UI.Services.Security;
 internal sealed class DpapiTokenResolver : IBiliTokenResolver
 {
     private readonly CredentialFileStore _store;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
 
     private BiliToken? _cache;
     private bool _loaded;

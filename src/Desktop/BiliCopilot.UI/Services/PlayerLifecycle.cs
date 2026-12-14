@@ -12,7 +12,7 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 internal static class PlayerLifecycle
 {
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static int _sequence;
 
     /// <summary>

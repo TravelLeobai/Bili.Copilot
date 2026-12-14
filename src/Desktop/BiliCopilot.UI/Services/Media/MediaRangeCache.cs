@@ -36,7 +36,7 @@ public sealed class MediaRangeCache
     /// </summary>
     public const long DefaultCapacityBytes = 256L * 1024 * 1024;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<MediaStreamIdentity, MediaRangeCacheEntry> _entries = [];
     private readonly long _capacityBytes;
     private readonly int _blockSize;

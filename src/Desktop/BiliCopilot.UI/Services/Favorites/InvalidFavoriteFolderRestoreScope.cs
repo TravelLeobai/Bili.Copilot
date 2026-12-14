@@ -10,7 +10,7 @@ namespace BiliCopilot.UI.Services.Favorites;
 /// </summary>
 public sealed class InvalidFavoriteFolderRestoreScope
 {
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
     private readonly HashSet<string> _completedAids = new(StringComparer.Ordinal);
     private readonly HashSet<string> _inFlightAids = new(StringComparer.Ordinal);
     private CancellationTokenSource? _folderCts;

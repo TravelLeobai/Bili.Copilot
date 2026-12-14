@@ -12,7 +12,7 @@ internal static class ImageDiagnostics
 {
     private const string FlagFileName = "image-diag.txt";
 
-    private static readonly object FileLock = new();
+    private static readonly Lock FileLock = new();
 
     private static string? _csvPath;
 

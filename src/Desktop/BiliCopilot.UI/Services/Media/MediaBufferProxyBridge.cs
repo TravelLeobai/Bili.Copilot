@@ -146,7 +146,7 @@ internal static class MediaBufferProxyBridge
     /// </summary>
     public const string EnvironmentSwitch = "BILICOPILOT_MEDIA_PROXY";
 
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
 
     /// <summary>
     /// 「另一路还在播」的判定窗口：换集 / 换源时按归属键清理上一路，但最近这么久内还被读过的登记保留.

@@ -23,7 +23,7 @@ public static class PerfWidgetMountTrace
     /// </summary>
     public const string Prefix = "PERFWM3:";
 
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static readonly List<string> Timeline = [];
     private static long _entryTimestamp;
     private static long _ctorStartTimestamp;

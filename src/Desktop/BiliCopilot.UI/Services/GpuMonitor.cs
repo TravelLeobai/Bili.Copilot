@@ -16,7 +16,7 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 internal static partial class GpuMonitor
 {
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
     private static IReadOnlyList<GpuAdapter>? _adapters;
 
     /// <summary>DXGI 枚举到的适配器（首次调用后缓存）.</summary>

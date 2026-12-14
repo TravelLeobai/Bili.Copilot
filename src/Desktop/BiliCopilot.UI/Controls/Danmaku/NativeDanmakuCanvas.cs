@@ -73,7 +73,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private const int MaxAtlasPages = 6;
 
     private readonly CanvasAnimatedControl _canvas;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, SpriteEntry> _sprites = new(StringComparer.Ordinal);
     private readonly List<(SpriteEntry Sprite, Rect Destination, float Alpha)> _pending = [];
 
@@ -768,7 +768,7 @@ internal sealed class NativeDanmakuPerfMeter
     private const double FrameBudgetMs = 4.167;
     private const int Capacity = 8192;
 
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
     private readonly double[] _draw = new double[Capacity];
     private readonly double[] _update = new double[Capacity];
     private int _drawCount;

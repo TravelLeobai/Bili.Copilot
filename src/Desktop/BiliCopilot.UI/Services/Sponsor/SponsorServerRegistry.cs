@@ -189,7 +189,7 @@ public sealed class SponsorServerRegistry
     private readonly TimeProvider _clock;
     private readonly string? _cachePath;
     private static string? _sharedCachePath;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, NodeHealth> _health = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, double> _latenciesMs = new(StringComparer.OrdinalIgnoreCase);
     private SponsorServerSnapshot _snapshot;

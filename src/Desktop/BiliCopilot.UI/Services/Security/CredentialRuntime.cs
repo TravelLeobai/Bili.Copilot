@@ -14,7 +14,7 @@ namespace BiliCopilot.UI.Services.Security;
 /// </summary>
 internal static class CredentialRuntime
 {
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
 
     private static CredentialFileStore? _store;
 

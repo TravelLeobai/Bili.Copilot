@@ -2256,7 +2256,7 @@ public sealed class MediaBufferProxy : IDisposable
     private sealed class BlockFlight
     {
         private readonly CancellationTokenSource _cts;
-        private readonly object _gate = new();
+        private readonly Lock _gate = new();
 
         private int _waiters;
         private bool _closed;

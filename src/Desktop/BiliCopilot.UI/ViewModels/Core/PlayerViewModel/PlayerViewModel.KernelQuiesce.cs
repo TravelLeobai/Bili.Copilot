@@ -53,7 +53,7 @@ public sealed partial class PlayerViewModel
     /// </summary>
     private static readonly TimeSpan DeferredReleaseTimeout = TimeSpan.FromSeconds(60);
 
-    private readonly object _kernelInFlightGate = new();
+    private readonly Lock _kernelInFlightGate = new();
 
     /// <summary>已进入内核、还没返回的调用数（<c>TryInvokeClientAsync</c> 进出各记一次）.</summary>
     private int _kernelInFlight;

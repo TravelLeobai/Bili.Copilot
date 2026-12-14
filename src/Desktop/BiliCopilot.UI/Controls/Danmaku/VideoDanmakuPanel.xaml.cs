@@ -41,7 +41,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// Rust 引擎/可见缓冲/时钟/上一帧进度都不是线程安全的，同一时刻只允许一个线程推进.
     /// 加锁顺序固定为 _nativeGate →（画布内部）_gate，Draw 只拿 _gate，不会反向.
     /// </summary>
-    private readonly object _nativeGate = new();
+    private readonly Lock _nativeGate = new();
 
     /// <summary>
     /// 给 Win2D 游戏线程（Update 回调）用的 ViewModel 引用：UI 线程在 <see cref="OnViewModelChanged"/> 里写入，游戏线程只读它.

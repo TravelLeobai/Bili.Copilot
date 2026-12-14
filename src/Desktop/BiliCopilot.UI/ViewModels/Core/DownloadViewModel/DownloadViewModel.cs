@@ -233,7 +233,7 @@ public sealed partial class DownloadViewModel : ViewModelBase
     /// </summary>
     private static string? _cachedDownloadPath;
 
-    private static readonly object DownloadPathLock = new();
+    private static readonly Lock DownloadPathLock = new();
 
     /// <summary>
     /// 决定下载目录：配置的优先，其次我的视频，最后退回应用自己的 LocalState。

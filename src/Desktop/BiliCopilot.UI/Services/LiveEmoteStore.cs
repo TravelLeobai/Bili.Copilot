@@ -18,7 +18,7 @@ internal static class LiveEmoteStore
     /// </summary>
     private const int RecentLimit = 24;
 
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
 
     private static EmoteState? _state;
 

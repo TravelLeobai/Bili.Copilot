@@ -23,7 +23,7 @@ namespace BiliCopilot.UI.Services.Security;
 internal sealed class DpapiCookiesResolver : IBiliCookiesResolver
 {
     private readonly CredentialFileStore _store;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
 
     private Dictionary<string, string>? _cache;
     private bool _loaded;

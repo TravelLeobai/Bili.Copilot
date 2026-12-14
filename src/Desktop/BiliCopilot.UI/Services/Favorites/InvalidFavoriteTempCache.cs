@@ -33,7 +33,7 @@ public sealed class InvalidFavoriteTempCache
     private readonly int _maxEntries;
     private readonly Func<DateTimeOffset> _utcNowProvider;
     private readonly ConcurrentDictionary<string, CacheEntry> _memory = new(StringComparer.Ordinal);
-    private readonly object _ioLock = new();
+    private readonly Lock _ioLock = new();
     private bool _diskLoaded;
     private long _generation;
 
