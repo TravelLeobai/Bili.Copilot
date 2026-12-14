@@ -43,6 +43,21 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// </summary>
     private readonly object _nativeGate = new();
 
+    /// <summary>
+    /// 给 Win2D 游戏线程（Update 回调）用的 ViewModel 引用：UI 线程在 <see cref="OnViewModelChanged"/> 里写入，游戏线程只读它.
+    /// <para>
+    /// 为什么不能直接在游戏线程读 <c>ViewModel</c>：<c>ViewModel</c> 是 <c>DependencyProperty</c>
+    /// （<c>LayoutUserControlBase&lt;T&gt;</c> 的 <c>DependencyObject.GetValue</c>），有线程亲和性；从 Win2D 的
+    /// Update 回调（游戏线程）读它会抛 WinRT 跨线程异常 —— 异常从 Update 回调漏回 WinRT ABI 边界，
+    /// 进程直接 0xc000027b（CoreMessagingXP）崩溃。529e1bb 把 Update 回调挂上之后才会走到这一句（t124 回归 6/6）.
+    /// 这里缓存引用后，游戏线程只读普通字段 + <c>IsPaused</c> 普通属性，不碰任何 XAML 对象.
+    /// </para>
+    /// </summary>
+    private volatile DanmakuRenderViewModel? _gameLoopViewModel;
+
+    /// <summary>上一次记 Update 回调异常的时间（<see cref="Environment.TickCount64"/>），用于日志节流.</summary>
+    private long _lastUpdateErrorTick;
+
     /// <summary>合成密度数据集开关（t124 基线）：N = 同时可见的模拟条数.</summary>
     private const string SyntheticDensityEnvName = "BILICOPILOT_DANMAKU_SYNTH";
 
@@ -188,6 +203,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             }
 
             _danmakuCanvas = null;
+            _gameLoopViewModel = null;
             _nativeCanvas?.Dispose();
             _nativeCanvas = null;
             _nativeEngine?.Dispose();
@@ -198,6 +214,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// <inheritdoc/>
     protected override void OnViewModelChanged(DanmakuRenderViewModel? oldValue, DanmakuRenderViewModel? newValue)
     {
+        // 游戏线程用的纯字段引用：替代在 Update 回调里读 DependencyProperty（会跨线程崩，见 _gameLoopViewModel）.
+        _gameLoopViewModel = newValue;
+
         if (oldValue is not null)
         {
             oldValue.RequestClearDanmaku -= OnRequestClearDanmaku;
@@ -519,20 +538,36 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// </summary>
     private void OnDanmakuCanvasUpdate(object? sender, object e)
     {
-        if (ViewModel is null || ViewModel.IsPaused || !_clock.HasAnchor)
+        // 游戏线程（Win2D Update 回调）：只能读纯字段，**绝对不能碰 ViewModel 这个 DependencyProperty**
+        // （跨线程 GetValue 会抛 WinRT 异常，漏出 Update 回调 → 0xc000027b 崩溃，见 _gameLoopViewModel）.
+        var vm = _gameLoopViewModel;
+        if (vm is null || vm.IsPaused || !_clock.HasAnchor)
         {
             return;
         }
 
-        lock (_nativeGate)
+        try
         {
-            var nowMs = _clock.Now();
-            if (double.IsNaN(nowMs) || nowMs < 0)
+            lock (_nativeGate)
             {
-                return;
-            }
+                var nowMs = _clock.Now();
+                if (double.IsNaN(nowMs) || nowMs < 0)
+                {
+                    return;
+                }
 
-            UpdateDanmakuTimeLocked(nowMs / 1000d);
+                UpdateDanmakuTimeLocked(nowMs / 1000d);
+            }
+        }
+        catch (Exception ex)
+        {
+            // 兜底：Win2D 的 Update 回调抛出去没人接（游戏线程 → WinRT ABI）→ 进程级崩溃，只能丢一行日志、继续跑.
+            var now = Environment.TickCount64;
+            if (now - _lastUpdateErrorTick >= 5000)
+            {
+                _lastUpdateErrorTick = now;
+                Serilog.Log.Warning(ex, "DANMAKU | native-update-error");
+            }
         }
     }
 
