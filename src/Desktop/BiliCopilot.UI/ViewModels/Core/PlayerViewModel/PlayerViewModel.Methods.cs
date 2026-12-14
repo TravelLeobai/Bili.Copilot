@@ -822,8 +822,7 @@ public sealed partial class PlayerViewModel
 
     /// <summary>
     /// 探一下 <c>demuxer-cache-state</c> 到底能不能直接读字段，并写一行日志.
-    /// 本机实测：能读到 NodeMap 和键数，但内核的 MpvNodeList 只映射了 Num，
-    /// 字段值读不出来 —— 所以明细改走 CacheStateChanged 事件，这里把「降级」写明，不假装成功.
+    /// t131 起字段值可直接读（本地补了 <c>mpv_free_node_contents</c>），这里把「能读」如实写进日志.
     /// </summary>
     private void LogCacheStateReadability()
     {
@@ -836,7 +835,7 @@ public sealed partial class PlayerViewModel
         if (ok)
         {
             logger.LogInformation(
-                "demuxer-cache-state 可读（NodeMap，{Count} 项），但字段值不可直接读取（CanReadNodeFields={CanRead}）；缓冲明细走 CacheStateChanged 事件",
+                "demuxer-cache-state 可读（NodeMap，{Count} 项）；字段值可直接读（CanReadNodeFields={CanRead}），缓冲明细优先 CacheStateChanged 事件、未到时按需读节点兜底",
                 entries,
                 _cacheBridge.CanReadNodeFields);
         }

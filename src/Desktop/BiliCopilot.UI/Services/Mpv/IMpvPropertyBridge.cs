@@ -2,6 +2,26 @@
 
 namespace BiliCopilot.UI.Services.Mpv;
 
+/// <summary>一段可以直接跳过去的已缓存区间（秒）.</summary>
+/// <param name="Start">起点.</param>
+/// <param name="End">终点.</param>
+public readonly record struct MpvSeekableRangeSnapshot(double Start, double End);
+
+/// <summary>
+/// 直接读 <c>demuxer-cache-state</c> 节点字段的快照（与 <c>MpvClient.CacheStateChanged</c> 事件同源，t131）.
+/// </summary>
+/// <param name="ForwardBytes">前向缓存字节（fw-bytes）.</param>
+/// <param name="FileCacheBytes">磁盘缓存字节（file-cache-bytes）.</param>
+/// <param name="BofCached">是否已缓到流开头.</param>
+/// <param name="EofCached">是否已缓到流结尾.</param>
+/// <param name="SeekableRanges">可直接跳转的已缓存区间.</param>
+public readonly record struct MpvNodeCacheState(
+    long ForwardBytes,
+    long FileCacheBytes,
+    bool BofCached,
+    bool EofCached,
+    IReadOnlyList<MpvSeekableRangeSnapshot> SeekableRanges);
+
 /// <summary>
 /// mpv 属性桥：直接按属性名读写 mpv 属性.
 /// <para>
@@ -19,9 +39,8 @@ public interface IMpvPropertyBridge
 {
     /// <summary>
     /// 本绑定能不能直接读出 node 属性的字段.
-    /// 实测结论：<c>false</c> —— 内核的 <c>MpvNodeList</c> 只映射了 <c>Num</c> 字段，
-    /// 没有 Keys/Values，所以 <c>demuxer-cache-state</c> 只能确认「可读、是 NodeMap、有几个键」，
-    /// 具体数值要靠内核已经解析好的 <c>MpvClient.CacheStateChanged</c> 事件.
+    /// t131 起为 <c>true</c>：本地补上 <c>mpv_free_node_contents</c> 后，可以用 <c>MpvNative.GetProperty(Node)</c>
+    /// 读 <c>demuxer-cache-state</c> 的字段（之前包没导出释放函数，读了会漏 mpv 堆上的节点树，所以标成 false）.
     /// </summary>
     bool CanReadNodeFields { get; }
 
@@ -60,10 +79,18 @@ public interface IMpvPropertyBridge
 
     /// <summary>
     /// 探测一个 node 属性：能读到就返回 true，并给出条目数.
-    /// 字段值读不出来（见 <see cref="CanReadNodeFields"/>），所以这个方法只用于确认「属性存在且是 NodeMap」.
+    /// 字段值用 <see cref="TryReadCacheNode"/> 读（见 <see cref="CanReadNodeFields"/>）.
     /// </summary>
     /// <param name="name">属性名.</param>
     /// <param name="entryCount">节点里的条目数.</param>
     /// <returns>是否读得到.</returns>
     bool TryProbeNode(string name, out int entryCount);
+
+    /// <summary>
+    /// 直接读 <c>demuxer-cache-state</c> 的节点字段（fw-bytes / file-cache-bytes / bof-cached / eof-cached /
+    /// seekable-ranges）—— 与 <c>CacheStateChanged</c> 事件同源，但按需实时读，不依赖事件是否已经到过.
+    /// </summary>
+    /// <param name="state">读到的字段值.</param>
+    /// <returns>是否读到.</returns>
+    bool TryReadCacheNode(out MpvNodeCacheState state);
 }

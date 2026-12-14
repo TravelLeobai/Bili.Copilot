@@ -296,5 +296,8 @@ internal static class Program
                 : 0;
             return node.Format is MpvFormat.NodeMap or MpvFormat.NodeArray;
         }
+
+        public bool TryReadCacheNode(out MpvNodeCacheState state)
+            => MpvNodePropertyReader.TryReadDemuxerCacheState(_handle, out state);
     }
 }

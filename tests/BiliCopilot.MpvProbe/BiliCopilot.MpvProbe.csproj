@@ -35,6 +35,7 @@
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\MpvCacheOptions.cs" Link="Product\MpvCacheOptions.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\IMpvPropertyBridge.cs" Link="Product\IMpvPropertyBridge.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\MpvPropertyBridge.cs" Link="Product\MpvPropertyBridge.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\MpvNodePropertyReader.cs" Link="Product\MpvNodePropertyReader.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Mpv\MpvCacheOptionApplier.cs" Link="Product\MpvCacheOptionApplier.cs" />
   </ItemGroup>
 

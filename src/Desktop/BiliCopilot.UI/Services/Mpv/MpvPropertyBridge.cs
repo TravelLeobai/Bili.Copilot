@@ -28,7 +28,7 @@ public sealed class MpvPropertyBridge : IMpvPropertyBridge
     }
 
     /// <inheritdoc/>
-    public bool CanReadNodeFields => false;
+    public bool CanReadNodeFields => true;
 
     /// <summary>
     /// 从一个 <see cref="MpvClient"/> 造桥；client 为空 / 已释放 / 句柄无效时返回 null（调用方按「不支持」处理）.
@@ -150,11 +150,27 @@ public sealed class MpvPropertyBridge : IMpvPropertyBridge
                 return false;
             }
 
-            // MpvNodeList 在本绑定里只有 Num 一个字段（没有 Keys/Values），所以只能数条目，读不到字段值.
-            entryCount = node.Format is MpvFormat.NodeMap or MpvFormat.NodeArray
-                ? node.RemoteNodeListValue.Num
-                : 0;
-            return node.Format is MpvFormat.NodeMap or MpvFormat.NodeArray;
+            // t131：字段值现在可以直接读（见 MpvNodePropertyReader / TryReadCacheNode）；
+            // 这里仍只数条目，读完把节点内容交给 mpv 释放，避免每次探测漏一棵 mpv 堆上的节点树.
+            if (node.Format == MpvFormat.None)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (node.Format is not (MpvFormat.NodeMap or MpvFormat.NodeArray))
+                {
+                    return false;
+                }
+
+                entryCount = node.RemoteNodeListValue.Num;
+                return true;
+            }
+            finally
+            {
+                MpvNodePropertyReader.FreeNodeContents(node);
+            }
         }
         catch (Exception ex)
         {
@@ -162,4 +178,8 @@ public sealed class MpvPropertyBridge : IMpvPropertyBridge
             return false;
         }
     }
+
+    /// <inheritdoc/>
+    public bool TryReadCacheNode(out MpvNodeCacheState state)
+        => MpvNodePropertyReader.TryReadDemuxerCacheState(_handle, out state);
 }

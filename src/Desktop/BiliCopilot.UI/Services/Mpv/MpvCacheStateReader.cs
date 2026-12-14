@@ -2,11 +2,6 @@
 
 namespace BiliCopilot.UI.Services.Mpv;
 
-/// <summary>一段可以直接跳过去的已缓存区间（秒）.</summary>
-/// <param name="Start">起点.</param>
-/// <param name="End">终点.</param>
-public readonly record struct MpvSeekableRangeSnapshot(double Start, double End);
-
 /// <summary>
 /// 某一刻的缓冲实况.
 /// <para>
@@ -17,7 +12,9 @@ public readonly record struct MpvSeekableRangeSnapshot(double Start, double End)
 /// </summary>
 public sealed record MpvCacheSnapshot
 {
-    /// <summary>是否已经收到过 demuxer-cache-state 事件（没收到就说明没有真实数据可用）.</summary>
+    /// <summary>
+    /// 是否已经有真实数据（收到过 demuxer-cache-state 事件；或 t131 起能直接读到 demuxer-cache-state 节点）.
+    /// </summary>
     public bool HasEventData { get; init; }
 
     /// <summary>前向缓存字节数（fw-bytes）.</summary>
@@ -110,6 +107,19 @@ public sealed class MpvCacheStateReader
             {
                 buffering = (int)percent;
             }
+        }
+
+        // t131：还没收到过 CacheStateChanged 事件时，直接读 demuxer-cache-state 节点兜底（同源数据、按需实时）.
+        if (last is null
+            && bridge is not null
+            && bridge.TryReadCacheNode(out var nodeState))
+        {
+            last = new CacheEventSnapshot(
+                nodeState.ForwardBytes,
+                nodeState.FileCacheBytes,
+                nodeState.BofCached,
+                nodeState.EofCached,
+                nodeState.SeekableRanges);
         }
 
         return new MpvCacheSnapshot

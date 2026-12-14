@@ -68,6 +68,13 @@ internal sealed class RecordingMpvPropertyBridge : IMpvPropertyBridge
         return false;
     }
 
+    /// <inheritdoc/>
+    public bool TryReadCacheNode(out MpvNodeCacheState state)
+    {
+        state = default;
+        return false;
+    }
+
     /// <summary>
     /// 某个属性被下发的所有值（用于验证「复用会重新下发」）.
     /// </summary>
