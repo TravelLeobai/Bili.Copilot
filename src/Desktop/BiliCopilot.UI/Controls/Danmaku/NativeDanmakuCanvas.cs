@@ -66,10 +66,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>纹理缓存硬上限：到了就不再新建（宁可本帧少画一条，也不无限吃显存）.</summary>
     private const int HardMaxSprites = 8192;
 
+    /// <summary>文字纹理图集单页尺寸（像素）：所有文字的纹理都拼进这一张，SpriteBatch 才能一次提交.</summary>
+    private const int AtlasPageWidthPixels = 4096;
+
+    /// <summary>图集页高度（像素）.</summary>
+    private const int AtlasPageHeightPixels = 2048;
+
     private readonly CanvasAnimatedControl _canvas;
     private readonly object _gate = new();
     private readonly Dictionary<string, SpriteEntry> _sprites = new(StringComparer.Ordinal);
     private readonly List<(SpriteEntry Sprite, Rect Destination, float Alpha)> _pending = [];
+
+    /// <summary>按 source_index 的精灵快路径：命中时免掉每帧的 key 字符串拼装 + 字典哈希.</summary>
+    private SpriteEntry?[] _spriteByItem = [];
     private readonly NativeDanmakuPerfMeter _meter = new();
 
     private NativeDanmakuDrawItem[] _items = [];
@@ -86,6 +95,27 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private bool _paused;
 
     private float _spriteDpi;
+
+    /// <summary>图集页（文字纹理都拼在这里）；DPI 变化或清缓存时释放重建.</summary>
+    private CanvasRenderTarget? _atlas;
+
+    /// <summary>图集页的 像素/DIP 换算系数（= dpi / 96）.</summary>
+    private float _atlasScale = 1f;
+
+    /// <summary>图集页宽（DIP）.</summary>
+    private float _atlasPageWidth;
+
+    /// <summary>图集页高（DIP）.</summary>
+    private float _atlasPageHeight;
+
+    /// <summary>货架装箱：当前行已用宽度（DIP）.</summary>
+    private float _atlasPenX;
+
+    /// <summary>货架装箱：当前行起点 Y（DIP）.</summary>
+    private float _atlasPenY;
+
+    /// <summary>货架装箱：当前行高（DIP）.</summary>
+    private float _atlasRowHeight;
     private long _frame;
 
     /// <summary>上一次记绘制异常的时间（<see cref="Environment.TickCount64"/>），用于日志节流.</summary>
@@ -96,9 +126,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// </summary>
     private sealed class SpriteEntry
     {
-        /// <summary>渲染好的文字纹理（含描边）.</summary>
-        public required CanvasRenderTarget Target { get; init; }
-
         /// <summary>纹理整张的源矩形（像素）.</summary>
         public required Rect Source { get; init; }
 
@@ -146,6 +173,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             }
 
             _items = items is NativeDanmakuDrawItem[] array ? array : [.. items];
+            _spriteByItem = new SpriteEntry?[_items.Length];
         }
     }
 
@@ -229,12 +257,66 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     private void ReleaseSpritesLocked()
     {
-        foreach (var sprite in _sprites.Values)
+        _sprites.Clear();
+        Array.Clear(_spriteByItem);
+        _atlas?.Dispose();
+        _atlas = null;
+        _atlasPenX = 0f;
+        _atlasPenY = 0f;
+        _atlasRowHeight = 0f;
+    }
+
+    /// <summary>
+    /// 确保图集页存在（DPI 变化时重建）。页 = 一张 CanvasRenderTarget，所有文字纹理都画在里面.
+    /// </summary>
+    private void EnsureAtlasLocked(ICanvasAnimatedControl sender, float dpi)
+    {
+        var scale = dpi / 96f;
+        if (_atlas is not null && Math.Abs(_atlasScale - scale) < 0.001f)
         {
-            sprite.Target.Dispose();
+            return;
         }
 
-        _sprites.Clear();
+        _atlas?.Dispose();
+        _atlasScale = scale;
+        _atlasPageWidth = AtlasPageWidthPixels / scale;
+        _atlasPageHeight = AtlasPageHeightPixels / scale;
+        _atlas = new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi);
+        _atlasPenX = 0f;
+        _atlasPenY = 0f;
+        _atlasRowHeight = 0f;
+    }
+
+    /// <summary>
+    /// 货架装箱：把一块 w×h（DIP）的纹理放到图集页上；放不下返回 false（本帧跳过这条）.
+    /// </summary>
+    private bool TryPlaceInAtlasLocked(float width, float height, out float x, out float y)
+    {
+        // 1 DIP 的 gutter，避免相邻纹理线性采样时互相渗色.
+        const float gutter = 1f;
+        if (_atlasPenX + width > _atlasPageWidth)
+        {
+            _atlasPenX = 0f;
+            _atlasPenY += _atlasRowHeight + gutter;
+            _atlasRowHeight = 0f;
+        }
+
+        if (_atlasPenY + height > _atlasPageHeight)
+        {
+            x = 0f;
+            y = 0f;
+            return false;
+        }
+
+        x = _atlasPenX;
+        y = _atlasPenY;
+        _atlasPenX += width + gutter;
+        if (height > _atlasRowHeight)
+        {
+            _atlasRowHeight = height;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -328,9 +410,20 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     continue;
                 }
 
-                if (GetOrCreateSpriteLocked(sender, item, dpi) is not { } sprite)
+                var itemIndex = (int)command.SourceIndex;
+                SpriteEntry? sprite = (uint)itemIndex < (uint)_spriteByItem.Length ? _spriteByItem[itemIndex] : null;
+                if (sprite is null)
                 {
-                    continue;
+                    sprite = GetOrCreateSpriteLocked(sender, item, dpi);
+                    if (sprite is null)
+                    {
+                        continue;
+                    }
+
+                    if ((uint)itemIndex < (uint)_spriteByItem.Length)
+                    {
+                        _spriteByItem[itemIndex] = sprite;
+                    }
                 }
 
                 sprite.LastUsed = _frame;
@@ -345,12 +438,17 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 return;
             }
 
-            using (var batch = args.DrawingSession.CreateSpriteBatch())
+            if (_atlas is not null)
             {
-                foreach (var (sprite, destination, alpha) in _pending)
+                // 所有纹理都在同一张图集页里 → 一次 SpriteBatch、一份 bitmap，不会「每换一张纹理断一次批」.
+                using (var batch = args.DrawingSession.CreateSpriteBatch())
                 {
-                    // tint 只乘 alpha（RGB 保持 1）：纹理里已按本条的正文色与描边色栅格化过.
-                    batch.DrawFromSpriteSheet(sprite.Target, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                    var atlas = _atlas;
+                    foreach (var (sprite, destination, alpha) in _pending)
+                    {
+                        // tint 只乘 alpha（RGB 保持 1）：纹理里已按本条的正文色与描边色栅格化过.
+                        batch.DrawFromSpriteSheet(atlas, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                    }
                 }
             }
         }
@@ -418,13 +516,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
             var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
 
-            var target = new CanvasRenderTarget(sender, width, height, dpi);
-            var scale = (float)(dpi / 96d);
-            using (var session = target.CreateDrawingSession())
+            EnsureAtlasLocked(sender, dpi);
+            if (_atlas is null || !TryPlaceInAtlasLocked(width, height, out var slotX, out var slotY))
             {
-                session.Clear(Colors.Transparent);
-                var originX = (float)(-bounds.X + outline);
-                var originY = (float)(-bounds.Y + outline);
+                // 图集页满了：不重建整页（重建会把本帧已排队的纹理作废），本帧跳过这一条.
+                return null;
+            }
+
+            var scale = _atlasScale;
+            using (var session = _atlas.CreateDrawingSession())
+            {
+                // CanvasRenderTarget 的绘制会话不会自动清屏，这里是增量画进页里的（不清整页）.
+                var originX = (float)(-bounds.X + outline) + slotX;
+                var originY = (float)(-bounds.Y + outline) + slotY;
                 if (outline > 0f)
                 {
                     session.DrawTextLayout(layout, originX - outline, originY, outlineColor);
@@ -438,8 +542,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             var sprite = new SpriteEntry
             {
-                Target = target,
-                Source = new Rect(0, 0, width * scale, height * scale),
+                Source = new Rect(slotX * scale, slotY * scale, width * scale, height * scale),
                 Width = width,
                 Height = height,
                 LastUsed = _frame,
@@ -477,12 +580,15 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             .Take(take)
             .Select(static pair => pair.Key)
             .ToList();
-        foreach (var key in victims)
+        if (victims.Count > 0)
         {
-            if (_sprites.Remove(key, out var sprite))
+            foreach (var key in victims)
             {
-                sprite.Target.Dispose();
+                _sprites.Remove(key);
             }
+
+            // 纹理都在同一页图集里，淘汰条目不影响页面内容；只清掉按索引的快路径，下一帧按 key 重新命中.
+            Array.Clear(_spriteByItem);
         }
     }
 
