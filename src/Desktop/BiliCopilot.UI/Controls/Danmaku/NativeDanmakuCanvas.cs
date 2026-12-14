@@ -7,6 +7,7 @@ using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Foundation;
 using Windows.UI;
 
 namespace BiliCopilot.UI.Controls.Danmaku;
@@ -31,12 +32,18 @@ internal readonly record struct NativeDanmakuDrawItem(
     bool KeepDefinedFontSize);
 
 /// <summary>
-/// 「只绘制、不计算」的 Win2D 弹幕层（t117）.
+/// 「只绘制、不计算」的 Win2D 弹幕层（t117 / t118）.
 /// <para>
 /// 位置 / 轨道 / 碰撞 / 时间索引全部由 Rust <c>DanmakuEngine.query_visible</c> 给出
 /// （<see cref="DanmakuRenderCommand"/>：x / y / alpha / width / height / mode），
 /// 这里只做一件事：把每条指令的文字按指令坐标画出来。**不做任何排序、过滤、轨道分配或碰撞检测**，
 /// 因此与旧渲染器不再存在"两套引擎同时算"的双重计算。
+/// </para>
+/// <para>
+/// t118 起的绘制策略：文字**不再每帧**走 <c>DrawTextLayout</c>（原来每条 5 次：4 次描边 + 1 次正文），
+/// 而是把「文本 + 字体 + 字号 + 加粗 + 描边 + 颜色 + DPI」渲成一次性的小纹理（<see cref="SpriteEntry"/>），
+/// 每帧只把可见的纹理通过 <c>CanvasSpriteBatch.DrawFromSpriteSheet</c> 批量贴到画面上；外层 alpha 用
+/// tint 的 A 通道乘上去（不重新栅格化）。纹理按 key 缓存并做 LRU 上限，DPI 变化或设备丢失时整体丢弃重建。
 /// </para>
 /// <para>
 /// 线程：<see cref="CanvasAnimatedControl.Draw"/> 在 Win2D 的游戏线程触发，
@@ -45,9 +52,13 @@ internal readonly record struct NativeDanmakuDrawItem(
 /// </summary>
 internal sealed class NativeDanmakuCanvas : IDisposable
 {
+    /// <summary>纹理缓存上限（超过就淘汰最久未用的一半）；每条弹幕一条纹理，512 条足够覆盖一屏可见.</summary>
+    private const int MaxSprites = 512;
+
     private readonly CanvasAnimatedControl _canvas;
     private readonly object _gate = new();
-    private readonly List<CanvasTextLayout> _layouts = [];
+    private readonly Dictionary<string, SpriteEntry> _sprites = new(StringComparer.Ordinal);
+    private readonly List<(SpriteEntry Sprite, Rect Destination, float Alpha)> _pending = [];
     private readonly NativeDanmakuPerfMeter _meter = new();
 
     private NativeDanmakuDrawItem[] _items = [];
@@ -62,6 +73,30 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private float _outlineSize = 1.5f;
     private Color _borderColor = Colors.Gray;
     private bool _paused;
+
+    private float _spriteDpi;
+    private long _frame;
+
+    /// <summary>
+    /// 一条弹幕文字对应的纹理缓存项.
+    /// </summary>
+    private sealed class SpriteEntry
+    {
+        /// <summary>渲染好的文字纹理（含描边）.</summary>
+        public required CanvasRenderTarget Target { get; init; }
+
+        /// <summary>纹理整张的源矩形（像素）.</summary>
+        public required Rect Source { get; init; }
+
+        /// <summary>纹理宽度（DIP）.</summary>
+        public required float Width { get; init; }
+
+        /// <summary>纹理高度（DIP）.</summary>
+        public required float Height { get; init; }
+
+        /// <summary>最近一次被用到的帧号（LRU）.</summary>
+        public long LastUsed { get; set; }
+    }
 
     /// <summary>
     /// 构造并在 <paramref name="rootGrid"/> 上挂一张只读绘制的 Win2D 画布（与旧渲染器同样清空子元素后加一个 CanvasAnimatedControl）.
@@ -96,7 +131,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 return;
             }
 
-            ReleaseLayoutsLocked();
             _items = items is NativeDanmakuDrawItem[] array ? array : [.. items];
         }
     }
@@ -128,7 +162,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     {
         lock (_gate)
         {
-            ReleaseLayoutsLocked();
+            ReleaseSpritesLocked();
             _items = [];
             _commandCount = 0;
         }
@@ -161,28 +195,32 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _opacity = (float)Math.Clamp(opacity, 0d, 1d);
             var newScale = (float)Math.Clamp(fontScale, 0.5d, 3d);
             var newFamily = string.IsNullOrWhiteSpace(fontFamily) ? "Microsoft YaHei UI" : fontFamily!;
-            if (Math.Abs(newScale - _fontScale) > 1e-4 || !string.Equals(newFamily, _fontFamily, StringComparison.Ordinal))
+            var newOutline = (float)Math.Clamp(outlineSize, 0d, 8d);
+            if (Math.Abs(newScale - _fontScale) > 1e-4
+                || !string.Equals(newFamily, _fontFamily, StringComparison.Ordinal)
+                || isBold != _isBold
+                || Math.Abs(newOutline - _outlineSize) > 1e-4)
             {
-                // 字号/字体变了：已建的文字布局作废（下一次绘制时重建）.
-                ReleaseLayoutsLocked();
+                // 字号/字体/加粗/描边变了：已栅格化的文字纹理作废（下一次绘制时重建）.
+                ReleaseSpritesLocked();
                 _fontScale = newScale;
                 _fontFamily = newFamily;
+                _outlineSize = newOutline;
             }
 
             _isBold = isBold;
-            _outlineSize = (float)Math.Clamp(outlineSize, 0d, 8d);
             _borderColor = borderColor;
         }
     }
 
-    private void ReleaseLayoutsLocked()
+    private void ReleaseSpritesLocked()
     {
-        foreach (var layout in _layouts)
+        foreach (var sprite in _sprites.Values)
         {
-            layout?.Dispose();
+            sprite.Target.Dispose();
         }
 
-        _layouts.Clear();
+        _sprites.Clear();
     }
 
     /// <summary>
@@ -214,11 +252,21 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 return;
             }
 
-            var session = args.DrawingSession;
-            var opacity = _opacity;
+            var dpi = sender.Dpi;
+            if (Math.Abs(dpi - _spriteDpi) > 0.01f)
+            {
+                // DPI 变了（换屏/缩放）：之前按旧 DPI 栅格化的纹理作废.
+                ReleaseSpritesLocked();
+                _spriteDpi = dpi;
+            }
+
+            _frame++;
+            _pending.Clear();
+
             var items = _items;
             var commands = _commands;
             var count = _commandCount;
+            var opacity = _opacity;
 
             for (var i = 0; i < count; i++)
             {
@@ -234,76 +282,115 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     continue;
                 }
 
-                var layout = GetOrCreateLayoutLocked(sender, (int)command.SourceIndex, item);
-                if (layout is null)
+                if (GetOrCreateSpriteLocked(sender, item, dpi) is not { } sprite)
                 {
                     continue;
                 }
 
-                var alpha = (byte)Math.Clamp(command.Alpha * opacity * 255f, 0f, 255f);
-                var textColor = Color.FromArgb(alpha, item.Color.R, item.Color.G, item.Color.B);
-
-                if (item.HasOutline && _outlineSize > 0f)
-                {
-                    // 亮度太低的文字用白描边，否则看不清（与旧渲染器一致）.
-                    var outline = item.Color.R + item.Color.G + item.Color.B < 32
-                        ? Color.FromArgb(alpha, 255, 255, 255)
-                        : Color.FromArgb(alpha, 0, 0, 0);
-
-                    session.DrawTextLayout(layout, command.X - _outlineSize, command.Y, outline);
-                    session.DrawTextLayout(layout, command.X + _outlineSize, command.Y, outline);
-                    session.DrawTextLayout(layout, command.X, command.Y - _outlineSize, outline);
-                    session.DrawTextLayout(layout, command.X, command.Y + _outlineSize, outline);
-                }
-
-                session.DrawTextLayout(layout, command.X, command.Y, textColor);
+                sprite.LastUsed = _frame;
+                var alpha = Math.Clamp(command.Alpha * opacity, 0f, 1f);
+                var destination = new Rect(command.X, command.Y, sprite.Width, sprite.Height);
+                _pending.Add((sprite, destination, alpha));
                 drawn++;
+            }
+
+            if (_pending.Count == 0)
+            {
+                return;
+            }
+
+            using (var batch = args.DrawingSession.CreateSpriteBatch())
+            {
+                foreach (var (sprite, destination, alpha) in _pending)
+                {
+                    // tint 只乘 alpha（RGB 保持 1）：纹理里已按本条的正文色与描边色栅格化过.
+                    batch.DrawFromSpriteSheet(sprite.Target, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                }
             }
         }
     }
 
-    private CanvasTextLayout? GetOrCreateLayoutLocked(ICanvasAnimatedControl sender, int index, NativeDanmakuDrawItem item)
+    /// <summary>
+    /// 取或建一条文字的纹理：key = 文本 + 字体 + 字号 + 加粗 + 描边宽 + 文字色 + 描边色 + DPI.
+    /// </summary>
+    private SpriteEntry? GetOrCreateSpriteLocked(ICanvasAnimatedControl sender, NativeDanmakuDrawItem item, float dpi)
     {
-        while (_layouts.Count <= index)
-        {
-            _layouts.Add(null!);
-        }
-
-        var cached = _layouts[index];
-        if (cached is not null)
-        {
-            return cached;
-        }
-
-        var fontSize = (float)item.FontSize;
+        var fontSize = item.FontSize;
         if (!item.KeepDefinedFontSize)
         {
             fontSize *= _fontScale;
         }
 
-        var format = new CanvasTextFormat
-        {
-            FontFamily = _fontFamily,
-            FontSize = Math.Max(8f, fontSize),
-            FontWeight = (item.IsBold ?? _isBold)
-                ? Microsoft.UI.Text.FontWeights.Bold
-                : Microsoft.UI.Text.FontWeights.Normal,
-            WordWrapping = CanvasWordWrapping.NoWrap,
-            HorizontalAlignment = CanvasHorizontalAlignment.Left,
-            VerticalAlignment = CanvasVerticalAlignment.Top,
-            Options = CanvasDrawTextOptions.NoPixelSnap,
-        };
+        var size = Math.Max(8f, fontSize);
+        var bold = item.IsBold ?? _isBold;
+        var outline = item.HasOutline && _outlineSize > 0f ? _outlineSize : 0f;
+        var outlineWhite = item.Color.R + item.Color.G + item.Color.B < 32;
+        var outlineColor = outlineWhite
+            ? Color.FromArgb(255, 255, 255, 255)
+            : Color.FromArgb(255, 0, 0, 0);
 
+        var key = $"{item.Text}\u0001{_fontFamily}\u0001{size:F2}\u0001{bold}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}";
+        if (_sprites.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        // 超上限：按「最近最少用」淘汰一半，避免整表清空后每帧重建.
+        if (_sprites.Count >= MaxSprites)
+        {
+            EvictOldestLocked(MaxSprites / 2);
+        }
+
+        CanvasTextFormat? format = null;
+        CanvasTextLayout? layout = null;
         try
         {
-            var layout = new CanvasTextLayout(sender, item.Text, format, 4096f, 0f);
-            if (item.HasBorder)
+            format = new CanvasTextFormat
             {
-                _ = _borderColor;
+                FontFamily = _fontFamily,
+                FontSize = size,
+                FontWeight = bold
+                    ? Microsoft.UI.Text.FontWeights.Bold
+                    : Microsoft.UI.Text.FontWeights.Normal,
+                WordWrapping = CanvasWordWrapping.NoWrap,
+                HorizontalAlignment = CanvasHorizontalAlignment.Left,
+                VerticalAlignment = CanvasVerticalAlignment.Top,
+                Options = CanvasDrawTextOptions.NoPixelSnap,
+            };
+
+            layout = new CanvasTextLayout(sender, item.Text, format, 4096f, 0f);
+            var bounds = layout.LayoutBounds;
+            var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
+            var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
+
+            var target = new CanvasRenderTarget(sender, width, height, dpi);
+            var scale = (float)(dpi / 96d);
+            using (var session = target.CreateDrawingSession())
+            {
+                session.Clear(Colors.Transparent);
+                var originX = (float)(-bounds.X + outline);
+                var originY = (float)(-bounds.Y + outline);
+                if (outline > 0f)
+                {
+                    session.DrawTextLayout(layout, originX - outline, originY, outlineColor);
+                    session.DrawTextLayout(layout, originX + outline, originY, outlineColor);
+                    session.DrawTextLayout(layout, originX, originY - outline, outlineColor);
+                    session.DrawTextLayout(layout, originX, originY + outline, outlineColor);
+                }
+
+                session.DrawTextLayout(layout, originX, originY, Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B));
             }
 
-            _layouts[index] = layout;
-            return layout;
+            var sprite = new SpriteEntry
+            {
+                Target = target,
+                Source = new Rect(0, 0, width * scale, height * scale),
+                Width = width,
+                Height = height,
+                LastUsed = _frame,
+            };
+            _sprites[key] = sprite;
+            return sprite;
         }
         catch (Exception)
         {
@@ -311,16 +398,38 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
         finally
         {
-            format.Dispose();
+            layout?.Dispose();
+            format?.Dispose();
         }
     }
 
-    /// <summary>丢弃文字布局缓存（设备丢失后由调用方触发，下一次绘制重建）.</summary>
+    private void EvictOldestLocked(int take)
+    {
+        if (take <= 0 || _sprites.Count == 0)
+        {
+            return;
+        }
+
+        var victims = _sprites
+            .OrderBy(static pair => pair.Value.LastUsed)
+            .Take(take)
+            .Select(static pair => pair.Key)
+            .ToList();
+        foreach (var key in victims)
+        {
+            if (_sprites.Remove(key, out var sprite))
+            {
+                sprite.Target.Dispose();
+            }
+        }
+    }
+
+    /// <summary>丢弃文字纹理缓存（设备丢失后由调用方触发，下一次绘制重建）.</summary>
     public void InvalidateResources()
     {
         lock (_gate)
         {
-            ReleaseLayoutsLocked();
+            ReleaseSpritesLocked();
         }
     }
 
@@ -335,7 +444,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             }
 
             _disposed = true;
-            ReleaseLayoutsLocked();
+            ReleaseSpritesLocked();
             _items = [];
             _commandCount = 0;
         }
@@ -345,13 +454,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     }
 }
 
-/// <summary>
-/// 原生弹幕绘制的轻量计量（t124 基线）：Update 与 Draw 分开统计，每 N 秒打一行 p50/p95/p99 + 超预算计数.
-/// <para>
-/// GPU 帧时间拿不到：Win2D 的 <c>CanvasAnimatedDrawEventArgs</c>/<c>CanvasDrawingSession</c> 不暴露
-/// "提交结束到呈现"的时间戳，所以日志里如实写 <c>gpu=unavailable</c>，不编数字.
-/// </para>
-/// </summary>
 internal sealed class NativeDanmakuPerfMeter
 {
     private const int FlushIntervalMs = 5000;
