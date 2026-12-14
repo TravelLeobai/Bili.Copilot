@@ -629,7 +629,8 @@ public partial class App : Application
         var vsrRaw = Environment.GetEnvironmentVariable("BILICOPILOT_ENHANCE_VSR");
         var rifeRaw = Environment.GetEnvironmentVariable("BILICOPILOT_ENHANCE_RIFE");
         var factorRaw = Environment.GetEnvironmentVariable("BILICOPILOT_ENHANCE_RIFE_FACTOR");
-        if (string.IsNullOrWhiteSpace(vsrRaw) && string.IsNullOrWhiteSpace(rifeRaw) && string.IsNullOrWhiteSpace(factorRaw))
+        var preScaleRaw = Environment.GetEnvironmentVariable("BILICOPILOT_ENHANCE_RIFE_PRESCALE");
+        if (string.IsNullOrWhiteSpace(vsrRaw) && string.IsNullOrWhiteSpace(rifeRaw) && string.IsNullOrWhiteSpace(factorRaw) && string.IsNullOrWhiteSpace(preScaleRaw))
         {
             return;
         }
@@ -680,6 +681,28 @@ public partial class App : Application
                 Serilog.Log.Warning(
                     "增强环境变量覆盖：BILICOPILOT_ENHANCE_RIFE_FACTOR={Value} 不是合法倍数（X1_5/X2/X3/X4），忽略",
                     factorRaw);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(preScaleRaw))
+        {
+            // RIFE 预处理高度：0=原始分辨率（4K 源就是 3840x2160、scale=1.000，推理 3.5s 量级），
+            // 720/540=先缩再补帧（lua 里 scale = TARGET_H / 源高）. 菜单里能选但自动化点不进去
+            // （UIA 整树枚举会崩，t106），所以给 t124/t134 的协同测试补这个环境变量入口.
+            if (int.TryParse(preScaleRaw.Trim(), out var height) && height is 0 or 540 or 720)
+            {
+                SettingsToolkit.WriteLocalSetting(
+                    SettingNames.FrameInterpolationPreScale,
+                    height.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Serilog.Log.Information(
+                    "增强环境变量覆盖：FrameInterpolationPreScale={Height}（0=原始分辨率；4K 源要压到 720 推理必须设这里，否则 scale=1.000）",
+                    height);
+            }
+            else
+            {
+                Serilog.Log.Warning(
+                    "增强环境变量覆盖：BILICOPILOT_ENHANCE_RIFE_PRESCALE={Value} 不是合法值（0/540/720），忽略",
+                    preScaleRaw);
             }
         }
     }
