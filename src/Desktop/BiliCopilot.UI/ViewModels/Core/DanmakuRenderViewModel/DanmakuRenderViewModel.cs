@@ -36,7 +36,7 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
     /// <summary>
     /// 更新进度.
     /// </summary>
-    public void UpdatePosition(int position)
+    public void UpdatePosition(double position)
     {
         _position = position;
         ProgressChanged?.Invoke(this, position);

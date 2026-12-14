@@ -179,14 +179,14 @@ public sealed partial class PlayerViewModel
         var watch = _stallWatch;
         if (watch is null)
         {
-            Danmaku.UpdatePosition(Convert.ToInt32(position));
+            Danmaku.UpdatePosition(position);
             return;
         }
 
         watch.BeginRead();
         try
         {
-            Danmaku.UpdatePosition(Convert.ToInt32(position));
+            Danmaku.UpdatePosition(position);
         }
         finally
         {

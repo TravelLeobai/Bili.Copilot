@@ -1299,7 +1299,7 @@ public sealed partial class PlayerViewModel
             // Debug：这一段顺便量「一次状态读取 + 消费」的耗时，供停滞监视器判定.
             UpdateDanmakuPositionForStall(position);
 #else
-            Danmaku.UpdatePosition(Convert.ToInt32(position));
+            Danmaku.UpdatePosition(position);
 #endif
             UpdateChapterPlaybackState(position);
 

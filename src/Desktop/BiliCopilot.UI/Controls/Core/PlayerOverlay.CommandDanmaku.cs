@@ -73,7 +73,7 @@ public sealed partial class PlayerOverlay
         UpdateCommandDanmakuEnvironment();
     }
 
-    private void OnCommandDanmakuProgress(object? sender, int position)
+    private void OnCommandDanmakuProgress(object? sender, double position)
     {
         var viewModel = ViewModel;
         if (viewModel is null || CommandDanmakuLayer is null)
@@ -96,8 +96,10 @@ public sealed partial class PlayerOverlay
         InvalidateVotesOnAccountChange(viewModel);
         EnsureCommandDanmakuLoaded(viewModel);
         VoteService.Instance.ResetForCid(viewModel.CommandDanmakuKey);
-        RefreshActiveCommandDanmakus(position);
-        UpdateVoteInteractionWindow(viewModel, position * 1000);
+        // 互动弹幕图层仍是整秒粒度（卡片按秒出现），这里显式截断；弹幕面板走的是毫秒时钟.
+        var positionSeconds = (int)position;
+        RefreshActiveCommandDanmakus(positionSeconds);
+        UpdateVoteInteractionWindow(viewModel, (int)(position * 1000));
     }
 
     /// <summary>

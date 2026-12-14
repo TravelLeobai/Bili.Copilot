@@ -10,7 +10,7 @@ namespace BiliCopilot.UI.ViewModels.Core;
 
 public sealed partial class DanmakuRenderViewModel
 {
-    private int _position;
+    private double _position;
     private IList<DanmakuInformation>? _cachedDanmakus;
 
     [ObservableProperty]
@@ -87,7 +87,7 @@ public sealed partial class DanmakuRenderViewModel
     /// <summary>
     /// 当进度更新时触发的事件.
     /// </summary>
-    public event EventHandler<int> ProgressChanged;
+    public event EventHandler<double> ProgressChanged;
 
     /// <summary>
     /// 暂停弹幕.

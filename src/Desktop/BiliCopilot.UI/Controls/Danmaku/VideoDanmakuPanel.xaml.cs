@@ -42,6 +42,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     // 弹幕才会跟着屏幕每帧平移（上游 ea18e16 的做法）. 60Hz 屏上目标值恰好等于 Win2D 的默认值，
     // 不写属性、行为与改动前完全一致.
     private CanvasAnimatedControl? _danmakuCanvas;
+
+    /// <summary>弹幕播放时钟：位置来自真实播放时间（锚点 + 单调时钟外推），每帧不再查 mpv.</summary>
+    private readonly DanmakuPlaybackClock _clock = new();
     private AppWindow? _observedAppWindow;
     private XamlRoot? _observedRoot;
 
@@ -49,7 +52,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// 弹幕帧率上限：只作为安全帽（防异常读数），实际帧率 = 显示器刷新率，上限 240.
     /// <para>
     /// 2026-12-14 用户专项（240FPS 弹幕）起放开原 120 封顶：原「人眼分辨不出 120 与 240」的取舍作废，
-    /// 改为「按屏对齐」—— 60/120/144/165/240Hz 屏各走各的周期，**小于 240Hz 的屏不会画 240**
+    /// 改为「按屏对齐」—— 60/120/144/165/240Hz 屏各走各的周期，**&lt;240Hz 的屏不会画 240**
     /// （hz = Min(panelHz, 240)，240 只是天花板不是目标值）。
     /// </para>
     /// </summary>
@@ -123,6 +126,11 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     protected override void OnControlUnloaded()
     {
         DetachHostObservers();
+        if (_danmakuCanvas is not null)
+        {
+            _danmakuCanvas.Update -= OnDanmakuCanvasUpdate;
+        }
+
         _danmakuCanvas = null;
 
         if (ViewModel is not null)
@@ -189,6 +197,11 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(DanmakuRenderViewModel.IsShowDanmaku) or nameof(DanmakuRenderViewModel.IsPaused))
+        {
+            SyncCanvasRunning();
+        }
+
         if (e.PropertyName == nameof(ViewModel.Renderer))
         {
             // 在 UI 线程上异步执行渲染器切换,避免重入问题
@@ -332,7 +345,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         var panelHz = DisplayRefreshRateHelper.GetRefreshRate(GetHostWindowHandle());
 
         // 按屏对齐（240FPS 专项）：hz = 显示器刷新率（60/120/144/165/240），MaxDanmakuFrameRate 只是安全帽，
-        // 所以小于 240Hz 的屏不会画出 240 —— 不是「固定 240 再让屏去丢帧」.
+        // 所以 <240Hz 的屏不会画出 240 —— 不是「固定 240 再让屏去丢帧」.
         // 下限 MinDanmakuFrameRate（= 60）：24/30Hz 的少见屏保持改动前的固定节奏，不因换屏反而更卡.
         var hz = Math.Max(MinDanmakuFrameRate, Math.Min(panelHz, MaxDanmakuFrameRate));
         var period = TimeSpan.FromSeconds(1d / hz);
@@ -428,10 +441,70 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private void OnExtraSpeedChanged(object? sender, EventArgs e)
         => ResetSpeed();
 
-    private void OnProgressChanged(object? sender, int e)
+    private void OnProgressChanged(object? sender, double e)
     {
-        _lastProgress = e;
+        if (e < 0 || double.IsNaN(e))
+        {
+            return;
+        }
+
+        // 真实播放位置（mpv 事件，约 20~60 次/秒）作为锚点；两帧之间由单调时钟外推（见 OnDanmakuCanvasUpdate）.
+        var jumped = _clock.Anchor(e * 1000d, ViewModel?.ExtraSpeed ?? 1d);
+        if (jumped)
+        {
+            // Seek / 换集：让 native 窗口走 Seek 分支，别按旧窗口插值.
+            _lastNativeProgressMs = 0;
+        }
+
         UpdateDanmakuTime(e);
+    }
+
+    /// <summary>
+    /// 每帧推进弹幕时间：位置 = 锚点 + 经过的真实时间 × 播放倍速.
+    /// <para>这里不读 mpv 属性（锚点只由 OnProgressChanged 更新）、不做固定每帧位移、不起定时器.</para>
+    /// </summary>
+    private void OnDanmakuCanvasUpdate(object? sender, object e)
+    {
+        if (ViewModel is null || ViewModel.IsPaused || !_clock.HasAnchor)
+        {
+            return;
+        }
+
+        var nowMs = _clock.Now();
+        if (double.IsNaN(nowMs) || nowMs < 0)
+        {
+            return;
+        }
+
+        UpdateDanmakuTime(nowMs / 1000d);
+    }
+
+    /// <summary>
+    /// 暂停 / 关闭弹幕时停掉画布循环（无意义绘制），恢复时重新跑起来.
+    /// </summary>
+    private void SyncCanvasRunning()
+    {
+        if (_danmakuCanvas is null)
+        {
+            return;
+        }
+
+        var shouldRun = ViewModel is { IsShowDanmaku: true, IsPaused: false };
+        var paused = !shouldRun;
+        if (_danmakuCanvas.Paused == paused)
+        {
+            return;
+        }
+
+        _danmakuCanvas.Paused = paused;
+        if (paused)
+        {
+            _clock.Pause();
+        }
+        else
+        {
+            _clock.Resume();
+        }
     }
 
     private void OnResumeDanmaku(object? sender, EventArgs e)
@@ -549,6 +622,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 {
                     // build：缓存条目 → 渲染器弹幕对象. 仍然按原来的「每个渲染器各转一次」，
                     // 不合并成一份共享列表（渲染层可能改动自己那份，合并就是行为变更）.
+                    // t117：原生 Win2D 路径只建**一份**列表 —— 它同时是 Rust 批次的图文来源与画布的文字来源.
                     var buildStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                     var masterList = _danmakuMaster is null
                         ? null
@@ -677,7 +751,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         UpdateNativeDanmakuWindow(posMs);
         _nativeCanvas?.SetFrame(_nativeVisibleBuffer, _lastNativeVisibleCount);
 
-        // t117：原生画布在跑时，旧渲染器不再 UpdateTime —— 时间索引/轨道/碰撞只由 Rust 算一次.
+        // t117：原生画布在跑时，旧渲染器**不再 UpdateTime** —— 时间索引/轨道/碰撞只由 Rust 算一次.
         if (_nativeCanvas is null)
         {
             _danmakuRenderer?.UpdateTime(posMs);
@@ -838,7 +912,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     /// <summary>
     /// C# 侧批量测量文字宽高（t117）：一次量完整批，再随 <see cref="DanmakuNativeInput"/> 回传给 Rust，
-    /// <b>不在 Rust 计算循环里逐条回调 C#</b>.
+    /// **不在 Rust 计算循环里逐条回调 C#**.
     /// <para>
     /// 量不到（无设备/文本为空）时返回 0，Rust 的 <c>effective_width</c> 会按字号估算 —— 与改动前一致.
     /// </para>
