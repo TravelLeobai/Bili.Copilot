@@ -201,7 +201,10 @@ internal sealed class VoteService : IVoteService
             {
                 // 模拟一次提交：不发网络请求、不动真实账号的票.
                 await Task.Delay(150).ConfigureAwait(false);
-                _voted[KeyOf(voteId)] = optionIndex;
+                // 用调用时传进来的 cid 拼 key，不读可变的 _cid 字段：
+                // ResetForCid 会在 await 期间把它改成新视频的 cid（切视频/切集），
+                // 那样旧视频这次提交就会记到新视频的 key 下，界面会误显示「已投」.
+                _voted[string.Concat(cid, "|", voteId)] = optionIndex;
                 return new VoteSubmitResult(VoteSubmitStatus.Submitted, optionIndex, "已投票（mock）");
             }
 
