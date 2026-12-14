@@ -22,12 +22,22 @@ public static partial class DanmakuJumpDetector
     private static partial Regex PrefixedHourPattern();
 
     /// <summary>
-    /// 尝试解析跳转目标时间.
+    /// 尝试解析跳转目标时间（默认允许裸时间戳 <c>mm:ss</c>）.
     /// </summary>
     /// <param name="text">弹幕文本.</param>
     /// <param name="seconds">目标时间（秒）.</param>
     /// <returns>是否识别成功.</returns>
     public static bool TryParse(string? text, out double seconds)
+        => TryParse(text, allowBareTimestamp: true, out seconds);
+
+    /// <summary>
+    /// 尝试解析跳转目标时间.
+    /// </summary>
+    /// <param name="text">弹幕文本.</param>
+    /// <param name="allowBareTimestamp">是否允许不带「跳伞/跳至/空降」前缀的纯 <c>mm:ss</c> 弹幕.</param>
+    /// <param name="seconds">目标时间（秒）.</param>
+    /// <returns>是否识别成功.</returns>
+    public static bool TryParse(string? text, bool allowBareTimestamp, out double seconds)
     {
         seconds = 0;
         if (string.IsNullOrWhiteSpace(text))
@@ -52,11 +62,14 @@ public static partial class DanmakuJumpDetector
             return true;
         }
 
-        match = BarePattern().Match(text);
-        if (match.Success && TryGet(match, 1, out var bareMinute) && TryGet(match, 2, out var bareSecond))
+        if (allowBareTimestamp)
         {
-            seconds = (bareMinute * 60) + bareSecond;
-            return true;
+            match = BarePattern().Match(text);
+            if (match.Success && TryGet(match, 1, out var bareMinute) && TryGet(match, 2, out var bareSecond))
+            {
+                seconds = (bareMinute * 60) + bareSecond;
+                return true;
+            }
         }
 
         return false;

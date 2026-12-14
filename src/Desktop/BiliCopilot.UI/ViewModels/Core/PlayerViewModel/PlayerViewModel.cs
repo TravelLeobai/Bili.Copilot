@@ -2402,6 +2402,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// 改了设置从下一部视频（或重载弹幕）生效.
     /// </remarks>
     private bool _isDanmakuJumpEnabled = true;
+    private bool _isDanmakuJumpAutoSkip;
+    private double _danmakuJumpMinDeltaSeconds = 3d;
+    private double _danmakuJumpPromptDurationSeconds = 12d;
 
     private bool _isJumpPrompt;
 
@@ -2456,7 +2459,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _jumpConsumed.Clear();
         // 开关快照：每个视频（以及每次重载弹幕）读一次，位置回调里就不再碰本地设置.
         _isDanmakuJumpEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpEnabled, true);
-        if (danmakus is null)
+        _isDanmakuJumpAutoSkip = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpAutoSkip, false);
+        var allowBare = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpAllowBareTimestamp, true);
+        _danmakuJumpMinDeltaSeconds = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpMinDeltaSeconds, 3d), 1d, 300d);
+        _danmakuJumpPromptDurationSeconds = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpPromptDurationSeconds, 12d), 3d, 30d);
+
+        if (!_isDanmakuJumpEnabled || danmakus is null)
         {
             return;
         }
@@ -2464,12 +2472,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         var duration = Player?.Duration ?? 0;
         foreach (var item in danmakus)
         {
-            if (!Services.DanmakuJumpDetector.TryParse(item.Content, out var target))
+            if (!Services.DanmakuJumpDetector.TryParse(item.Content, allowBare, out var target))
             {
                 continue;
             }
 
-            if (target <= item.StartPosition + 3)
+            if (target <= item.StartPosition + _danmakuJumpMinDeltaSeconds)
             {
                 continue;
             }
@@ -2562,7 +2570,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         // 已经在提示中：够时间没点、或者已经跳过去了，就收起.
         if (_isJumpPrompt)
         {
-            if (position > _jumpShownAt + 12 || Math.Abs(position - _jumpTargetSeconds) < 1.5)
+            if (position > _jumpShownAt + _danmakuJumpPromptDurationSeconds || Math.Abs(position - _jumpTargetSeconds) < 1.5)
             {
                 HideJumpPrompt();
             }
@@ -2583,12 +2591,20 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 continue;
             }
 
-            if (_jumpConsumed.Contains(appear) || target <= position + 3)
+            if (_jumpConsumed.Contains(appear) || target <= position + _danmakuJumpMinDeltaSeconds)
             {
                 continue;
             }
 
             _jumpConsumed.Add(appear);
+            if (_isDanmakuJumpAutoSkip)
+            {
+                PushAdSkipLog($"自动按弹幕跳伞跳到 {FormatSkipStamp(target)}");
+                logger.LogInformation("弹幕跳伞自动跳过：出现 {Appear:F0}s，目标 {Target:F0}s", appear, target);
+                _ = ChangePositionAsync(target);
+                return;
+            }
+
             _isJumpPrompt = true;
             _jumpShownAt = appear;
             _jumpTargetSeconds = target;

@@ -26,6 +26,9 @@
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorServerRegistry.cs" Link="Product\SponsorServerRegistry.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorRequestGuard.cs" Link="Product\SponsorRequestGuard.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorWriteChannel.cs" Link="Product\SponsorWriteChannel.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SponsorSegment.cs" Link="Product\SponsorSegment.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Sponsor\SegmentPlanner.cs" Link="Product\SegmentPlanner.cs" />
+    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\DanmakuJumpDetector.cs" Link="Product\DanmakuJumpDetector.cs" />
   </ItemGroup>
 
 </Project>

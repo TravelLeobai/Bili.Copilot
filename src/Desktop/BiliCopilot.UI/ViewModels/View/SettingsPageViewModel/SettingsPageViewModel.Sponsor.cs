@@ -160,8 +160,8 @@ public sealed partial class SettingsPageViewModel
             RefreshSponsorServerStatus();
             SponsorServerFeedbackText = result.Reason switch
             {
-                "Updated" => $"已更新官方节点清单至 v{result.Version}（来源：{(result.SourceKind == "official-ota" ? "官方 OTA" : "上游仓库快照")}）。",
-                "UpToDate" => $"当前已是最新官方节点清单（v{result.Version}）。",
+                "Updated" => $"已更新官方节点清单至 v{result.Version}（来源：{(result.SourceKind == "server-list" ? "BilibiliSponsorBlock server_list" : result.SourceKind == "official-ota" ? "官方 OTA" : "上游仓库快照")}，共 {SponsorServerRegistry.Shared.CurrentSnapshot.Nodes.Count} 个节点）。",
+                "UpToDate" => $"当前已是最新官方节点清单（v{result.Version}，共 {SponsorServerRegistry.Shared.CurrentSnapshot.Nodes.Count} 个节点）。",
                 "RateLimited" => "刚检查过清单，请 15 秒后再试。",
                 _ => "暂时无法获取服务器清单，继续使用当前节点。",
             };
@@ -169,6 +169,44 @@ public sealed partial class SettingsPageViewModel
         catch (Exception)
         {
             SponsorServerFeedbackText = "检查服务器清单时失败，请稍后重试。";
+        }
+        finally
+        {
+            IsRefreshingSponsorServers = false;
+        }
+    }
+
+    /// <summary>
+    /// 并发测速当前清单中的所有 HTTPS 节点，并按延迟重新排序.
+    /// </summary>
+    [RelayCommand]
+    private async Task BenchmarkSponsorServersAsync()
+    {
+        if (!CanRefreshSponsorServers)
+        {
+            return;
+        }
+
+        IsRefreshingSponsorServers = true;
+        SponsorServerFeedbackText = "正在并发测速全部空降助手节点…";
+        try
+        {
+            var results = await SponsorServerRegistry.BenchmarkSharedAsync(CancellationToken.None);
+            RefreshSponsorServerStatus();
+            var ok = results.Where(r => r.Success).ToArray();
+            if (ok.Length > 0)
+            {
+                var fastest = ok[0];
+                SponsorServerFeedbackText = $"测速完成：{ok.Length}/{results.Count} 个节点可用，最快为 {fastest.Address.Authority}（{fastest.LatencyMs:F0} ms），后续将按延迟优先并发查询与容灾。";
+            }
+            else
+            {
+                SponsorServerFeedbackText = $"测速完成：{results.Count} 个节点均未响应，已进入冷却。";
+            }
+        }
+        catch (Exception)
+        {
+            SponsorServerFeedbackText = "节点测速失败，请检查网络连接后重试。";
         }
         finally
         {

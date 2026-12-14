@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Notifications;
 using BiliCopilot.UI.Services.Sponsor;
 using System.Net;
@@ -344,6 +345,52 @@ _ = await SponsorWriteChannel.SendOnceAsync(
 Check(captureHandler.LastRequestUri is not null, "应真的发出一次");
 Check(captureHandler.LastRequestUri!.Scheme == Uri.UriSchemeHttps, "自定义 HTTP 地址不能让写入走明文");
 Check(captureHandler.LastRequestUri.Host != "plain.example", "写入不该发到用户的明文主机");
+
+// 10. server_list (schemaVersion 4) 解析、测速排序与延迟容灾。
+var serverListJson = """
+{
+  "schemaVersion": 4,
+  "updatedAt": "2026-12-12",
+  "servers": [
+    { "owner": "A", "url": "https://fast.example", "role": "mirror", "mode": "read-write" },
+    { "owner": "B", "url": "https://slow.example/", "role": "primary", "mode": "read-only" },
+    { "owner": "C", "url": "https://writeonly.example", "role": "mirror", "mode": "write-only" },
+    { "owner": "D", "url": "http://insecure.example", "role": "mirror", "mode": "read-write" }
+  ]
+}
+""";
+Check(SponsorServerRegistry.TryParseServerListPayload(Utf8(serverListJson), out var serverListSnap) && serverListSnap is not null, "server_list schemaVersion 4 应解析成功");
+Check(serverListSnap!.Version == 20261212, "updatedAt 应转换为单调递增版本号");
+Check(serverListSnap.Nodes.Count == 2, "应过滤 write-only 与非 HTTPS 节点");
+
+var latencyRegistry = new SponsorServerRegistry(clock);
+Check(latencyRegistry.TryApplySnapshot(serverListSnap), "server_list 快照应能被采纳");
+latencyRegistry.RecordNodeLatency(new Uri("https://slow.example/"), 240);
+latencyRegistry.RecordNodeLatency(new Uri("https://fast.example/"), 28);
+var ranked = latencyRegistry.GetReadCandidates(null, allowHttpMirrorFallback: false);
+Check(ranked.Count == 2 && ranked[0].Host == "fast.example" && ranked[1].Host == "slow.example", "候选列表应按实测延迟升序排列");
+latencyRegistry.MarkNodeFailed(new Uri("https://fast.example/"));
+var afterLatencyFail = latencyRegistry.GetReadCandidates(null, allowHttpMirrorFallback: false);
+Check(afterLatencyFail[0].Host == "slow.example", "最快节点失败进入冷却后应按延迟顺延回退到次快节点");
+
+// 11. 多服务器片段互补合并。
+var serverAResponse = new List<SponsorSegment>
+{
+    new() { Start = 10, End = 25, Category = "sponsor", Source = "空降助手" },
+};
+var serverBResponse = new List<SponsorSegment>
+{
+    new() { Start = 10, End = 25.5, Category = "sponsor", Source = "空降助手" },
+    new() { Start = 120, End = 145, Category = "outro", Source = "空降助手" },
+};
+var mergedSegments = SegmentPlanner.MergeServerSegments([serverAResponse, serverBResponse]);
+Check(mergedSegments.Count == 2, "多服务器返回应互补合并并去重重叠段");
+Check(Math.Abs(mergedSegments[0].End - 25.5) < 0.01 && Math.Abs(mergedSegments[1].Start - 120) < 0.01, "合并结果应保留补充段与更完整区间");
+
+// 12. 弹幕时间戳识别：前缀模式 vs 纯时间戳模式。
+Check(DanmakuJumpDetector.TryParse("跳伞 12:34", allowBareTimestamp: false, out var prefixedSec) && Math.Abs(prefixedSec - 754) < 0.01, "关闭纯时间戳时仍应识别带前缀跳转");
+Check(!DanmakuJumpDetector.TryParse("12:34", allowBareTimestamp: false, out _), "关闭纯时间戳时应忽略裸 mm:ss");
+Check(DanmakuJumpDetector.TryParse("12:34", allowBareTimestamp: true, out var bareSec) && Math.Abs(bareSec - 754) < 0.01, "开启纯时间戳时应识别裸 mm:ss");
 
 Console.WriteLine();
 Console.WriteLine($"全部通过：{checks} 项断言");

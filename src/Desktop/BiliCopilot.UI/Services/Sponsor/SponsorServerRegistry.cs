@@ -40,6 +40,15 @@ public readonly record struct SponsorOtaRefreshResult(
     string Reason);
 
 /// <summary>
+/// 单节点测速结果.
+/// </summary>
+public sealed record SponsorNodeLatencyResult(
+    Uri Address,
+    bool Success,
+    double? LatencyMs,
+    string? Error = null);
+
+/// <summary>
 /// 空降助手的**节点注册表**：官方静态节点 + 健康状态 + 指数退避冷却 + 动态清单（OTA）+ 自定义地址.
 /// <para>
 /// 为什么要有它（现状问题）：<c>SponsorBlockService</c> 原来把三个主机写死在 <c>Servers</c> 里、
@@ -104,6 +113,12 @@ public sealed class SponsorServerRegistry
         new("https://cdn.jsdelivr.net/gh/BilibiliSponsorBlock/plugin@master/ota/servers.json");
 
     /// <summary>
+    /// BilibiliSponsorBlock 官方维护的公共服务器清单（schemaVersion 4）.
+    /// </summary>
+    public static readonly Uri ServerListUri =
+        new("https://raw.githubusercontent.com/BilibiliSponsorBlock/server_list/main/data/servers.json");
+
+    /// <summary>
     /// 内置清单版本.
     /// <para>
     /// v2 = 节点表换成 prts.cc / mugendaimewtype.com / wuyuan.dev，去掉 ajay.app 与明文镜像。
@@ -121,6 +136,11 @@ public sealed class SponsorServerRegistry
     /// 清单里允许的最大节点数.
     /// </summary>
     public const int MaxOtaNodes = 16;
+
+    /// <summary>
+    /// 公共 <c>server_list</c> 清单允许的最大节点数.
+    /// </summary>
+    public const int MaxServerListNodes = 32;
 
     /// <summary>
     /// 清单响应体上限（64 KiB）：清单本来只有几百字节，超过这个量级的一定不是清单.
@@ -171,6 +191,7 @@ public sealed class SponsorServerRegistry
     private static string? _sharedCachePath;
     private readonly object _gate = new();
     private readonly Dictionary<string, NodeHealth> _health = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, double> _latenciesMs = new(StringComparer.OrdinalIgnoreCase);
     private SponsorServerSnapshot _snapshot;
     private DateTimeOffset _lastAutoAttemptUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastAutoSuccessUtc = DateTimeOffset.MinValue;
@@ -292,24 +313,29 @@ public sealed class SponsorServerRegistry
         var now = _clock.GetUtcNow();
         SponsorServerSnapshot snapshot;
         Dictionary<string, NodeHealth> health;
+        Dictionary<string, double> latencies;
         lock (_gate)
         {
             snapshot = _snapshot;
             PruneExpiredLocked(now);
             health = new Dictionary<string, NodeHealth>(_health, StringComparer.OrdinalIgnoreCase);
+            latencies = new Dictionary<string, double>(_latenciesMs, StringComparer.OrdinalIgnoreCase);
         }
 
-        var healthyHttps = new List<Uri>();
-        var cooledHttps = new List<Uri>();
+        var healthyHttps = new List<(Uri Address, int Index, double Latency)>();
+        var cooledHttps = new List<(Uri Address, int Index, double Latency)>();
         var healthyHttp = new List<Uri>();
         var cooledHttp = new List<Uri>();
 
-        foreach (var node in snapshot.Nodes)
+        for (var i = 0; i < snapshot.Nodes.Count; i++)
         {
-            var isCooled = health.TryGetValue(Key(node.Address), out var state) && state.CooldownUntil > now;
+            var node = snapshot.Nodes[i];
+            var key = Key(node.Address);
+            var isCooled = health.TryGetValue(key, out var state) && state.CooldownUntil > now;
+            var latency = latencies.TryGetValue(key, out var ms) ? ms : double.MaxValue;
             if (node.IsHttps)
             {
-                (isCooled ? cooledHttps : healthyHttps).Add(node.Address);
+                (isCooled ? cooledHttps : healthyHttps).Add((node.Address, i, latency));
             }
             else if (allowHttpMirrorFallback)
             {
@@ -317,9 +343,28 @@ public sealed class SponsorServerRegistry
             }
         }
 
+        healthyHttps.Sort(static (left, right) =>
+        {
+            var cmp = left.Latency.CompareTo(right.Latency);
+            return cmp != 0 ? cmp : left.Index.CompareTo(right.Index);
+        });
+        cooledHttps.Sort(static (left, right) =>
+        {
+            var cmp = left.Latency.CompareTo(right.Latency);
+            return cmp != 0 ? cmp : left.Index.CompareTo(right.Index);
+        });
+
         var ordered = new List<Uri>(healthyHttps.Count + cooledHttps.Count + healthyHttp.Count + cooledHttp.Count);
-        ordered.AddRange(healthyHttps);
-        ordered.AddRange(cooledHttps);
+        foreach (var item in healthyHttps)
+        {
+            ordered.Add(item.Address);
+        }
+
+        foreach (var item in cooledHttps)
+        {
+            ordered.Add(item.Address);
+        }
+
         ordered.AddRange(healthyHttp);
         ordered.AddRange(cooledHttp);
         return ordered;
@@ -395,6 +440,118 @@ public sealed class SponsorServerRegistry
     }
 
     /// <summary>
+    /// 记录节点最近一次有效往返延迟（毫秒），供后续按延迟排序与状态展示.
+    /// </summary>
+    public void RecordNodeLatency(Uri baseUri, double latencyMs)
+    {
+        if (baseUri is null || double.IsNaN(latencyMs) || double.IsInfinity(latencyMs) || latencyMs < 0)
+        {
+            return;
+        }
+
+        var normalizedMs = Math.Round(Math.Max(0.1, latencyMs), 1);
+        lock (_gate)
+        {
+            _latenciesMs[Key(baseUri)] = normalizedMs;
+        }
+    }
+
+    /// <summary>
+    /// 获取节点最近记录的延迟（毫秒）；未测速返回 <c>null</c>.
+    /// </summary>
+    public double? TryGetNodeLatencyMs(Uri baseUri)
+    {
+        if (baseUri is null)
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            return _latenciesMs.TryGetValue(Key(baseUri), out var ms) ? ms : null;
+        }
+    }
+
+    /// <summary>
+    /// 对当前清单中的 HTTPS 节点并发测速（探测 <c>/api/status</c>），并按延迟更新优先级.
+    /// </summary>
+    public async Task<IReadOnlyList<SponsorNodeLatencyResult>> BenchmarkNodesAsync(
+        HttpClient httpClient,
+        CancellationToken cancellationToken)
+    {
+        var httpsNodes = CurrentSnapshot.Nodes.Where(n => n.IsHttps).ToArray();
+        if (httpsNodes.Length == 0)
+        {
+            return [];
+        }
+
+        using var concurrency = new SemaphoreSlim(6);
+        var tasks = httpsNodes.Select(async node =>
+        {
+            await concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                using var perNodeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                perNodeCts.CancelAfter(TimeSpan.FromSeconds(4));
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(node.Address, "api/status"));
+                using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, perNodeCts.Token).ConfigureAwait(false);
+                sw.Stop();
+
+                var code = (int)response.StatusCode;
+                if (response.IsSuccessStatusCode || code == 404)
+                {
+                    var ms = Math.Round(Math.Max(0.1, sw.Elapsed.TotalMilliseconds), 1);
+                    RecordNodeLatency(node.Address, ms);
+                    MarkNodeSucceeded(node.Address);
+                    return new SponsorNodeLatencyResult(node.Address, true, ms);
+                }
+
+                MarkNodeFailed(node.Address);
+                return new SponsorNodeLatencyResult(node.Address, false, null, $"HTTP {code}");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                MarkNodeFailed(node.Address);
+                return new SponsorNodeLatencyResult(node.Address, false, null, ex.GetType().Name);
+            }
+            finally
+            {
+                concurrency.Release();
+            }
+        });
+
+        var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+        return results
+            .OrderBy(static r => r.Success ? 0 : 1)
+            .ThenBy(static r => r.LatencyMs ?? double.MaxValue)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// 使用共享注册表并发测速所有 HTTPS 节点.
+    /// </summary>
+    public static async Task<IReadOnlyList<SponsorNodeLatencyResult>> BenchmarkSharedAsync(CancellationToken cancellationToken)
+    {
+        using var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+        };
+        using var http = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromSeconds(5),
+        };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("BiliCopilot/1.0");
+        return await Shared.BenchmarkNodesAsync(http, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// 应用一份清单快照（要求版本严格递增，且至少有一个 HTTPS 节点）.
     /// </summary>
     /// <param name="candidate">候选快照.</param>
@@ -416,6 +573,7 @@ public sealed class SponsorServerRegistry
             _snapshot = candidate with { UpdatedUtc = candidate.UpdatedUtc ?? _clock.GetUtcNow() };
             // 换了清单就换了主机集合，旧的冷却记录没有意义，清掉.
             _health.Clear();
+            _latenciesMs.Clear();
         }
 
         TryPersistCachedSnapshot();
@@ -429,6 +587,9 @@ public sealed class SponsorServerRegistry
     /// <param name="snapshot">解析结果.</param>
     /// <returns>是否解析成功.</returns>
     public static bool TryParseOtaPayload(byte[]? utf8Bytes, out SponsorServerSnapshot? snapshot)
+        => TryParseOtaPayloadCore(utf8Bytes, MaxOtaNodes, out snapshot);
+
+    private static bool TryParseOtaPayloadCore(byte[]? utf8Bytes, int maxNodes, out SponsorServerSnapshot? snapshot)
     {
         snapshot = null;
         if (utf8Bytes is null || utf8Bytes.Length == 0 || utf8Bytes.Length > MaxOtaPayloadBytes)
@@ -477,7 +638,7 @@ public sealed class SponsorServerRegistry
             foreach (var item in nodesProp.EnumerateArray())
             {
                 // 节点超上限直接判整份清单不可信：宁可继续用内置的，也不收一份被塞满的.
-                if (nodes.Count >= MaxOtaNodes || item.ValueKind != System.Text.Json.JsonValueKind.Object)
+                if (nodes.Count >= maxNodes || item.ValueKind != System.Text.Json.JsonValueKind.Object)
                 {
                     return false;
                 }
@@ -519,6 +680,112 @@ public sealed class SponsorServerRegistry
 
             // 有节点却一个 HTTPS 都没有，同样整份拒掉.
             if (nodes.Count > 0 && !nodes.Any(n => n.IsHttps))
+            {
+                return false;
+            }
+
+            snapshot = new SponsorServerSnapshot(version, nodes);
+            return true;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 解析 <c>BilibiliSponsorBlock/server_list</c> 的 <c>data/servers.json</c> 清单（schemaVersion 4）.
+    /// </summary>
+    public static bool TryParseServerListPayload(byte[]? utf8Bytes, out SponsorServerSnapshot? snapshot)
+    {
+        snapshot = null;
+        if (utf8Bytes is null || utf8Bytes.Length == 0 || utf8Bytes.Length > MaxOtaPayloadBytes)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(
+                utf8Bytes,
+                new System.Text.Json.JsonDocumentOptions { MaxDepth = 16 });
+            var root = document.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("servers", out var serversProp)
+                || serversProp.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            var schemaVersion = 1;
+            if (root.TryGetProperty("schemaVersion", out var schemaProp))
+            {
+                if (schemaProp.ValueKind != System.Text.Json.JsonValueKind.Number
+                    || !schemaProp.TryGetInt32(out schemaVersion)
+                    || schemaVersion <= 0)
+                {
+                    return false;
+                }
+            }
+
+            var version = Math.Max(BuiltInVersion + 1, schemaVersion * 100);
+            if (root.TryGetProperty("updatedAt", out var updatedProp)
+                && updatedProp.ValueKind == System.Text.Json.JsonValueKind.String
+                && DateOnly.TryParseExact(updatedProp.GetString()?.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var updatedDate))
+            {
+                version = Math.Max(version, (updatedDate.Year * 10000) + (updatedDate.Month * 100) + updatedDate.Day);
+            }
+
+            var nodes = new List<SponsorServerNode>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in serversProp.EnumerateArray())
+            {
+                if (nodes.Count >= MaxServerListNodes)
+                {
+                    break;
+                }
+
+                if (item.ValueKind != System.Text.Json.JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var mode = item.TryGetProperty("mode", out var modeProp) && modeProp.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? modeProp.GetString()?.Trim()
+                    : null;
+                if (string.Equals(mode, "write-only", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(mode, "disabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var url = item.TryGetProperty("url", out var urlProp) && urlProp.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? urlProp.GetString()?.Trim()
+                    : null;
+                if (string.IsNullOrWhiteSpace(url)
+                    || !TryNormalizeServerAddress(url, out var uri, out var isHttps)
+                    || uri is null
+                    || !isHttps)
+                {
+                    continue;
+                }
+
+                var role = item.TryGetProperty("role", out var roleProp) && roleProp.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? roleProp.GetString()?.Trim()
+                    : null;
+                var kind = string.Equals(role, "primary", StringComparison.OrdinalIgnoreCase) ? "primary" : "mirror";
+
+                if (seen.Add(uri.AbsoluteUri))
+                {
+                    nodes.Add(new SponsorServerNode(uri.Host, uri, kind));
+                }
+            }
+
+            if (nodes.Count == 0)
             {
                 return false;
             }
@@ -630,6 +897,22 @@ public sealed class SponsorServerRegistry
             }
         }
 
+        if (allowFallbackSnapshot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var serverListBytes = await TryFetchOtaBytesAsync(httpClient, ServerListUri, cancellationToken);
+            if (serverListBytes is not null && TryParseServerListPayload(serverListBytes, out var serverListSnapshot) && serverListSnapshot is not null)
+            {
+                var updated = TryApplySnapshot(serverListSnapshot);
+                lock (_gate)
+                {
+                    _lastAutoSuccessUtc = _clock.GetUtcNow();
+                }
+
+                return new SponsorOtaRefreshResult(updated, true, CurrentSnapshot.Version, "server-list", updated ? "Updated" : "UpToDate");
+            }
+        }
+
         foreach (var node in GetReadCandidates(customServerAddress: null, allowHttpMirrorFallback: false))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -735,20 +1018,36 @@ public sealed class SponsorServerRegistry
         }
 
         var snapshot = CurrentSnapshot;
-        var httpsHosts = snapshot.Nodes.Where(n => n.IsHttps).Select(n => n.Address.Authority).ToArray();
-        var httpHosts = snapshot.Nodes.Where(n => !n.IsHttps).Select(n => n.Address.Authority).ToArray();
-        var chain = httpsHosts.Length > 0 ? string.Join(" → ", httpsHosts) : "bsbsb.top";
-        if (allowHttpMirrorFallback && httpHosts.Length > 0)
-        {
-            chain += " → " + string.Join(" / ", httpHosts) + "（仅只读兜底）";
-        }
-
-        // 冷却中的节点也标出来：用户看到「为什么老是走第三台」时能自己解释.
         var now = _clock.GetUtcNow();
         Dictionary<string, NodeHealth> health;
+        Dictionary<string, double> latencies;
         lock (_gate)
         {
             health = new Dictionary<string, NodeHealth>(_health, StringComparer.OrdinalIgnoreCase);
+            latencies = new Dictionary<string, double>(_latenciesMs, StringComparer.OrdinalIgnoreCase);
+        }
+
+        var orderedHttps = GetReadCandidates(customServerAddress: null, allowHttpMirrorFallback: false)
+            .Where(u => string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        string FormatHost(Uri u)
+        {
+            var host = u.Authority;
+            return latencies.TryGetValue(Key(u), out var ms) ? $"{host}({ms:F0}ms)" : host;
+        }
+
+        var previewHosts = orderedHttps.Take(4).Select(FormatHost).ToArray();
+        var chain = previewHosts.Length > 0 ? string.Join(" → ", previewHosts) : "bsbsb.top";
+        if (orderedHttps.Length > 4)
+        {
+            chain += $" 等 {orderedHttps.Length} 个节点";
+        }
+
+        var httpHosts = snapshot.Nodes.Where(n => !n.IsHttps).Select(n => n.Address.Authority).ToArray();
+        if (allowHttpMirrorFallback && httpHosts.Length > 0)
+        {
+            chain += " → " + string.Join(" / ", httpHosts) + "（仅只读兜底）";
         }
 
         var cooled = snapshot.Nodes
@@ -838,7 +1137,7 @@ public sealed class SponsorServerRegistry
         try
         {
             var bytes = File.ReadAllBytes(_cachePath);
-            if (TryParseOtaPayload(bytes, out var parsed) && parsed is not null && parsed.Version > _snapshot.Version)
+            if (TryParseOtaPayloadCore(bytes, MaxServerListNodes, out var parsed) && parsed is not null && parsed.Version > _snapshot.Version)
             {
                 _snapshot = parsed;
             }

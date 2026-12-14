@@ -61,6 +61,10 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         PlayerSpeedEnhancement = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedEnhancement, false);
         GlobalPlayerSpeed = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedShare, true);
         DanmakuJumpEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpEnabled, true);
+        DanmakuJumpAutoSkip = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpAutoSkip, false);
+        DanmakuJumpAllowBareTimestamp = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpAllowBareTimestamp, true);
+        DanmakuJumpMinDeltaSeconds = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpMinDeltaSeconds, 3d), 1d, 300d);
+        DanmakuJumpPromptDurationSeconds = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpPromptDurationSeconds, 12d), 3d, 30d);
         // 这行之前漏了：值只在 OnBlockLowLevelUsersChanged 里写回，启动时从不读，
         // 于是每次重启都回落到 false —— 用户看到的就是「开关留不住」.
         BlockLowLevelUsers = SettingsToolkit.ReadLocalSetting(SettingNames.BlockLowLevelUsers, false);
@@ -521,6 +525,18 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnDanmakuJumpEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuJumpEnabled, value);
+
+    partial void OnDanmakuJumpAutoSkipChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuJumpAutoSkip, value);
+
+    partial void OnDanmakuJumpAllowBareTimestampChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuJumpAllowBareTimestamp, value);
+
+    partial void OnDanmakuJumpMinDeltaSecondsChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuJumpMinDeltaSeconds, Math.Clamp(double.IsNaN(value) ? 3d : value, 1d, 300d));
+
+    partial void OnDanmakuJumpPromptDurationSecondsChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuJumpPromptDurationSeconds, Math.Clamp(double.IsNaN(value) ? 12d : value, 3d, 30d));
 
     partial void OnBlockLowLevelUsersChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.BlockLowLevelUsers, value);

@@ -54,7 +54,15 @@ public static class SponsorBlockService
     /// 在 8 秒超时下最坏 24 秒；再放宽就会拖住播放器的首帧取片段流程。
     /// </para>
     /// </summary>
-    public const int MaxReadRetries = 2;
+    /// <summary>
+    /// 单次并发查询的上游服务器数量上限（按测速延迟升序选取前 N 台并发请求、互相补充数据）.
+    /// </summary>
+    public const int MaxConcurrentReadServers = 4;
+
+    /// <summary>
+    /// 并发批全部无结果时，继续兜底尝试的下一批节点上限.
+    /// </summary>
+    public const int MaxFallbackReadServers = 3;
 
     private const string UserAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
@@ -224,40 +232,67 @@ public static class SponsorBlockService
         var custom = CurrentCustomServer;
         var allowHttp = AllowHttpMirrorFallback;
         var candidates = Registry.GetReadCandidates(custom, allowHttp);
-
-        var dispatched = 0;
-        foreach (var server in candidates)
+        if (candidates.Count == 0)
         {
-            // 有界重试：首发 + 最多 MaxReadRetries 次重试（冷却中的节点仍排在后面，是用来「兜底一次」的）.
-            if (dispatched > MaxReadRetries)
-            {
-                break;
-            }
+            Cache[cacheKey] = (DateTime.Now, []);
+            return [];
+        }
 
-            dispatched++;
+        var primaryBatch = candidates.Take(MaxConcurrentReadServers).ToArray();
+        var primaryResults = await QueryBatchConcurrentlyAsync(primaryBatch, prefix, videoId, categories, actionTypes, logger);
+        var merged = SegmentPlanner.MergeServerSegments(primaryResults);
+        var triedCount = primaryBatch.Length;
 
-            // 1. 前缀接口（小电视空降助手的主路径）.
-            var byPrefix = await TryQueryPrefixAsync(server, prefix, videoId, categories, actionTypes, logger);
-            if (byPrefix is { Count: > 0 })
-            {
-                Cache[cacheKey] = (DateTime.Now, byPrefix);
-                return byPrefix;
-            }
+        if (merged.Count == 0 && candidates.Count > primaryBatch.Length)
+        {
+            var fallbackBatch = candidates.Skip(primaryBatch.Length).Take(MaxFallbackReadServers).ToArray();
+            var fallbackResults = await QueryBatchConcurrentlyAsync(fallbackBatch, prefix, videoId, categories, actionTypes, logger);
+            merged = SegmentPlanner.MergeServerSegments(fallbackResults);
+            triedCount += fallbackBatch.Length;
+        }
 
-            // 2. 前缀接口没记录时，再用 videoID 直查（有些镜像只实现了这一种）.
-            var byVideoId = await TryQueryVideoAsync(server, videoId, categories, actionTypes, logger);
-            if (byVideoId is { Count: > 0 })
-            {
-                Cache[cacheKey] = (DateTime.Now, byVideoId);
-                return byVideoId;
-            }
+        if (merged.Count > 0)
+        {
+            Cache[cacheKey] = (DateTime.Now, merged);
+            return merged;
         }
 
         // 所有节点都通了但都没数据，或者全都不通：两种都缓存空结果，5 分钟内不再打网络.
-        // 全都不通时冷却已经各自记过，下一次会从"健康的那些"开始试.
-        logger?.LogWarning("空降助手：所有候选节点都没拿到片段（{VideoId}，cid={Cid}，试了 {Count} 台）", videoId, string.IsNullOrEmpty(cid) ? "?" : cid, dispatched);
+        logger?.LogWarning("空降助手：所有候选节点都没拿到片段（{VideoId}，cid={Cid}，并发试了 {Count} 台）", videoId, string.IsNullOrEmpty(cid) ? "?" : cid, triedCount);
         Cache[cacheKey] = (DateTime.Now, []);
         return [];
+    }
+
+    private static async Task<IReadOnlyList<SponsorSegment>?[]> QueryBatchConcurrentlyAsync(
+        IReadOnlyList<Uri> servers,
+        string prefix,
+        string videoId,
+        string categories,
+        string actionTypes,
+        ILogger? logger)
+    {
+        var tasks = servers.Select(server => QuerySingleServerAsync(server, prefix, videoId, categories, actionTypes, logger));
+        return await Task.WhenAll(tasks);
+    }
+
+    private static async Task<IReadOnlyList<SponsorSegment>?> QuerySingleServerAsync(
+        Uri server,
+        string prefix,
+        string videoId,
+        string categories,
+        string actionTypes,
+        ILogger? logger)
+    {
+        // 1. 前缀接口（小电视空降助手的主路径）.
+        var byPrefix = await TryQueryPrefixAsync(server, prefix, videoId, categories, actionTypes, logger);
+        if (byPrefix is { Count: > 0 })
+        {
+            return byPrefix;
+        }
+
+        // 2. 前缀接口没记录时，再用 videoID 直查（有些镜像只实现了这一种）.
+        var byVideoId = await TryQueryVideoAsync(server, videoId, categories, actionTypes, logger);
+        return byVideoId is { Count: > 0 } ? byVideoId : byPrefix ?? byVideoId;
     }
 
     /// <summary>
@@ -449,11 +484,14 @@ public static class SponsorBlockService
                 return null;
             }
 
+            var sw = Stopwatch.StartNew();
             using var response = await Client.SendAsync(request);
+            sw.Stop();
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
                 Registry.MarkNodeSucceeded(server);
-                logger?.LogDebug("空降助手 {Server}（{Mode}）返回 404", server.Authority, mode);
+                Registry.RecordNodeLatency(server, sw.Elapsed.TotalMilliseconds);
+                logger?.LogDebug("空降助手 {Server}（{Mode}）返回 404（{Ms:F0}ms）", server.Authority, mode, sw.Elapsed.TotalMilliseconds);
                 return null;
             }
 
@@ -469,6 +507,7 @@ public static class SponsorBlockService
                 {
                     // 主机活着：4xx 不是节点故障，别把好节点打进冷却.
                     Registry.MarkNodeSucceeded(server);
+                    Registry.RecordNodeLatency(server, sw.Elapsed.TotalMilliseconds);
                     logger?.LogDebug("空降助手 {Server}（{Mode}）返回 {Status}", server.Authority, mode, status);
                 }
 
@@ -476,6 +515,7 @@ public static class SponsorBlockService
             }
 
             Registry.MarkNodeSucceeded(server);
+            Registry.RecordNodeLatency(server, sw.Elapsed.TotalMilliseconds);
             return await response.Content.ReadAsStringAsync();
         }
         catch (Exception ex)

@@ -578,6 +578,30 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial bool DanmakuJumpEnabled { get; set; }
 
+    /// <summary>
+    /// 弹幕时间戳自动跳过（无需手动点击）.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool DanmakuJumpAutoSkip { get; set; }
+
+    /// <summary>
+    /// 是否识别不带前缀的纯时间戳弹幕（如 12:34）.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool DanmakuJumpAllowBareTimestamp { get; set; }
+
+    /// <summary>
+    /// 弹幕时间戳最小跳转跨度（秒）.
+    /// </summary>
+    [ObservableProperty]
+    public partial double DanmakuJumpMinDeltaSeconds { get; set; }
+
+    /// <summary>
+    /// 弹幕时间戳提示按钮停留时长（秒）.
+    /// </summary>
+    [ObservableProperty]
+    public partial double DanmakuJumpPromptDurationSeconds { get; set; }
+
     [ObservableProperty]
     public partial string D3D11AdapterName { get; set; }
 

@@ -267,6 +267,10 @@ public enum SettingNames
     IsSeasonUpdateNotificationEnabled,
     BlockLowLevelUsers,
     DanmakuJumpEnabled,
+    DanmakuJumpAutoSkip,
+    DanmakuJumpAllowBareTimestamp,
+    DanmakuJumpMinDeltaSeconds,
+    DanmakuJumpPromptDurationSeconds,
     LastSeasonVideoIds,
 
     /// <summary>

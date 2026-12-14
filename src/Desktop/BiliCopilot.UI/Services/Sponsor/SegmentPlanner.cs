@@ -140,6 +140,30 @@ public static class SegmentPlanner
     }
 
     /// <summary>
+    /// 合并多个上游服务器并发返回的片段列表，互相补充缺失片段并去重重叠段.
+    /// </summary>
+    public static IReadOnlyList<SponsorSegment> MergeServerSegments(
+        IEnumerable<IReadOnlyList<SponsorSegment>?>? serverResponses,
+        double mergeGapSeconds = DefaultMergeGapSeconds)
+    {
+        if (serverResponses is null)
+        {
+            return [];
+        }
+
+        var flattened = new List<SponsorSegment>();
+        foreach (var list in serverResponses)
+        {
+            if (list is { Count: > 0 })
+            {
+                flattened.AddRange(list);
+            }
+        }
+
+        return flattened.Count == 0 ? [] : Plan(flattened, mediaDuration: 0, mergeGapSeconds: mergeGapSeconds);
+    }
+
+    /// <summary>
     /// 日志用摘要（不含 URL / Cookie）.
     /// </summary>
     /// <param name="segments">片段表.</param>
