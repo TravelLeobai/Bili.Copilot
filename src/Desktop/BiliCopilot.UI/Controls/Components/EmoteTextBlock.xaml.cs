@@ -38,18 +38,6 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// 表情占位符 <c>[xxx]</c> 的切分正则。
-    /// <para>
-    /// 静态 + Compiled：<see cref="ParseText"/> 在多处虚拟化列表的逐条重绑上跑，
-    /// 原来每次渲染都 <c>new Regex("(\[.*?\])")</c>，等于每帧重新解析同一模式并各建两个临时数组。
-    /// 模式保持不变，切分结果与原来逐字一致（原写法先 Split 再 Where 过滤空串，这里改成循环内跳过）。
-    /// </para>
-    /// </summary>
-    private static readonly Regex EmoteTokenRegex = new(
-        @"(\[.*?\])",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="EmoteTextBlock"/> class.
     /// </summary>
     public EmoteTextBlock() => InitializeComponent();
@@ -192,19 +180,34 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
         if (emotes != null && emotes.Count > 0)
         {
             // 有表情存在，进行处理.
-            // 正则提到静态字段 + Compiled：这条方法是虚拟化列表逐条重绑的热路径
-            // （评论 / 动态卡片 / 聊天消息），原来每次渲染都 new Regex 一遍，
-            // 等于每帧都在解析同一个模式、还各建两个数组。
-            var splitContents = EmoteTokenRegex.Split(text);
-            foreach (var content in splitContents)
+            // 这条方法是虚拟化列表逐条重绑的热路径（评论 / 动态卡片 / 聊天消息）。
+            // 原来用 Regex.Split("(\[.*?\])") 切：每次重绑建结果数组 + 正则匹配状态，
+            // 现在直接按同样的语义（最短匹配到 ']'、不跨换行）在 span 上扫，只在物化
+            // Run.Text / 查表情表时切字符串.
+            var cursor = 0;
+            var scan = 0;
+            while (scan < text.Length)
             {
-                if (content.Length == 0)
+                var open = text.IndexOf('[', scan);
+                if (open < 0)
                 {
-                    continue;
+                    break;
                 }
 
-                if (EmoteTokenRegex.IsMatch(content))
+                var close = open + 1;
+                while (close < text.Length && text[close] != ']' && text[close] != '\n')
                 {
+                    close++;
+                }
+
+                if (close < text.Length && text[close] == ']')
+                {
+                    if (open > cursor)
+                    {
+                        AddTextInlines(para, text[cursor..open]);
+                    }
+
+                    var content = text[open..(close + 1)];
                     _ = emotes.TryGetValue(content, out var emoji);
                     var url = emoji?.Uri;
 
@@ -229,11 +232,19 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
                     {
                         para.Inlines.Add(new Run { Text = content });
                     }
+
+                    cursor = close + 1;
+                    scan = cursor;
                 }
                 else
                 {
-                    AddTextInlines(para, content);
+                    scan = open + 1;
                 }
+            }
+
+            if (cursor < text.Length)
+            {
+                AddTextInlines(para, text[cursor..]);
             }
         }
         else
