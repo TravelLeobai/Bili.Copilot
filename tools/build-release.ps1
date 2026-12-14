@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Release 发布流水线（t64）：快照构建 + dotnet publish + 原生依赖收集 -> dist/<sha12>/。
 
@@ -61,13 +61,27 @@ param(
     # 显式指定要打进包里的 bilicopilot_native.dll（不给就在 worktree 里 cargo 现编）。
     # 用途：Rust 构建跨目录不逐字节可复现（同尺寸、哈希不同），要「包里的 dll 与主检出产物
     # target\release 逐字节相同」时，就用 -NativeArtifact 指过去，并在报告里留两边的哈希。
-    [string]$NativeArtifact = ''
+    [string]$NativeArtifact = '',
+    # P2：把发布产物编成 ReadyToRun（crossgen2 预编译，启动少做 JIT）。
+    # 只在 CoreCLR 路径有意义：csproj 里若写了 <PublishAot>true</PublishAot>，R2R 会被忽略（两者是
+    # 互斥的编译模型），所以这里检测到 PublishAot 就直接报错，而不是产出一个「以为有 R2R」的包。
+    [switch]$ReadyToRun
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $DistRoot) { $DistRoot = Join-Path $repoRoot 'dist' }
 $rid = "win-$Platform"
+
+# R2R 与 NativeAOT 是互斥的编译模型：一旦工程写成 PublishAot=true，publish 产物里没有 IL，
+# PublishReadyToRun 会被忽略（不报错，但等于没开）。要评估 R2R 就得先确认工程里没开 AOT。
+$uiCsprojPath = Join-Path $repoRoot 'src\Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj'
+# 注释里就写着 <PublishAot>true</PublishAot> 的示例文本，必须先把 XML 注释剥掉再匹配。
+$uiCsprojText = (Get-Content $uiCsprojPath -Raw) -replace '(?s)<!--.*?-->', ''
+$csprojPublishAot = [bool]($uiCsprojText -match '<PublishAot>\s*true\s*</PublishAot>')
+if ($ReadyToRun -and $csprojPublishAot) {
+    throw '工程写了 <PublishAot>true</PublishAot>：R2R 与 NativeAOT 互斥，PublishReadyToRun 会被忽略。先关 AOT 再评估 R2R。'
+}
 
 # 垃圾文件模式：历史备份 dll、PRI 备份、XML 文档（运行不需要）。
 $junkPatterns = @(
@@ -165,6 +179,13 @@ try {
     Invoke-Logged 'sync-worktree-assets' (Join-Path $logDir 'assets.log') {
         & (Join-Path $PSScriptRoot 'sync-worktree-assets.ps1') -WorktreePath $wt -SourceRepo $repoRoot
     }
+
+    # 目标提交的 csproj 才是权威：PublishAot 开着的话 R2R 不生效（上面的检查读的是主检出）。
+    $wtCsproj = (Get-Content (Join-Path $wt 'src\Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj') -Raw) -replace '(?s)<!--.*?-->', ''
+    $csprojPublishAot = [bool]($wtCsproj -match '<PublishAot>\s*true\s*</PublishAot>')
+    if ($ReadyToRun -and $csprojPublishAot) {
+        throw "目标提交 $($sha.Substring(0,12)) 的 csproj 写了 <PublishAot>true</PublishAot>：R2R 与 NativeAOT 互斥，PublishReadyToRun 会被忽略。"
+    }
     $wtAssets = Join-Path $wt 'src\Desktop\BiliCopilot.UI\Assets'
     $srcAssets = Join-Path $repoRoot 'src\Desktop\BiliCopilot.UI\Assets'
     $libmpv = Join-Path $wtAssets "libmpv\$Platform\libmpv-2.dll"
@@ -221,12 +242,10 @@ try {
 
         # ---------- 5. publish ----------
         # SolutionDir 必须显式传（见 .DESCRIPTION 第 5 条）；PublishDir 指到主检出 dist。
+        # R2R 显式传 true/false：csproj 里是 False，靠命令行覆写才生效（全局属性）。
+        $publishArgs = @('publish', 'Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj', '-c', $Configuration, "-p:Platform=$Platform", "-p:SolutionDir=$srcDir\", "-p:PublishDir=$payload\", "-p:PublishReadyToRun=$($ReadyToRun.IsPresent.ToString().ToLowerInvariant())", '-m:1', '-nodeReuse:false')
         Invoke-Logged 'dotnet publish UI' (Join-Path $logDir 'publish.log') {
-            & $DotnetPath publish Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj `
-                -c $Configuration -p:Platform=$Platform `
-                "-p:SolutionDir=$srcDir\" `
-                "-p:PublishDir=$payload\" `
-                -m:1 -nodeReuse:false
+            & $DotnetPath @publishArgs
         }
     }
     finally { Pop-Location }
@@ -472,6 +491,8 @@ try {
         configuration = $Configuration
         selfContained = $true
         publishSingleFile = $false
+        publishReadyToRun = [bool]$ReadyToRun
+        csprojPublishAot = $csprojPublishAot
         dotnetSdk = (& $DotnetPath --version).Trim()
         rustc = $rustcVer
         cargo = $cargoVer
