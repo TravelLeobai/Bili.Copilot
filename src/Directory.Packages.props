@@ -3,6 +3,13 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
+    <!-- t125：以下 7 个 PackageVersion 已删除——全解决方案无任何 PackageReference（含 tools/tests），
+         且中央包管理未开 CentralPackageTransitivePinningEnabled，条目对传递解析无影响。
+         删除前核对：assets 中 System.Threading.Tasks.Extensions 4.5.4 / Microsoft.Bcl.HashCode 6.0.0 /
+         Microsoft.Bcl.AsyncInterfaces 9.0.1·9.0.2 仍由第三方包传递带入（与这几个 PackageVersion 无关），
+         System.ValueTuple / System.Private.Uri / Microsoft.Bcl.TimeProvider / System.Linq.Async 不在任何 assets。
+         被删条目：Microsoft.Bcl.HashCode / Microsoft.Bcl.AsyncInterfaces / Microsoft.Bcl.TimeProvider /
+         System.Linq.Async / System.Private.Uri / System.Threading.Tasks.Extensions / System.ValueTuple。 -->
     <PackageVersion Include="ColorCode.WinUI" Version="2.0.15" />
     <PackageVersion Include="CommunityToolkit.Labs.WinUI.SegmentedControl" Version="0.1.230830" />
     <PackageVersion Include="CommunityToolkit.Labs.WinUI.Shimmer" Version="0.1.240801-build.1708" />
@@ -27,8 +34,6 @@
     <PackageVersion Include="HtmlAgilityPack" Version="1.12.4" />
     <PackageVersion Include="Humanizer.Core.zh-Hans" Version="2.14.1" />
     <PackageVersion Include="Markdig" Version="0.44.0" />
-    <PackageVersion Include="Microsoft.Bcl.HashCode" Version="6.0.0" />
-    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Bcl.Numerics" Version="9.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.3.4" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Common" Version="4.10.0" />
@@ -87,24 +92,19 @@
     <PackageVersion Include="Serilog.Extensions.Logging" Version="9.0.3-dev-02320" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
     <PackageVersion Include="StyleCop.Analyzers" Version="1.1.118" />
-    <PackageVersion Include="Microsoft.Bcl.TimeProvider" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Debug" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.6901" />
     <PackageVersion Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
     <PackageVersion Include="Polly" Version="8.4.1" />
     <PackageVersion Include="QRCoder" Version="1.4.1" />
     <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="9.0.0" />
-    <PackageVersion Include="System.Linq.Async" Version="9.0.0" />
     <PackageVersion Include="System.Management" Version="10.0.0" />
     <PackageVersion Include="System.Memory.Data" Version="9.0.0" />
     <PackageVersion Include="System.Numerics.Tensors" Version="9.0.0" />
-    <PackageVersion Include="System.Private.Uri" Version="4.3.2" />
     <PackageVersion Include="System.Runtime.InteropServices.WindowsRuntime" Version="4.3.0" />
     <!-- 登录凭据落盘：DPAPI（ProtectedData / CurrentUser） -->
     <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
     <PackageVersion Include="System.Text.Json" Version="9.0.1" />
-    <PackageVersion Include="System.Threading.Tasks.Extensions" Version="4.5.4" />
-    <PackageVersion Include="System.ValueTuple" Version="4.5.0" />
     <PackageVersion Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
     <!-- Microsoft.Extensions.* -->
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="9.0.0" />
