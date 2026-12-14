@@ -56,6 +56,53 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// </summary>
     internal static bool Available => IsAvailable;
 
+    private static int _jumpTimeNativeUsable = 1;
+
+    /// <summary>
+    /// 原生解析「跳转时间」弹幕文本（t151：把 <c>DanmakuJumpDetector</c> 的三条正则下沉到 Rust）.
+    /// 命中返回 true 并写 <paramref name="seconds"/>；原生不可用 / 旧 DLL 无该导出 / 未命中都返回 false，
+    /// 由托管正则回退（命中差异以正则为准）.
+    /// </summary>
+    /// <param name="text">弹幕文本.</param>
+    /// <param name="allowBare">是否允许裸 mm:ss.</param>
+    /// <param name="seconds">目标秒数.</param>
+    /// <returns>原生是否命中.</returns>
+    internal static unsafe bool TryParseJumpTime(string text, bool allowBare, out double seconds)
+    {
+        seconds = 0;
+        if (Volatile.Read(ref _jumpTimeNativeUsable) == 0 || !IsAvailable || string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        var max = System.Text.Encoding.UTF8.GetMaxByteCount(text.Length);
+        Span<byte> buffer = max <= 256 ? stackalloc byte[256] : new byte[max];
+        var written = System.Text.Encoding.UTF8.GetBytes(text, buffer);
+        fixed (byte* pointer = buffer)
+        {
+            double value;
+            long result;
+            try
+            {
+                result = NativeParseJumpTime(pointer, (nuint)written, allowBare ? (byte)1 : (byte)0, &value);
+            }
+            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or BadImageFormatException)
+            {
+                // 旧 DLL 没有这个导出：本进程内不再尝试，全部走托管正则.
+                Volatile.Write(ref _jumpTimeNativeUsable, 0);
+                return false;
+            }
+
+            if (result == 1)
+            {
+                seconds = value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Gets 当前实例是否持有有效的原生引擎句柄。
     /// </summary>
@@ -565,6 +612,9 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
 
     [LibraryImport(LibraryName, EntryPoint = "bili_native_abi_version")]
     private static partial uint NativeGlobalAbiVersion();
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_parse_jump_time")]
+    private static unsafe partial long NativeParseJumpTime(byte* text, nuint length, byte allowBare, double* outSeconds);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_abi_version")]
     private static partial uint NativeDanmakuAbiVersion();

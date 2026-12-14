@@ -45,6 +45,13 @@ public static partial class DanmakuJumpDetector
             return false;
         }
 
+        // t151：先走 Rust 字节扫描（一次扫描、零分配）；未命中再走原来的三条正则（兜住空白字符等的语义差异）.
+        if (BiliCopilot.UI.Controls.Danmaku.NativeDanmakuEngine.TryParseJumpTime(text, allowBareTimestamp, out var nativeSeconds))
+        {
+            seconds = nativeSeconds;
+            return true;
+        }
+
         var match = PrefixedHourPattern().Match(text);
         if (match.Success
             && TryGet(match, 1, out var h)

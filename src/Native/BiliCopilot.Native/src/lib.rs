@@ -19,6 +19,7 @@ use std::cell::RefCell;
 use std::panic::catch_unwind;
 
 pub mod danmaku;
+pub mod jump_time;
 pub mod live;
 pub mod media_index;
 
