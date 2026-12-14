@@ -1017,8 +1017,19 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     /// <summary>
     /// 合成密度数据集入口（t124 基线用）：<c>BILICOPILOT_DANMAKU_SYNTH=100|300|500|1000</c> 时
-    /// 造出对应条数的滚动弹幕，全部落在同一可见窗口内（起始时间挤在 600ms 内、时长 9s），
-    /// 用来量「N 条同时可见」时 Rust 查询与 Win2D 绘制的帧耗时。未设变量时返回 null，零行为差异.
+    /// 造出对应条数的常驻弹幕，用来量「N 条同时可见」时 Rust 查询与 Win2D 绘制的帧耗时。
+    /// 未设变量时返回 null，零行为差异。
+    /// <para>
+    /// 为什么不用滚动模式：Rust 滚动轨道有碰撞/间距约束（同轨道要等前一条尾巴进屏才放行），
+    /// 把 StartMs 挤在 600ms 内会被裁到每帧只剩 ~9 条可见，量不到 100/300/500/1000 的密度。
+    /// 这里改用**高级弹幕**（MODE_ADVANCED）：Rust 对它不做轨道分配/碰撞裁剪（rebuild_tracks 里
+    /// 直接 track_index = 0 并计数），位置由 C# 给的 StartX/Y（归一化 0..1，Rust 在 &lt;=1 时乘视口宽高）决定 ——
+    /// 于是按网格铺满一屏，N 条可以同时可见。
+    /// </para>
+    /// <para>
+    /// 关键细节：StartMs 全为 0、Id 递增，保证 LoadBatch 按 (start_ms, id, source_index) 排序后
+    /// store 下标 == 传入下标 —— 高级参数按 store 下标插入 map（set_advanced_params），顺序一变参数就配错条目。
+    /// </para>
     /// </summary>
     /// <returns>合成批次；未设/无效时为 null.</returns>
     private static List<DanmakuItem>? TryBuildSyntheticDanmaku()
@@ -1032,22 +1043,39 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         count = Math.Min(count, 4000);
         var colors = new[] { Colors.White, Colors.Yellow, Colors.Cyan, Colors.LightGreen, Colors.Salmon };
         var items = new List<DanmakuItem>(count);
-        const int spreadMs = 600;
+        var cols = (int)Math.Ceiling(Math.Sqrt(count * 16d / 9d));
+        var rows = (int)Math.Ceiling(count / (double)cols);
         for (var i = 0; i < count; i++)
         {
+            var col = i % cols;
+            var row = i / cols;
+            var x = (float)((col + 0.5) / cols);
+            var y = (float)((row + 0.5) / rows);
             items.Add(new DanmakuItem
             {
                 Id = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Text = "密度合成 " + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + new string('弹', 6 + (i % 12)),
-                StartMs = (uint)(i * spreadMs / count),
-                Mode = DanmakuMode.Rolling,
+                StartMs = 0,
+                Mode = DanmakuMode.Advanced,
                 TextColor = colors[i % colors.Length],
                 BaseFontSize = 24,
                 HasOutline = true,
+
+                // 高级弹幕：位置=归一化网格坐标（Rust 在 <=1 时乘视口），静止不动（位移时长 0 → t_pos=1 → 落在 EndX/Y）.
+                StartX = x,
+                StartY = y,
+                EndX = x,
+                EndY = y,
+                StartAlpha = 255,
+                EndAlpha = 255,
+                DurationMs = 3_600_000,
+                TranslationDurationMs = 0,
+                TranslationDelayMs = 0,
+                AlphaDurationMs = 0,
+                AlphaDelayMs = 0,
             });
         }
 
         return items;
     }
 }
-

@@ -533,7 +533,11 @@ internal sealed class NativeDanmakuPerfMeter
         Percentiles(_update, _updateCount, out var u50, out var u95, out var u99);
         var seconds = elapsed / 1000d;
         Serilog.Log.Information(
-            "DANMAKU | native-perf window={Window:F1}s frames={Frames} fps={Fps:F1} submit-avg={Avg:F1} submit-max={Max} draw-ms p50={D50:F2} p95={D95:F2} p99={D99:F2} over-4.17ms={DrawOver}/{Frames} update-ms p50={U50:F2} p95={U95:F2} p99={U99:F2} update-over-4.17ms={UpdateOver}/{UpdateSamples} gpu=unavailable",
+            // 注意：Serilog 的消息模板按**从左到右**把命名属性配给实参，属性名不能重复 ——
+            // 之前 {Frames} 出现两次、{UpdateSamples} 没有对应实参（15 占位 / 14 实参），
+            // 导致 frames / 分母印成了 update p50 的值、update 三列整体右移、{UpdateSamples} 原样打印。
+            // 现在每个属性名唯一，且占位与实参一一对应（15/15）。
+            "DANMAKU | native-perf window={Window:F1}s frames={Frames} fps={Fps:F1} submit-avg={Avg:F1} submit-max={Max} draw-ms p50={D50:F2} p95={D95:F2} p99={D99:F2} over-4.17ms={DrawOver}/{DrawTotal} update-ms p50={U50:F2} p95={U95:F2} p99={U99:F2} update-over-4.17ms={UpdateOver}/{UpdateTotal} gpu=unavailable",
             seconds,
             _frames,
             _frames / Math.Max(0.001, seconds),
@@ -541,6 +545,7 @@ internal sealed class NativeDanmakuPerfMeter
             _submittedMax,
             d50, d95, d99,
             _drawOverBudget,
+            _frames,
             u50, u95, u99,
             _updateOverBudget,
             _updateCount);
