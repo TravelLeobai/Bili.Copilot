@@ -21,7 +21,12 @@ public static class IdToolkit
     /// <returns>BVId.</returns>
     public static string Av2Bv(long aid)
     {
-        var bytes = new char[] { 'B', 'V', '1', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0' };
+        // 栈上缓冲 + 直接写字符：旧实现每次 new char[13] 再 new string，多一次数组分配.
+        Span<char> bytes = stackalloc char[13];
+        bytes[0] = 'B';
+        bytes[1] = 'V';
+        bytes[2] = '1';
+        bytes[3..].Fill('0');
         var bvIndex = bytes.Length - 1;
         var tmp = (MAX_AID | aid) ^ XOR_CODE;
 
@@ -32,8 +37,8 @@ public static class IdToolkit
             bvIndex--;
         }
 
-        Swap(ref bytes[3], ref bytes[9]);
-        Swap(ref bytes[4], ref bytes[7]);
+        (bytes[3], bytes[9]) = (bytes[9], bytes[3]);
+        (bytes[4], bytes[7]) = (bytes[7], bytes[4]);
 
         return new string(bytes);
     }
@@ -45,15 +50,21 @@ public static class IdToolkit
     /// <returns>AVId.</returns>
     public static long Bv2Av(string bvid)
     {
-        var bvidArr = bvid.ToArray();
-        Swap(ref bvidArr[3], ref bvidArr[9]);
-        Swap(ref bvidArr[4], ref bvidArr[7]);
-        bvidArr = bvidArr.Skip(3).ToArray();
+        // 旧实现：string.ToArray → LINQ Skip(3).ToArray → Aggregate + string.IndexOf（每字符线性找表）.
+        // 一次 Bv2Av 分配 2 个 char[] + 若干枚举器；这里栈上拷贝后原位换位，逐字符在
+        // base58 表 span 上查下标，零分配.
+        // 正常 BV 号固定 12 位；搜框输入可能带很长的 "BV..."，超过 64 字符退回堆分配，避免 stackalloc 炸栈.
+        Span<char> bvidArr = bvid.Length <= 64 ? stackalloc char[bvid.Length] : new char[bvid.Length];
+        bvid.AsSpan().CopyTo(bvidArr);
+        (bvidArr[3], bvidArr[9]) = (bvidArr[9], bvidArr[3]);
+        (bvidArr[4], bvidArr[7]) = (bvidArr[7], bvidArr[4]);
 
-        var tmp = bvidArr.Aggregate(0L, (pre, bvidChar) => (pre * BASE) + DATA.IndexOf(bvidChar));
+        var tmp = 0L;
+        for (var i = 3; i < bvidArr.Length; i++)
+        {
+            tmp = (tmp * BASE) + DATA.AsSpan().IndexOf(bvidArr[i]);
+        }
 
         return (tmp & MASK_CODE) ^ XOR_CODE;
     }
-
-    private static void Swap(ref char a, ref char b) => (b, a) = (a, b);
 }
