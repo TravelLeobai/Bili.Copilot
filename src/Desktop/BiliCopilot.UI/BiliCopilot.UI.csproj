@@ -24,7 +24,24 @@
     <Nullable>enable</Nullable>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <DefaultLanguage>zh-CN</DefaultLanguage>
-	<NoWarn>$(NoWarn);CS1998;CS0612;NU1903;IL2104;IL3053;MVVMTK0045;MVVMTK0046;CS1591;WMC1510;IL2067;IL2059;IL3050;IL2075;IL2072;IL2055;IL2060;IL2077;IL2070;IL2058;IL2026;IL2065;IL3000;IL3002;IL2057;IL2093;IL2111;IL2080;IL2090;IL2091;IL2113;IL2087;IL2062;IL2046;IL2122;IL2096;REACTOR_DIALOG_001;IDE0005;REACTOR_THEME_001;REACTOR_THEME_004</NoWarn>
+    <!--
+      t125 告警治理：这里只留「本轮确认修不掉、且与安全无关」的抑制，逐项写理由；不再整行平铺。
+      ── 2026-12-14 实测（dotnet build -c Release -p:Platform=x64 -p:BiliStrictAnalysis=true，
+         NoWarn 全撤、TreatWarningsAsErrors=false，含 GenerateDocumentationFile=true）：
+           CS1591 2006 条（公共成员缺 XML 注释——补文档不是本轮范围，留 NoWarn，见下）
+           IDE0005 332 条（141 个文件的未用 using——待清理，见 t125 后续）
+           MVVMTK0045 940 / MVVMTK0046 102（字段式 [ObservableProperty]/[RelayCommand]；
+             待「partial 属性迁移」那笔改完即删这两项）
+           CS1570 10（UI.Models 的生成代码，见该工程）、NU1507 18（见 Directory.Build.props）
+      ── 已移除并恢复可见（实测 0 条，属历史遗留）：CS1998、CS0612、NU1903、IL2104、IL3053、IL2026、
+         IL2067、IL2059、IL3050、IL2075、IL2072、IL2055、IL2060、IL2077、IL2070、IL2058、IL2065、
+         IL3000、IL3002、IL2057、IL2093、IL2111、IL2080、IL2090、IL2091、IL2113、IL2087、IL2062、
+         IL2046、IL2122、IL2096、WMC1510、REACTOR_DIALOG_001、REACTOR_THEME_001、REACTOR_THEME_004。
+         其中 NU1903 必须回到可见（安全漏洞告警）；其余 IL*/WMC1510/REACTOR_* 若将来 publish/AOT 阶段再现，
+         会以告警形式暴露（审计配置见 Directory.Build.props 的 WarningsNotAsErrors）。
+      ── CS1591 保留理由：只有「缺文档注释」这一件事，无正确性/安全含义；本轮不动 2006 处文档。
+    -->
+    <NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591;IDE0005;MVVMTK0045;MVVMTK0046</NoWarn>
     <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
     <AllowUnsafe>True</AllowUnsafe>
     <!--
@@ -342,6 +359,7 @@
     <PackageReference Include="Markdig" />
     <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="Microsoft.UI.Reactor" />
+    <PackageReference Include="Microsoft.UI.Reactor.Advanced" />
     <!-- 登录凭据用 Windows DPAPI 加密落盘（Services/Security） -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="Microsoft.Windows.CsWin32">
