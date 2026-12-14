@@ -42,14 +42,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private XamlRoot? _observedRoot;
 
     /// <summary>
-    /// 弹幕帧率上限：60/120Hz 屏不受影响；165/240Hz 屏降到 120 以控 CPU.
+    /// 弹幕帧率上限：只作为安全帽（防异常读数），实际帧率 = 显示器刷新率，上限 240.
     /// <para>
-    /// 依据：每帧成本不变，但每秒帧数会按屏刷新率 ×2/×4 —— 弹幕是慢速平移，
-    /// 人眼分辨不出 120 与 240 的差别，多出来的帧只换到 CPU.
-    /// 用户指令 §12.1：不得无条件把所有弹幕固定到最高刷新率换取表面流畅度.
+    /// 2026-12-14 用户专项（240FPS 弹幕）起放开原 120 封顶：原「人眼分辨不出 120 与 240」的取舍作废，
+    /// 改为「按屏对齐」—— 60/120/144/165/240Hz 屏各走各的周期，**小于 240Hz 的屏不会画 240**
+    /// （hz = Min(panelHz, 240)，240 只是天花板不是目标值）。
     /// </para>
     /// </summary>
-    private const int MaxDanmakuFrameRate = 120;
+    private const int MaxDanmakuFrameRate = 240;
 
     /// <summary>
     /// 弹幕帧率下限：24/30Hz 这类少见屏保持 60（= 改动前的固定节奏），不因换屏反而更卡.
@@ -304,8 +304,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         var panelHz = DisplayRefreshRateHelper.GetRefreshRate(GetHostWindowHandle());
 
-        // 封顶在 MaxDanmakuFrameRate：每帧成本不变、每秒帧数却按屏刷新率放大，
-        // 弹幕这种慢速平移人眼分不出 120 与 240，多出来的帧只换到 CPU.
+        // 按屏对齐（240FPS 专项）：hz = 显示器刷新率（60/120/144/165/240），MaxDanmakuFrameRate 只是安全帽，
+        // 所以小于 240Hz 的屏不会画出 240 —— 不是「固定 240 再让屏去丢帧」.
         // 下限 MinDanmakuFrameRate（= 60）：24/30Hz 的少见屏保持改动前的固定节奏，不因换屏反而更卡.
         var hz = Math.Max(MinDanmakuFrameRate, Math.Min(panelHz, MaxDanmakuFrameRate));
         var period = TimeSpan.FromSeconds(1d / hz);
