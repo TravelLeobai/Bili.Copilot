@@ -69,8 +69,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>文字纹理图集单页边长（DIP）：CanvasRenderTarget 的构造尺寸是 DIP，像素 = DIP × dpi/96.</summary>
     private const float AtlasPageDip = 2048f;
 
-    /// <summary>最多几张图集页（按需开页；2048 DIP 页在 2.25× 缩放下 4608px 见方，单页可装 ~850 条）.</summary>
-    private const int MaxAtlasPages = 4;
+    /// <summary>最多几张图集页（按需开页；2048 DIP 页实测单页 ~173 条，6 页可装 ~1040 条）.</summary>
+    private const int MaxAtlasPages = 6;
 
     private readonly CanvasAnimatedControl _canvas;
     private readonly object _gate = new();
@@ -278,6 +278,31 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _isBold = isBold;
             _borderColor = borderColor;
         }
+    }
+
+    private long _lastAtlasSizeLogTick;
+
+    private void LogAtlasSizeLocked(float dpi, float spriteWidth, float spriteHeight, int textLength)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastAtlasSizeLogTick < 5000)
+        {
+            return;
+        }
+
+        _lastAtlasSizeLogTick = now;
+        Serilog.Log.Information(
+            "DANMAKU | native-atlas-size dpi={Dpi:F1} pageDip={PageW:F0}x{PageH:F0} pagePx={PagePxW:F0}x{PagePxH:F0} sprite={W:F0}x{H:F0} textLen={Len} pages={Pages} sprites={Sprites}",
+            dpi,
+            _atlasPageWidth,
+            _atlasPageHeight,
+            _atlasPageWidth * _atlasScale,
+            _atlasPageHeight * _atlasScale,
+            spriteWidth,
+            spriteHeight,
+            textLength,
+            _atlases.Count,
+            _sprites.Count);
     }
 
     private void RecordAtlasOverflowLocked()
@@ -621,6 +646,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
 
             EnsureAtlasLocked(sender, dpi);
+            LogAtlasSizeLocked(dpi, width, height, item.Text.Length);
             if (width > _atlasPageWidth || height > _atlasPageHeight)
             {
                 // 单条比整页还大（超长弹幕）：本帧跳过，不能让它把整页挤满.
