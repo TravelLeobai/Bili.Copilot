@@ -144,13 +144,10 @@ public static class AppStateStore
             try
             {
                 var path = FilePath;
-                var folder = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(folder))
-                {
-                    Directory.CreateDirectory(folder);
-                }
 
-                File.WriteAllText(path, JsonSerializer.Serialize(data, AppStateJsonContext.Default.DictionaryStringString));
+                // 原子替换（临时文件 + 换名）：主界面与后台通知 COM 任务两个进程都会写这个文件，
+                // 原来直接 WriteAllText，写一半崩掉/被杀会留下截断 JSON，下次启动整份丢弃.
+                AtomicFile.WriteAllText(path, JsonSerializer.Serialize(data, AppStateJsonContext.Default.DictionaryStringString));
             }
             catch
             {

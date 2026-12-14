@@ -157,14 +157,11 @@ internal static class LiveEmoteStore
         try
         {
             var path = GetFilePath();
-            var folder = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(folder) && !Directory.Exists(folder))
-            {
-                _ = Directory.CreateDirectory(folder);
-            }
-
             var json = JsonSerializer.Serialize(_state, LiveEmoteJsonContext.Default.EmoteState);
-            File.WriteAllText(path, json);
+
+            // 原子替换（临时文件 + 换名）：收藏/最近使用每变一次都会整份重写，
+            // 直接 WriteAllText 写一半崩了就变成截断 JSON，下次加载只能丢空.
+            AtomicFile.WriteAllText(path, json);
         }
         catch (Exception ex)
         {

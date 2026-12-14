@@ -252,7 +252,8 @@ internal static class BiliEmoteService
             }
 
             // LocalSettings 单个值 8KB 上限，表情几百条必须落文件.
-            File.WriteAllText(CacheFile, builder.ToString());
+            // 原子替换：写一半崩了会留下截断的缓存，下次读取解析失败就整份丢（表情缓存本来就只是加速，丢一次要重拉）.
+            AtomicFile.WriteAllText(CacheFile, builder.ToString());
         }
         catch (IOException)
         {
