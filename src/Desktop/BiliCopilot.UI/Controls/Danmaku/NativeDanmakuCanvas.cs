@@ -353,7 +353,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// 回收一个本帧没用过的图集页：清掉页上所有 sprite 索引、重建空白 CanvasRenderTarget、复位货架笔.
     /// 返回 false 表示所有页本帧都还在被用（此时才真放弃这一条）.
     /// </summary>
-    private bool TryRecyclePageLocked(ICanvasAnimatedControl sender, float dpi)
+    private bool TryRecyclePageLocked(ICanvasResourceCreator sender, float dpi)
     {
         if (_atlases.Count == 0)
         {
