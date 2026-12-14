@@ -130,25 +130,28 @@ public static class MediaByteRanges
             return MediaRangeParseResult.None;
         }
 
-        var text = header.Trim();
+        // 每个 Range 请求都会走这里（播放器一次起播要发很多段 Range）。
+        // 旧实现 Trim / 切片全在 string 上做：spec、startText、endText 各分配一个子串，
+        // 一次解析约 3 个字符串。改成 ReadOnlySpan<char>：零分配，且语义逐字对齐.
+        var text = header.AsSpan().Trim();
         if (!text.StartsWith("bytes", StringComparison.OrdinalIgnoreCase))
         {
             return MediaRangeParseResult.Unsupported;
         }
 
-        var equalsIndex = text.IndexOf('=', StringComparison.Ordinal);
+        var equalsIndex = text.IndexOf('=');
         if (equalsIndex < 0)
         {
             return MediaRangeParseResult.Unsupported;
         }
 
         var spec = text[(equalsIndex + 1)..].Trim();
-        if (spec.Length == 0 || spec.Contains(',', StringComparison.Ordinal))
+        if (spec.IsEmpty || spec.Contains(','))
         {
             return MediaRangeParseResult.Unsupported;
         }
 
-        var dashIndex = spec.IndexOf('-', StringComparison.Ordinal);
+        var dashIndex = spec.IndexOf('-');
         if (dashIndex < 0)
         {
             return MediaRangeParseResult.Unsupported;
@@ -157,7 +160,7 @@ public static class MediaByteRanges
         var startText = spec[..dashIndex].Trim();
         var endText = spec[(dashIndex + 1)..].Trim();
 
-        if (startText.Length == 0)
+        if (startText.IsEmpty)
         {
             // bytes=-N：最后 N 个字节.
             if (!long.TryParse(endText, NumberStyles.None, CultureInfo.InvariantCulture, out var suffix) || suffix <= 0)
@@ -186,7 +189,7 @@ public static class MediaByteRanges
         }
 
         long endInclusive;
-        if (endText.Length == 0)
+        if (endText.IsEmpty)
         {
             // bytes=N-：到结尾.
             if (totalLength is null)
