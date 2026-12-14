@@ -14,7 +14,7 @@ namespace BiliCopilot.UI.Services;
 /// 适配器序号在混合显卡机器上会骗人（实测 gpu=1 落到 AMD 核显）.
 /// </para>
 /// </summary>
-internal static class GpuMonitor
+internal static partial class GpuMonitor
 {
     private static readonly object Gate = new();
     private static IReadOnlyList<GpuAdapter>? _adapters;
@@ -101,7 +101,7 @@ internal static class GpuMonitor
     {
         var list = new List<GpuAdapter>();
         var iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-        if (CreateDXGIFactory1(ref iidFactory1, out var factoryPtr) != 0 || factoryPtr == IntPtr.Zero)
+        if (CreateDXGIFactory1(in iidFactory1, out var factoryPtr) != 0 || factoryPtr == IntPtr.Zero)
         {
             return list;
         }
@@ -150,8 +150,8 @@ internal static class GpuMonitor
         return list;
     }
 
-    [DllImport("dxgi.dll", ExactSpelling = true)]
-    private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr factory);
+    [LibraryImport("dxgi.dll", EntryPoint = "CreateDXGIFactory1")]
+    private static partial int CreateDXGIFactory1(in Guid riid, out nint factory);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int EnumAdapters1Delegate(IntPtr self, uint index, out IntPtr adapter);

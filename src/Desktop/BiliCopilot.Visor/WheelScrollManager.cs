@@ -6,7 +6,7 @@ namespace BiliCopilot.Visor;
 /// <summary>
 /// 鼠标滚轮速度管理器
 /// </summary>
-public sealed class WheelScrollManager : IDisposable
+public sealed partial class WheelScrollManager : IDisposable
 {
     private int _originalSpeed;
     private int _expectedSpeed;
@@ -300,33 +300,37 @@ public sealed class WheelScrollManager : IDisposable
     private const uint SPIF_UPDATEINIFILE = 0x01;
     private const uint SPIF_SENDCHANGE = 0x02;
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern unsafe bool SystemParametersInfo(
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool SystemParametersInfo(
         uint uiAction,
         uint uiParam,
         void* pvParam,
         uint fWinIni);
 
-    [DllImport("user32.dll")]
+    [LibraryImport("user32.dll", EntryPoint = "GetForegroundWindow")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern IntPtr GetForegroundWindow();
+    private static partial nint GetForegroundWindow();
 
-    [DllImport("user32.dll")]
+    [LibraryImport("user32.dll", EntryPoint = "GetParent")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern IntPtr GetParent(IntPtr hWnd);
+    private static partial nint GetParent(nint hWnd);
 
-    [DllImport("user32.dll")]
+    [LibraryImport("user32.dll", EntryPoint = "GetCursorPos")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool GetCursorPos(out POINT lpPoint);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetCursorPos(out POINT lpPoint);
 
-    [DllImport("user32.dll")]
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowRect")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(nint hWnd, out RECT lpRect);
 
-    [DllImport("user32.dll")]
+    [LibraryImport("user32.dll", EntryPoint = "IsWindowVisible")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern bool IsWindowVisible(IntPtr hWnd);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindowVisible(nint hWnd);
 
     #endregion
 }

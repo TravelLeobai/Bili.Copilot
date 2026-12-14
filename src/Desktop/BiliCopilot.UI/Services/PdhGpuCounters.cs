@@ -12,7 +12,7 @@ namespace BiliCopilot.UI.Services;
 /// （任务管理器就是这么算的，直接取 max 会在多进程共享引擎时偏低）.
 /// </para>
 /// </summary>
-internal sealed class PdhGpuCounters
+internal sealed partial class PdhGpuCounters
 {
     private const string CounterPath = @"\GPU Engine(*)\Utilization Percentage";
 
@@ -222,18 +222,18 @@ internal sealed class PdhGpuCounters
     private const int PdhMoreData = unchecked((int)0x800007D2);
     private uint _bufferSize;
 
-    [DllImport("pdh.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int PdhOpenQueryW(string? dataSource, IntPtr userData, out IntPtr query);
+    [LibraryImport("pdh.dll", EntryPoint = "PdhOpenQueryW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int PdhOpenQueryW(string? dataSource, nint userData, out nint query);
 
-    [DllImport("pdh.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int PdhAddEnglishCounterW(IntPtr query, string path, IntPtr userData, out IntPtr counter);
+    [LibraryImport("pdh.dll", EntryPoint = "PdhAddEnglishCounterW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int PdhAddEnglishCounterW(nint query, string path, nint userData, out nint counter);
 
-    [DllImport("pdh.dll", ExactSpelling = true)]
-    private static extern int PdhCollectQueryData(IntPtr query);
+    [LibraryImport("pdh.dll", EntryPoint = "PdhCollectQueryData")]
+    private static partial int PdhCollectQueryData(nint query);
 
-    [DllImport("pdh.dll", ExactSpelling = true)]
-    private static extern int PdhGetFormattedCounterValue(IntPtr counter, uint format, IntPtr type, out PdhFmtCounterValue value);
+    [LibraryImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterValue")]
+    private static partial int PdhGetFormattedCounterValue(nint counter, uint format, nint type, out PdhFmtCounterValue value);
 
-    [DllImport("pdh.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int PdhGetFormattedCounterArrayW(IntPtr counter, uint format, ref uint bufferSize, out uint itemCount, IntPtr buffer);
+    [LibraryImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterArrayW")]
+    private static partial int PdhGetFormattedCounterArrayW(nint counter, uint format, ref uint bufferSize, out uint itemCount, nint buffer);
 }

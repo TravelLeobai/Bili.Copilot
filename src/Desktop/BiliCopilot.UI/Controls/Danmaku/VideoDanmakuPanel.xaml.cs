@@ -111,13 +111,18 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         _danmakuCanvas = null;
         var type = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
-        if (type == DanmakuRendererType.DirectX && _danmakuRenderer == null)
+
+        // t126：生产路径只剩「Rust 计算 + Win2D 只画」。旧的 DirectX 渲染器（Danmaku.Legacy 的 DanmakuRenderer）
+        // 与 DanmakuFrostMaster 降级为**回退**：只有原生引擎不可用（DLL 缺失 / ABI 不符 /
+        // BILICOPILOT_DISABLE_NATIVE_ACCELERATION=1）时才走，设置里的 DanmakuRenderer 不再能把它换回来.
+        if (NativeDanmakuEngine.Available)
         {
-            _danmakuRenderer = new DanmakuRenderer(RootGrid, this.Get<ILogger<DanmakuRenderer>>());
-        }
-        else if (type == DanmakuRendererType.Win2D && _danmakuMaster == null && _nativeCanvas == null)
-        {
-            if (NativeDanmakuEngine.Available)
+            if (type != DanmakuRendererType.Win2D)
+            {
+                Serilog.Log.Information("弹幕渲染器：原生引擎可用，旧渲染器仅作回退，忽略 DanmakuRenderer={Renderer} 设置", type);
+            }
+
+            if (_nativeCanvas == null)
             {
                 // t117：Win2D 路径由 Rust 引擎接管「排序/过滤/时间索引/轨道分配/碰撞检测」，
                 // 这里只是一张「只画不计算」的 Win2D 画布：按 Rust 返回的指令坐标画文字.
@@ -126,14 +131,18 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 _danmakuCanvas = _nativeCanvas.Canvas;
                 SyncDanmakuFrameRate(announce: true);
             }
-            else
-            {
-                _danmakuMaster = new DanmakuFrostMaster(RootGrid);
+        }
+        else if (type == DanmakuRendererType.DirectX && _danmakuRenderer == null)
+        {
+            _danmakuRenderer = new DanmakuRenderer(RootGrid, this.Get<ILogger<DanmakuRenderer>>());
+        }
+        else if (type == DanmakuRendererType.Win2D && _danmakuMaster == null && _nativeCanvas == null)
+        {
+            _danmakuMaster = new DanmakuFrostMaster(RootGrid);
 
-                // 弹幕内核把 CanvasAnimatedControl 塞进 RootGrid，步长由本面板管（见 SyncDanmakuFrameRate）.
-                _danmakuCanvas = RootGrid.Children.OfType<CanvasAnimatedControl>().FirstOrDefault();
-                SyncDanmakuFrameRate(announce: true);
-            }
+            // 弹幕内核把 CanvasAnimatedControl 塞进 RootGrid，步长由本面板管（见 SyncDanmakuFrameRate）.
+            _danmakuCanvas = RootGrid.Children.OfType<CanvasAnimatedControl>().FirstOrDefault();
+            SyncDanmakuFrameRate(announce: true);
         }
 
         if (_danmakuCanvas is not null && _nativeCanvas is not null)
@@ -150,13 +159,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     protected override void OnControlUnloaded()
     {
         DetachHostObservers();
-        if (_danmakuCanvas is not null)
-        {
-            _danmakuCanvas.Update -= OnDanmakuCanvasUpdate;
-        }
 
-        _danmakuCanvas = null;
-
+        // 不在这里拆画布/引擎：它们在下面统一走 _nativeGate 排空后再销毁（游戏线程可能正卡在 Update 回调里用引擎）.
         if (ViewModel is not null)
         {
             ViewModel.RequestClearDanmaku -= OnRequestClearDanmaku;
@@ -172,10 +176,23 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         _danmakuMaster?.Close();
         _danmakuRenderer?.Dispose();
-        _nativeCanvas?.Dispose();
-        _nativeCanvas = null;
-        _nativeEngine?.Dispose();
-        _nativeEngine = null;
+
+        // 关闭前先排空（t126）：游戏线程可能正在 OnDanmakuCanvasUpdate 里调 Rust 引擎（TryQueryVisible）。
+        // 拿住 _nativeGate 再解挂 Update 并销毁画布/引擎 —— 等那次 Update 走完才释放，否则就是
+        // 「引擎已被 bili_danmaku_engine_destroy 释放、游戏线程还在往里调」的 use-after-free.
+        lock (_nativeGate)
+        {
+            if (_danmakuCanvas is not null)
+            {
+                _danmakuCanvas.Update -= OnDanmakuCanvasUpdate;
+            }
+
+            _danmakuCanvas = null;
+            _nativeCanvas?.Dispose();
+            _nativeCanvas = null;
+            _nativeEngine?.Dispose();
+            _nativeEngine = null;
+        }
     }
 
     /// <inheritdoc/>
@@ -228,6 +245,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         if (e.PropertyName == nameof(ViewModel.Renderer))
         {
+            if (NativeDanmakuEngine.Available)
+            {
+                // 原生引擎接管后，渲染器选项只是「回退开关」：不再为切换它拆掉原生画布、也不建旧渲染器（t126）.
+                Serilog.Log.Information(
+                    "弹幕渲染器：原生引擎可用，忽略 Renderer={Renderer} 切换（旧渲染器仅作回退）",
+                    ViewModel.Renderer);
+                return;
+            }
+
             // 在 UI 线程上异步执行渲染器切换,避免重入问题
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {

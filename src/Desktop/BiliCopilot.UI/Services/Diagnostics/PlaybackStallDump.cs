@@ -25,7 +25,7 @@ internal readonly record struct PlaybackStallDumpResult(string FileName, double 
 /// 目录里同时放一个 <c>.gitignore</c>（内容 <c>*</c>），万一被指到仓库里也不会误提交.
 /// </para>
 /// </summary>
-internal static class PlaybackStallDump
+internal static partial class PlaybackStallDump
 {
     /// <summary>
     /// MiniDumpNormal（0）| MiniDumpWithThreadInfo（0x1000）.
@@ -281,13 +281,13 @@ internal static class PlaybackStallDump
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("kernel32.dll", ExactSpelling = true)]
-    private static extern nint GetCurrentProcess();
+    [LibraryImport("kernel32.dll", EntryPoint = "GetCurrentProcess")]
+    private static partial nint GetCurrentProcess();
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("dbghelp.dll", ExactSpelling = true, SetLastError = true)]
+    [LibraryImport("dbghelp.dll", EntryPoint = "MiniDumpWriteDump", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MiniDumpWriteDump(
+    private static partial bool MiniDumpWriteDump(
         nint process,
         uint processId,
         SafeFileHandle file,

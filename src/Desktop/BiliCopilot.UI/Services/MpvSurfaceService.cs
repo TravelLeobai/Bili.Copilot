@@ -269,6 +269,9 @@ internal static class MpvSurfaceService
 
     private delegate bool EnumChildProc(IntPtr hWnd, IntPtr lParam);
 
+    // t126：这里保留 [DllImport]（不是漏迁）。[LibraryImport] 不支持「托管委托直接作回调参数」
+    // （EnumChildWindows 的 EnumChildProc）和 StringBuilder 输出串（GetClassName，需手改 char* + 固定缓冲）；
+    // 按 SYSLIB1054 的判据，这两种签名留在 [DllImport] 并在此说明原因.
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc callback, IntPtr lParam);
 
