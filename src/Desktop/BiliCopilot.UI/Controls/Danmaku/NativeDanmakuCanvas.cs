@@ -85,7 +85,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private readonly NativeDanmakuPerfMeter _meter = new();
 
     private NativeDanmakuDrawItem[] _items = [];
+
+    /// <summary>读者（DrawCore）正在用的指令缓冲.</summary>
     private DanmakuRenderCommand[] _commands = new DanmakuRenderCommand[512];
+
+    /// <summary>写者（SetFrame）专用的填充缓冲：与读者正在用的缓冲分开，写者拷完只换指针.</summary>
+    private DanmakuRenderCommand[] _commandsBack = new DanmakuRenderCommand[512];
+
+    /// <summary>三缓冲的中介缓冲.</summary>
+    private DanmakuRenderCommand[] _commandsSpare = new DanmakuRenderCommand[512];
+
+    /// <summary>指针交换只在这一把极短的锁里做（不做整块拷贝）.</summary>
+    private readonly object _frameSwapLock = new();
+
     private int _commandCount;
     private bool _disposed;
 
@@ -104,6 +116,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     /// <summary>当前正在填的图集页下标.</summary>
     private int _atlasPageIndex;
+
+    /// <summary>每页最后一次被用的帧号（LRU 回收挑最久没用的页；本帧用过的页不回收——t124 防崩不变量）.</summary>
+    private readonly List<long> _atlasPageLastUsed = [];
+
+    /// <summary>图集页回收复用次数（诊断）.</summary>
+    private long _atlasPageRecycles;
 
     /// <summary>因图集放不下而跳过的弹幕条数（累计）.</summary>
     private long _atlasOverflowCount;
@@ -207,19 +225,31 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <param name="count">有效条数.</param>
     public void SetFrame(DanmakuRenderCommand[] commands, int count)
     {
-        lock (_gate)
+        if (_disposed)
+        {
+            return;
+        }
+
+        // 写者只往自己的 back 缓冲拷（拷不占读者的锁），拷完再用一次极短的指针轮换交给读者：
+        // 原来是 lock(_gate) + Array.Copy，每帧在锁里整块拷 1000 条×~24B；现在锁内只剩 4 次引用赋值.
+        if (_commandsBack.Length < count)
+        {
+            _commandsBack = new DanmakuRenderCommand[Math.Max(count, _commandsBack.Length * 2)];
+        }
+
+        Array.Copy(commands, _commandsBack, count);
+
+        lock (_frameSwapLock)
         {
             if (_disposed)
             {
                 return;
             }
 
-            if (_commands.Length < count)
-            {
-                _commands = new DanmakuRenderCommand[Math.Max(count, _commands.Length * 2)];
-            }
-
-            Array.Copy(commands, _commands, count);
+            var oldFront = _commands;
+            _commands = _commandsBack;
+            _commandsBack = _commandsSpare;
+            _commandsSpare = oldFront;
             _commandCount = count;
         }
     }
@@ -231,7 +261,10 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         {
             ReleaseSpritesLocked();
             _items = [];
-            _commandCount = 0;
+            lock (_frameSwapLock)
+            {
+                _commandCount = 0;
+            }
         }
     }
 
@@ -280,6 +313,70 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
     }
 
+    /// <summary>
+    /// 回收一个本帧没用过的图集页：清掉页上所有 sprite 索引、重建空白 CanvasRenderTarget、复位货架笔.
+    /// 返回 false 表示所有页本帧都还在被用（此时才真放弃这一条）.
+    /// </summary>
+    private bool TryRecyclePageLocked(ICanvasAnimatedControl sender, float dpi)
+    {
+        if (_atlases.Count == 0)
+        {
+            return false;
+        }
+
+        var candidate = -1;
+        var oldest = long.MaxValue;
+        for (var i = 0; i < _atlases.Count; i++)
+        {
+            var used = i < _atlasPageLastUsed.Count ? _atlasPageLastUsed[i] : 0;
+            if (used >= _frame)
+            {
+                continue;
+            }
+
+            if (used < oldest)
+            {
+                oldest = used;
+                candidate = i;
+            }
+        }
+
+        if (candidate < 0)
+        {
+            return false;
+        }
+
+        List<string>? dead = null;
+        foreach (var pair in _sprites)
+        {
+            if (pair.Value.Page == candidate)
+            {
+                (dead ??= []).Add(pair.Key);
+            }
+        }
+
+        if (dead is not null)
+        {
+            foreach (var key in dead)
+            {
+                _sprites.Remove(key);
+            }
+        }
+
+        Array.Clear(_spriteByItem);
+        Array.Clear(_skippedByItem);
+
+        _atlases[candidate].Dispose();
+        _atlases[candidate] = new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi);
+        _atlasPageLastUsed[candidate] = _frame;
+        _atlasPageIndex = candidate;
+        _atlasPenX = 0f;
+        _atlasPenY = 0f;
+        _atlasRowHeight = 0f;
+        _atlasPageRecycles++;
+        return true;
+    }
+
     private long _lastAtlasSizeLogTick;
 
     private void LogAtlasSizeLocked(float dpi, float spriteWidth, float spriteHeight, int textLength)
@@ -316,8 +413,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
         _lastAtlasOverflowLogTick = now;
         Serilog.Log.Warning(
-            "DANMAKU | native-atlas-overflow skipped={Skipped} pages={Pages} page={Page} penX={PenX:F0} penY={PenY:F0} pageW={PageW:F0} pageH={PageH:F0}",
+            "DANMAKU | native-atlas-overflow skipped={Skipped} recycles={Recycles} pages={Pages} page={Page} penX={PenX:F0} penY={PenY:F0} pageW={PageW:F0} pageH={PageH:F0}",
             _atlasOverflowCount,
+            _atlasPageRecycles,
             _atlases.Count,
             _atlasPageIndex,
             _atlasPenX,
@@ -337,6 +435,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
 
         _atlases.Clear();
+        _atlasPageLastUsed.Clear();
         _atlasPageIndex = 0;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
@@ -371,12 +470,14 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         _atlasPenY = 0f;
         _atlasRowHeight = 0f;
         _atlases.Add(new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi));
+        _atlasPageLastUsed.Add(0);
     }
 
     /// <summary>加一张新页并把笔移到页首.</summary>
     private void AddAtlasPageLocked(ICanvasAnimatedControl sender, float dpi)
     {
         _atlases.Add(new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi));
+        _atlasPageLastUsed.Add(0);
         _atlasPageIndex = _atlases.Count - 1;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
@@ -410,18 +511,26 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     _atlasRowHeight = height;
                 }
 
+                _atlasPageLastUsed[page] = _frame;
                 return true;
             }
 
-            if (_atlases.Count >= MaxAtlasPages)
+            if (_atlases.Count < MaxAtlasPages)
+            {
+                AddAtlasPageLocked(sender, dpi);
+                continue;
+            }
+
+            // 页数到顶：回收最久没用过、且**本帧没用过**的一页（重建成空白 RT 后复用其面积）.
+            // 本帧用过的页（_atlasPageLastUsed[page] >= _frame）绝不回收：它的 sprite 已经排进本帧 _pending，
+            // 换掉 RT 会让本帧的贴图指向已作废的纹理 —— t124 0xc000027b 那条老路.
+            if (!TryRecyclePageLocked(sender, dpi))
             {
                 page = 0;
                 x = 0f;
                 y = 0f;
                 return false;
             }
-
-            AddAtlasPageLocked(sender, dpi);
         }
     }
 
@@ -498,8 +607,14 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _pending.Clear();
 
             var items = _items;
-            var commands = _commands;
-            var count = _commandCount;
+            DanmakuRenderCommand[] commands;
+            int count;
+            lock (_frameSwapLock)
+            {
+                commands = _commands;
+                count = _commandCount;
+            }
+
             var opacity = _opacity;
 
             for (var i = 0; i < count; i++)
@@ -544,6 +659,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 }
 
                 sprite.LastUsed = _frame;
+                if ((uint)sprite.Page < (uint)_atlasPageLastUsed.Count)
+                {
+                    // 缓存命中的页也要盖本帧戳：不然它会被当成「本帧没用的旧页」回收掉.
+                    _atlasPageLastUsed[sprite.Page] = _frame;
+                }
+
                 var alpha = Math.Clamp(command.Alpha * opacity, 0f, 1f);
                 // 纹理的左上角对应「布局原点 + (墨迹偏移 - 描边留边)」；把墨迹原点放回 (command.X + InkX, command.Y + InkY)，
                 // 与原 DrawTextLayout(layout, command.X, command.Y) 的落点一致.
