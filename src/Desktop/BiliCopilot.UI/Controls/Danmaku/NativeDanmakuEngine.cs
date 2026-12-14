@@ -44,19 +44,11 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
 
     private static readonly bool IsAvailable = Probe();
 
-    private nint _handle;
+    private readonly EngineHandle _handle;
 
     private NativeDanmakuEngine(nint handle)
     {
-        _handle = handle;
-    }
-
-    /// <summary>
-    /// 析构兜底释放原生引擎句柄。
-    /// </summary>
-    ~NativeDanmakuEngine()
-    {
-        ReleaseHandle();
+        _handle = new EngineHandle(handle);
     }
 
     /// <summary>
@@ -67,7 +59,37 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// <summary>
     /// Gets 当前实例是否持有有效的原生引擎句柄。
     /// </summary>
-    internal bool IsNativeActive => Volatile.Read(ref _handle) != 0;
+    internal bool IsNativeActive => !_handle.IsInvalid && !_handle.IsClosed;
+
+    /// <summary>
+    /// 原生引擎句柄（t126）：生命周期交给 <see cref="SafeHandle"/> ——
+    /// 终结器 / <see cref="Dispose"/> 只释放一次（原来是 Interlocked + 终结器），
+    /// 每次 P/Invoke 期间运行时自动 DangerousAddRef/Release：别的线程 Dispose 掉引擎时，
+    /// 正在执行的那次调用用完了才真正释放，不会出现「调用中途引擎被 destroy」的 use-after-free.
+    /// </summary>
+    private sealed class EngineHandle : SafeHandle
+    {
+        public EngineHandle(nint handle)
+            : base(IntPtr.Zero, ownsHandle: true)
+        {
+            SetHandle(handle);
+        }
+
+        public override bool IsInvalid => handle == IntPtr.Zero;
+
+        protected override bool ReleaseHandle()
+        {
+            try
+            {
+                NativeDestroy(handle);
+            }
+            catch (Exception ex) when (IsNativeLoadException(ex))
+            {
+            }
+
+            return true;
+        }
+    }
 
     /// <summary>
     /// Gets 当前引擎内已加载的弹幕条目数（原生不可用或已释放时返回 0）。
@@ -76,15 +98,14 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     {
         get
         {
-            var handle = Volatile.Read(ref _handle);
-            if (handle == 0)
+            if (_handle.IsInvalid || _handle.IsClosed)
             {
                 return 0;
             }
 
             try
             {
-                var count = NativeItemCount(handle);
+                var count = NativeItemCount(_handle);
                 return count > 0 ? (int)Math.Min(count, int.MaxValue) : 0;
             }
             catch (Exception ex) when (IsNativeLoadException(ex))
@@ -317,15 +338,14 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// </summary>
     internal void Clear()
     {
-        var handle = Volatile.Read(ref _handle);
-        if (handle == 0)
+        if (_handle.IsInvalid || _handle.IsClosed)
         {
             return;
         }
 
         try
         {
-            _ = NativeClear(handle);
+            _ = NativeClear(_handle);
         }
         catch (Exception ex) when (IsNativeLoadException(ex))
         {
@@ -337,8 +357,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// </summary>
     internal unsafe int LoadBatch(ReadOnlySpan<DanmakuNativeInput> items, bool mergeDuplicates)
     {
-        var handle = Volatile.Read(ref _handle);
-        if (handle == 0)
+        if (_handle.IsInvalid || _handle.IsClosed)
         {
             return -1;
         }
@@ -347,12 +366,12 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         {
             if (items.IsEmpty)
             {
-                return (int)NativeLoadBatch(handle, null, 0, mergeDuplicates ? (byte)1 : (byte)0);
+                return (int)NativeLoadBatch(_handle, null, 0, mergeDuplicates ? (byte)1 : (byte)0);
             }
 
             fixed (DanmakuNativeInput* pItems = items)
             {
-                return (int)NativeLoadBatch(handle, pItems, (nuint)items.Length, mergeDuplicates ? (byte)1 : (byte)0);
+                return (int)NativeLoadBatch(_handle, pItems, (nuint)items.Length, mergeDuplicates ? (byte)1 : (byte)0);
             }
         }
         catch (Exception ex) when (IsNativeLoadException(ex))
@@ -369,8 +388,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         ReadOnlySpan<ulong> blockedKeywordHashes = default,
         ReadOnlySpan<uint> blockedColors = default)
     {
-        var handle = Volatile.Read(ref _handle);
-        if (handle == 0)
+        if (_handle.IsInvalid || _handle.IsClosed)
         {
             return false;
         }
@@ -381,7 +399,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
             fixed (uint* pColors = blockedColors)
             {
                 return NativeSetConfig(
-                    handle,
+                    _handle,
                     &config,
                     blockedKeywordHashes.IsEmpty ? null : pKw,
                     (nuint)blockedKeywordHashes.Length,
@@ -400,8 +418,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// </summary>
     internal unsafe bool SetAdvancedParams(ReadOnlySpan<uint> itemIndices, ReadOnlySpan<AdvancedDanmakuParams> parameters)
     {
-        var handle = Volatile.Read(ref _handle);
-        if (handle == 0 || itemIndices.Length != parameters.Length)
+        if (_handle.IsInvalid || _handle.IsClosed || itemIndices.Length != parameters.Length)
         {
             return false;
         }
@@ -416,7 +433,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
             fixed (uint* pIdx = itemIndices)
             fixed (AdvancedDanmakuParams* pParams = parameters)
             {
-                return NativeSetAdvancedParams(handle, pIdx, pParams, (nuint)itemIndices.Length) == 0;
+                return NativeSetAdvancedParams(_handle, pIdx, pParams, (nuint)itemIndices.Length) == 0;
             }
         }
         catch (Exception ex) when (IsNativeLoadException(ex))
@@ -430,15 +447,14 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// </summary>
     internal int RebuildTracks(uint seekMs)
     {
-        var handle = Volatile.Read(ref _handle);
-        if (handle == 0)
+        if (_handle.IsInvalid || _handle.IsClosed)
         {
             return -1;
         }
 
         try
         {
-            return (int)NativeRebuildTracks(handle, seekMs);
+            return (int)NativeRebuildTracks(_handle, seekMs);
         }
         catch (Exception ex) when (IsNativeLoadException(ex))
         {
@@ -458,8 +474,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     internal unsafe bool TryGetItems(Span<DanmakuBatchResult> output, out int count)
     {
         count = 0;
-        var handle = Volatile.Read(ref _handle);
-        if (handle == 0)
+        if (_handle.IsInvalid || _handle.IsClosed)
         {
             return false;
         }
@@ -468,7 +483,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         {
             fixed (DanmakuBatchResult* pOut = output)
             {
-                var result = NativeGetItems(handle, output.IsEmpty ? null : pOut, (nuint)output.Length);
+                var result = NativeGetItems(_handle, output.IsEmpty ? null : pOut, (nuint)output.Length);
                 if (result < 0)
                 {
                     return false;
@@ -490,8 +505,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     internal unsafe bool TryQueryVisible(uint currentMs, Span<DanmakuRenderCommand> output, out int count)
     {
         count = 0;
-        var handle = Volatile.Read(ref _handle);
-        if (handle == 0)
+        if (_handle.IsInvalid || _handle.IsClosed)
         {
             return false;
         }
@@ -500,7 +514,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         {
             fixed (DanmakuRenderCommand* pOut = output)
             {
-                var result = NativeQueryVisible(handle, currentMs, output.IsEmpty ? null : pOut, (nuint)output.Length);
+                var result = NativeQueryVisible(_handle, currentMs, output.IsEmpty ? null : pOut, (nuint)output.Length);
                 if (result < 0)
                 {
                     return false;
@@ -519,25 +533,10 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        ReleaseHandle();
+        // 实际释放发生在 EngineHandle.ReleaseHandle（SafeHandle 自己的终结器兜底）：
+        // 还有别的线程正在某次 P/Invoke 里用这个句柄时，运行时等那次调用结束才会走到 ReleaseHandle.
+        _handle.Dispose();
         GC.SuppressFinalize(this);
-    }
-
-    private void ReleaseHandle()
-    {
-        var handle = Interlocked.Exchange(ref _handle, 0);
-        if (handle == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            NativeDestroy(handle);
-        }
-        catch (Exception ex) when (IsNativeLoadException(ex))
-        {
-        }
     }
 
     private static bool Probe()
@@ -562,7 +561,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     }
 
     private static bool IsNativeLoadException(Exception ex)
-        => ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException;
+        => ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or ObjectDisposedException;
 
     [LibraryImport(LibraryName, EntryPoint = "bili_native_abi_version")]
     private static partial uint NativeGlobalAbiVersion();
@@ -576,22 +575,25 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_destroy")]
     private static partial void NativeDestroy(nint engine);
 
+    // t126：以下引擎函数第一个参数直接用 EngineHandle（SafeHandle）——
+    // LibraryImport 生成的封送会在调用期间 DangerousAddRef / Release，与 Dispose 并发时安全.
+    // 只有 destroy 本身仍拿裸指针（它从 ReleaseHandle 里调，那时句柄正在关闭，不能再 AddRef）.
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_clear")]
-    private static partial long NativeClear(nint engine);
+    private static partial long NativeClear(EngineHandle engine);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_item_count")]
-    private static partial long NativeItemCount(nint engine);
+    private static partial long NativeItemCount(EngineHandle engine);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_load_batch")]
     private static unsafe partial long NativeLoadBatch(
-        nint engine,
+        EngineHandle engine,
         DanmakuNativeInput* items,
         nuint len,
         byte mergeDuplicates);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_set_config")]
     private static unsafe partial long NativeSetConfig(
-        nint engine,
+        EngineHandle engine,
         DanmakuEngineConfig* config,
         ulong* keywordHashes,
         nuint keywordLen,
@@ -600,24 +602,24 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_set_advanced_params")]
     private static unsafe partial long NativeSetAdvancedParams(
-        nint engine,
+        EngineHandle engine,
         uint* itemIndices,
         AdvancedDanmakuParams* parameters,
         nuint len);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_rebuild_tracks")]
-    private static partial long NativeRebuildTracks(nint engine, uint seekMs);
+    private static partial long NativeRebuildTracks(EngineHandle engine, uint seekMs);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_query_visible")]
     private static unsafe partial long NativeQueryVisible(
-        nint engine,
+        EngineHandle engine,
         uint currentMs,
         DanmakuRenderCommand* output,
         nuint outputCap);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_get_items")]
     private static unsafe partial long NativeGetItems(
-        nint engine,
+        EngineHandle engine,
         DanmakuBatchResult* output,
         nuint outputCap);
 
