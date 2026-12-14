@@ -5,6 +5,8 @@ using BiliCopilot.UI.Services.Diagnostics;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Core;
 using Microsoft.Extensions.Logging;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -28,6 +30,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private DanmakuFrostMaster? _danmakuMaster;
     private DanmakuRenderer? _danmakuRenderer;
     private NativeDanmakuEngine? _nativeEngine;
+    private NativeDanmakuCanvas? _nativeCanvas;
+    private List<DanmakuItem> _nativeItems = [];
     private DanmakuRenderCommand[] _nativeVisibleBuffer = new DanmakuRenderCommand[256];
     private uint _lastNativeProgressMs;
     private int _lastNativeVisibleCount;
@@ -93,13 +97,25 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         {
             _danmakuRenderer = new DanmakuRenderer(RootGrid, this.Get<ILogger<DanmakuRenderer>>());
         }
-        else if (type == DanmakuRendererType.Win2D && _danmakuMaster == null)
+        else if (type == DanmakuRendererType.Win2D && _danmakuMaster == null && _nativeCanvas == null)
         {
-            _danmakuMaster = new DanmakuFrostMaster(RootGrid);
+            if (NativeDanmakuEngine.Available)
+            {
+                // t117：Win2D 路径由 Rust 引擎接管「排序/过滤/时间索引/轨道分配/碰撞检测」，
+                // 这里只是一张「只画不计算」的 Win2D 画布：按 Rust 返回的指令坐标画文字.
+                // 旧渲染器（DanmakuFrostMaster）在原生路径下也不再创建、不再有 UpdateTime —— 双重计算即消除.
+                _nativeCanvas = new NativeDanmakuCanvas(RootGrid);
+                _danmakuCanvas = _nativeCanvas.Canvas;
+                SyncDanmakuFrameRate(announce: true);
+            }
+            else
+            {
+                _danmakuMaster = new DanmakuFrostMaster(RootGrid);
 
-            // 弹幕内核把 CanvasAnimatedControl 塞进 RootGrid，步长由本面板管（见 SyncDanmakuFrameRate）.
-            _danmakuCanvas = RootGrid.Children.OfType<CanvasAnimatedControl>().FirstOrDefault();
-            SyncDanmakuFrameRate(announce: true);
+                // 弹幕内核把 CanvasAnimatedControl 塞进 RootGrid，步长由本面板管（见 SyncDanmakuFrameRate）.
+                _danmakuCanvas = RootGrid.Children.OfType<CanvasAnimatedControl>().FirstOrDefault();
+                SyncDanmakuFrameRate(announce: true);
+            }
         }
     }
 
@@ -124,6 +140,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         _danmakuMaster?.Close();
         _danmakuRenderer?.Dispose();
+        _nativeCanvas?.Dispose();
+        _nativeCanvas = null;
         _nativeEngine?.Dispose();
         _nativeEngine = null;
     }
@@ -185,6 +203,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 {
                     _danmakuMaster.Close();
                     _danmakuMaster = null;
+                    RootGrid.Children.Clear();
+                    ReloadRenderer();
+                    ResetDanmakuStyle();
+                    ViewModel.Redraw("renderer");
+                }
+                else if (ViewModel.Renderer == DanmakuRendererType.DirectX && _nativeCanvas != null)
+                {
+                    _nativeCanvas.Dispose();
+                    _nativeCanvas = null;
                     RootGrid.Children.Clear();
                     ReloadRenderer();
                     ResetDanmakuStyle();
@@ -366,6 +393,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             HasBorder = true
         };
 
+        if (_nativeCanvas is not null)
+        {
+            // 原生路径：把新弹幕并入批次后重喂一次（Rust 负责排序/轨道/碰撞）.
+            _nativeItems.Add(model);
+            PushNativeItemsToCanvas();
+            SyncNativeEngineBatch(_nativeItems, Convert.ToUInt32(Math.Max(0, _lastProgress) * 1000));
+            return;
+        }
+
         _danmakuMaster?.AddRealtimeDanmaku(model, true);
         _danmakuRenderer?.AddRealtimeDanmaku(model, true);
     }
@@ -379,6 +415,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         _danmakuMaster?.Clear();
         _danmakuRenderer?.Clear();
+        _nativeCanvas?.Clear();
+        _nativeItems.Clear();
         _nativeEngine?.Clear();
         _lastNativeProgressMs = 0;
         _lastNativeVisibleCount = 0;
@@ -400,12 +438,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     {
         _danmakuRenderer?.Resume();
         _danmakuMaster?.Resume();
+        _nativeCanvas?.SetPaused(false);
     }
 
     private void OnPauseDanmaku(object? sender, EventArgs e)
     {
         _danmakuRenderer?.Pause();
         _danmakuMaster?.Pause();
+        _nativeCanvas?.SetPaused(true);
     }
 
     private void OnRedrawDanmaku(object? sender, EventArgs e)
@@ -422,6 +462,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         {
             _danmakuRenderer?.Pause();
             _danmakuMaster?.Pause();
+            _nativeCanvas?.SetPaused(true);
         }
 
         if (_danmakuMaster != null)
@@ -436,6 +477,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             _danmakuMaster.SetDanmakuEnabledType(ViewModel.IsRollingEnabled, ViewModel.IsTopEnabled, ViewModel.IsBottomEnabled);
             _danmakuMaster.SetOutlineSize(ViewModel.OutlineSize);
         }
+
+        _nativeCanvas?.SetStyle(
+            ViewModel.DanmakuOpacity,
+            ViewModel.DanmakuFontSize,
+            ViewModel.DanmakuFontFamily,
+            ViewModel.IsDanmakuBold,
+            ViewModel.OutlineSize,
+            Colors.Gray);
 
         if (_danmakuRenderer != null)
         {
@@ -507,8 +556,17 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     var rendererList = _danmakuRenderer is null
                         ? null
                         : BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true);
+                    var nativeList = _nativeCanvas is null
+                        ? null
+                        : BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true);
+                    if (nativeList is not null)
+                    {
+                        _nativeItems = nativeList;
+                        PushNativeItemsToCanvas();
+                    }
+
                     timings.BuildMilliseconds = DanmakuRebuildTimings.Elapsed(buildStartedAt);
-                    timings.Events = masterList?.Count ?? rendererList?.Count ?? 0;
+                    timings.Events = masterList?.Count ?? rendererList?.Count ?? nativeList?.Count ?? 0;
 
                     // write：把列表交给渲染层（Win2D 侧会在这一步建池）.
                     var writeStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -522,7 +580,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                         renderer.SetDanmakuList(rendererList);
                     }
 
-                    var indexSource = masterList ?? rendererList;
+                    var indexSource = masterList ?? rendererList ?? nativeList;
                     if (indexSource is not null)
                     {
                         SyncNativeEngineBatch(indexSource, Convert.ToUInt32(Math.Max(0, _lastProgress) * 1000));
@@ -617,8 +675,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         var posMs = Convert.ToUInt32(pos * 1000);
         UpdateNativeDanmakuWindow(posMs);
-        _danmakuRenderer?.UpdateTime(posMs);
-        _danmakuMaster?.UpdateTime(posMs);
+        _nativeCanvas?.SetFrame(_nativeVisibleBuffer, _lastNativeVisibleCount);
+
+        // t117：原生画布在跑时，旧渲染器不再 UpdateTime —— 时间索引/轨道/碰撞只由 Rust 算一次.
+        if (_nativeCanvas is null)
+        {
+            _danmakuRenderer?.UpdateTime(posMs);
+            _danmakuMaster?.UpdateTime(posMs);
+        }
     }
 
     private void SyncNativeEngineConfig()
@@ -667,6 +731,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         SyncNativeEngineConfig();
 
+        var (measuredWidths, measuredHeights) = MeasureDanmakuBatch(items);
         var inputPool = ArrayPool<DanmakuNativeInput>.Shared;
         var inputs = inputPool.Rent(items.Count);
         var advIndices = new List<uint>();
@@ -698,8 +763,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     DurationMs = durationMs,
                     Color = color,
                     FontSize = (float)item.BaseFontSize,
-                    MeasuredWidth = 0f,
-                    MeasuredHeight = 0f,
+                    // t117：真实文字度量（C# 侧批量测量后一次回传），不再是 0f.
+                    MeasuredWidth = measuredWidths[i],
+                    MeasuredHeight = measuredHeights[i],
                     Mode = (byte)item.Mode,
                     Flags = flags,
                 };
@@ -739,6 +805,108 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         {
             inputPool.Return(inputs);
         }
+    }
+
+    /// <summary>
+    /// 把当前批次的「可绘制内容」推给只画不算的 Win2D 画布（t117）.
+    /// 下标 = Rust 批次的 <c>source_index</c>，与 <see cref="SyncNativeEngineBatch"/> 用的是同一份列表.
+    /// </summary>
+    private void PushNativeItemsToCanvas()
+    {
+        if (_nativeCanvas is null)
+        {
+            return;
+        }
+
+        var items = _nativeItems;
+        var drawItems = new NativeDanmakuDrawItem[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            drawItems[i] = new NativeDanmakuDrawItem(
+                item.Text ?? string.Empty,
+                item.TextColor,
+                item.BaseFontSize,
+                null,
+                item.HasOutline,
+                item.HasBorder,
+                false);
+        }
+
+        _nativeCanvas.SetItems(drawItems);
+    }
+
+    /// <summary>
+    /// C# 侧批量测量文字宽高（t117）：一次量完整批，再随 <see cref="DanmakuNativeInput"/> 回传给 Rust，
+    /// <b>不在 Rust 计算循环里逐条回调 C#</b>.
+    /// <para>
+    /// 量不到（无设备/文本为空）时返回 0，Rust 的 <c>effective_width</c> 会按字号估算 —— 与改动前一致.
+    /// </para>
+    /// </summary>
+    /// <param name="items">批次条目.</param>
+    /// <returns>与 <paramref name="items"/> 等长的宽高数组.</returns>
+    private (float[] Widths, float[] Heights) MeasureDanmakuBatch(IReadOnlyList<DanmakuItem> items)
+    {
+        var count = items.Count;
+        var widths = new float[count];
+        var heights = new float[count];
+        if (count == 0 || ViewModel is null)
+        {
+            return (widths, heights);
+        }
+
+        var scale = (float)Math.Clamp(ViewModel.DanmakuFontSize, 0.5d, 3d);
+        var bold = ViewModel.IsDanmakuBold;
+        var family = string.IsNullOrWhiteSpace(ViewModel.DanmakuFontFamily) ? "Microsoft YaHei UI" : ViewModel.DanmakuFontFamily;
+        var formats = new Dictionary<(int Size, bool Bold), CanvasTextFormat>();
+        try
+        {
+            var device = CanvasDevice.GetSharedDevice();
+            for (var i = 0; i < count; i++)
+            {
+                var item = items[i];
+                var text = item.Text;
+                if (string.IsNullOrEmpty(text))
+                {
+                    continue;
+                }
+
+                var fontSize = (item.BaseFontSize > 0f ? item.BaseFontSize : 20f) * scale;
+                var key = ((int)MathF.Round(fontSize), bold);
+                if (!formats.TryGetValue(key, out var format))
+                {
+                    format = new CanvasTextFormat
+                    {
+                        FontFamily = family,
+                        FontSize = Math.Max(8, key.Item1),
+                        FontWeight = bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
+                        WordWrapping = CanvasWordWrapping.NoWrap,
+                        HorizontalAlignment = CanvasHorizontalAlignment.Left,
+                        VerticalAlignment = CanvasVerticalAlignment.Top,
+                    };
+                    formats[key] = format;
+                }
+
+                using var layout = new CanvasTextLayout(device, text, format, 4096f, 0f);
+                widths[i] = (float)layout.LayoutBounds.Width + 4f;
+                heights[i] = (float)layout.LayoutBounds.Height + 2f;
+            }
+        }
+        catch (Exception)
+        {
+            // 度量失败不是致命：返回 0，Rust 回退到按字号估算宽度.
+            Array.Clear(widths, 0, widths.Length);
+            Array.Clear(heights, 0, heights.Length);
+        }
+        finally
+        {
+            foreach (var format in formats.Values)
+            {
+                format.Dispose();
+            }
+        }
+
+        return (widths, heights);
     }
 
     private void UpdateNativeDanmakuWindow(uint posMs)
