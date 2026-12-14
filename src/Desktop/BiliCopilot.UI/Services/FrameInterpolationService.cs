@@ -712,32 +712,22 @@ internal static class FrameInterpolationService
 
         // 原生优先：libmpv 里带 vf_rife（Richasy fork）且配好 .onnx 模型时，不再起 VapourSynth/Python ——
         // 解码帧直接留在 D3D11 里，省掉 hwdownload → RGBS → Vulkan → hwupload 这一整圈.
-        // 注意：原生 vf_rife 的 multiplier 仅支持整数倍（2/3/4）；1.5× 走 VapourSynth 的分数帧率（fps_num=3, fps_den=2）.
+        // 注意：随包 libmpv 未编入 VapourSynth；当选择 1.5× 时，原生 vf_rife 以 multiplier=3 配合
+        // lavfi=[framestep=2] 抽掉一半中间帧实现真实 1.5×。
         var onnx = ResolveModelPath(model);
-        if (factor == FrameInterpolationFactor.X1_5)
-        {
-            if (IsVapourSynthAvailable(out var vsReason))
-            {
-                LastEngine = "VapourSynth + vs-rife（1.5× 分数倍增）";
-                logger?.LogInformation("帧插值：1.5× 倍增走 VapourSynth 分数帧率路径");
-                return BuildRifeScript(EnsureRifeScript(factor, model, gpuId, preScaleHeight, logger), multiplier);
-            }
-
-            logger?.LogWarning("帧插值：VapourSynth 不可用（{Reason}），原生 vf_rife 仅支持整数倍，1.5× 将回退为 ×2", vsReason);
-            Note("1.5× 需 VapourSynth，当前不可用，已回退原生 ×2");
-            multiplier = 2;
-            LastMultiplier = 2;
-        }
-
         if (NativeRifeSupport.IsAvailable)
         {
             if (!string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
             {
                 LastUsedNative = true;
-                LastEngine = "原生 vf_rife（ONNX/DirectML）";
-                logger?.LogInformation("帧插值：走原生 vf_rife 路径（D3D11 帧直通，不经 VapourSynth）");
-                Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier}");
-                return BuildNativeRifeScript(onnx, (int)multiplier, gpuId, preScaleHeight, generation, statusPath, logger);
+                var isOnePointFive = factor == FrameInterpolationFactor.X1_5;
+                var nativeMult = isOnePointFive ? 3 : (int)multiplier;
+                LastEngine = isOnePointFive
+                    ? "原生 vf_rife（ONNX/DirectML + 1.5× 抽帧）"
+                    : "原生 vf_rife（ONNX/DirectML）";
+                logger?.LogInformation("帧插值：走原生 vf_rife 路径（{Mode}，D3D11 帧直通）", isOnePointFive ? "×3+framestep=2=×1.5" : $"×{nativeMult}");
+                Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier:0.##}");
+                return BuildNativeRifeScript(onnx, nativeMult, isOnePointFive, gpuId, preScaleHeight, generation, statusPath, logger);
             }
 
             LastEngine = "原生可用但缺模型（回退 VapourSynth）";
@@ -1003,6 +993,7 @@ internal static class FrameInterpolationService
     private static string BuildNativeRifeScript(
         string onnxPath,
         int multiplier,
+        bool isOnePointFive,
         int gpuId,
         int preScaleHeight,
         int generation,
@@ -1011,14 +1002,16 @@ internal static class FrameInterpolationService
     {
         // 路径不能带盘符冒号：mpv 的滤镜参数用 ':' 分隔，绝对路径里的 "E:" 会让整条 vf 规格失效.
         var staged = StageModelForMpv(onnxPath);
+        var displayMult = isOnePointFive ? "1.5" : multiplier.ToString(CultureInfo.InvariantCulture);
         logger?.LogInformation(
-            "帧插值：原生 cwd={Cwd} 源模型={Source} model-path={Staged} gen={Gen} gpu={Gpu} pre={Pre}",
+            "帧插值：原生 cwd={Cwd} 源模型={Source} model-path={Staged} gen={Gen} gpu={Gpu} pre={Pre} mult={Mult}",
             Environment.CurrentDirectory,
             onnxPath,
             staged,
             generation,
             gpuId,
-            preScaleHeight);
+            preScaleHeight,
+            displayMult);
         var escapedStatus = statusPath.Replace("\\", "\\\\");
         return string.Create(
             CultureInfo.InvariantCulture,
@@ -1031,6 +1024,8 @@ internal static class FrameInterpolationService
             local TARGET_H = {{preScaleHeight}}
             local GPU_ID = {{gpuId}}
             local MULT = {{multiplier}}
+            local IS_1_5 = {{(isOnePointFive ? "true" : "false")}}
+            local DISPLAY_MULT = '{{displayMult}}'
             local MODEL = '{{staged}}'
 
             -- 世代令牌：切模式/切 GPU/切模型/关播放器后，旧脚本的定时器靠它认出自己过期.
@@ -1079,6 +1074,7 @@ internal static class FrameInterpolationService
 
             -- 失败时真的把滤镜摘掉、把帧同步恢复，而不是只改 UI 状态.
             local function cleanup()
+                pcall(function() mp.commandv('vf', 'remove', '@bili-rife-step') end)
                 pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
                 pcall(function() mp.set_property('interpolation', 'no') end)
                 pcall(function() mp.set_property('video-sync', 'audio') end)
@@ -1087,6 +1083,7 @@ internal static class FrameInterpolationService
             -- 推理缩放按「目标高度 / 源高度」算，4K 源和 720p 源都能得到正确比例.
             -- zerocopy 三件套必须一起开：nv12-input 的前提是 use_zc + use_pack_shader，
             -- 少了它们滤镜只会静默退回 GPU→CPU→GPU 的拷贝路径（实测 58ms/对 vs 41ms）.
+            -- 1.5× 时后面要接 lavfi=[framestep=2]，因此输出关闭 zerocopy-output 以便与 CPU 滤镜衔接.
             local function buildSpec(zc)
                 local h = mp.get_property_number('video-params/h') or 0
                 local scale = 1.0
@@ -1105,13 +1102,14 @@ internal static class FrameInterpolationService
                 if zc then
                     spec = spec
                         .. ':zerocopy=yes'
-                        .. ':zerocopy-output=yes'
+                        .. ':zerocopy-output=' .. (IS_1_5 and 'no' or 'yes')
                         .. ':pack-shader=yes'
-                        .. ':unpack-shader=yes'
+                        .. ':unpack-shader=' .. (IS_1_5 and 'no' or 'yes')
                 end
                 return spec
             end
 
+            pcall(function() mp.commandv('vf', 'remove', '@bili-rife-step') end)
             pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
             pcall(function() mp.set_property('video-sync', 'display-resample') end)
             pcall(function() mp.set_property('interpolation', 'no') end)
@@ -1121,9 +1119,13 @@ internal static class FrameInterpolationService
                 if not alive() then return end
                 attempts = attempts + 1
                 -- 重试前先摘掉同名滤镜，避免 label 叠加导致一帧被补多次.
+                pcall(function() mp.commandv('vf', 'remove', '@bili-rife-step') end)
                 pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
                 -- 前两次试零拷贝，挂不上就退回保守规格，避免整条链路起不来.
                 pcall(function() mp.commandv('vf', 'add', buildSpec(attempts <= 2)) end)
+                if IS_1_5 then
+                    pcall(function() mp.commandv('vf', 'add', '@bili-rife-step:lavfi=[framestep=2]') end)
+                end
                 mp.add_timeout(2.0, function()
                     if not alive() then return end
                     local md = mp.get_property_native('vf-metadata/bili-rife')
@@ -1136,7 +1138,7 @@ internal static class FrameInterpolationService
                                 write(snapshot('late'))
                             end
                         end)
-                        mp.osd_message('帧插值：原生 RIFE ×' .. MULT, 2)
+                        mp.osd_message('帧插值：原生 RIFE ×' .. DISPLAY_MULT, 2)
                         return
                     end
                     if attempts < maxAttempts then
@@ -1158,6 +1160,7 @@ internal static class FrameInterpolationService
         mp.set_property('user-data/bili-rife-gen', tostring({{generation}}))
         pcall(function() mp.set_property('interpolation', 'no') end)
         pcall(function() mp.set_property('video-sync', 'audio') end)
+        pcall(function() mp.commandv('vf', 'remove', '@bili-rife-step') end)
         pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
         mp.osd_message('帧插值：关闭', 2)
 
@@ -1170,6 +1173,7 @@ internal static class FrameInterpolationService
         -- 这一档没有「倍数」概念：输出帧率由显示器刷新率决定.
         local mp = require 'mp'
         mp.set_property('user-data/bili-rife-gen', tostring({{generation}}))
+        pcall(function() mp.commandv('vf', 'remove', '@bili-rife-step') end)
         pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
         pcall(function() mp.set_property('video-sync', 'display-resample') end)
         pcall(function() mp.set_property('interpolation', 'yes') end)
