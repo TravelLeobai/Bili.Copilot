@@ -2190,33 +2190,63 @@ public sealed class MediaBufferProxy : IDisposable
 
     private static RequestHead? ParseRequestHead(List<byte> data, int headerEnd)
     {
-        var text = Encoding.ASCII.GetString(data.ToArray(), 0, headerEnd);
-        var lines = text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length == 0)
+        // 每来一个 HTTP 请求都会走这里（Range 代理最热的路径之一）：原来
+        // data.ToArray() 整块拷贝 → Encoding.GetString → Split("\r\n") 再 Split(' ')，
+        // 一个请求多出 1 个 byte[] + 1 个 string[] + N 个子串.
+        // 现在直接在 List 的 span 上取 ASCII 文本，逐行用 ReadOnlySpan<char> 切，只在建字典时物化键值.
+        var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(data);
+        var text = Encoding.ASCII.GetString(span[..Math.Min(headerEnd, span.Length)]);
+        var chars = text.AsSpan();
+        if (chars.IsEmpty)
         {
             return null;
         }
 
-        var requestLine = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (requestLine.Length < 2)
+        var lineEnd = chars.IndexOf('\n');
+        var requestLine = (lineEnd < 0 ? chars : chars[..lineEnd]).TrimEnd('\r');
+        var firstSpace = requestLine.IndexOf(' ');
+        if (firstSpace <= 0)
         {
             return null;
+        }
+
+        var method = requestLine[..firstSpace].ToString();
+        var rest = requestLine[(firstSpace + 1)..].TrimStart(' ');
+        if (rest.IsEmpty)
+        {
+            return null;
+        }
+
+        var secondSpace = rest.IndexOf(' ');
+        var target = (secondSpace < 0 ? rest : rest[..secondSpace]).ToString();
+        var version = secondSpace < 0 ? "HTTP/1.1" : rest[(secondSpace + 1)..].TrimStart(' ').ToString();
+        if (version.Length == 0)
+        {
+            version = "HTTP/1.1";
         }
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 1; i < lines.Length; i++)
+        var cursor = lineEnd < 0 ? chars.Length : lineEnd + 1;
+        while (cursor < chars.Length)
         {
-            var line = lines[i];
-            var colon = line.IndexOf(':', StringComparison.Ordinal);
+            var next = chars[cursor..].IndexOf('\n');
+            var lineSpan = (next < 0 ? chars[cursor..] : chars[cursor..(cursor + next)]).TrimEnd('\r');
+            cursor = next < 0 ? chars.Length : cursor + next + 1;
+            if (lineSpan.IsEmpty)
+            {
+                continue;
+            }
+
+            var colon = lineSpan.IndexOf(':');
             if (colon <= 0)
             {
                 continue;
             }
 
-            headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
+            headers[lineSpan[..colon].Trim().ToString()] = lineSpan[(colon + 1)..].Trim().ToString();
         }
 
-        return new RequestHead(requestLine[0], requestLine[1], requestLine.Length > 2 ? requestLine[2] : "HTTP/1.1", headers);
+        return new RequestHead(method, target, version, headers);
     }
 
     /// <summary>

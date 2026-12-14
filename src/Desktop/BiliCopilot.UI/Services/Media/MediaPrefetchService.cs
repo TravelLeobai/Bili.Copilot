@@ -1332,9 +1332,30 @@ public sealed class MediaPrefetchService : IDisposable
             Interlocked.Add(ref _requestedBytes, range.Length);
             Interlocked.Add(ref target.RequestedBytes, range.Length);
             await using var body = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-            using var memory = new MemoryStream((int)Math.Min(range.Length, 1024 * 1024));
-            await body.CopyToAsync(memory, timeout.Token).ConfigureAwait(false);
-            var data = memory.ToArray();
+
+            // 直接读进最终数组：原来是 MemoryStream + CopyToAsync + ToArray —— 这份 index/init 窗口
+            // （每次起播都要拉一次，通常几十 KB）被拷了两遍还多分配一个 MemoryStream。
+            // 这里按窗口长度一次性分配并直接读入；上游给得比窗口长时按需扩容.
+            var expected = (int)Math.Min(range.Length, 4L * 1024 * 1024);
+            var buffer = new byte[Math.Max(expected, 0)];
+            var filled = 0;
+            while (true)
+            {
+                if (filled == buffer.Length)
+                {
+                    Array.Resize(ref buffer, buffer.Length == 0 ? 4096 : buffer.Length * 2);
+                }
+
+                var read = await body.ReadAsync(buffer.AsMemory(filled), timeout.Token).ConfigureAwait(false);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                filled += read;
+            }
+
+            var data = filled == buffer.Length ? buffer : buffer.AsSpan(0, filled).ToArray();
             if (data.Length >= range.Length)
             {
                 Interlocked.Add(ref _receivedBytes, data.Length);
