@@ -112,7 +112,7 @@ internal static class FrameInterpolationService
     /// <summary>
     /// 最近一次成功应用的倍数.
     /// </summary>
-    public static int LastMultiplier { get; private set; } = 2;
+    public static double LastMultiplier { get; private set; } = 2d;
 
     /// <summary>
     /// 最近一次成功应用的模型编号（19 = v4.4-fast，70 = v4.25-lite，68 = v4.24-ensemble）.
@@ -632,11 +632,20 @@ internal static class FrameInterpolationService
     private static int ToModelId(FrameInterpolationModel model)
         => RifeModelIds.TryGetValue(model, out var id) ? id : RifeModelLite;
 
-    private static int ToMultiplier(FrameInterpolationFactor factor) => factor switch
+    private static double ToMultiplier(FrameInterpolationFactor factor) => factor switch
     {
+        FrameInterpolationFactor.X1_5 => 1.5,
         FrameInterpolationFactor.X3 => 3,
         FrameInterpolationFactor.X4 => 4,
         _ => 2,
+    };
+
+    private static (int Num, int Den) ToRatio(FrameInterpolationFactor factor) => factor switch
+    {
+        FrameInterpolationFactor.X1_5 => (3, 2),
+        FrameInterpolationFactor.X3 => (3, 1),
+        FrameInterpolationFactor.X4 => (4, 1),
+        _ => (2, 1),
     };
 
     private static string EnsureRifeScript(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId, int preScaleHeight, ILogger? logger)
@@ -703,8 +712,23 @@ internal static class FrameInterpolationService
 
         // 原生优先：libmpv 里带 vf_rife（Richasy fork）且配好 .onnx 模型时，不再起 VapourSynth/Python ——
         // 解码帧直接留在 D3D11 里，省掉 hwdownload → RGBS → Vulkan → hwupload 这一整圈.
-        // 模型档位必须真的换文件：之前三档都指向同一个 rife.onnx，等于没有区别.
+        // 注意：原生 vf_rife 的 multiplier 仅支持整数倍（2/3/4）；1.5× 走 VapourSynth 的分数帧率（fps_num=3, fps_den=2）.
         var onnx = ResolveModelPath(model);
+        if (factor == FrameInterpolationFactor.X1_5)
+        {
+            if (IsVapourSynthAvailable(out var vsReason))
+            {
+                LastEngine = "VapourSynth + vs-rife（1.5× 分数倍增）";
+                logger?.LogInformation("帧插值：1.5× 倍增走 VapourSynth 分数帧率路径");
+                return BuildRifeScript(EnsureRifeScript(factor, model, gpuId, preScaleHeight, logger), multiplier);
+            }
+
+            logger?.LogWarning("帧插值：VapourSynth 不可用（{Reason}），原生 vf_rife 仅支持整数倍，1.5× 将回退为 ×2", vsReason);
+            Note("1.5× 需 VapourSynth，当前不可用，已回退原生 ×2");
+            multiplier = 2;
+            LastMultiplier = 2;
+        }
+
         if (NativeRifeSupport.IsAvailable)
         {
             if (!string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
@@ -713,7 +737,7 @@ internal static class FrameInterpolationService
                 LastEngine = "原生 vf_rife（ONNX/DirectML）";
                 logger?.LogInformation("帧插值：走原生 vf_rife 路径（D3D11 帧直通，不经 VapourSynth）");
                 Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier}");
-                return BuildNativeRifeScript(onnx, multiplier, gpuId, preScaleHeight, generation, statusPath, logger);
+                return BuildNativeRifeScript(onnx, (int)multiplier, gpuId, preScaleHeight, generation, statusPath, logger);
             }
 
             LastEngine = "原生可用但缺模型（回退 VapourSynth）";
@@ -1156,7 +1180,7 @@ internal static class FrameInterpolationService
 
         """;
 
-    private static string BuildRifeScript(string vpyPath, int multiplier) => string.Create(
+    private static string BuildRifeScript(string vpyPath, double multiplier) => string.Create(
         CultureInfo.InvariantCulture,
         $$"""
         -- Bili.Copilot 帧插值：RIFE（VapourSynth / core.rife）
@@ -1172,7 +1196,7 @@ internal static class FrameInterpolationService
             mp.commandv('vf', 'add', '@bili-rife:vapoursynth=file={{vpyPath}}')
         end)
         if ok then
-            mp.osd_message('帧插值：RIFE ×{{multiplier}}', 2)
+            mp.osd_message('帧插值：RIFE ×{{multiplier:0.##}}', 2)
         else
             mp.osd_message('帧插值：RIFE 挂载失败，已回退内置补帧', 3)
             pcall(function() mp.set_property('interpolation', 'yes') end)
@@ -1205,8 +1229,8 @@ internal static class FrameInterpolationService
         den = int(1e8)
         clip = core.std.AssumeFPS(clip, fpsnum=num, fpsden=den)
 
-        # 倍数在界面上选：2 = 插一倍（帧数 ×2），3 = 插两倍，4 = 插三倍.
-        factor = {{ToMultiplier(factor)}}
+        # 倍数在界面上选：1.5× (3/2)、2×、3×.
+        factor_num, factor_den = {{ToRatio(factor).Num}}, {{ToRatio(factor).Den}}
 
         # 预处理高度：RIFE 的成本按像素数走 —— 1080p 降到 720p 只剩约 45% 的工作量
         # （HyperMPV 里这个开关叫 H_Pre，卡了就往下调）。0 表示保持原始分辨率.
@@ -1238,8 +1262,8 @@ internal static class FrameInterpolationService
         clip = core.rife.RIFE(
             clip,
             model={{ToModelId(model)}},
-            fps_num=num * factor,
-            fps_den=den,
+            fps_num=num * factor_num,
+            fps_den=den * factor_den,
             sc=True,
             gpu_id={{gpuId}},
             gpu_thread=2)

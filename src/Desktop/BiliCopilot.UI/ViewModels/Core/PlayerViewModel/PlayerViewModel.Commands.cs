@@ -890,7 +890,8 @@ public sealed partial class PlayerViewModel
     private async Task ChangeFrameInterpolationModeAsync(FrameInterpolationMode mode)
     {
         FrameInterpolation = mode;
-        await ApplyFrameInterpolationAsync(mode);
+        PersistEnhancement(SettingNames.FrameInterpolation, mode);
+        await ApplyFrameInterpolationAsync(mode, persistApplied: true);
     }
 
     /// <summary>
@@ -905,8 +906,9 @@ public sealed partial class PlayerViewModel
     /// </para>
     /// </summary>
     /// <param name="mode">目标模式.</param>
+    /// <param name="persistApplied">是否将本次结果持久化写入本地设置.</param>
     /// <returns>任务.</returns>
-    private async Task ApplyFrameInterpolationAsync(FrameInterpolationMode mode)
+    private async Task ApplyFrameInterpolationAsync(FrameInterpolationMode mode, bool persistApplied = false)
     {
         if (Client is null)
         {
@@ -915,16 +917,24 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        // 源已经是 60 帧上下时不给补帧：菜单藏了，设置里可能还留着 RIFE，这里兜底.
-        if (mode == FrameInterpolationMode.Rife)
+        // 源已经是 60 帧及以上时自动关闭帧插值；不覆盖 SettingNames.FrameInterpolation，
+        // 等切回低于 60 帧的视频时自动恢复用户之前的设置。
+        if (mode != FrameInterpolationMode.Off)
         {
             var detectedFps = Services.VideoFrameRateProbe.ReadSourceFps();
             if (Services.FrameInterpolationLimits.ShouldHideMenu(detectedFps))
             {
-                Window?.ShowTip($"源视频 {detectedFps:0.##} fps 不需要补帧，已保持关闭", InfoType.Information);
-
+                Window?.ShowTip($"源视频 {detectedFps:0.##} fps 已达高帧率，已自动关闭帧插值（低于 60 帧时自动恢复）", InfoType.Information);
+                _lastInterpolationSignature = null;
+                await Services.FrameInterpolationService.ApplyAsync(
+                    Client,
+                    FrameInterpolationMode.Off,
+                    FrameInterpolationFactor,
+                    FrameInterpolationModel,
+                    FrameInterpolationGpu,
+                    FrameInterpolationPreScale,
+                    logger);
                 FrameInterpolation = FrameInterpolationMode.Off;
-                PersistEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
                 return;
             }
         }
@@ -945,7 +955,10 @@ public sealed partial class PlayerViewModel
         {
             var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, FrameInterpolationModel, FrameInterpolationGpu, FrameInterpolationPreScale, logger);
                 FrameInterpolation = applied;
-                PersistEnhancement(SettingNames.FrameInterpolation, applied);
+                if (persistApplied || applied != mode)
+                {
+                    PersistEnhancement(SettingNames.FrameInterpolation, applied);
+                }
 
                 if (applied == mode)
                 {

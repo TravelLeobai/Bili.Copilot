@@ -518,6 +518,7 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             }
         }
 
+        UpdateFrameInterpolationGpuLabels();
         foreach (var item in FrameInterpolationGpuItem.Items.OfType<RadioMenuFlyoutItem>())
         {
             var tag = item.Tag.ToString();
@@ -705,15 +706,49 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             ? Visibility.Collapsed
             : Visibility.Visible;
 
-        // 源帧率拿不到时（首帧前）按「只给 2×」处理，避免菜单闪一下全可见再收回去.
+        // 源帧率拿不到时（首帧前）按「只给 1.5× / 2×」处理，避免菜单闪一下全可见再收回去.
+        FrameInterpolationX15Item.Visibility = allowed.Contains(FrameInterpolationFactor.X1_5) ? Visibility.Visible : Visibility.Collapsed;
         FrameInterpolationX2Item.Visibility = allowed.Contains(FrameInterpolationFactor.X2) ? Visibility.Visible : Visibility.Collapsed;
         FrameInterpolationX3Item.Visibility = allowed.Contains(FrameInterpolationFactor.X3) ? Visibility.Visible : Visibility.Collapsed;
         FrameInterpolationX4Item.Visibility = Visibility.Collapsed;
 
         if (fps > 0)
         {
+            FrameInterpolationX15Item.Text = $"插 0.5 倍（×1.5，{fps:0.##}→{fps * 1.5:0.#}）";
             FrameInterpolationX2Item.Text = $"插一倍（×2，{fps:0.##}→{fps * 2:0.#}）";
             FrameInterpolationX3Item.Text = $"插两倍（×3，{fps:0.##}→{fps * 3:0.#}）";
+        }
+    }
+
+    private void UpdateFrameInterpolationGpuLabels()
+    {
+        try
+        {
+            var gpus = Toolkits.AppToolkit.GetGpuNames();
+            if (gpus is null || gpus.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var item in FrameInterpolationGpuItem.Items.OfType<RadioMenuFlyoutItem>())
+            {
+                if (int.TryParse(item.Tag?.ToString(), out var index))
+                {
+                    if (index >= 0 && index < gpus.Count)
+                    {
+                        item.Text = $"设备 {index}：{gpus[index]}";
+                        item.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        item.Visibility = Visibility.Collapsed;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 枚举失败时保留默认文案，不阻塞菜单展开.
         }
     }
 }

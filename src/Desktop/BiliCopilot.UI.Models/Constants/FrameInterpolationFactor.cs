@@ -8,6 +8,11 @@ namespace BiliCopilot.UI.Models.Constants;
 public enum FrameInterpolationFactor
 {
     /// <summary>
+    /// 插 0.5 倍：输出帧数 ×1.5（如 24fps → 36fps，30fps → 45fps）.
+    /// </summary>
+    X1_5,
+
+    /// <summary>
     /// 插一倍：每两帧之间插 1 帧，输出帧数 ×2（30fps → 60fps）.
     /// </summary>
     X2,

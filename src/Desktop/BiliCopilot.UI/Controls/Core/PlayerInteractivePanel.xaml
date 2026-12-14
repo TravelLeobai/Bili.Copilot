@@ -186,24 +186,31 @@
                         GroupName="FrameInterpolationModelGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="Lite"
-                        Text="轻量 v4.25-lite（编号 70）" />
+                        Text="轻量 v4.25-lite（原生 rife_lite / VS 70）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationModelItemClick"
                         GroupName="FrameInterpolationModelGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="Fast"
-                        Text="快速 v4.4-fast（编号 19）" />
+                        Text="快速 v4.4-fast（VS 19；原生同 Lite）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationModelItemClick"
                         GroupName="FrameInterpolationModelGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="Quality"
-                        Text="高质量 v4.24-ensemble（编号 68）" />
+                        Text="高质量标准模型（原生 rife.onnx）" />
                 </MenuFlyoutSubItem>
                 <MenuFlyoutSubItem
                     x:Name="FrameInterpolationFactorItem"
                     Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
                     Text="补帧倍数（RIFE）">
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationFactorItemClick"
+                        GroupName="FrameInterpolationFactorGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="X1_5"
+                        x:Name="FrameInterpolationX15Item"
+                        Text="插 0.5 倍（×1.5，30→45）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationFactorItemClick"
                         GroupName="FrameInterpolationFactorGroup"
