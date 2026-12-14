@@ -66,11 +66,14 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>纹理缓存硬上限：到了就不再新建（宁可本帧少画一条，也不无限吃显存）.</summary>
     private const int HardMaxSprites = 8192;
 
-    /// <summary>文字纹理图集单页尺寸（像素）：所有文字的纹理都拼进这一张，SpriteBatch 才能一次提交.</summary>
-    private const int AtlasPageWidthPixels = 4096;
+    /// <summary>文字纹理图集单页尺寸（像素）；一页 2048² = 16MB 显存，多页扩容.</summary>
+    private const int AtlasPageWidthPixels = 2048;
 
     /// <summary>图集页高度（像素）.</summary>
     private const int AtlasPageHeightPixels = 2048;
+
+    /// <summary>最多几张图集页（6 页 ≈ 96MB 显存，按墨迹尺寸能装下几千条弹幕）.</summary>
+    private const int MaxAtlasPages = 6;
 
     private readonly CanvasAnimatedControl _canvas;
     private readonly object _gate = new();
@@ -96,8 +99,17 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     private float _spriteDpi;
 
-    /// <summary>图集页（文字纹理都拼在这里）；DPI 变化或清缓存时释放重建.</summary>
-    private CanvasRenderTarget? _atlas;
+    /// <summary>图集页（文字纹理按页装箱）；DPI 变化或清缓存时释放重建.</summary>
+    private readonly List<CanvasRenderTarget> _atlases = [];
+
+    /// <summary>当前正在填的图集页下标.</summary>
+    private int _atlasPageIndex;
+
+    /// <summary>因图集放不下而跳过的弹幕条数（累计）.</summary>
+    private long _atlasOverflowCount;
+
+    /// <summary>上一次打 overflow 日志的 Environment.TickCount64.</summary>
+    private long _lastAtlasOverflowLogTick;
 
     /// <summary>图集页的 像素/DIP 换算系数（= dpi / 96）.</summary>
     private float _atlasScale = 1f;
@@ -128,6 +140,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     {
         /// <summary>纹理整张的源矩形（像素）.</summary>
         public required Rect Source { get; init; }
+
+        /// <summary>纹理所在图集页下标.</summary>
+        public required int Page { get; init; }
 
         /// <summary>墨迹相对文字布局原点的偏移 X（DIP）：贴图落点要减掉它才能和 DrawTextLayout 对齐.</summary>
         public required float InkX { get; init; }
@@ -264,12 +279,38 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
     }
 
+    private void RecordAtlasOverflowLocked()
+    {
+        _atlasOverflowCount++;
+        var now = Environment.TickCount64;
+        if (now - _lastAtlasOverflowLogTick < 5000)
+        {
+            return;
+        }
+
+        _lastAtlasOverflowLogTick = now;
+        Serilog.Log.Warning(
+            "DANMAKU | native-atlas-overflow skipped={Skipped} pages={Pages} page={Page} penX={PenX:F0} penY={PenY:F0} pageW={PageW:F0} pageH={PageH:F0}",
+            _atlasOverflowCount,
+            _atlases.Count,
+            _atlasPageIndex,
+            _atlasPenX,
+            _atlasPenY,
+            _atlasPageWidth,
+            _atlasPageHeight);
+    }
+
     private void ReleaseSpritesLocked()
     {
         _sprites.Clear();
         Array.Clear(_spriteByItem);
-        _atlas?.Dispose();
-        _atlas = null;
+        foreach (var page in _atlases)
+        {
+            page.Dispose();
+        }
+
+        _atlases.Clear();
+        _atlasPageIndex = 0;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
         _atlasRowHeight = 0f;
@@ -281,16 +322,32 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private void EnsureAtlasLocked(ICanvasAnimatedControl sender, float dpi)
     {
         var scale = dpi / 96f;
-        if (_atlas is not null && Math.Abs(_atlasScale - scale) < 0.001f)
+        if (_atlases.Count > 0 && Math.Abs(_atlasScale - scale) < 0.001f)
         {
             return;
         }
 
-        _atlas?.Dispose();
+        foreach (var oldPage in _atlases)
+        {
+            oldPage.Dispose();
+        }
+
+        _atlases.Clear();
         _atlasScale = scale;
         _atlasPageWidth = AtlasPageWidthPixels / scale;
         _atlasPageHeight = AtlasPageHeightPixels / scale;
-        _atlas = new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi);
+        _atlasPageIndex = 0;
+        _atlasPenX = 0f;
+        _atlasPenY = 0f;
+        _atlasRowHeight = 0f;
+        _atlases.Add(new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi));
+    }
+
+    /// <summary>加一张新页并把笔移到页首.</summary>
+    private void AddAtlasPageLocked(ICanvasAnimatedControl sender, float dpi)
+    {
+        _atlases.Add(new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi));
+        _atlasPageIndex = _atlases.Count - 1;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
         _atlasRowHeight = 0f;
@@ -299,33 +356,43 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>
     /// 货架装箱：把一块 w×h（DIP）的纹理放到图集页上；放不下返回 false（本帧跳过这条）.
     /// </summary>
-    private bool TryPlaceInAtlasLocked(float width, float height, out float x, out float y)
+    private bool TryPlaceInAtlasLocked(ICanvasAnimatedControl sender, float dpi, float width, float height, out int page, out float x, out float y)
     {
         // 1 DIP 的 gutter，避免相邻纹理线性采样时互相渗色.
         const float gutter = 1f;
-        if (_atlasPenX + width > _atlasPageWidth)
+        while (true)
         {
-            _atlasPenX = 0f;
-            _atlasPenY += _atlasRowHeight + gutter;
-            _atlasRowHeight = 0f;
-        }
+            if (_atlasPenX + width > _atlasPageWidth)
+            {
+                _atlasPenX = 0f;
+                _atlasPenY += _atlasRowHeight + gutter;
+                _atlasRowHeight = 0f;
+            }
 
-        if (_atlasPenY + height > _atlasPageHeight)
-        {
-            x = 0f;
-            y = 0f;
-            return false;
-        }
+            if (_atlasPenY + height <= _atlasPageHeight)
+            {
+                page = _atlasPageIndex;
+                x = _atlasPenX;
+                y = _atlasPenY;
+                _atlasPenX += width + gutter;
+                if (height > _atlasRowHeight)
+                {
+                    _atlasRowHeight = height;
+                }
 
-        x = _atlasPenX;
-        y = _atlasPenY;
-        _atlasPenX += width + gutter;
-        if (height > _atlasRowHeight)
-        {
-            _atlasRowHeight = height;
-        }
+                return true;
+            }
 
-        return true;
+            if (_atlases.Count >= MaxAtlasPages)
+            {
+                page = 0;
+                x = 0f;
+                y = 0f;
+                return false;
+            }
+
+            AddAtlasPageLocked(sender, dpi);
+        }
     }
 
     /// <summary>
@@ -453,16 +520,15 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 return;
             }
 
-            if (_atlas is not null)
+            if (_pending.Count > 0 && _atlases.Count > 0)
             {
-                // 所有纹理都在同一张图集页里 → 一次 SpriteBatch、一份 bitmap，不会「每换一张纹理断一次批」.
+                // 纹理都在少数几张图集页里 → 一个 SpriteBatch，按页分组提交（每页才断一次批）.
                 using (var batch = args.DrawingSession.CreateSpriteBatch())
                 {
-                    var atlas = _atlas;
                     foreach (var (sprite, destination, alpha) in _pending)
                     {
                         // tint 只乘 alpha（RGB 保持 1）：纹理里已按本条的正文色与描边色栅格化过.
-                        batch.DrawFromSpriteSheet(atlas, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                        batch.DrawFromSpriteSheet(_atlases[sprite.Page], destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
                     }
                 }
             }
@@ -528,12 +594,39 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             layout = new CanvasTextLayout(sender, item.Text, format, 4096f, 0f);
 
-            // 用 DrawBounds（文字实际画出来的墨迹区），不能用 LayoutBounds：
-            // NoWrap + requestedWidth=4096 时 LayoutBounds.Width 是「布局盒宽」（≈4096），
-            // 于是每张纹理都被撑成整页宽 → 图集一页只装得下约 72 条（t133 回归的根因）.
-            var bounds = layout.DrawBounds;
-            var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
-            var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
+            // 尺寸用字符区间（GetCharacterRegions）的并集：
+            //  - LayoutBounds 在 NoWrap + requestedWidth=4096 时返回「布局盒宽」≈ 4096（t133 第一次回归）；
+            //  - DrawBounds 实测也偏大（300 条档仍只装 ~105 条，t133 第二次）；
+            // 逐字区间是每个字形实际占的矩形，不受 requestedWidth 影响，结果就是真实墨迹框.
+            var regions = layout.GetCharacterRegions(0, item.Text.Length);
+            var inkLeft = float.MaxValue;
+            var inkTop = float.MaxValue;
+            var inkRight = float.MinValue;
+            var inkBottom = float.MinValue;
+            foreach (var region in regions)
+            {
+                var r = region.LayoutBounds;
+                if (r.Width <= 0 && r.Height <= 0)
+                {
+                    continue;
+                }
+
+                inkLeft = Math.Min(inkLeft, (float)r.X);
+                inkTop = Math.Min(inkTop, (float)r.Y);
+                inkRight = Math.Max(inkRight, (float)(r.X + r.Width));
+                inkBottom = Math.Max(inkBottom, (float)(r.Y + r.Height));
+            }
+
+            if (inkLeft > inkRight || inkTop > inkBottom)
+            {
+                // 没有任何可见字形（空白串/零宽字符）：本帧跳过.
+                return null;
+            }
+
+            var inkX = inkLeft;
+            var inkY = inkTop;
+            var width = Math.Max(1f, (float)Math.Ceiling(inkRight - inkLeft + (2 * outline)));
+            var height = Math.Max(1f, (float)Math.Ceiling(inkBottom - inkTop + (2 * outline)));
 
             EnsureAtlasLocked(sender, dpi);
             if (width > _atlasPageWidth || height > _atlasPageHeight)
@@ -541,18 +634,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 // 单条比整页还大（超长弹幕）：本帧跳过，不能让它把整页挤满.
                 return null;
             }
-            if (_atlas is null || !TryPlaceInAtlasLocked(width, height, out var slotX, out var slotY))
+            if (!TryPlaceInAtlasLocked(sender, dpi, width, height, out var pageIndex, out var slotX, out var slotY))
             {
-                // 图集页满了：不重建整页（重建会把本帧已排队的纹理作废），本帧跳过这一条.
+                // 图集满了（页数到顶）：不重建整页（重建会把本帧已排队的纹理作废），本帧跳过这一条并计数.
+                RecordAtlasOverflowLocked();
                 return null;
             }
 
             var scale = _atlasScale;
-            using (var session = _atlas.CreateDrawingSession())
+            using (var session = _atlases[pageIndex].CreateDrawingSession())
             {
                 // CanvasRenderTarget 的绘制会话不会自动清屏，这里是增量画进页里的（不清整页）.
-                var originX = (float)(-bounds.X + outline) + slotX;
-                var originY = (float)(-bounds.Y + outline) + slotY;
+                var originX = -inkX + outline + slotX;
+                var originY = -inkY + outline + slotY;
                 if (outline > 0f)
                 {
                     session.DrawTextLayout(layout, originX - outline, originY, outlineColor);
@@ -566,9 +660,10 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             var sprite = new SpriteEntry
             {
+                Page = pageIndex,
                 Source = new Rect(slotX * scale, slotY * scale, width * scale, height * scale),
-                InkX = (float)bounds.X,
-                InkY = (float)bounds.Y,
+                InkX = inkX,
+                InkY = inkY,
                 Outline = outline,
                 Width = width,
                 Height = height,
