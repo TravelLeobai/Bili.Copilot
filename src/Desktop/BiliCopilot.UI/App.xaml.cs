@@ -588,6 +588,8 @@ public partial class App : Application
                 File.Delete(seedFile);
             }
 
+            ApplyEnhancementEnvOverrides();
+
             var anime4k = SettingsToolkit.ReadLocalSetting(SettingNames.Anime4KMode, string.Empty);
             var artcnn = SettingsToolkit.ReadLocalSetting(SettingNames.ArtCNNMode, string.Empty);
             var nnedi3 = SettingsToolkit.ReadLocalSetting(SettingNames.Nnedi3Mode, string.Empty);
@@ -606,6 +608,79 @@ public partial class App : Application
         catch (Exception ex)
         {
             Serilog.Log.Warning(ex, "读取播放增强记忆失败");
+        }
+    }
+
+    /// <summary>
+    /// 诊断/自动化入口：菜单点不进去时用环境变量直接预置 RIFE/VSR 场景的播放增强设置（t124 用）.
+    /// 未设变量时零行为差异.
+    /// <para>
+    /// <c>BILICOPILOT_ENHANCE_VSR</c> = <c>x1_5 | x2_0 | x3_0 | x4_0 | none</c>（写 NvidiaVsrScale）;
+    /// <c>BILICOPILOT_ENHANCE_RIFE</c> = <c>rife | mpv | off</c>（写 FrameInterpolation）;
+    /// <c>BILICOPILOT_ENHANCE_RIFE_FACTOR</c> = <c>X1_5 | X2 | X3 | X4</c>（可选，写 FrameInterpolationFactor）.
+    /// </para>
+    /// <para>
+    /// 变量值先过 <see cref="Enum.TryParse{TEnum}(string, bool, out TEnum)"/> 校验（大小写不敏感），
+    /// 值不合法只记一行警告、不覆盖已有设置；写进去的值走的是既有「记住播放增强 → 载入后恢复」链路.
+    /// </para>
+    /// </summary>
+    private static void ApplyEnhancementEnvOverrides()
+    {
+        var vsrRaw = Environment.GetEnvironmentVariable("BILICOPILOT_ENHANCE_VSR");
+        var rifeRaw = Environment.GetEnvironmentVariable("BILICOPILOT_ENHANCE_RIFE");
+        var factorRaw = Environment.GetEnvironmentVariable("BILICOPILOT_ENHANCE_RIFE_FACTOR");
+        if (string.IsNullOrWhiteSpace(vsrRaw) && string.IsNullOrWhiteSpace(rifeRaw) && string.IsNullOrWhiteSpace(factorRaw))
+        {
+            return;
+        }
+
+        if (!SettingsToolkit.ReadLocalSetting(SettingNames.RememberPlaybackEnhancements, true))
+        {
+            //「记住播放增强」关着时，恢复流程先把各项清成 None 再返回：要跑增强场景必须先把记忆打开.
+            SettingsToolkit.WriteLocalSetting(SettingNames.RememberPlaybackEnhancements, true);
+            Serilog.Log.Information("增强环境变量覆盖：已打开「记住播放增强」（原本关闭，恢复流程会直接跳过）");
+        }
+
+        if (!string.IsNullOrWhiteSpace(vsrRaw))
+        {
+            if (Enum.TryParse<VsrScale>(vsrRaw.Trim(), ignoreCase: true, out var vsr))
+            {
+                SettingsToolkit.WriteLocalSetting(SettingNames.NvidiaVsrScale, vsr.ToString());
+            }
+            else
+            {
+                Serilog.Log.Warning(
+                    "增强环境变量覆盖：BILICOPILOT_ENHANCE_VSR={Value} 不是合法档位（x1_5/x2_0/x3_0/x4_0/none），忽略",
+                    vsrRaw);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(rifeRaw))
+        {
+            if (Enum.TryParse<FrameInterpolationMode>(rifeRaw.Trim(), ignoreCase: true, out var mode))
+            {
+                SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolation, mode.ToString());
+            }
+            else
+            {
+                Serilog.Log.Warning(
+                    "增强环境变量覆盖：BILICOPILOT_ENHANCE_RIFE={Value} 不是合法模式（rife/mpv/off），忽略",
+                    rifeRaw);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(factorRaw))
+        {
+            if (Enum.TryParse<FrameInterpolationFactor>(factorRaw.Trim(), ignoreCase: true, out var factor))
+            {
+                SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationFactor, factor.ToString());
+            }
+            else
+            {
+                Serilog.Log.Warning(
+                    "增强环境变量覆盖：BILICOPILOT_ENHANCE_RIFE_FACTOR={Value} 不是合法倍数（X1_5/X2/X3/X4），忽略",
+                    factorRaw);
+            }
         }
     }
 
