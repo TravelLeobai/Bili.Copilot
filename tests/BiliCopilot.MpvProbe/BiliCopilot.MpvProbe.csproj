@@ -25,7 +25,9 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- 探针要读 mpv 日志与属性名，和主工程保持同一套分析器反而添麻烦 -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <NoWarn>$(NoWarn);CS1591;SA1600;CA1031</NoWarn>
+    <!-- t125：探针工程保留三项——CS1591（缺注释）、SA1600（StyleCop 缺文档）、CA1031（吞异常做探测）；
+         严格分析模式可见 -->
+    <NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591;SA1600;CA1031</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

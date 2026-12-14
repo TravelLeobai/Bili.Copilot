@@ -3,7 +3,20 @@
   <PropertyGroup>
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
+	<!-- NU1507：nuget.config 里有 5 个包源（nuget.org + CommunityToolkit 两个 feed + sergio + dotnet9），
+	     中央包管理下这是「源很多」的配置提示，不是代码问题；源数量本轮不动（去掉任一个会改变还原结果）。 -->
 	<NoWarn>$(NoWarn);NU1507</NoWarn>
+    <!-- t125：NuGet 审计告警（NU1900-NU1905）恢复可见，但不作为错误。
+	     理由：它们是「依赖快照有已知漏洞」的外部数据，要修的是依赖版本而不是代码；
+	     一旦作为错误，任何新的上游 advisory 都会让 restore 直接失败（见 Microsoft Learn:
+	     nu1901-nu1904「To prevent audit warnings from being treated as errors...」）。
+	     注意：这不是 NoWarn —— 告警照样打印，只是不拦构建。 -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904;NU1905</WarningsNotAsErrors>
+    <!-- t125：Reactor 自定义分析器（REACTOR_DIALOG_001 28 / REACTOR_THEME_004 12 / REACTOR_THEME_001 2）
+	     本轮不修（要把 ContentDialog.ShowAsync 改成受控 ContentDialog 元素、把内联画刷换成 ThemeRef，
+	     属于 UI 写法重构，超出「配置/依赖/MVVM」范围）；从 NoWarn 移到「可见但不是错误」，
+	     这样每次构建都会看到 42 条，不会再被无声压掉。 -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);REACTOR_DIALOG_001;REACTOR_THEME_001;REACTOR_THEME_004</WarningsNotAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
@@ -25,5 +38,16 @@
 
   <PropertyGroup>
   	<RepoRoot>$([System.IO.Path]::GetDirectoryName($([MSBuild]::GetPathOfFileAbove('.gitignore', '$(MSBuildThisFileDirectory)'))))</RepoRoot>
+  </PropertyGroup>
+
+  <!--
+    t125 严格分析构建配置：`dotnet build src\Bili.Copilot.sln -c Release -p:Platform=x64 -p:BiliStrictAnalysis=true`
+    作用：① 把各工程里的 NoWarn 全部拿掉（那些条目都带 Condition="'$(BiliStrictAnalysis)' != 'true'"）；
+         ② 把 TreatWarningsAsErrors 关掉 —— 严格模式是「看全量告警」，不是「把全量告警当错误」。
+    常规构建（不传该属性）行为不变：NoWarn 生效、TreatWarningsAsErrors=true。
+    开这个开关时请同时把 NoWarn 保持为空（不要在命令行再补 -p:NoWarn）。
+  -->
+  <PropertyGroup Condition="'$(BiliStrictAnalysis)' == 'true'">
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
 </Project>

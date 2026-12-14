@@ -7,7 +7,8 @@
 	<Nullable>enable</Nullable>
     <Features>$(Features);runtime-async=on</Features>
 	<IsAotCompatible>true</IsAotCompatible>
-	<NoWarn>$(NoWarn);CS1591</NoWarn>
+	<!-- t125：只剩「公共成员缺 XML 注释」这一项（CS1591）；严格分析模式可见 -->
+	<NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591</NoWarn>
 	<AssemblyName>BiliCopilot.Visor</AssemblyName>
 	<RootNamespace>BiliCopilot.Visor</RootNamespace>
 	<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
