@@ -2,6 +2,7 @@
 
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using System.Threading.Channels;
 using BiliCopilot.UI.Services.Live;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
@@ -25,6 +26,22 @@ namespace BiliCopilot.UI.ViewModels.Core;
 public sealed partial class PlayerViewModel
 {
     private LiveDanmakuClient? _liveClient;
+
+    /// <summary>
+    /// 直播互动消息的有界队列：WS 接收线程只做非阻塞 <c>TryWrite</c>，UI 线程按批消费。
+    /// <para>容量 512、满时丢最旧：**只装普通互动消息**（弹幕/礼物等可合并的事件）；
+    /// 关键事件（LIVE / PREPARING / ROOM_CHANGE / 人气 / 连接状态 / 错误）不走这条队列，
+    /// 它们直接 <c>queue.TryEnqueue</c>，既不合并也不丢.</para>
+    /// </summary>
+    private readonly Channel<LiveInteractionItem> _liveDanmakuChannel = Channel.CreateBounded<LiveInteractionItem>(
+        new BoundedChannelOptions(512)
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.DropOldest,
+        });
+
+    private CancellationTokenSource? _liveDanmakuPumpCts;
     private LiveRoomDetail? _liveDetail;
     private CancellationTokenSource? _liveCancellationTokenSource;
     private DispatcherQueueTimer? _liveUptimeTimer;
@@ -418,6 +435,7 @@ public sealed partial class PlayerViewModel
     {
         try
         {
+            StartLiveDanmakuPump();
             _liveClient = new LiveDanmakuClient();
             _liveClient.MessageReceived += OnLiveMessageReceived;
             _liveClient.StateChanged += OnLiveStateChanged;
@@ -496,10 +514,111 @@ public sealed partial class PlayerViewModel
                         logger.LogInformation("表情弹幕样本：{Raw}", emoteRaw.Length > 1200 ? emoteRaw[..1200] : emoteRaw);
                     }
 
-                    queue.TryEnqueue(() => AppendLiveInteraction(item));
+                    // 高密度事件：只做非阻塞入队，由 pump 合并成批再上 UI 线程。
+                    // WS 接收回调里绝不 await/阻塞；队列满时丢最旧的普通消息（关键事件不在此列）.
+                    _liveDanmakuChannel.Writer.TryWrite(item);
                 }
 
                 break;
+        }
+    }
+
+    private void StartLiveDanmakuPump()
+    {
+        StopLiveDanmakuPump();
+        var cts = new CancellationTokenSource();
+        _liveDanmakuPumpCts = cts;
+        _ = PumpLiveDanmakuAsync(cts.Token);
+    }
+
+    private void StopLiveDanmakuPump()
+    {
+        try
+        {
+            _liveDanmakuPumpCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已经停过：忽略.
+        }
+        finally
+        {
+            _liveDanmakuPumpCts?.Dispose();
+            _liveDanmakuPumpCts = null;
+        }
+
+        // 上一场的积压别带进下一场.
+        while (_liveDanmakuChannel.Reader.TryRead(out _))
+        {
+        }
+    }
+
+    /// <summary>
+    /// 直播消息批处理泵：等第一条 → 开 30ms 合并窗 → 一次取最多 128 条 → 一次上 UI 线程.
+    /// <para>普通弹幕从「每条一次 Dispatcher enqueue + 一次集合变更」变成「每批一次」，
+    /// 密集房 50~100 条/秒时 UI 线程的调度次数降一个数量级.</para>
+    /// </summary>
+    private async Task PumpLiveDanmakuAsync(CancellationToken token)
+    {
+        var reader = _liveDanmakuChannel.Reader;
+        var batch = new List<LiveInteractionItem>(128);
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (!await reader.WaitToReadAsync(token).ConfigureAwait(false))
+                {
+                    break;
+                }
+
+                // 合并窗：短到肉眼无感（30ms），长到能把同一波消息收进一批.
+                await Task.Delay(30, token).ConfigureAwait(false);
+                batch.Clear();
+                while (batch.Count < 128 && reader.TryRead(out var item))
+                {
+                    batch.Add(item);
+                }
+
+                if (batch.Count == 0)
+                {
+                    continue;
+                }
+
+                var snapshot = batch.ToArray();
+                queue.TryEnqueue(() => AppendLiveInteractionBatch(snapshot));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "直播互动消息批处理泵结束");
+        }
+    }
+
+    private void AppendLiveInteractionBatch(IReadOnlyList<LiveInteractionItem> items)
+    {
+        var added = 0;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (ShouldFilterLiveDanmaku(item))
+            {
+                continue;
+            }
+
+            LiveInteractions.Add(new LiveInteractionViewModel(item));
+            added++;
+        }
+
+        if (added > 0)
+        {
+            var overflow = LiveInteractions.Count - 200;
+            for (var i = 0; i < overflow; i++)
+            {
+                LiveInteractions.RemoveAt(0);
+            }
         }
     }
 
@@ -843,6 +962,7 @@ public sealed partial class PlayerViewModel
             }
 
             _liveUptimeTimer?.Stop();
+            StopLiveDanmakuPump();
         }
         catch (Exception ex)
         {
