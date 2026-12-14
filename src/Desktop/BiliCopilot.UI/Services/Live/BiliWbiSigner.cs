@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -85,8 +86,34 @@ internal static class BiliWbiSigner
         return string.Empty;
     }
 
+    private static readonly SearchValues<char> WbiForbiddenChars = SearchValues.Create("!'()*");
+
     private static string Filter(string value)
-        => string.Concat(value.Where(c => "!'()*".IndexOf(c) < 0));
+    {
+        // 旧写法 string.Concat(value.Where(c => "!'()*".IndexOf(c) < 0))：
+        // 每个参数值都要付一次 LINQ 枚举器 + Concat 分配，而绝大多数值里根本没有禁用字符。
+        // 先 SearchValues<char>.ContainsAny（SIMD）快速判断，未命中直接返回原串（零分配）；
+        // 命中才逐字符过滤.
+        var span = value.AsSpan();
+        if (!span.ContainsAny(WbiForbiddenChars))
+        {
+            return value;
+        }
+
+        Span<char> buffer = value.Length <= 256
+            ? stackalloc char[value.Length]
+            : new char[value.Length];
+        var written = 0;
+        foreach (var c in span)
+        {
+            if (!WbiForbiddenChars.Contains(c))
+            {
+                buffer[written++] = c;
+            }
+        }
+
+        return new string(buffer[..written]);
+    }
 
     /// <summary>
     /// 一次取回 buvid3 与 buvid4（同一个 spi 接口本来就一起给）.
