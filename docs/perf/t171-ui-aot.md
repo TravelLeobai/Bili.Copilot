@@ -90,3 +90,20 @@ aot-trimming 文档：建议设 `CsWinRTAotWarningLevel` 2 过一遍并标 parti
 2. 覆盖/并行进 `D:\dotnet`（SDK 选择是「最新 feature band 优先」，11.0.101 会接管所有构建）——影响面大，需 captain 统筹。
 `RuntimeFrameworkVersion` 不是必需：换成 SDK 11.0.101 即默认 11.0.1；只有在「用 11.0.100 SDK 但指定 11.0.1 runtime pack」时才需要它（且要相应 runtime pack 在 NuGet 缓存里，目前 `microsoft.netcore.app.runtime.win-x64` 缓存只有 9.0.22/9.0.23/10.0.15/11.0.0）。
 本轮未下载/未安装（338 MB 下载 + 换工具链影响其他 agent，留给 captain 决定）。
+
+## 7. t172：装 SDK 11.0.101 到独立目录 + 用 -DotnetPath 重发布（已做，2026-12-15 11:2x–11:5x）
+
+- 下载 `dotnet-sdk-11.0.101-win-x64.zip`（337,986,752 B）→ 解压到 **`D:\dotnet-11.0.101`**（5494 项，91 s）。
+  **`D:\dotnet` 未动**。`D:\dotnet-11.0.101\dotnet.exe --list-sdks` = `11.0.101`；runtime = 11.0.1（NETCore/WindowsDesktop/AspNetCore）。
+- 发布：`pwsh -File tools\build-release.ps1 -SourceRef 2f67bf3 -DotnetPath 'D:\dotnet-11.0.101\dotnet.exe'`
+  → `dist\2f67bf3a5e0e`，sln **0 错误**（3 分 05 秒），payload **1015 文件 / 768,461,345 B（732.9 MB）**，
+  manifest `dotnetSdk=11.0.101`、`publishReadyToRun=True`、原生 dll 254976 B / `5F4D00DA8B4E`（本次构建，主检出已比对）。
+- **runtimeconfig 验证**：`dist\635605420112\payload\BiliCopilot.UI.runtimeconfig.json` → `Microsoft.NETCore.App 11.0.0`；
+  `dist\2f67bf3a5e0e\payload\...` → **`Microsoft.NETCore.App 11.0.1`**（System.Private.CoreLib.dll 里也能搜到 `11.0.1`）。
+  → CVE-2026-128145 对应的是 runtime 11.0.0，self-contained 包里随包的 runtime 已是 11.0.1，**该 CVE 在发布物上消除**。
+- 包大小变化（同一 SHA 2f67bf3 系）：
+  - vs 旧 SDK 11.0.100 **R2R off** 的 `dist\635605420112`（629.8 MB）：+108,028,285 B（+103.0 MB，几乎全是 R2R 的代价，t146 已量 +102.7 MB）。
+  - vs SDK 11.0.100 **R2R on** 的 `E:\temp\t146-r2r\635605420112`（732.6 MB）：**+320,165 B（+0.3 MB）** —— SDK 11.0.101 本身几乎不改变体积。
+  - MSIX 2.6.0.0：**1019 项 / 358,091,881 B（341.5 MB）/ SHA256 `63800cc582e4…`**，allPresent=True；
+    对比上一版 MSIX 2.5.0.0（R2R off，SDK 11.0.100，`dist\635605420112`）：1019 项 / 320,523,528 B（305.7 MB）→ **+37,568,353 B（+35.8 MB）**（R2R 代价）。
+- 未做：`D:\dotnet` 未升（其他 agent 仍用 11.0.100）；下一次正式发布要用 `-DotnetPath D:\dotnet-11.0.101\dotnet.exe` 才会带上 11.0.1。
