@@ -28,7 +28,7 @@ namespace BiliCopilot.UI.Controls.Dialogs;
 /// 设 Width 会破坏居中与窗口缩放跟随，所以这里只覆写 dialog 自己的那两个资源.
 /// </para>
 /// </summary>
-internal sealed class ImageLightboxDialog : ContentDialog
+internal sealed partial class ImageLightboxDialog : ContentDialog
 {
     /// <summary>最小缩放：不允许缩到比视口还小（1x 就是「刚好铺满视口」）.</summary>
     private const double MinZoomFactor = 1d;

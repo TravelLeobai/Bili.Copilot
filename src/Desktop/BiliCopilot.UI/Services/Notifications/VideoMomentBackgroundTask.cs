@@ -28,7 +28,7 @@ namespace BiliCopilot.UI.Services.Notifications;
 // 写全 System.Runtime.InteropServices.Guid：本文件引了 Windows 的头命名空间，
 // 裸 [Guid] 会先撞上 System.Guid 结构体而报 CS0616（"不是特性类"）.
 [System.Runtime.InteropServices.Guid(ClsidString)]
-public sealed class VideoMomentBackgroundTask : IBackgroundTask
+public sealed partial class VideoMomentBackgroundTask : IBackgroundTask
 {
     /// <summary>
     /// 任务 CLSID 字符串（必须与 Package.appxmanifest 的 <c>com:Class Id</c> 逐字一致）.

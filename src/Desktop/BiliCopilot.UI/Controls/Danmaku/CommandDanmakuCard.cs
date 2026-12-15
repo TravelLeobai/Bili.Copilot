@@ -26,7 +26,7 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 /// 这里没有定时器、没有自动触发路径。服务端每投一次都记账，自动提交等于替用户花名额.
 /// </para>
 /// </summary>
-public sealed class CommandDanmakuCard : Grid
+public sealed partial class CommandDanmakuCard : Grid
 {
     private static readonly SolidColorBrush CardBackground = new(Color.FromArgb(0xE6, 0x1B, 0x1B, 0x1F));
     private static readonly SolidColorBrush CardBorderBrush = new(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));

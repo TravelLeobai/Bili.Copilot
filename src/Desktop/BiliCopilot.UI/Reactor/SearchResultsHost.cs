@@ -32,7 +32,7 @@ namespace BiliCopilot.UI.Reactor;
 /// 切回来时再放开 —— 这个开关本来就是给「调整分栏时临时停一下」用的，语义正好吻合.
 /// </para>
 /// </summary>
-public sealed class SearchResultsHost : Grid
+public sealed partial class SearchResultsHost : Grid
 {
     private FrameworkElement? _current;
 

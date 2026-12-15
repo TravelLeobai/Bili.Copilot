@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace BiliCopilot.UI.Services;
@@ -73,16 +74,13 @@ internal static class PlayerLifecycle
                 var take = Math.Min(frames.Length, 6);
                 for (var i = 0; i < take; i++)
                 {
-                    var method = frames[i].GetMethod();
-                    if (method is null)
+                    var frameName = FormatFrame(frames[i]);
+                    if (frameName is null)
                     {
                         continue;
                     }
 
-                    builder.Append(Environment.NewLine).Append("        ← ")
-                        .Append(method.DeclaringType?.Name)
-                        .Append('.')
-                        .Append(method.Name);
+                    builder.Append(Environment.NewLine).Append("        ← ").Append(frameName);
                 }
             }
 
@@ -95,6 +93,21 @@ internal static class PlayerLifecycle
         {
             // 追踪本身失败不影响播放.
         }
+    }
+
+    /// <summary>
+    /// 把一帧格式化成「类型名.方法名」（仅供生命周期诊断日志；方法名不可得时返回 null，调用方跳过该帧）.
+    /// </summary>
+    /// <param name="frame">调用栈里的一帧.</param>
+    /// <returns>格式化后的帧名，或 null.</returns>
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
+        Justification = "仅用于诊断日志：裁剪/AOT 下方法反射元数据可能被裁掉，此时 GetMethod() 返回 null，调用方跳过该帧，不影响播放.")]
+    private static string? FormatFrame(StackFrame frame)
+    {
+        var method = frame.GetMethod();
+        return method is null ? null : $"{method.DeclaringType?.Name}.{method.Name}";
     }
 
     /// <summary>

@@ -15,7 +15,7 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 /// 「顶栏/控制条占多高」推进来就行.
 /// </para>
 /// </summary>
-public sealed class CommandDanmakuPanel : Panel
+public sealed partial class CommandDanmakuPanel : Panel
 {
     private readonly List<CommandDanmakuCard> _cards = [];
 
