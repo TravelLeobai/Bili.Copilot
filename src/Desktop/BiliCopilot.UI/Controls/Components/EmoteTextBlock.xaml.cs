@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
 using BiliCopilot.UI.Controls.Dialogs;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -36,6 +37,15 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
     private static readonly Regex LinkRegex = new(
         @"(?<url>https?://[^\s]+)|(?<![0-9A-Za-z])(?<bv>BV[0-9A-Za-z]{10})|(?<![0-9A-Za-z])(?<av>[aA][vV]\d+)|(?<![0-9A-Za-z])(?<cv>[cC][vV]\d+)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// <see cref="LinkRegex"/> 的候选前缀集合：任何匹配都必须以这里面某个串开头
+    /// （http:// / https:// / BV / a-v 四种大小写 / c-v 四种大小写）.
+    /// 绝大多数评论文本没有链接/编号，ContainsAny 一次（SIMD）跳过整趟正则.
+    /// </summary>
+    private static readonly SearchValues<string> LinkCandidatePrefixes = SearchValues.Create(
+        ["http://", "https://", "BV", "av", "aV", "Av", "AV", "cv", "cV", "Cv", "CV"],
+        StringComparison.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EmoteTextBlock"/> class.
@@ -262,6 +272,14 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
     /// </summary>
     private static void AddTextInlines(Paragraph para, string text)
     {
+        // 评论 / 动态 / 聊天文本绝大多数不含链接或 BV/av/cv 号：先用 SearchValues<string> 做前缀预筛，
+        // 未命中直接整段作为一个 Run，不再进正则引擎（正则对无匹配文本也要逐字符扫 + 维护匹配状态）.
+        if (text.Length == 0 || !text.AsSpan().ContainsAny(LinkCandidatePrefixes))
+        {
+            para.Inlines.Add(new Run { Text = text });
+            return;
+        }
+
         var cursor = 0;
         foreach (Match match in LinkRegex.Matches(text))
         {
