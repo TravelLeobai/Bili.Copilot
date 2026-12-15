@@ -139,7 +139,7 @@ internal readonly record struct MediaProxyWrappedSource(string VideoUrl, string?
 /// </list>
 /// </para>
 /// </summary>
-internal static class MediaBufferProxyBridge
+internal static partial class MediaBufferProxyBridge
 {
     /// <summary>
     /// 环境变量开关（没 UI 时用来试跑；值为 1/true/yes/on 视为开启）.
@@ -880,23 +880,19 @@ internal static class MediaBufferProxyBridge
             return;
         }
 
-        var text = "媒体代理：" + message;
-        switch (level)
+        // 源生成日志：IsEnabled 判断在生成方法里先做，级别关着时既不做 "媒体代理：" 拼接，
+        // 也不分配 LoggerExtensions 的 params object?[]（旧写法两者都要付）.
+        LogProxyMessage(logger, level switch
         {
-            case MediaProxyLogLevel.Warning:
-                logger.LogWarning("{Message}", text);
-                break;
-            case MediaProxyLogLevel.Error:
-                logger.LogError("{Message}", text);
-                break;
-            case MediaProxyLogLevel.Information:
-                logger.LogInformation("{Message}", text);
-                break;
-            default:
-                logger.LogDebug("{Message}", text);
-                break;
-        }
+            MediaProxyLogLevel.Warning => LogLevel.Warning,
+            MediaProxyLogLevel.Error => LogLevel.Error,
+            MediaProxyLogLevel.Information => LogLevel.Information,
+            _ => LogLevel.Debug,
+        }, message);
     }
+
+    [LoggerMessage(Message = "媒体代理：{Message}")]
+    private static partial void LogProxyMessage(ILogger logger, LogLevel level, string message);
 
     /// <summary>
     /// 桥接层的可变状态（放在一个对象里，锁住 <see cref="Gate"/> 访问）.

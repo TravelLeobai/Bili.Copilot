@@ -21,7 +21,7 @@ namespace BiliCopilot.UI.Services.Media;
 /// </list>
 /// </para>
 /// </summary>
-internal sealed class MediaPrefetchScheduler : IDisposable
+internal sealed partial class MediaPrefetchScheduler : IDisposable
 {
     /// <summary>
     /// 一次最多排几张卡进预取计划.
@@ -220,7 +220,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
 
         owner.Gate.Dispose();
         var released = _service?.ReleaseOwner(ownerKey) ?? 0;
-        _logger.LogInformation("预取：页面关闭，取消并释放 owner={Owner}（目标 {Count} 条）", ownerKey, released);
+        LogOwnerReleased(_logger, ownerKey, released);
     }
 
     /// <summary>
@@ -251,11 +251,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                 }
             }
 
-            _logger.LogInformation(
-                "预取：点击 {Bvid} 时已有 {Bytes} 字节缓存（{MiB} MiB）",
-                videoId,
-                bytes,
-                Math.Round(bytes / 1024.0 / 1024.0, 2));
+            LogPlaybackStarting(_logger, videoId, bytes, Math.Round(bytes / 1024.0 / 1024.0, 2));
         }
         catch (Exception ex)
         {
@@ -510,8 +506,8 @@ internal sealed class MediaPrefetchScheduler : IDisposable
             if (wanted.Count != _lastWantedCount)
             {
                 _lastWantedCount = wanted.Count;
-                _logger.LogInformation(
-                    "预取：本轮排入 {Wanted} 张（候选 {Total} 张，上限 {Cap}），每批并发 {Parallel} 张，共 {Batches} 批",
+                LogPlanChanged(
+                    _logger,
                     wanted.Count,
                     candidates.Count,
                     MaxCandidatesPerRun,
@@ -624,16 +620,13 @@ internal sealed class MediaPrefetchScheduler : IDisposable
         if (fetchedBytes <= 0 && entry.TotalFetchedBytes <= 0)
         {
             UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
-            _logger.LogWarning(
-                "预取：{VideoId} 阶段跑完但没拿到字节（目标 {Planned}MiB），角标标记为失败",
-                candidate.VideoId,
-                plannedBytes / 1024 / 1024);
+            LogStageFailed(_logger, candidate.VideoId, plannedBytes / 1024 / 1024);
         }
         else
         {
             UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
-            _logger.LogInformation(
-                "预取：{VideoId} 完成，本轮实得 {Fetched}KiB / 累计 {Total}KiB / 目标 {Planned}KiB（阶段上限 {Seconds}s）",
+            LogCandidateDone(
+                _logger,
                 candidate.VideoId,
                 fetchedBytes / 1024,
                 entry.TotalFetchedBytes / 1024,
@@ -689,11 +682,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                 entry.AudioTarget = service.RegisterTarget(result.AudioSource, result.AudioInfo);
             }
 
-            _logger.LogDebug(
-                "预取：目标登记 {VideoId}（qn={Quality}，{HasAudio}）",
-                candidate.VideoId,
-                result.Quality,
-                entry.AudioTarget is not null);
+            LogTargetRegistered(_logger, candidate.VideoId, result.Quality, entry.AudioTarget is not null);
         }
         catch (OperationCanceledException)
         {
@@ -740,10 +729,7 @@ internal sealed class MediaPrefetchScheduler : IDisposable
                 service.ReleaseTarget(entry.AudioTarget);
             }
 
-            _logger.LogDebug(
-                "预取：脱离视口超过 {Retention}s，释放 {VideoId}",
-                retention.TotalSeconds,
-                entry.Candidate.VideoId);
+            LogEvicted(_logger, retention.TotalSeconds, entry.Candidate.VideoId);
         }
     }
 
@@ -810,23 +796,39 @@ internal sealed class MediaPrefetchScheduler : IDisposable
     }
 
     private void LogFromPrefetch(MediaProxyLogLevel level, string message)
-    {
-        switch (level)
+        => LogPrefetchMessage(_logger, level switch
         {
-            case MediaProxyLogLevel.Warning:
-                _logger.LogWarning("{Message}", message);
-                break;
-            case MediaProxyLogLevel.Error:
-                _logger.LogError("{Message}", message);
-                break;
-            case MediaProxyLogLevel.Information:
-                _logger.LogInformation("{Message}", message);
-                break;
-            default:
-                _logger.LogDebug("{Message}", message);
-                break;
-        }
-    }
+            MediaProxyLogLevel.Warning => LogLevel.Warning,
+            MediaProxyLogLevel.Error => LogLevel.Error,
+            MediaProxyLogLevel.Information => LogLevel.Information,
+            _ => LogLevel.Debug,
+        }, message);
+
+    // 源生成日志（LoggerMessage）：高频调用点的值类型实参不再逐次装箱/建 params 数组，
+    // 级别关闭时（例如默认关闭的 Debug）IsEnabled 判断在生成代码里先返回，连对象都不分配.
+    [LoggerMessage(Message = "预取：页面关闭，取消并释放 owner={Owner}（目标 {Count} 条）")]
+    private static partial void LogOwnerReleased(ILogger logger, string owner, int count);
+
+    [LoggerMessage(Message = "预取：点击 {Bvid} 时已有 {Bytes} 字节缓存（{MiB} MiB）")]
+    private static partial void LogPlaybackStarting(ILogger logger, string bvid, long bytes, double mib);
+
+    [LoggerMessage(Message = "预取：本轮排入 {Wanted} 张（候选 {Total} 张，上限 {Cap}），每批并发 {Parallel} 张，共 {Batches} 批")]
+    private static partial void LogPlanChanged(ILogger logger, int wanted, int total, int cap, int parallel, int batches);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "预取：{VideoId} 阶段跑完但没拿到字节（目标 {Planned}MiB），角标标记为失败")]
+    private static partial void LogStageFailed(ILogger logger, string videoId, long planned);
+
+    [LoggerMessage(Message = "预取：{VideoId} 完成，本轮实得 {Fetched}KiB / 累计 {Total}KiB / 目标 {Planned}KiB（阶段上限 {Seconds}s）")]
+    private static partial void LogCandidateDone(ILogger logger, string videoId, long fetched, long total, long planned, int seconds);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "预取：目标登记 {VideoId}（qn={Quality}，{HasAudio}）")]
+    private static partial void LogTargetRegistered(ILogger logger, string videoId, int quality, bool hasAudio);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "预取：脱离视口超过 {Retention}s，释放 {VideoId}")]
+    private static partial void LogEvicted(ILogger logger, double retention, string videoId);
+
+    [LoggerMessage(Message = "{Message}")]
+    private static partial void LogPrefetchMessage(ILogger logger, LogLevel level, string message);
 
     /// <summary>
     /// 一个页面的调度状态.
