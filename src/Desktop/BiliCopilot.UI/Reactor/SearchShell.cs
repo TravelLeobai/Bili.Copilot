@@ -93,6 +93,12 @@ public sealed class SearchShell : Component
             },
             Array.Empty<object>());
 
+        // 重试回调用 UseCallback 稳定引用：搜索页每次重渲染（关键词/加载态/选中分区变化）
+        // 不再给错误态按钮新建一个闭包委托；命令与关键词在回调执行时从 viewModel 读取.
+        var retrySearch = UseCallback(
+            () => viewModel.SearchCommand.Execute(viewModel.Keyword),
+            viewModel);
+
         CloseLingeringSuggestions();
 
         var sections = viewModel.Sections ?? [];
@@ -172,7 +178,7 @@ public sealed class SearchShell : Component
             BuildKeywordTitle(keyword).Grid(row: 1, column: 0),
             tabs.Grid(row: 2, column: 0),
             ViewLaterShell.Divider().Grid(row: 3, column: 0),
-            BuildContentArea(viewModel, keyword, isSearching, hasError, hasSection).Grid(row: 4, column: 0))
+            BuildContentArea(viewModel, keyword, isSearching, hasError, hasSection, retrySearch).Grid(row: 4, column: 0))
             .WithKey("search-shell");
     }
 
@@ -205,10 +211,9 @@ public sealed class SearchShell : Component
         string keyword,
         bool isSearching,
         bool hasError,
-        bool hasSection)
+        bool hasSection,
+        Action retrySearch)
     {
-        void Retry() => viewModel.SearchCommand.Execute(viewModel.Keyword);
-
         var emptyDescription = string.IsNullOrWhiteSpace(keyword)
             ? ResourceToolkit.GetLocalizedString(StringNames.SearchTip)
             : ResourceToolkit.GetLocalizedString(StringNames.NoSpecificData);
@@ -224,7 +229,7 @@ public sealed class SearchShell : Component
                 .IsVisible(isSearching)
                 .WithKey("search-state-loading")
                 .Grid(row: 0, column: 0),
-            SearchStateViews.Error(ResourceToolkit.GetLocalizedString(StringNames.NetworkError), Retry)
+            SearchStateViews.Error(ResourceToolkit.GetLocalizedString(StringNames.NetworkError), retrySearch)
                 .IsVisible(hasError && !isSearching)
                 .WithKey("search-state-error")
                 .Grid(row: 0, column: 0),

@@ -384,6 +384,13 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
             var isSelected = props.IsSelected;
             var (isHovered, setIsHovered) = UseState(false);
 
+            // 选中动作回调稳定化（UseCallback）：悬停/选中重渲染时复用同一个委托，
+            // 点击与回车/空格两条路径共用，不再每次 Render 新建闭包.
+            var select = UseCallback(
+                () => viewModel.SelectSectionCommand.Execute(section),
+                viewModel,
+                section);
+
             // 行底 1px 细线：ui-design.md 的「细线撑网格」——列表行用分隔线，不是每行一张卡.
             // 细线在 Border 内底对齐，跟着行一起被点击/悬停覆盖.
             // 列：[Star]；行：[Star, Px(1)]——首行必须是 Star，才能吸收 MinHeight(40) 多出来的高度、
@@ -419,11 +426,11 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
                 {
                     if (e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
                     {
-                        viewModel.SelectSectionCommand.Execute(section);
+                        select();
                         e.Handled = true;
                     }
                 })
-                .OnTapped((_, _) => viewModel.SelectSectionCommand.Execute(section))
+                .OnTapped((_, _) => select())
                 .OnPointerEntered((_, _) => setIsHovered(true))
                 .OnPointerExited((_, _) => setIsHovered(false));
         }

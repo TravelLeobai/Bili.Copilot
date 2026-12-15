@@ -71,8 +71,6 @@ public sealed class CommentPanel : ReactiveComponentBase
     };
 
     private readonly CommentMainViewModel _viewModel;
-    private int _version;
-    private int _lastReplyVersion;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CommentPanel"/> class.
@@ -89,13 +87,21 @@ public sealed class CommentPanel : ReactiveComponentBase
         var (version, setVersion) = UseState(0);
         _ = version;
 
-        UseEffect(
-            () =>
-            {
-                // 表情包（含装扮表情）首次渲染时拉一次，拿到后重绘评论正文.
-                _ = LoadEmotesAsync(() => setVersion(++_version));
-            },
-            Array.Empty<object>());
+        // 渲染间稳定引用（UseRef，不进字段）：版本号自增与「上次已提示的回复目标版本」.
+        // 持有 Ref 实例而不是组件字段，作用域跟着组件 hook cell 走，卸载后不留引用.
+        var versionCounter = UseRef(0);
+        var lastReplyVersion = UseRef(0);
+
+        // 稳定回调（UseCallback）：卡片工厂/Memo 行都拿同一个委托，不随每次 Render 新生.
+        var refresh = UseCallback(
+            () => setVersion(++versionCounter.Current),
+            setVersion,
+            versionCounter);
+
+        // 表情包（含装扮表情）资源加载交给 UseResource：它负责首次拉取、卸载/依赖变化时取消、
+        // 出错不抛到渲染线程，完成后自动触发一次重渲染（替代原来的 fire-and-forget Effect + 手动 bump）.
+        var emoteResource = UseResource<bool>(LoadEmotesAsync, Array.Empty<object>());
+        _ = emoteResource;
 
         UseEffect(
             () =>
@@ -105,7 +111,7 @@ public sealed class CommentPanel : ReactiveComponentBase
                 // 这条已经覆盖「一批评论到货」；TopItem / IsLoading / IsEmpty 这些标量由上面的
                 // UseObservableTree 覆盖。原来还额外挂了 ListUpdated（每批一次），
                 // 和这两条叠在一起，一批评论最多触发 3 次重渲染 —— 去掉它，留一条能覆盖 Items 的路.
-                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
+                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++versionCounter.Current);
                 viewModel.Comments.CollectionChanged += OnCollectionChanged;
                 return () => viewModel.Comments.CollectionChanged -= OnCollectionChanged;
             },
@@ -120,13 +126,13 @@ public sealed class CommentPanel : ReactiveComponentBase
                     return () => { };
                 }
 
-                void OnChanged(object? sender, EventArgs e) => setVersion(++_version);
-                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
+                void OnChanged(object? sender, EventArgs e) => setVersion(++versionCounter.Current);
+                void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++versionCounter.Current);
                 void OnDetailProperty(object? sender, PropertyChangedEventArgs e)
                 {
                     if (string.IsNullOrEmpty(e.PropertyName) || DetailProperties.Contains(e.PropertyName))
                     {
-                        setVersion(++_version);
+                        setVersion(++versionCounter.Current);
                     }
                 }
 
@@ -161,7 +167,7 @@ public sealed class CommentPanel : ReactiveComponentBase
                     // Memo(key, factory)：VirtualList 容器回收时按 key 命中 LRU 缓存的旧元素，
                     // 跳过整张卡片的重新构建与 diff（REACTOR 文档的 keyed row cache）.
                     // 修饰符必须写在 factory 返回值上，不能挂在 Memo 外层，否则缓存失效.
-                    return Memo(key, () => CreateCard(item, null, false, key, () => setVersion(++_version))
+                    return Memo(key, () => CreateCard(item, null, false, key, refresh)
                         .Margin(12, index == 0 ? 14 : 4, 12, 4));
                 },
                 index => index == 0 ? "detail-main" : $"reply-{index}-{replyItems[index].Data.Id}",
@@ -245,8 +251,6 @@ public sealed class CommentPanel : ReactiveComponentBase
                 .Grid(row: 0, column: 1))
             .Padding(16, 2, 16, 2);
 
-        void Refresh() => setVersion(++_version);
-
         // 置顶 + 普通评论拼成一个序列，交给 VirtualList 做真虚拟化（滚出屏幕的卡片会被回收）
         var listItems = new List<(CommentItemViewModel Data, ICommand? ShowMore)>();
         if (viewModel.TopItem is not null)
@@ -279,7 +283,7 @@ public sealed class CommentPanel : ReactiveComponentBase
                 // （面板顶 padding 12 + 顶栏自身 2 = 14；这边是顶栏底 padding 2 + 卡片 12）.
                 // Memo(key, factory) 让滚出再滚回的卡片直接复用上次构建的元素，不重建 XAML 宿主.
                 var key = KeyOf(index);
-                return Memo(key, () => CreateCard(item.Data, item.ShowMore, true, key, Refresh)
+                return Memo(key, () => CreateCard(item.Data, item.ShowMore, true, key, refresh)
                     .Margin(12, index == 0 ? 14 : 4, 12, 4));
             },
             KeyOf,
@@ -317,9 +321,9 @@ public sealed class CommentPanel : ReactiveComponentBase
 
                 // 每次点回复按钮（版本号 +1）就把「@某人 」直接写进输入框并抢焦点：
                 // 只看输入框上方的小字提示太不明显，用户会以为按钮没反应.
-                if (viewModel.ReplyTargetVersion != _lastReplyVersion)
+                if (viewModel.ReplyTargetVersion != lastReplyVersion.Current)
                 {
-                    _lastReplyVersion = viewModel.ReplyTargetVersion;
+                    lastReplyVersion.Current = viewModel.ReplyTargetVersion;
                     if (!string.IsNullOrEmpty(viewModel.ReplyTarget))
                     {
                         box.Text = $"@{viewModel.ReplyTarget} ";
@@ -576,13 +580,14 @@ public sealed class CommentPanel : ReactiveComponentBase
     /// <summary>
     /// 拉一次表情面板；拿到之后触发重绘，把 [名字] 换成图.
     /// </summary>
-    private static async Task LoadEmotesAsync(Action refresh)
+    private static async Task<bool> LoadEmotesAsync(CancellationToken cancellationToken)
     {
         if (BiliEmoteService.IsReady)
         {
-            return;
+            return true;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
             var cookie = GlobalDependencies.Kernel
@@ -590,15 +595,22 @@ public sealed class CommentPanel : ReactiveComponentBase
                 ?.GetCookieString() ?? string.Empty;
             var logger = GlobalDependencies.Kernel.Get<Microsoft.Extensions.Logging.ILogger<CommentPanel>>();
             await BiliEmoteService.EnsureLoadedAsync(cookie, logger).ConfigureAwait(false);
-            refresh();
+            cancellationToken.ThrowIfCancellationRequested();
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // UseResource 在卸载/依赖变化时取消：让取消保持取消语义，不记成加载失败.
+            throw;
         }
         catch (Exception ex)
         {
-            // 表情拉不到不影响评论正文显示.
+            // 表情拉不到不影响评论正文显示（UseResource 会以 Error 状态触发一次重渲染，渲染侧仍按 IsReady 判断）.
             Microsoft.Extensions.Logging.LoggerExtensions.LogDebug(
                 GlobalDependencies.Kernel.Get<Microsoft.Extensions.Logging.ILogger<CommentPanel>>(),
                 ex,
                 "评论表情加载失败");
+            return false;
         }
     }
 

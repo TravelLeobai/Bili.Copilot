@@ -11,6 +11,7 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Reactor.Hooks;
+using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -27,7 +28,7 @@ namespace BiliCopilot.UI.Reactor;
 /// </summary>
 public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
 {
-    private ScrollView? _interactionScrollView;
+    private ElementRef<ScrollView>? _scrollRef;
     private int _lastLoggedRowCount = -1;
     private int _contextMenuOpenCount;
 
@@ -88,6 +89,11 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         var (version, setVersion) = UseState(0);
         _ = version;
 
+        // 滚动句柄用 UseElementRef：稳定实例跨渲染复用，配合 .Ref(...) 由 reconciler 在挂载/卸载时维护 Current，
+        // 不再用 OnUnmountAdd + 字段手工置空（卸载后不留陈旧控件引用）.
+        var scrollRef = this.UseElementRef<ScrollView>();
+        _scrollRef = scrollRef;
+
         UseEffect(
             () =>
             {
@@ -137,21 +143,11 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             },
             Array.Empty<object>());
 
-        // 主题切换时行的画刷要重解析：把它作为 MemoCells 的依赖，换主题整批重建.
-        // hook 必须直接写在 Render 里（REACTOR_HOOKS_005）：按条目实例做稳定 Key，
-        // 新弹幕只构建新增的那一行，其余行元素引用直接复用.
+        // 主题切换时行的画刷要重解析：UseColorScheme 让组件跟随主题，BuildContent 里的 Memo key 带主题.
         var colorScheme = UseColorScheme();
-        var cellsWatch = System.Diagnostics.Stopwatch.StartNew();
-        var liveCells = this.UseMemoCellsByKey(
-            SnapshotLiveItems(vm),
-            static item => item,
-            BuildLiveCell,
-            vm.LivePanelTab,
-            colorScheme);
-        cellsWatch.Stop();
         var header = BuildHeader(vm);
         var tabs = BuildTabs(vm);
-        var list = BuildContent(vm, liveCells, cellsWatch.Elapsed.TotalMilliseconds);
+        var list = BuildContent(vm, scrollRef, colorScheme);
         var footer = BuildFooter(vm);
 
         return Grid(
@@ -324,9 +320,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     }
 
     /// <summary>
-    /// MemoCells 的单元构建器（方法组传入，不闭包捕获任何局部量）.
-    /// 三条选项卡的条目类型不同（榜单 / 大航海 / 互动），但共用同一个 hook 槽位，
-    /// 统一由调用方装箱成 <c>object[]</c>，避免切页时泛型状态类型不匹配.
+    /// 行构建器：三条选项卡的条目类型不同（榜单 / 大航海 / 互动），统一装箱成 object 后分派.
     /// </summary>
     private static Element BuildLiveCell(object item, int _) => item switch
     {
@@ -336,46 +330,62 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         _ => TextBlock(string.Empty),
     };
 
-    private Element BuildContent(PlayerViewModel vm, Element[] cells, double cellsBuildMs)
+    /// <summary>
+    /// ItemsRepeater 的 key 投影（字符串）：沿用各行元素原来的业务 key，保证同一行跨渲染/回收是同一身份.
+    /// </summary>
+    private static string LiveItemKey(object item) => item switch
     {
-        // 列表会被频繁重建（每条新弹幕、每次滚动都会走一遍），全量打日志会淹掉文件，
-        // 只在条数变化时记一条，够对比就行. cellsBuildMs 是 Render 里 MemoCells 那一步的耗时.
-        if (cells.Length != _lastLoggedRowCount)
+        LiveRankItemViewModel rank => "live-rank-" + rank.Rank,
+        LiveGuardItemViewModel guard => "live-guard-" + guard.UserName,
+        LiveInteractionViewModel interaction => "live-msg-" + interaction.GetHashCode(),
+        _ => string.Empty,
+    };
+
+    private Element BuildContent(PlayerViewModel vm, ElementRef<ScrollView> scrollRef, object colorScheme)
+    {
+        var items = SnapshotLiveItems(vm);
+
+        // ItemsRepeater 把行的大规模实例化交给 WinUI 虚拟化（只 realize 视口内行），
+        // 外层 ScrollView 保持原来的滚动/到底行为不变；每行再包 Memo(key, factory)：
+        // 容器回收时同一 key 直接复用上次构建的元素，跳过整行重建（VirtualList/LazyVStack 同款 keyed row cache）.
+        // key 含主题：换主题时 key 全变，行按新主题重建.
+        Element content = items.Length > 0
+            ? Border(Microsoft.UI.Reactor.Factories.ItemsRepeater(
+                    items,
+                    LiveItemKey,
+                    (item, index) => Memo((LiveItemKey(item), colorScheme), () => BuildLiveCell(item, index))))
+                .Padding(12, 0, 12, 8)
+            : VStack(0,
+                [
+                    TextBlock(vm.LivePanelTab switch
+                    {
+                        1 => "还没有榜单数据",
+                        2 => "还没有大航海数据",
+                        _ => "等一条弹幕…",
+                    }).FontSize(12).Opacity(0.6).HAlign(HorizontalAlignment.Center).Margin(0, 24, 0, 0),
+                ]).Padding(12, 0, 12, 8);
+
+        // 列表条数只在变化时记一条（全量打日志会淹掉文件）；行现在是按需 realize，不再有「整列重建毫秒」.
+        if (items.Length != _lastLoggedRowCount)
         {
-            _lastLoggedRowCount = cells.Length;
+            _lastLoggedRowCount = items.Length;
             Serilog.Log.Information(
-                "计时[{Group}] 直播弹幕列表构建：{Tab} 页 {Count} 条，{Elapsed:F2} ms",
+                "计时[{Group}] 直播弹幕列表：{Tab} 页 {Count} 条（ItemsRepeater 虚拟化）",
                 App.DeferContextFlyoutEnabled ? "defer" : "baseline",
                 vm.LivePanelTab,
-                cells.Length,
-                cellsBuildMs);
+                items.Length);
         }
 
-        Element[] rows = cells.Length > 0
-            ? cells
-            : [TextBlock(vm.LivePanelTab switch
-            {
-                1 => "还没有榜单数据",
-                2 => "还没有大航海数据",
-                _ => "等一条弹幕…",
-            }).FontSize(12).Opacity(0.6).HAlign(HorizontalAlignment.Center).Margin(0, 24, 0, 0)];
-
-        var list = ScrollView(VStack(0, rows).Padding(12, 0, 12, 8))
+        var list = ScrollView(content)
             .Padding(0)
             .VerticalScrollMode(ScrollingScrollMode.Enabled)
+            .Ref(scrollRef)
             .OnMountAdd(element =>
             {
+                // 首次挂载时 ref 可能还没写入，直接拿本次挂载的元素滚到底；之后的更新都走 ElementRef.Current.
                 if (element is ScrollView scroll)
                 {
-                    _interactionScrollView = scroll;
-                    ScrollToLatest();
-                }
-            })
-            .OnUnmountAdd(element =>
-            {
-                if (ReferenceEquals(_interactionScrollView, element))
-                {
-                    _interactionScrollView = null;
+                    ScrollToLatest(scroll);
                 }
             });
 
@@ -431,17 +441,17 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     /// <summary>
     /// 把互动列表滚到最底部（最新一条）.
     /// </summary>
-    private void ScrollToLatest()
+    private void ScrollToLatest(ScrollView? scroll = null)
     {
-        var scroll = _interactionScrollView;
-        if (scroll is null)
+        var target = scroll ?? _scrollRef?.Current;
+        if (target is null)
         {
             return;
         }
 
-        _ = scroll.DispatcherQueue.TryEnqueue(
+        _ = target.DispatcherQueue.TryEnqueue(
             Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-            () => scroll.ScrollTo(0, scroll.ScrollableHeight));
+            () => target.ScrollTo(0, target.ScrollableHeight));
     }
 
     private Element BuildFooter(PlayerViewModel vm)
