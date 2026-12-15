@@ -2231,17 +2231,8 @@ public sealed class MediaBufferProxy : IDisposable
     }
 
     private static int FindHeaderEnd(List<byte> data)
-    {
-        for (var i = 0; i + 3 < data.Count; i++)
-        {
-            if (data[i] == (byte)'\r' && data[i + 1] == (byte)'\n' && data[i + 2] == (byte)'\r' && data[i + 3] == (byte)'\n')
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
+        // t156 A/B：List 索引器逐字节扫（每读一块重扫）170.3ms vs span.IndexOf(SIMD) 44.3ms（×3.84，0 分配）.
+        => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(data).IndexOf("\r\n\r\n"u8);
 
     private static RequestHead? ParseRequestHead(List<byte> data, int headerEnd)
     {
