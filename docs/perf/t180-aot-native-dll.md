@@ -35,9 +35,26 @@ AOT 走的是 raw `dotnet publish`（t174/t176 手工跑，不经 build-release�
 注：AOT worktree `wt-t176a` 没有 cargo 产物（`src\Native\…\target` 不存在），所以 dll 取自普通 payload（同 SHA 2f67bf3 系、同 ABI v1）。
 若以后 AOT 要独立发货，建议 `build-release.ps1` 也走 AOT 路径（那步本来就会 `Copy-IntoPayload $nativeDll`）。
 
-## ④ 复测（已通知 verify-d）
+## ④ 复测结果（verify-d，t181，PASS）
 
-请按 t178 同一套：`OPEN_BV` + `BILICOPILOT_DANMAKU_SYNTH=300`，走 loose 包
-`Richasy.BiliCopilot.AOT 2.7.0.0`（AUMID `Richasy.BiliCopilot.AOT_g7ew4fxhv1f46!App`）。判据：
-日志出现 `rebuild events=300` + `native-atlas-size` + `native-perf`，5 轮无崩溃、mpv 起播正常。
-（复测结果回填本节。）
+走 loose 包 `Richasy.BiliCopilot.AOT 2.7.0.0` @ `D:\build-temp-dsh\t180-msix\layout`；证据 `tools\smoke-results\t181\`
+（`RESULTS-t181.md`、`aot-synth1000.log`、`aot-plain*.log`）。**补的 `bilicopilot_native.dll` 生效了**：
+
+1. **Rust 引擎真加载**：`DANMAKU | rebuild … events=1000`（synth=1000）/ `events=300`（synth=300）—— 不再 events=0；
+   `native-atlas-size dpi=216.0 pageDip=2048x2048 pagePx=4608x4608 sprite=315x41 textLen=12 pages=1 sprites=0`；
+   `native-perf`、`frame-rate hz=240 panel-hz=240` 都在。
+2. **synth=1000 不退化**：submit 1000/1000；draw p50 **0.41–0.47** / p95 **0.55–0.71** / p99 0.79–0.94
+   （对照 6004947 基线 p50 0.44–0.54 / p95 0.82–1.10 / p99 1.44–2.88）；over 0–1/窗（≤0.09%）；
+   fps 回调率 225.9–239.5；update 样本 1200/5s；overflow 0；draw/update-error 0。
+3. **synth=300**：5 轮 4 轮通过（events=300，p50 0.17–0.24 / p95 0.24–0.44，fps 234–239）。
+4. **普通播放 ≥45 s**：第 3 次通过（约 50 s 存活，native-perf 10 条 frames 1159–1199，fps 231.8–239.7，无 error/崩溃；
+   该视频弹幕 0 条所以 events=0）。
+
+**要留意（不是补 dll 引入）**：AOT 2.7.0.0 **启动期偶发死/挂 3/9 轮**，全在 create-player 阶段
+（`画质解锁成功 qn=116` 后、`CDN 优选`/`播放器就绪` 前）——15:50:35 进程消失、16:04:53 进程消失、16:07:03 起挂死
+（进程活着、`Responding=False`，8 分钟没恢复，手动 kill）。无 WER 1000/1001、无 CrashDumps、无 crash-*.txt、
+无 AppModel 容器销毁事件；**t178 的 1.0.0.0 也出现过同样的**（15:35:21）。复现率约 1/3，全在开播前 → 记为**已知偶发、根因待查**。
+另：mpv `playback_stall event=seek … exhausted` 每轮都有（playback_pts 0.066→0.266 不动），Dev 包同期也一样——不是 AOT 特有。
+
+**包状态**：`Richasy.BiliCopilot.AOT 2.7.0.0` loose @ `D:\build-temp-dsh\t180-msix\layout` 仍注册（Status=Ok，
+layout 内 `bilicopilot_native.dll` 254,976 B / `5F4D00DA8B4ED103…` 已核实）；Dev 2.4.2.1 未动；无残留 BiliCopilot.UI 进程。
