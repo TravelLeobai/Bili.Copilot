@@ -334,22 +334,34 @@ try {
         throw ("payload 的 bilicopilot_native.dll 不是本次 cargo 产物：payload=$payloadNativeHash（{0} B），构建=$builtNativeHash（{1} B，{2}）" -f (Get-Item $payloadNative).Length, (Get-Item $nativeDll).Length, $nativeDll)
     }
     $mainNative = Join-Path $repoRoot "src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll"
+    # 与主检出比尺寸的前提：主检出 HEAD == 本次构建的 $sha，且 src/Native 无未提交改动。
+    # 否则主检出那份产物本来就不是这份源码编的（别的任务在改 Rust / 主检出已推进），
+    # 尺寸不同是必然的，不能当陈旧件报错（t146 实测：主检出带未提交的 jump_time.rs = 254976 B，
+    # worktree 按 6356054 编出 251392 B）。此时只保留「payload == 本次构建」这一半硬断言。
+    $mainHead = (git -C $repoRoot rev-parse HEAD 2>$null | Out-String).Trim()
+    $mainNativeDirty = (git -C $repoRoot status --porcelain -- src/Native/ 2>$null | Out-String).Trim()
+    $mainComparable = ($mainHead -eq $sha) -and (-not $mainNativeDirty)
     $mainNativeHash = $null
     if (Test-Path $mainNative) {
         $mainNativeHash = (Get-FileHash $mainNative -Algorithm SHA256).Hash
         if ($mainNativeHash -ne $payloadNativeHash) {
-            # 同尺寸不同哈希 = 跨目录构建（Rust 把构建路径嵌进产物），不是陈旧件；
-            # 尺寸不同 = 真的打了别的构建，直接失败。
-            if ((Get-Item $mainNative).Length -ne (Get-Item $payloadNative).Length) {
+            if (-not $mainComparable) {
+                Write-Warning ("跳过「payload vs 主检出产物」比对：主检出 HEAD={0}（本次构建 {1}），src/Native 未提交改动={2}。payload={3}，主检出={4}" -f $mainHead.Substring(0, [Math]::Min(12, $mainHead.Length)), $sha.Substring(0, 12), ([bool]$mainNativeDirty), $payloadNativeHash.Substring(0, 12), $mainNativeHash.Substring(0, 12))
+            }
+            elseif ((Get-Item $mainNative).Length -ne (Get-Item $payloadNative).Length) {
+                # 同源、干净、却尺寸不同 = 真的打了别的构建，直接失败。
                 throw ("payload 的 bilicopilot_native.dll 与主检出产物尺寸不同：payload={0} B / {1}，主检出={2} B / {3}（{4}）。这是陈旧件，先跑 tools\build-native.ps1" -f (Get-Item $payloadNative).Length, $payloadNativeHash, (Get-Item $mainNative).Length, $mainNativeHash, $mainNative)
             }
-            Write-Warning ("payload 的 bilicopilot_native.dll 与主检出产物同尺寸（{0} B）但哈希不同：payload={1}，主检出={2}。属跨目录构建的路径嵌入差异，不是陈旧件；要逐字节相同请用 -NativeArtifact 指主检出产物。" -f (Get-Item $payloadNative).Length, $payloadNativeHash.Substring(0, 12), $mainNativeHash.Substring(0, 12))
+            else {
+                # 同尺寸不同哈希 = 跨目录构建（Rust 把构建路径嵌进产物），不是陈旧件。
+                Write-Warning ("payload 的 bilicopilot_native.dll 与主检出产物同尺寸（{0} B）但哈希不同：payload={1}，主检出={2}。属跨目录构建的路径嵌入差异，不是陈旧件；要逐字节相同请用 -NativeArtifact 指主检出产物。" -f (Get-Item $payloadNative).Length, $payloadNativeHash.Substring(0, 12), $mainNativeHash.Substring(0, 12))
+            }
         }
     }
     else {
         Write-Warning "主检出没有 $mainNative，跳过「payload vs 主检出产物」这一半比对（只有本次构建自校验）。"
     }
-    Write-Host ("    原生 DLL 指纹：{0} B / {1}（worktree 与主检出一致）" -f (Get-Item $payloadNative).Length, $payloadNativeHash.Substring(0, 12))
+    Write-Host ("    原生 DLL 指纹：{0} B / {1}（本次构建产物；与主检出比对={2}）" -f (Get-Item $payloadNative).Length, $payloadNativeHash.Substring(0, 12), $(if ($mainComparable) { '已比对' } else { '跳过-主检出不对应' }))
 
     # ---------- 7. 校验 ----------
     $warnings = [System.Collections.Generic.List[string]]::new()
