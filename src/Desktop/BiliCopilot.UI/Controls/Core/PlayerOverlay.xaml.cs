@@ -27,6 +27,9 @@ public sealed partial class PlayerOverlay : PlayerControlBase
     /// <summary>挂载探针只报一次：重挂会再走一次 OnControlLoaded，不能把首帧数字刷掉.</summary>
     private bool _mountProbesReported;
 
+    /// <summary>t161：跳过日志浮层当前挂的 ViewModel（换 ViewModel 才重挂 Reactor 组件）.</summary>
+    private BiliCopilot.UI.ViewModels.Core.PlayerViewModel? _adSkipLogViewModel;
+
     public PlayerOverlay()
     {
         InitializeComponent();
@@ -155,6 +158,9 @@ public sealed partial class PlayerOverlay : PlayerControlBase
 
         // 互动弹幕（commandDanmaku）图层跟着播放进度走；与滚动弹幕面板互不干扰.
         AttachCommandDanmaku(ViewModel);
+
+        // t161：跳过日志浮层交给 Reactor 组件（AdSkipLogOverlay），宿主常驻（一次 Mount，不跟随播放重渲染）.
+        EnsureAdSkipLogHost(ViewModel);
         ApplyLiveHeaderAlignment();
         ViewModel.WarningOccurred -= OnWarningOccurred;
         ViewModel.WarningOccurred += OnWarningOccurred;
@@ -162,6 +168,21 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         ViewModel.RequestShowNextTip += OnRequestShowNextTip;
         ViewModel.RequestHideNextTip -= OnRequestHideNextTip;
         ViewModel.RequestHideNextTip += OnRequestHideNextTip;
+    }
+
+    /// <summary>
+    /// 跳过日志浮层（原 XAML ItemsControl）的 Reactor 宿主：只挂一次，ViewModel 换人不换宿主就先释放重建.
+    /// </summary>
+    /// <param name="viewModel">播放器视图模型.</param>
+    private void EnsureAdSkipLogHost(BiliCopilot.UI.ViewModels.Core.PlayerViewModel viewModel)
+    {
+        if (ReferenceEquals(_adSkipLogViewModel, viewModel) && AdSkipLogHost.Content is not null)
+        {
+            return;
+        }
+
+        _adSkipLogViewModel = viewModel;
+        AdSkipLogHost.Mount(new BiliCopilot.UI.Reactor.AdSkipLogOverlay(viewModel));
     }
 
     /// <summary>

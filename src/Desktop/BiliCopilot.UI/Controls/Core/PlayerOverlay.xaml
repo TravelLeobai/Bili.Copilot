@@ -15,6 +15,7 @@
     xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
     xmlns:items="using:BiliCopilot.UI.ViewModels.Items"
     xmlns:local="using:BiliCopilot.UI.Controls.Core"
+    xmlns:reactor="using:Microsoft.UI.Reactor.Hosting"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:models="using:BiliCopilot.UI.Models"
     xmlns:player="using:BiliCopilot.UI.Controls.Player"
@@ -176,28 +177,7 @@
                     ViewModel="{x:Bind ViewModel, Mode=OneWay}"
                     Visibility="{x:Bind local:PlayerOverlay.GetEndPanelVisibility(ViewModel.IsPlaybackEnded, ViewModel.IsLive), Mode=OneWay}" />
                 <!--  跳过日志：贴在跳过按钮上方，新的从下面顶上来，每条自己算两秒  -->
-                <ItemsControl
-                    x:Name="AdSkipLogList"
-                    Margin="24,0,0,214"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom"
-                    IsHitTestVisible="False"
-                    ItemsSource="{x:Bind ViewModel.AdSkipLogs, Mode=OneWay}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="items:AdSkipLogItem">
-                            <Border
-                                Padding="12,6"
-                                Margin="0,4,0,0"
-                                Background="#8C000000"
-                                CornerRadius="14">
-                                <TextBlock
-                                    FontSize="12"
-                                    Foreground="White"
-                                    Text="{x:Bind Text}" />
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <reactor:ReactorHostControl x:Name="AdSkipLogHost" Margin="24,0,0,214" HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False" />
                 <!--  药丸状跳过提示：左下角，命中广告片段时出现，点一下跳到片段末尾  -->
                 <Button
                     x:Name="SkipPromptButton"
