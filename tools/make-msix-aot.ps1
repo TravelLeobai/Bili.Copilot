@@ -8,6 +8,8 @@
       layout = AOT publish 目录（去掉 *.pdb / *.xml）
              + 普通 payload 的 AppxManifest.xml（拿 Identity/依赖/TDF 定义 + 图标声明）
              + 普通 payload 的 Assets\Logo\*（MRT 图标）
+             + bilicopilot_native.dll（t180：Rust 原生库，不是工程项，AOT publish 不带；按
+               -NativeDll → AOT 输出 → 普通 payload → 主检出 target\release 的顺序找，并进必带条目断言）
     清单只动两处：
       - Identity.Name  → -IdentityName（默认 Richasy.BiliCopilot.AOT）
       - Identity.Version → -NewVersion
@@ -32,7 +34,12 @@ param(
     [string]$IdentityName = 'Richasy.BiliCopilot.AOT',
     [string]$OutDir = '',
     [string]$CertThumbprint = 'B1F108E772BF306C1225172A2A3E1AF4F1406830',
-    [string]$SdkBin = ''
+    [string]$SdkBin = '',
+    # Rust 弹幕/区间原生库。它**不是 csproj 工程项**（build-release 用 Copy-IntoPayload 单独塞进 payload，
+    # sync-worktree-assets 只把它拷进 bin），所以 AOT 的 dotnet publish 不会带它 —— t178 就是因此
+    # NativeDanmakuEngine.Probe() DllNotFound → Available=false → 静默回退旧弹幕引擎。
+    # 不给就走候选查找：AOT 输出 → 普通 payload → 主检出 target\release。
+    [string]$NativeDll = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -99,6 +106,25 @@ Get-ChildItem $logoDir -File | ForEach-Object {
     Copy-Item $_.FullName (Join-Path $logoOut $_.Name) -Force; $nLogo++
 }
 
+# ---------- 3b. bilicopilot_native.dll（t180：不是工程项，AOT publish 不带，必须补进来） ----------
+$nativeCandidates = @()
+if ($NativeDll) { $nativeCandidates += $NativeDll }
+$nativeCandidates += (Join-Path $AotPublishDir 'bilicopilot_native.dll')
+$nativeCandidates += (Join-Path $NormalPayloadDir 'bilicopilot_native.dll')
+$nativeCandidates += (Join-Path $repoRoot 'src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll')
+$nativeExists = $false
+foreach ($c in $nativeCandidates) {
+    if ($c -and (Test-Path $c)) { $nativeSource = (Resolve-Path $c).Path; $nativeExists = $true; break }
+}
+if (-not $nativeExists) {
+    throw "找不到 bilicopilot_native.dll（试过：$($nativeCandidates -join '; ')）。AOT publish 不产它 —— 用 -NativeDll 指定，或先跑 tools\build-native.ps1。"
+}
+$nativeWasInAotPublish = Test-Path (Join-Path $AotPublishDir 'bilicopilot_native.dll')
+Copy-Item -LiteralPath $nativeSource (Join-Path $layout 'bilicopilot_native.dll') -Force
+$nativeFile = Get-Item -LiteralPath (Join-Path $layout 'bilicopilot_native.dll')
+$nativeHash = (Get-FileHash -LiteralPath $nativeFile.FullName -Algorithm SHA256).Hash
+Write-Host "==> bilicopilot_native.dll ← $nativeSource（$([math]::Round($nativeFile.Length/1KB,1)) KB / $($nativeHash.Substring(0,12))，AOT publish 自带=$nativeWasInAotPublish）"
+
 # ---------- 4. 清单编辑（只改 Identity.Name / Identity.Version / WinAppRuntime MinVersion） ----------
 Add-Type -AssemblyName System.Xml.Linq
 $manifestPath = Join-Path $layout 'AppxManifest.xml'
@@ -156,7 +182,8 @@ try {
     $entries = @($zip.Entries | ForEach-Object { $_.FullName })
     $required = @('AppxManifest.xml', 'BiliCopilot.UI.exe', 'resources.pri', 'Reactor.pri',
                   'Reactor/Hosting/ReactorApplication.xbf', 'Assets/Logo/Square44x44Logo.scale-100.png',
-                  'Assets/ffmpeg/x64/ffmpeg.exe', 'Assets/libmpv/x64/libmpv-2.dll')
+                  'Assets/ffmpeg/x64/ffmpeg.exe', 'Assets/libmpv/x64/libmpv-2.dll',
+                  'bilicopilot_native.dll')
     $entryResults = foreach ($r in $required) { [pscustomobject]@{ path = $r; present = ($entries -contains $r) } }
     $pdb = @($entries | Where-Object { $_ -like '*.pdb' })
     $coreclr = @($entries | Where-Object { $_ -in 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll' })
@@ -186,6 +213,13 @@ $report = [ordered]@{
     requiredEntries = $entryResults
     pdbEntries = $pdb.Count
     coreclrEntries = $coreclr.Count
+    nativeDll = [ordered]@{
+        path = 'bilicopilot_native.dll'
+        bytes = $nativeFile.Length
+        sha256 = $nativeHash
+        source = $nativeSource
+        wasInAotPublish = $nativeWasInAotPublish
+    }
     certificate = [ordered]@{
         thumbprint = $CertThumbprint
         subject = $cert.Subject
