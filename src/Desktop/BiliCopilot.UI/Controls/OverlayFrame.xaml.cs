@@ -1,4 +1,5 @@
 // Copyright (c) Bili Copilot. All rights reserved.
+using System.Diagnostics.CodeAnalysis;
 
 using BiliCopilot.UI.Pages;
 using BiliCopilot.UI.ViewModels.View;
@@ -80,7 +81,9 @@ public sealed partial class OverlayFrame : LayoutUserControlBase
         }
     }
 
-    public void NavigateTo(Type pageType, object? parameter = null)
+    public void NavigateTo(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type pageType,
+        object? parameter = null)
     {
         if (pageType is null)
         {

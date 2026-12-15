@@ -1,4 +1,5 @@
 // Copyright (c) Bili Copilot. All rights reserved.
+using System.Diagnostics.CodeAnalysis;
 
 using BiliCopilot.UI.Controls;
 using BiliCopilot.UI.Forms;
@@ -66,7 +67,9 @@ public sealed partial class NavigationViewModel : ViewModelBase, INavServiceView
     public ObservableCollection<AppNavigationItemViewModel> FooterItems { get; } = new();
 
     /// <inheritdoc/>
-    public void NavigateTo(Type pageType, object? parameter = null)
+    public void NavigateTo(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type pageType,
+        object? parameter = null)
     {
         if (_navFrame is null)
         {
@@ -120,7 +123,9 @@ public sealed partial class NavigationViewModel : ViewModelBase, INavServiceView
     }
 
     /// <inheritdoc/>
-    public void NavigateToOver(Type pageType, object? parameter = null)
+    public void NavigateToOver(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type pageType,
+        object? parameter = null)
     {
         if (_overFrame is null)
         {
