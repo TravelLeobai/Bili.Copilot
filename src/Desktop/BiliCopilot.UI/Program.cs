@@ -40,6 +40,10 @@ public static class Program
     {
         ComWrappersSupport.InitializeComWrappers();
 
+        // t185：启动期预热（runtime#132352 的 workaround + 我们自己的静态类 cctor）.
+        // 必须在 InitializeComWrappers 之后、Application.Start 之前.
+        WarmUpRuntimeStatics();
+
         // 后台 COM 宿主优先级最高：它没有 UI，也不该去找主实例，更不能被重定向带走。
         if (args is not null
             && args.Any(a => string.Equals(a, BackgroundTaskComServer.ServerArgument, StringComparison.OrdinalIgnoreCase)))
@@ -59,6 +63,47 @@ public static class Program
             SynchronizationContext.SetSynchronizationContext(context);
             _ = new App();
         });
+    }
+
+    /// <summary>
+    /// 启动期预热两件东西（t185）:
+    /// <list type="number">
+    /// <item>runtime#132352 的 workaround：NativeAOT 下 <c>FindReferenceTargetsCallback</c> 的 cctor
+    /// 若在 GC callout（RestrictedCallouts）里懒触发会分配内存 → WinUI 3 随机冻结/死锁。
+    /// 在 <c>InitializeComWrappers()</c> 之后、<c>Application.Start</c> 之前强制跑它的 cctor；
+    /// 类型名随 runtime 版本可能变，拿不到就记一条日志跳过，不抛异常.</item>
+    /// <item><see cref="Services.StartupStaticWarmup"/>（CdnAccelerator/QualityUnlockService 的
+    /// HttpClient）：原来在 <c>[ModuleInitializer]</c> 里，runtime#107699——模块加载期起线程/计时器
+    /// 会重入 InitializeRuntime 死锁——改成在这里显式调一次.</item>
+    /// </list>
+    /// </summary>
+    private static void WarmUpRuntimeStatics()
+    {
+        try
+        {
+            var callbackType = Type.GetType("System.Runtime.InteropServices.FindReferenceTargetsCallback, System.Private.CoreLib");
+            if (callbackType is null)
+            {
+                Serilog.Log.Warning("AOT 预热：找不到 System.Runtime.InteropServices.FindReferenceTargetsCallback（runtime 类型名变了？workaround 跳过）");
+            }
+            else
+            {
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(callbackType.TypeHandle);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "AOT 预热：FindReferenceTargetsCallback 的 cctor 预热失败（忽略）");
+        }
+
+        try
+        {
+            Services.StartupStaticWarmup.Run();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "AOT 预热：StartupStaticWarmup.Run 失败（忽略）");
+        }
     }
 
     /// <summary>

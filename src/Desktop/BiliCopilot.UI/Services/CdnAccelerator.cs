@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -518,15 +517,16 @@ internal static class CdnAccelerator
 }
 
 /// <summary>
-/// 启动期预热：模块加载时先把 <see cref="CdnAccelerator"/> 与 <see cref="QualityUnlockService"/> 的
-/// 静态构造（建 HttpClient）跑掉。.NET 11 的 ref 程序集里没有
-/// <c>EagerStaticClassConstructionAttribute</c>（CS0246），ModuleInitializer 等效做到
-/// 「cctor 不在 ASTA 续体上懒触发」—— NativeAOT 下懒触发 cctor 落在 ASTA 续体上可能 GC 死锁
-/// （dotnet/runtime#121538，t183 调查）.
+/// 启动期预热：把 <see cref="CdnAccelerator"/> 与 <see cref="QualityUnlockService"/> 的
+/// 静态构造（建 HttpClient）先跑掉，cctor 不在 ASTA 续体上懒触发。
+/// <para>
+/// t185 起由 <see cref="Program"/> 在 <c>InitializeComWrappers()</c> 之后、<c>Application.Start</c>
+/// 之前显式调用一次（原来是 <c>[ModuleInitializer]</c>；runtime#107699：模块加载期起线程/计时器
+/// 会重入 InitializeRuntime 死锁，所以移到启动期显式调用）.
+/// </para>
 /// </summary>
 internal static class StartupStaticWarmup
 {
-    [ModuleInitializer]
     internal static void Run()
     {
         _ = CdnAccelerator.KnownProxyServers;
