@@ -796,7 +796,7 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
     }
 
     private void LogFromPrefetch(MediaProxyLogLevel level, string message)
-        => LogPrefetchMessage(_logger, level switch
+        => _logger.Log(level switch
         {
             MediaProxyLogLevel.Warning => LogLevel.Warning,
             MediaProxyLogLevel.Error => LogLevel.Error,
@@ -806,19 +806,19 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
 
     // 源生成日志（LoggerMessage）：高频调用点的值类型实参不再逐次装箱/建 params 数组，
     // 级别关闭时（例如默认关闭的 Debug）IsEnabled 判断在生成代码里先返回，连对象都不分配.
-    [LoggerMessage(Message = "预取：页面关闭，取消并释放 owner={Owner}（目标 {Count} 条）")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "预取：页面关闭，取消并释放 owner={Owner}（目标 {Count} 条）")]
     private static partial void LogOwnerReleased(ILogger logger, string owner, int count);
 
-    [LoggerMessage(Message = "预取：点击 {Bvid} 时已有 {Bytes} 字节缓存（{MiB} MiB）")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "预取：点击 {Bvid} 时已有 {Bytes} 字节缓存（{MiB} MiB）")]
     private static partial void LogPlaybackStarting(ILogger logger, string bvid, long bytes, double mib);
 
-    [LoggerMessage(Message = "预取：本轮排入 {Wanted} 张（候选 {Total} 张，上限 {Cap}），每批并发 {Parallel} 张，共 {Batches} 批")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "预取：本轮排入 {Wanted} 张（候选 {Total} 张，上限 {Cap}），每批并发 {Parallel} 张，共 {Batches} 批")]
     private static partial void LogPlanChanged(ILogger logger, int wanted, int total, int cap, int parallel, int batches);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "预取：{VideoId} 阶段跑完但没拿到字节（目标 {Planned}MiB），角标标记为失败")]
     private static partial void LogStageFailed(ILogger logger, string videoId, long planned);
 
-    [LoggerMessage(Message = "预取：{VideoId} 完成，本轮实得 {Fetched}KiB / 累计 {Total}KiB / 目标 {Planned}KiB（阶段上限 {Seconds}s）")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "预取：{VideoId} 完成，本轮实得 {Fetched}KiB / 累计 {Total}KiB / 目标 {Planned}KiB（阶段上限 {Seconds}s）")]
     private static partial void LogCandidateDone(ILogger logger, string videoId, long fetched, long total, long planned, int seconds);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "预取：目标登记 {VideoId}（qn={Quality}，{HasAudio}）")]
@@ -827,8 +827,6 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
     [LoggerMessage(Level = LogLevel.Debug, Message = "预取：脱离视口超过 {Retention}s，释放 {VideoId}")]
     private static partial void LogEvicted(ILogger logger, double retention, string videoId);
 
-    [LoggerMessage(Message = "{Message}")]
-    private static partial void LogPrefetchMessage(ILogger logger, LogLevel level, string message);
 
     /// <summary>
     /// 一个页面的调度状态.
