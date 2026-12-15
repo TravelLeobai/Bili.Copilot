@@ -424,10 +424,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 旧路径用自己 new 的 CanvasAnimatedControl；Reactor 路径等 Win2DAnimatedCanvas 挂载后
         // 通过 .Set(...) 交回来的那个（ActiveCanvas 两路统一）.
         var canvas = _danmakuCanvas ?? _nativeCanvas?.ActiveCanvas;
-        if (canvas is null)
-        {
-            return;
-        }
 
         // 岛环境晚就绪时，借这次同步补挂窗口信号（挂上之后不再重复）.
         TryObserveAppWindow();
@@ -438,6 +434,16 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 所以 <240Hz 的屏不会画出 240 —— 不是「固定 240 再让屏去丢帧」.
         // 下限 MinDanmakuFrameRate（= 60）：24/30Hz 的少见屏保持改动前的固定节奏，不因换屏反而更卡.
         var hz = Math.Max(MinDanmakuFrameRate, Math.Min(panelHz, MaxDanmakuFrameRate));
+
+        // Reactor.Advanced 画布：把它记下的目标帧率交给 Win2DAnimatedCanvas（.TargetFps）+ 已有控制立刻对齐步长，
+        // 否则 Win2DAnimatedCanvas 用自己的默认 60fps（fps 卡 60 的 bug）.
+        _nativeCanvas?.ApplyReactorTargetFps(hz);
+
+        if (canvas is null)
+        {
+            return;
+        }
+
         var period = TimeSpan.FromSeconds(1d / hz);
         var delta = Math.Abs((canvas.TargetElapsedTime - period).TotalMilliseconds);
         if (delta < 0.1)

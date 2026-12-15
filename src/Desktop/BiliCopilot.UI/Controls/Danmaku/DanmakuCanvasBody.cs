@@ -38,10 +38,15 @@ internal sealed class DanmakuCanvasBody : Component
         // preview.17 里 ClearColor / UseSharedDevice 是 init-only 属性，这里按默认值走；
         // 帧步长（TargetElapsedTime）由 .Set(Action<CanvasAnimatedControl>) 拿到底层控制后，交给面板的
         // SyncDanmakuFrameRate 与旧路径同一套逻辑设置（hw = Max(60, Min(panelHz, 240))）.
-        return Win2DAnimatedCanvas(
+        var canvas = Win2DAnimatedCanvas(
             onUpdate: static (args, state) => ((NativeDanmakuCanvas)state!).ReactorUpdateHandler?.Invoke(args),
             onDraw: static (session, args, state) => ((NativeDanmakuCanvas)state!).DrawFromReactor(session, args),
             drawState: _owner)
             .Set(_owner.AttachReactorControl);
+
+        // 目标帧率：面板 SyncDanmakuFrameRate 算出的 hz（Max(60, Min(panelHz, 240))）经 .TargetFps 交给 Reactor；
+        // 未设时保持 Reactor 默认（60），与旧路径未设步长前的行为一致.
+        var fps = _owner.ReactorTargetFps;
+        return fps > 0 ? canvas.TargetFps(fps) : canvas;
     }
 }

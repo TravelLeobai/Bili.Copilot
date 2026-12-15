@@ -80,7 +80,14 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private readonly Microsoft.UI.Reactor.Hosting.ReactorHostControl? _reactorHost;
 
     /// <summary>画布所在显示器的 DPI 缩放（Reactor 路径没有 sender.Dpi 可读，构造时从 XamlRoot 取）.</summary>
-    private readonly double _dpi;
+    /// <summary>窗口 DPI 缩放（1.0 / 1.5 / 2.25 …）：只给 CanvasAnimatedControl.DpiScale 用.</summary>
+    private readonly double _dpiScale;
+
+    /// <summary>96-based DPI（= 96 × 缩放，如 216）：给 Win2D API（CanvasRenderTarget / 纹理测量）用.</summary>
+    private readonly float _dpi;
+
+    /// <summary>Reactor 画布的目标帧率（0 = 未设置）：面板 SyncDanmakuFrameRate 写进来.</summary>
+    private double _reactorTargetFps;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SpriteEntry> _sprites = new(StringComparer.Ordinal);
     private readonly List<(SpriteEntry Sprite, Rect Destination, float Alpha)> _pending = [];
@@ -211,7 +218,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     public NativeDanmakuCanvas(Grid rootGrid, bool useReactorCanvas)
     {
         ArgumentNullException.ThrowIfNull(rootGrid);
-        _dpi = rootGrid.XamlRoot?.RasterizationScale ?? 1.0;
+        _dpiScale = rootGrid.XamlRoot?.RasterizationScale ?? 1.0;
+        _dpi = (float)(96d * _dpiScale);
         rootGrid.Children.Clear();
         if (useReactorCanvas)
         {
@@ -224,7 +232,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         _canvas = new CanvasAnimatedControl
         {
             UseSharedDevice = true,
-            DpiScale = (float)_dpi,
+            DpiScale = (float)_dpiScale,
             ClearColor = Colors.Transparent,
             Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.Transparent),
         };
@@ -604,7 +612,35 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <param name="session">绘图会话.</param>
     /// <param name="args">Win2D 绘制参数.</param>
     internal void DrawFromReactor(CanvasDrawingSession session, CanvasAnimatedDrawEventArgs args)
-        => DrawWith(session, (float)_dpi, args);
+        => DrawWith(session, session.Dpi > 0 ? session.Dpi : _dpi, args);
+
+    /// <summary>
+    /// 面板的 SyncDanmakuFrameRate 算完 hz 后调用：记下目标帧率，并把底层控制的步长立刻对齐
+    /// （Reactor.Advanced 的 Win2DAnimatedCanvas 默认 60fps；不写的话 fps 会卡在 60）.
+    /// </summary>
+    public void ApplyReactorTargetFps(double hz)
+    {
+        if (hz <= 0)
+        {
+            return;
+        }
+
+        _reactorTargetFps = hz;
+        var control = _reactorControl;
+        if (control is null)
+        {
+            return;
+        }
+
+        var period = TimeSpan.FromSeconds(1d / hz);
+        if (Math.Abs((control.TargetElapsedTime - period).TotalMilliseconds) >= 0.1)
+        {
+            control.TargetElapsedTime = period;
+        }
+    }
+
+    /// <summary>Reactor 画布的目标帧率（给 DanmakuCanvasBody 的 .TargetFps 修饰符读）.</summary>
+    internal double ReactorTargetFps => _reactorTargetFps;
 
     private void DrawWith(ICanvasResourceCreator sender, float dpi, CanvasAnimatedDrawEventArgs args)
     {
