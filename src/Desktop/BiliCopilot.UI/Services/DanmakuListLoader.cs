@@ -2,7 +2,6 @@
 
 using System.Globalization;
 using System.Net;
-using System.Xml.Linq;
 
 namespace BiliCopilot.UI.Services;
 
@@ -37,19 +36,147 @@ internal sealed class DanmakuListLoader
             return result;
         }
 
+        // t169：不再 XDocument.Parse —— 整份 XML 建 DOM + 每个 <d> 建 XElement/XAttribute 是这条路径的主要开销，
+        // 这里改成一次 span 扫描：只认 <d ...>text</d>（B 站弹幕 XML 的实际形状），p 属性就地解析、不回写 DOM.
+        // 语义与原实现一致：p 的第 0 段=秒数、第 6 段=uid，属性/文本（实体解码后）为空或 p 不合法则跳过.
         try
         {
-            var document = XDocument.Parse(xml);
-            foreach (var element in document.Descendants("d"))
+            var span = xml.AsSpan();
+            var i = 0;
+            while (true)
             {
-                var attribute = (string?)element.Attribute("p");
-                var content = element.Value?.Trim();
-                if (string.IsNullOrEmpty(attribute) || string.IsNullOrEmpty(content))
+                var open = span[i..].IndexOf("<d", StringComparison.Ordinal);
+                if (open < 0)
+                {
+                    break;
+                }
+
+                open += i;
+                var after = open + 2;
+                if (after >= span.Length || !IsXmlSpace(span[after]))
+                {
+                    // 不是 <d ...>（例如 <data>），继续往后找.
+                    i = after;
+                    continue;
+                }
+
+                // 扫标签里的属性，定位 p="..."；同时找到标签结束的 '>'（引号内的 '>' 不算）.
+                var pStart = -1;
+                var pEnd = -1;
+                var j = after;
+                while (j < span.Length && span[j] != '>')
+                {
+                    if (IsXmlSpace(span[j]) || span[j] == '/')
+                    {
+                        j++;
+                        continue;
+                    }
+
+                    var nameStart = j;
+                    while (j < span.Length && span[j] != '=' && !IsXmlSpace(span[j]) && span[j] != '>' && span[j] != '/')
+                    {
+                        j++;
+                    }
+
+                    var name = span[nameStart..j];
+                    var nameIsP = name.Length == 1 && name[0] == 'p';
+                    while (j < span.Length && IsXmlSpace(span[j]))
+                    {
+                        j++;
+                    }
+
+                    if (j >= span.Length || span[j] != '=')
+                    {
+                        continue;
+                    }
+
+                    j++;
+                    while (j < span.Length && IsXmlSpace(span[j]))
+                    {
+                        j++;
+                    }
+
+                    if (j < span.Length && (span[j] == '"' || span[j] == '\''))
+                    {
+                        var quote = span[j];
+                        j++;
+                        var valueStart = j;
+                        while (j < span.Length && span[j] != quote)
+                        {
+                            j++;
+                        }
+
+                        if (nameIsP)
+                        {
+                            pStart = valueStart;
+                            pEnd = j;
+                        }
+
+                        if (j < span.Length)
+                        {
+                            j++;
+                        }
+                    }
+                    else
+                    {
+                        // 无引号的值（合法 XML 不允许）：跳过直到空白或标签结束.
+                        var valueStart = j;
+                        while (j < span.Length && span[j] != '>' && !IsXmlSpace(span[j]))
+                        {
+                            j++;
+                        }
+
+                        if (nameIsP)
+                        {
+                            pStart = valueStart;
+                            pEnd = j;
+                        }
+                    }
+                }
+
+                if (j >= span.Length)
+                {
+                    // 截断的标签：停止，与 XDocument 抛异常后返回已收集条目等价.
+                    break;
+                }
+
+                var selfClosing = j > after && span[j - 1] == '/';
+                var tagEnd = j;
+                i = tagEnd + 1;
+
+                if (selfClosing || pStart < 0)
                 {
                     continue;
                 }
 
-                if (!TryParseAttribute(attribute, out var uid, out var seconds))
+                var close = span[i..].IndexOf("</d>", StringComparison.Ordinal);
+                if (close < 0)
+                {
+                    continue;
+                }
+
+                close += i;
+                var contentSpan = span[i..close];
+                i = close + 4;
+
+                if (contentSpan.Trim().IsEmpty)
+                {
+                    continue;
+                }
+
+                var attribute = WebUtility.HtmlDecode(span[pStart..pEnd].ToString());
+                if (string.IsNullOrEmpty(attribute))
+                {
+                    continue;
+                }
+
+                var content = WebUtility.HtmlDecode(contentSpan.ToString()).Trim();
+                if (string.IsNullOrEmpty(content))
+                {
+                    continue;
+                }
+
+                if (!TryParseAttribute(attribute.AsSpan(), out var uid, out var seconds))
                 {
                     continue;
                 }
@@ -59,21 +186,24 @@ internal sealed class DanmakuListLoader
         }
         catch (Exception)
         {
+            // 容错口径不变：能解析多少给多少.
             return result;
         }
 
         return result;
     }
 
+    private static bool IsXmlSpace(char c)
+        => c is ' ' or '\t' or '\r' or '\n';
+
     /// <summary>
     /// 解析弹幕 XML 的 <c>p</c> 属性（逗号分隔）：只取第 0 段时间与第 6 段 uid，
     /// 不再 <c>Split(',')</c> 物化整个 string[] 和 7 个子串.
     /// </summary>
-    private static bool TryParseAttribute(string attribute, out string uid, out double seconds)
+    private static bool TryParseAttribute(ReadOnlySpan<char> span, out string uid, out double seconds)
     {
         uid = string.Empty;
         seconds = 0;
-        var span = attribute.AsSpan();
         var comma = span.IndexOf(',');
         if (comma < 0)
         {
