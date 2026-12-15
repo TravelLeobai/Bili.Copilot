@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using Microsoft.Extensions.Logging;
@@ -19,7 +18,7 @@ namespace BiliCopilot.UI.Services;
 /// 逻辑参考 Bilibili Accelerator Lite 用户脚本：识别 PCDN/MCDN 链接，按模式替换主机，
 /// 用候选池实测速度排名优选，卡顿或失败时轮换到下一个节点.
 /// </summary>
-internal static partial class CdnAccelerator
+internal static class CdnAccelerator
 {
     /// <summary>
     /// 下一次排名请求是否强制重新实测（跳过 6 小时缓存）.
@@ -59,9 +58,6 @@ internal static partial class CdnAccelerator
     /// 当前使用的节点发生变化：自动优选换了节点、或用户手动切换.
     /// </summary>
     public static event EventHandler? HostChanged;
-
-    [GeneratedRegex(@"\.mcdn\.bilivideo\.(?:cn|com|net)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex McdnHostRegex();
 
     private static readonly ConcurrentDictionary<string, HostSpeed> Speeds = new();
     private static readonly HttpClient HttpClient = CreateHttpClient();
@@ -161,7 +157,9 @@ internal static partial class CdnAccelerator
         }
 
         var host = uri.Host;
-        var isMcdn = McdnHostRegex().IsMatch(host);
+        // 原 GeneratedRegex(\.mcdn\.bilivideo\.(?:cn|com|net)$) 等价写法：Uri.Host 已规范化，
+        // 直接三个 OrdinalIgnoreCase EndsWith，省掉正则入口与匹配状态.
+        var isMcdn = IsMcdnHost(host);
         var portHeuristic = SettingsToolkit.ReadLocalSetting(SettingNames.CdnFilterPort, true);
         var isIp = IPAddress.TryParse(host, out _);
         var isPcdn =
@@ -180,6 +178,14 @@ internal static partial class CdnAccelerator
             || (rewriteAkamai && host.EndsWith(".akamaized.net", StringComparison.OrdinalIgnoreCase));
 
         return (isMcdn, isPcdn, isSlow);
+    }
+
+    private static bool IsMcdnHost(string host)
+    {
+        var span = host.AsSpan();
+        return span.EndsWith(".mcdn.bilivideo.cn", StringComparison.OrdinalIgnoreCase)
+            || span.EndsWith(".mcdn.bilivideo.com", StringComparison.OrdinalIgnoreCase)
+            || span.EndsWith(".mcdn.bilivideo.net", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
