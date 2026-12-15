@@ -49,18 +49,12 @@ internal sealed class DanmakuListLoader
                     continue;
                 }
 
-                var parts = attribute.Split(',');
-                if (parts.Length < 7)
+                if (!TryParseAttribute(attribute, out var uid, out var seconds))
                 {
                     continue;
                 }
 
-                if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
-                {
-                    continue;
-                }
-
-                result.Add(new DanmakuListEntry(parts[6], content, seconds));
+                result.Add(new DanmakuListEntry(uid, content, seconds));
             }
         }
         catch (Exception)
@@ -69,6 +63,45 @@ internal sealed class DanmakuListLoader
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 解析弹幕 XML 的 <c>p</c> 属性（逗号分隔）：只取第 0 段时间与第 6 段 uid，
+    /// 不再 <c>Split(',')</c> 物化整个 string[] 和 7 个子串.
+    /// </summary>
+    private static bool TryParseAttribute(string attribute, out string uid, out double seconds)
+    {
+        uid = string.Empty;
+        seconds = 0;
+        var span = attribute.AsSpan();
+        var comma = span.IndexOf(',');
+        if (comma < 0)
+        {
+            return false;
+        }
+
+        if (!double.TryParse(span[..comma], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds))
+        {
+            return false;
+        }
+
+        // 需要至少 7 段（6 个逗号）：跳过第 1~5 段，定位到第 6 段.
+        var pos = comma + 1;
+        for (var field = 1; field < 6; field++)
+        {
+            var next = span[pos..].IndexOf(',');
+            if (next < 0)
+            {
+                return false;
+            }
+
+            pos += next + 1;
+        }
+
+        var rest = span[pos..];
+        var end = rest.IndexOf(',');
+        uid = (end < 0 ? rest : rest[..end]).ToString();
+        return true;
     }
 
     private static HttpClient CreateHttpClient()
