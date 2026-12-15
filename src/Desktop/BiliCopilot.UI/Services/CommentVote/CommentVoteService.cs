@@ -53,6 +53,7 @@ internal sealed class CommentVoteService
     private readonly HttpClient _client;
     private readonly TimeSpan _requeryDelay;
     private readonly ILogger<CommentVoteService> _logger;
+    private readonly TimeProvider _time;
     private readonly SemaphoreSlim _detailGate = new(MaxConcurrentDetailRequests, MaxConcurrentDetailRequests);
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, VideoVoteCacheEntry> _videoVoteCache = new(StringComparer.Ordinal);
@@ -64,16 +65,19 @@ internal sealed class CommentVoteService
     /// <param name="handler">HTTP handler（测试用假 handler；正式运行传 null）.</param>
     /// <param name="requeryDelay">投票后重查详情的间隔（测试里传 Zero，免得白等 600ms）.</param>
     /// <param name="logger">日志.</param>
+    /// <param name="timeProvider">时钟（缓存 TTL 用；测试注入假时钟，正式运行传 null 走系统时钟）.</param>
     public CommentVoteService(
         HttpMessageHandler? handler = null,
         TimeSpan? requeryDelay = null,
-        ILogger<CommentVoteService>? logger = null)
+        ILogger<CommentVoteService>? logger = null,
+        TimeProvider? timeProvider = null)
     {
         _client = handler is null
             ? new HttpClient(CreateHandler()) { Timeout = TimeSpan.FromSeconds(12) }
             : new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
         _requeryDelay = requeryDelay ?? DefaultRequeryDelay;
         _logger = logger ?? NullLogger<CommentVoteService>.Instance;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -290,7 +294,7 @@ internal sealed class CommentVoteService
         }
 
         var key = $"{targetType}:{oid}";
-        if (_videoVoteCache.TryGetValue(key, out var cached) && DateTimeOffset.UtcNow - cached.FetchedAt <= VideoVoteCacheLifetime)
+        if (_videoVoteCache.TryGetValue(key, out var cached) && _time.GetUtcNow() - cached.FetchedAt <= VideoVoteCacheLifetime)
         {
             return cached.Vote;
         }
@@ -323,7 +327,7 @@ internal sealed class CommentVoteService
             }
         }
 
-        _videoVoteCache[key] = new VideoVoteCacheEntry(vote, DateTimeOffset.UtcNow);
+        _videoVoteCache[key] = new VideoVoteCacheEntry(vote, _time.GetUtcNow());
         if (vote is not null)
         {
             _logger.LogInformation("视频投票：vote={VoteId} 标题={Title}", vote.Id, vote.Title);
@@ -503,7 +507,7 @@ internal sealed class CommentVoteService
             return false;
         }
 
-        if (DateTimeOffset.UtcNow - entry.FetchedAt > CacheLifetime)
+        if (_time.GetUtcNow() - entry.FetchedAt > CacheLifetime)
         {
             _cache.TryRemove(id, out _);
             return false;
@@ -515,7 +519,7 @@ internal sealed class CommentVoteService
 
     private void Remember(string id, CommentVoteDetail detail)
     {
-        _cache[id] = new CacheEntry(detail, DateTimeOffset.UtcNow);
+        _cache[id] = new CacheEntry(detail, _time.GetUtcNow());
         if (_cache.Count <= MaxCachedDetails)
         {
             return;

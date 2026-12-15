@@ -114,6 +114,29 @@ public class CommentVoteServiceTests
     }
 
     [Fact]
+    public async Task GetDetail_Cache_ExpiresAfterLifetime_WithInjectedClock()
+    {
+        // 3 分钟 TTL 靠 TimeProvider 驱动：测试用假时钟推进，不真等.
+        var handler = new FakeHttpHandler();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var service = new CommentVoteService(handler, TimeSpan.Zero, timeProvider: clock);
+        handler.Enqueue(HttpStatusCode.OK, VoteJson.RealDetail);
+        handler.Enqueue(HttpStatusCode.OK, VoteJson.RealDetail);
+
+        var first = await service.GetDetailAsync("20000000", Cookie, CancellationToken.None);
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var stillCached = await service.GetDetailAsync("20000000", Cookie, CancellationToken.None);
+        Assert.Same(first, stillCached);
+        Assert.Single(handler.Requests);
+
+        clock.Advance(TimeSpan.FromMinutes(1).Add(TimeSpan.FromSeconds(1)));
+        var refreshed = await service.GetDetailAsync("20000000", Cookie, CancellationToken.None);
+        Assert.NotSame(first, refreshed);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
     public async Task GetDetail_SameVoteAtTheSameTime_IsFetchedOnce()
     {
         var (service, handler) = Create();
@@ -352,6 +375,15 @@ public class CommentVoteServiceTests
         Assert.NotNull(again);
         Assert.Equal(3, handler.Requests.Count);
         Assert.Equal(5, again!.ParticipantCount);
+    }
+
+    private sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset _now = start;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan delta) => _now = _now.Add(delta);
     }
 
     private static (CommentVoteService Service, FakeHttpHandler Handler) Create()
