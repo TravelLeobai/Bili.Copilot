@@ -4,6 +4,7 @@ using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Advanced.Win2D;
 using static Microsoft.UI.Reactor.Advanced.Factories;
 
 namespace BiliCopilot.UI.Controls.Danmaku;
@@ -34,9 +35,13 @@ internal sealed class DanmakuCanvasBody : Component
         // preview.17 里 Win2DAnimatedCanvasElement 的 ClearColor / UseSharedDevice 是 init-only 属性，
         // 只能在对象初始值设定项里设；工厂方法返回的实例改不了它们 —— 这里不加，画布用控件默认值
         // （透明背景），真机若发现合成不对再改成 new Win2DAnimatedCanvasElement { ... } 直接构造.
+        // preview.17 里 ClearColor / UseSharedDevice 是 init-only 属性，这里按默认值走；
+        // 帧步长（TargetElapsedTime）由 .Set(Action<CanvasAnimatedControl>) 拿到底层控制后，交给面板的
+        // SyncDanmakuFrameRate 与旧路径同一套逻辑设置（hw = Max(60, Min(panelHz, 240))）.
         return Win2DAnimatedCanvas(
             onUpdate: static (args, state) => ((NativeDanmakuCanvas)state!).ReactorUpdateHandler?.Invoke(args),
             onDraw: static (session, args, state) => ((NativeDanmakuCanvas)state!).DrawFromReactor(session, args),
-            drawState: _owner);
+            drawState: _owner)
+            .Set(_owner.AttachReactorControl);
     }
 }

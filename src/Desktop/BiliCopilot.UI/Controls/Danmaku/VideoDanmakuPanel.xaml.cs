@@ -158,6 +158,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 if (_danmakuCanvas is null)
                 {
                     _nativeCanvas.ReactorUpdateHandler = args => OnDanmakuCanvasUpdate(null, args);
+
+                    // Reactor 画布的 CanvasAnimatedControl 是挂载后才有的：等它回调过来就立刻补一次步长同步.
+                    _nativeCanvas.ReactorControlAttached = _ => SyncDanmakuFrameRate(announce: true);
                 }
                 SyncDanmakuFrameRate(announce: true);
             }
@@ -418,7 +421,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// <param name="announce">建画布时打一行「本次生效多少 Hz」，方便真机/日志核对功能有没有接上.</param>
     private void SyncDanmakuFrameRate(bool announce = false)
     {
-        if (_danmakuCanvas is null)
+        // 旧路径用自己 new 的 CanvasAnimatedControl；Reactor 路径等 Win2DAnimatedCanvas 挂载后
+        // 通过 .Set(...) 交回来的那个（ActiveCanvas 两路统一）.
+        var canvas = _danmakuCanvas ?? _nativeCanvas?.ActiveCanvas;
+        if (canvas is null)
         {
             return;
         }
@@ -433,7 +439,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 下限 MinDanmakuFrameRate（= 60）：24/30Hz 的少见屏保持改动前的固定节奏，不因换屏反而更卡.
         var hz = Math.Max(MinDanmakuFrameRate, Math.Min(panelHz, MaxDanmakuFrameRate));
         var period = TimeSpan.FromSeconds(1d / hz);
-        var delta = Math.Abs((_danmakuCanvas.TargetElapsedTime - period).TotalMilliseconds);
+        var delta = Math.Abs((canvas.TargetElapsedTime - period).TotalMilliseconds);
         if (delta < 0.1)
         {
             if (announce)
@@ -445,7 +451,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             return;
         }
 
-        _danmakuCanvas.TargetElapsedTime = period;
+        canvas.TargetElapsedTime = period;
 
         // 只在真变时写一行：换屏/改显示模式本来就是低频事件.
         Serilog.Log.Information("DANMAKU | frame-rate hz={Hz} panel-hz={PanelHz}", hz, panelHz);

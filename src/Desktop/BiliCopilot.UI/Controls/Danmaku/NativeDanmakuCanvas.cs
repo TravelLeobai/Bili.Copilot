@@ -74,6 +74,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     private readonly CanvasAnimatedControl? _canvas;
 
+    private CanvasAnimatedControl? _reactorControl;
+
     /// <summary>Reactor.Advanced 宿主（走 <c>Win2DAnimatedCanvas</c> 时存在，旧路径为 null）.</summary>
     private readonly Microsoft.UI.Reactor.Hosting.ReactorHostControl? _reactorHost;
 
@@ -232,6 +234,25 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     /// <summary>底层的画布控件（面板用来同步刷新率步长）；走 Reactor 画布时为 null.</summary>
     public CanvasAnimatedControl? Canvas => _canvas;
+
+    /// <summary>
+    /// 实际在跑的 CanvasAnimatedControl：旧路径 = 自己 new 的那个；Reactor 路径 = Win2DAnimatedCanvas 建的那个
+    /// （经 <see cref="AttachReactorControl"/> 拿到）. 面板的帧步长同步（TargetElapsedTime）两路共用它.
+    /// </summary>
+    public CanvasAnimatedControl? ActiveCanvas => _canvas ?? _reactorControl;
+
+    /// <summary>Reactor 画布的控制实例挂上来时触发（面板借它补一次刷新率同步）.</summary>
+    public Action<CanvasAnimatedControl>? ReactorControlAttached { get; set; }
+
+    /// <summary>
+    /// Reactor.Advanced 的 <c>Win2DAnimatedCanvas</c> 通过 <c>.Set(Action&lt;CanvasAnimatedControl&gt;)</c> 修饰符回调这里，
+    /// 把底层控制交给面板做帧步长同步（等价旧路径直接持有 CanvasAnimatedControl）.
+    /// </summary>
+    internal void AttachReactorControl(CanvasAnimatedControl control)
+    {
+        _reactorControl = control;
+        ReactorControlAttached?.Invoke(control);
+    }
 
     /// <summary>Reactor 画布的 Update 回调（面板用它接 <c>OnDanmakuCanvasUpdate</c>，等价旧路径的 <c>Canvas.Update +=</c>）.</summary>
     public Action<CanvasAnimatedUpdateEventArgs>? ReactorUpdateHandler { get; set; }
