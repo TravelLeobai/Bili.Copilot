@@ -71,3 +71,22 @@ aot-trimming 文档：建议设 `CsWinRTAotWarningLevel` 2 过一遍并标 parti
 5. `TreatWarningsAsErrors=true` 下必须先清到 0 警告才可能过；本轮是用关 warnings-as-errors 探的可行性。
 
 **本轮不改业务代码**：以上 1-3 只记录，不修。
+
+## 6. CVE-2026-128145 → SDK / runtime 11.0.1 评估
+
+调查结果（2026-12-15，本机）：
+
+| 项 | 现状 |
+|---|---|
+| 本机 SDK | `D:\dotnet\sdk` = 9.0.320 / 10.0.403 / **11.0.100**（就是含 CVE 的 11.0.100） |
+| 本机 runtime | `shared\Microsoft.NETCore.App` = 9.0.22 / 10.0.14 / **11.0.0** |
+| 11.0.101 是否存在 | 是：release metadata `11.0.1`（2026-12-08），SDK **11.0.101**；zip URL 可达 HTTP 200 / 337,986,752 B（338 MB） |
+| 版本钉死 | 仓库**无 global.json**；UI csproj 无 `RuntimeFrameworkVersion` → 用的是 SDK 默认 runtime 11.0.0 |
+| 发布形态 | **self-contained**：`payload\BiliCopilot.UI.runtimeconfig.json` 的 `includedFrameworks` 写死 `Microsoft.NETCore.App 11.0.0` → **runtime 11.0.0 是随包带出去的** |
+
+结论：**只装 11.0.1 runtime 修不了发布物**——包是 self-contained，必须换 **SDK 11.0.101**（它带 runtime 11.0.1 的 runtime pack）重跑 build-release、重出 MSIX 候选。
+安装路径两条：
+1. 并行装到独立目录（如 `E:\tools\dotnet-11.0.101`，释放 zip），build-release 用 `-DotnetPath` 指过去——**不影响同机其他 agent**（推荐）；
+2. 覆盖/并行进 `D:\dotnet`（SDK 选择是「最新 feature band 优先」，11.0.101 会接管所有构建）——影响面大，需 captain 统筹。
+`RuntimeFrameworkVersion` 不是必需：换成 SDK 11.0.101 即默认 11.0.1；只有在「用 11.0.100 SDK 但指定 11.0.1 runtime pack」时才需要它（且要相应 runtime pack 在 NuGet 缓存里，目前 `microsoft.netcore.app.runtime.win-x64` 缓存只有 9.0.22/9.0.23/10.0.15/11.0.0）。
+本轮未下载/未安装（338 MB 下载 + 换工具链影响其他 agent，留给 captain 决定）。

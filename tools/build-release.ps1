@@ -65,10 +65,17 @@ param(
     # P2：把发布产物编成 ReadyToRun（crossgen2 预编译，启动少做 JIT）。
     # 只在 CoreCLR 路径有意义：csproj 里若写了 <PublishAot>true</PublishAot>，R2R 会被忽略（两者是
     # 互斥的编译模型），所以这里检测到 PublishAot 就直接报错，而不是产出一个「以为有 R2R」的包。
-    [switch]$ReadyToRun
+    # t171：Release 发布默认启用 R2R（见 docs/perf/t146-r2r-ab.md）。安静窗口 3 轮 A/B（verify-d 实测）：
+    #   appMs 中位 4414→2209（−50%，显著，判据 2205>1119）；wallMs 5527→2815（−49%，显著）；
+    #   工作集/私有内存不显著；代价是 payload +102.7 MB（+16.3%）、MSIX +35 MB（+11.5%）、publish +~5 分钟。
+    # 回退：-NoReadyToRun（等价于 -ReadyToRun:$false），manifest 的 publishReadyToRun 会记 False。
+    [switch]$ReadyToRun = $true,
+    [switch]$NoReadyToRun
 )
 
 $ErrorActionPreference = 'Stop'
+# t171：-NoReadyToRun 是「关掉默认打开的 R2R」的回退开关（写成 -ReadyToRun:$false 也行）。
+if ($NoReadyToRun) { $ReadyToRun = $false }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $DistRoot) { $DistRoot = Join-Path $repoRoot 'dist' }
 $rid = "win-$Platform"

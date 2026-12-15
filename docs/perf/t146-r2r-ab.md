@@ -27,21 +27,28 @@ SDK 11.0.100 / runtime 11.0.0，`TEMP/TMP=E:\temp`。**不改业务代码**：�
 `wallMs` = Start-Process→检测到 marker；`appMs` = 日志里同一 pid 的 `OnLaunched:enter` → `STARTUP-OK`（不含进程启动/激活前段）；
 `wsMB`/`privateMB` = marker 后再等 6 s 的 `Get-Process` 读数。
 
-**两个变体都是首次启动失败（注册后首次激活偶发失败，仓库既有已知现象），第 2、3 次才出 marker。**
+**安静窗口复核（verify-d，2026-12-15 11:1x；两组各 3 轮，另加一组 base 复测防顺序偏差；输出 `E:\temp\t146-base.json` / `t146-r2r.json` / `t146-base-rerun.json`）**
 
-| 变体 | 第 2 次（注册后首启成功=冷） | 第 3 次（热） |
-|---|---|---|
-| 基线 appMs | 8805 ms | 6679 ms（日志求得；脚本当次记的 31548 是取错行，已修） |
-| 基线 wallMs | 14992 ms | 10124 ms |
-| 基线 WS / Private | 473.4 / 500.1 MB | 656.6 / 568.4 MB |
-| R2R appMs | 6935 ms | 2725 ms |
-| R2R wallMs | 9429 ms | 3348 ms |
-| R2R WS / Private | 388.2 / 575.2 MB | 653.1 / 571.9 MB |
+| 组 | 版本 | run1（冷）app/wall | run2（热） | run3（热） | 中位 appMs | 中位 wallMs | 中位 WS | 中位 Private |
+|---|---|---|---|---|---|---|---|---|
+| base（R2R off） | 2.4.2.1 | 4867 / 6125 | 4414 / 5527 | 4333 / 5312 | **4414** | 5527 | 479.0 | 535.8 |
+| r2r（R2R on） | 2.4.2.2 | 3314 / 4039 | 2195 / 2815 | 2209 / 2749 | **2209** | 2815 | 372.4 | 585.8 |
+| base 复测 | 2.4.2.3 | 4190 / 5288 | 4209 / 5120 | 3675 / 4540 | **4190** | 5120 | 371.1 | 561.2 |
 
-**判读（很重要）**：方向是 R2R 更快（冷 appMs −1870 ms / −21%；热 appMs −3954 ms / −59%；wall 同向），
-但**每格只有 1 个样本**，且量测时同机有其他 agent 的 dotnet 构建（`dotnet/MSBuild` 进程 3 个、CPU 负载 68%）、
-两条变体的 WS 在一个变体内就差了 183 MB（473→656），**不能下「显著」结论**。按 t105 定的判据
-（两组各 3 轮，中位数之差 > 较大极差）这组数据不够；要结案需在安静机器上各跑 ≥3 轮。
+按 t105 判据（中位差 > 两组极差里较大者）：
+- **appMs：2205 > max(534, 1119)=1119 → 显著**（R2R 快 ~2.2 s，≈50%；用 base 复测 4190 算差 1981 仍 >1119，仍显著）。
+- **wallMs：2712 > max(813, 1290)=1290 → 显著**（R2R 2.82 s vs 5.53 s；base 复测 5.12 s 算差 2305 仍显著）。
+- wsMB：106.6 < 139.4 → **不显著**（复测后差 1.3，更不显著）。
+- privateMB：首轮 50.0 > 32.7 但复测 24.6 < 34.3 → **不一致，判不显著**（R2R 倾向 +25~50 MB 私有内存，不能称显著）。
+
+环境备注：全程有 `vmmemWSL` 吃 ~1.5–2 核（CPU 26–48%，起跑时 base 64% / r2r 40% / 复测 48%），不算绝对安静，
+已用 base 复测抵消顺序偏差，两轮结论一致。两次 `Registration 0x80073D02` 走脚本的保留数据卸载+重注册兜底，正常。
+
+**结论：R2R 显著更快、内存无显著差异、体积代价 +102.7 MB。据此 `build-release.ps1` 的 Release 发布默认启用 R2R**
+（`-ReadyToRun` 默认 true；回退开关 `-NoReadyToRun` 或 `-ReadyToRun:$false`，manifest 的 `publishReadyToRun` 会写 False）。
+
+首轮单样本数据（10:35–10:45，同机有别人 dotnet 构建、CPU 68%）仅作方向参考、不计入结论：
+appMs 基线 8805/6679 ms，R2R 6935/2725 ms；wall 14992/10124 vs 9429/3348；WS 473.4/656.6 vs 388.2/653.1 MB。
 
 量测脚本已留在 `tools/r2r-ab-measure.ps1`，直接可复跑：
 `pwsh -File tools\r2r-ab-measure.ps1 -PayloadDir <payload> -Label r2r -Runs 3 -OutFile E:\temp\t146-r2r.json`。
@@ -78,9 +85,10 @@ SDK 11.0.100 / runtime 11.0.0，`TEMP/TMP=E:\temp`。**不改业务代码**：�
   本轮不试）。WinUI3/Reactor/CsWinRT + 大量反射型依赖（BiliKernel/ONNX/Grpc）让 UI 进程 AOT 属于大工程，不是本轮范围。
 - 结论：**NativeAOT 在本机可编（Visor 已验证）；UI 主进程 AOT 未评估完成（可行性另立项）**。R2R 仍是当前 UI 进程的现实收益路径。
 
-## 5. 没做完 / 阻塞
+## 5. 后续（t171 更新）
 
-- 运行期 A/B 样本不足（见 §1 判读）；安静机器上重跑 3 轮即可结案（脚本现成）。
-- CVE-2026-128145 的 SDK/runtime 11.0.1 升级未做（缺安装包）。
-- 整解构建验证被 master 的他人改动打断多次（08:43 t163 的 SYSLIB1017、10:03 t166 的 SkipPromptOverlay 都在提交后被他人修复/推进），
-  依赖清理的验证以 restore+assets 对比为准；本轮改动无业务代码。
+- 运行期 A/B 已由 verify-d 在安静窗口完成 3 轮复核：**显著**（见 §1）；`build-release.ps1` 默认启用 R2R，回退 `-NoReadyToRun`。
+- CVE-2026-128145：SDK 11.0.101 / runtime 11.0.1 **存在且可下载**（`https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-win-x64.zip`，338 MB，HTTP 200）；
+  本机只有 SDK 11.0.100 / runtime 11.0.0，`D:\dotnet` 无 global.json 钉版本，csproj 无 `RuntimeFrameworkVersion`；
+  发布是 self-contained（runtimeconfig 里 `Microsoft.NETCore.App 11.0.0` 随包带）→ 要修必须换 SDK 11.0.101 重出包（不是只装 runtime）。
+- 整解构建验证被 master 的他人改动打断过（t163/t166 的构建阻塞已由他人修），依赖清理的验证以 restore+assets 对比为准；本轮改动无业务代码。
