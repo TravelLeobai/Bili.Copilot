@@ -143,9 +143,6 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
             },
             viewModel);
 
-        // 悬停是纯视觉的局部状态，不进视图模型：选中态才是唯一真相，来自 CurrentSection.
-        var (hoveredKey, setHoveredKey) = UseState<string?>(null);
-
         var current = viewModel.CurrentSection;
         var rows = new List<Element>(viewModel.Sections.Count);
         var alive = new HashSet<string>(StringComparer.Ordinal);
@@ -162,57 +159,14 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
 
             var control = GetOrCreateRow(section);
             var isSelected = ReferenceEquals(current, section);
-            var isHovered = string.Equals(hoveredKey, key, StringComparison.Ordinal);
 
-            // 行底 1px 细线：ui-design.md 的「细线撑网格」——列表行用分隔线，不是每行一张卡.
-            // 细线在 Border 内底对齐，跟着行一起被点击/悬停覆盖.
-            // 列：[Star]；行：[Star, Px(1)]——首行必须是 Star，才能吸收 MinHeight(40) 多出来的高度、
-            // 把 1px 分隔线压到行底；用 Auto 的话细线会紧贴文字下方、行底留一大块空白（t85 R1）.
-            var rowContent = Grid(
-                [GridSize.Star()],
-                [GridSize.Star(), GridSize.Px(DividerThickness)],
-                // 行内容在 Star 行里垂直居中，与旧模板 ContentControl VerticalAlignment="Center" 对齐；
-                // UserControl 默认 Stretch 会把文字顶到行上沿.
-                ViewLaterShell.Host(control, target => ApplyRow(target, section))
-                    .Grid(row: 0, column: 0)
-                    .VAlign(VerticalAlignment.Center),
-                Rectangle()
-                    .Fill(ViewLaterShell.ResolveBrush("DividerStrokeColorDefaultBrush"))
-                    .Grid(row: 1, column: 0));
-
+            // 悬停状态原来放在本组件里：鼠标每划过一个分区就 setHoveredKey → 整个侧栏
+            // （几十个 Border + XAML 宿主）重渲染一次。这里把行拆成独立组件，悬停状态
+            // 留在行内（UseState<bool>）—— 鼠标移动只重渲染当前这一行；
+            // 选中态仍由 props 的 IsSelected 驱动，只有选中/取消的这两行会跟着重渲染.
             rows.Add(
-                Border(rowContent)
-                    .Padding(RowPadding, 0, RowPadding, 0)
-                    .Margin(RowInset, 0, RowInset, 0)
-                    .MinHeight(RowMinHeight)
-                    .CornerRadius(ResolveCornerRadius())
-                    .Background(ResolveRowBrush(isSelected, isHovered))
-
-                    // 选中描边常驻 2px，未选中时透明：选中/取消前后行内容不会左右跳 2px，
-                    // 和 ItemContainer 模板（BorderThickness 2 + Opacity 切换）同一个做法.
-                    .WithBorder(ResolveSelectionBorder(isSelected), SelectionBorderThickness)
-
-                    // 行是「可点的容器」，得自己进 Tab 序列并处理回车/空格，
-                    // 否则只剩鼠标能选（Reactor 的 REACTOR_A11Y_004 会直接报错）.
-                    .IsTabStop()
-                    .AutomationName(section.SectionTitle)
-                    .OnKeyDown((_, e) =>
-                    {
-                        if (e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
-                        {
-                            viewModel.SelectSectionCommand.Execute(section);
-                            e.Handled = true;
-                        }
-                    })
-                    .OnTapped((_, _) => viewModel.SelectSectionCommand.Execute(section))
-                    .OnPointerEntered((_, _) => setHoveredKey(key))
-                    .OnPointerExited((_, _) =>
-                    {
-                        if (string.Equals(hoveredKey, key, StringComparison.Ordinal))
-                        {
-                            setHoveredKey(null);
-                        }
-                    })
+                Component<FavoriteSectionRow, FavoriteSectionRowProps>(
+                    new FavoriteSectionRowProps(viewModel, section, control, isSelected))
                     .WithKey(key));
         }
 
@@ -401,4 +355,77 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
         => Application.Current.Resources.TryGetValue("ControlCornerRadius", out var value) && value is CornerRadius radius
             ? radius
             : new CornerRadius(DefaultCornerRadius);
+
+    /// <summary>
+    /// 单个分区行的 props：选中态从外面传进来，悬停态是行内局部状态.
+    /// </summary>
+    private sealed record FavoriteSectionRowProps(
+        FavoritesPageViewModel ViewModel,
+        IFavoriteSectionDetailViewModel Section,
+        FrameworkElement Control,
+        bool IsSelected);
+
+    /// <summary>
+    /// 收藏页侧栏的单行组件.
+    /// <para>
+    /// 拆成独立组件是为了把「鼠标悬停」这种高频局部状态关在行内：原来悬停键在列表组件里，
+    /// 鼠标每换一行就整列表重渲染；现在只有当前行自己的 <c>Render</c>
+    /// 会因悬停重跑。行外观、边距、无障碍与点击语义与拆出前逐项一致.
+    /// </para>
+    /// </summary>
+    private sealed class FavoriteSectionRow : Component<FavoriteSectionRowProps>
+    {
+        /// <inheritdoc/>
+        public override Element Render()
+        {
+            var props = Props;
+            var viewModel = props.ViewModel;
+            var section = props.Section;
+            var isSelected = props.IsSelected;
+            var (isHovered, setIsHovered) = UseState(false);
+
+            // 行底 1px 细线：ui-design.md 的「细线撑网格」——列表行用分隔线，不是每行一张卡.
+            // 细线在 Border 内底对齐，跟着行一起被点击/悬停覆盖.
+            // 列：[Star]；行：[Star, Px(1)]——首行必须是 Star，才能吸收 MinHeight(40) 多出来的高度、
+            // 把 1px 分隔线压到行底；用 Auto 的话细线会紧贴文字下方、行底留一大块空白（t85 R1）.
+            var rowContent = Grid(
+                [GridSize.Star()],
+                [GridSize.Star(), GridSize.Px(DividerThickness)],
+                // 行内容在 Star 行里垂直居中，与旧模板 ContentControl VerticalAlignment="Center" 对齐；
+                // UserControl 默认 Stretch 会把文字顶到行上沿.
+                ViewLaterShell.Host(props.Control, target => ApplyRow(target, section))
+                    .Grid(row: 0, column: 0)
+                    .VAlign(VerticalAlignment.Center),
+                Rectangle()
+                    .Fill(ViewLaterShell.ResolveBrush("DividerStrokeColorDefaultBrush"))
+                    .Grid(row: 1, column: 0));
+
+            return Border(rowContent)
+                .Padding(RowPadding, 0, RowPadding, 0)
+                .Margin(RowInset, 0, RowInset, 0)
+                .MinHeight(RowMinHeight)
+                .CornerRadius(ResolveCornerRadius())
+                .Background(ResolveRowBrush(isSelected, isHovered))
+
+                // 选中描边常驻 2px，未选中时透明：选中/取消前后行内容不会左右跳 2px，
+                // 和 ItemContainer 模板（BorderThickness 2 + Opacity 切换）同一个做法.
+                .WithBorder(ResolveSelectionBorder(isSelected), SelectionBorderThickness)
+
+                // 行是「可点的容器」，得自己进 Tab 序列并处理回车/空格，
+                // 否则只剩鼠标能选（Reactor 的 REACTOR_A11Y_004 会直接报错）.
+                .IsTabStop()
+                .AutomationName(section.SectionTitle)
+                .OnKeyDown((_, e) =>
+                {
+                    if (e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
+                    {
+                        viewModel.SelectSectionCommand.Execute(section);
+                        e.Handled = true;
+                    }
+                })
+                .OnTapped((_, _) => viewModel.SelectSectionCommand.Execute(section))
+                .OnPointerEntered((_, _) => setIsHovered(true))
+                .OnPointerExited((_, _) => setIsHovered(false));
+        }
+    }
 }

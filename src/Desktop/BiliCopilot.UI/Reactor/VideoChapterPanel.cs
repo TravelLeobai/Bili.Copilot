@@ -36,12 +36,16 @@ public sealed class VideoChapterPanel : ReactiveComponentBase
     {
         var viewModel = _viewModel;
         UseCollectionSubscription(viewModel.Items);
+        var colorScheme = UseColorScheme();
         var cards = new List<Element>(viewModel.Items.Count);
 
         foreach (var chapter in viewModel.Items)
         {
             var item = chapter;
-            cards.Add(new XamlHostElement(
+
+            // 章节条目本身不可变：按条目实例做 key，集合增删（追加载入的章节）时
+            // 已存在的章节卡直接复用元素，不重建控件与图片.
+            cards.Add(Memo((item, colorScheme), () => new XamlHostElement(
                 () => BuildChapterCard(item, () => _viewModel.SeekCommand.Execute(item)),
 
                 // 这里不能再挂 Click：BuildChapterCard 里已经挂过一次（本卡自己的 onClick），
@@ -52,7 +56,7 @@ public sealed class VideoChapterPanel : ReactiveComponentBase
             {
                 TypeKey = "chapter-" + item.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
             }
-                .Margin(0, 0, 0, 8));
+                .Margin(0, 0, 0, 8)));
         }
 
         var list = ScrollView(VStack(0, [.. cards]).Padding(12, 0, 12, 12))

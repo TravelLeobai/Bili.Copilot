@@ -44,6 +44,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
     {
         var viewModel = _viewModel;
         UsePropertySubscription(viewModel, PanelProperties);
+        var colorScheme = UseColorScheme();
 
         var toggle = new XamlHostElement(
             () =>
@@ -74,8 +75,8 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
             .WithKey("parts-toggle");
 
         Element body = viewModel.OnlyIndex
-            ? BuildIndexGrid(viewModel)
-            : BuildList(viewModel);
+            ? BuildIndexGrid(viewModel, colorScheme)
+            : BuildList(viewModel, colorScheme);
 
         var layoutRows = new[] { GridSize.Auto, GridSize.Star() };
         return Grid([GridSize.Star()], layoutRows, toggle.Grid(row: 0), body.Grid(row: 1));
@@ -90,40 +91,45 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
         }
     }
 
-    private static Element BuildList(VideoPlayerPartSectionDetailViewModel viewModel)
+    private static Element BuildList(VideoPlayerPartSectionDetailViewModel viewModel, object colorScheme)
     {
         var rows = new List<Element>();
         foreach (var part in viewModel.Parts)
         {
             var isCurrent = viewModel.SelectedPart is not null
                 && viewModel.SelectedPart.Identifier.Id == part.Identifier.Id;
+            var partId = part.Identifier.Id;
 
-            var title = TextBlock(part.Identifier.Title)
-                .FontSize(13)
-                .VAlign(VerticalAlignment.Center);
+            // Memo(key, factory)：选中分集时只有「旧选中 + 新选中」两行的 key 变化，
+            // 其余行同 key 直接跳过 factory 与子树 diff（原来每次点分集都会把全部分集行重建一遍）.
+            // key 里带上标题/时长/序号：同一部视频刷新后内容变了 key 也会变，不会留旧行.
+            rows.Add(Memo((partId, part.Index, part.Identifier.Title, part.Duration, isCurrent, colorScheme), () =>
+            {
+                var title = TextBlock(part.Identifier.Title)
+                    .FontSize(13)
+                    .VAlign(VerticalAlignment.Center);
 
-            var duration = TextBlock(FormatDuration(TimeSpan.FromSeconds(part.Duration)))
-                .FontSize(11)
-                .Opacity(0.6)
-                .VAlign(VerticalAlignment.Center)
-                .Grid(column: 1);
+                var duration = TextBlock(FormatDuration(TimeSpan.FromSeconds(part.Duration)))
+                    .FontSize(11)
+                    .Opacity(0.6)
+                    .VAlign(VerticalAlignment.Center)
+                    .Grid(column: 1);
 
-            var content = Grid(
-                columns: new[] { GridSize.Star(), GridSize.Auto },
-                rows: new[] { GridSize.Auto },
-                title.Grid(column: 0),
-                duration);
+                var content = Grid(
+                    columns: new[] { GridSize.Star(), GridSize.Auto },
+                    rows: new[] { GridSize.Auto },
+                    title.Grid(column: 0),
+                    duration);
 
-            var row = Border(content)
-                .Background(ResolveBrush(isCurrent ? "AccentFillColorDefaultBrush" : "CardBackgroundFillColorDefaultBrush"))
-                .CornerRadius(4)
-                .Padding(12, 8, 12, 8)
-                .Margin(0, 0, 0, 8)
-                .WithKey("part-" + part.Identifier.Id);
-
-            var element = (Element)row;
-            element.OnMountAdd(el => AttachClick(el, () => viewModel.SelectPartCommand.Execute(part)));
-            rows.Add(element);
+                var element = (Element)Border(content)
+                    .Background(ResolveBrush(isCurrent ? "AccentFillColorDefaultBrush" : "CardBackgroundFillColorDefaultBrush"))
+                    .CornerRadius(4)
+                    .Padding(12, 8, 12, 8)
+                    .Margin(0, 0, 0, 8)
+                    .WithKey("part-" + partId);
+                element.OnMountAdd(el => AttachClick(el, () => viewModel.SelectPartCommand.Execute(part)));
+                return element;
+            }));
         }
 
         var stack = VStack(0, [.. rows]).Padding(12, 0, 12, 12);
@@ -133,7 +139,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
     }
 
-    private static Element BuildIndexGrid(VideoPlayerPartSectionDetailViewModel viewModel)
+    private static Element BuildIndexGrid(VideoPlayerPartSectionDetailViewModel viewModel, object colorScheme)
     {
         // 序号模式下用小方块铺开，等价于 XAML 里的 UniformGridLayout.
         const int columns = 8;
@@ -142,23 +148,26 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
         {
             var isCurrent = viewModel.SelectedPart is not null
                 && viewModel.SelectedPart.Identifier.Id == part.Identifier.Id;
+            var partId = part.Identifier.Id;
 
-            var text = TextBlock(part.Index.ToString())
-                .FontSize(14)
-                .FontWeight(FontWeights.Bold)
-                .HAlign(HorizontalAlignment.Center)
-                .VAlign(VerticalAlignment.Center);
+            // 与列表模式同理：选中变化只重建受影响的两格.
+            cells.Add(Memo((partId, part.Index, isCurrent, colorScheme), () =>
+            {
+                var text = TextBlock(part.Index.ToString())
+                    .FontSize(14)
+                    .FontWeight(FontWeights.Bold)
+                    .HAlign(HorizontalAlignment.Center)
+                    .VAlign(VerticalAlignment.Center);
 
-            var cell = Border(text)
-                .Background(ResolveBrush(isCurrent ? "AccentFillColorDefaultBrush" : "CardBackgroundFillColorDefaultBrush"))
-                .CornerRadius(4)
-                .Height(40)
-                .Margin(0, 0, 8, 8)
-                .WithKey("idx-" + part.Index);
-
-            var element = (Element)cell;
-            element.OnMountAdd(el => AttachClick(el, () => viewModel.SelectPartCommand.Execute(part)));
-            cells.Add(element);
+                var element = (Element)Border(text)
+                    .Background(ResolveBrush(isCurrent ? "AccentFillColorDefaultBrush" : "CardBackgroundFillColorDefaultBrush"))
+                    .CornerRadius(4)
+                    .Height(40)
+                    .Margin(0, 0, 8, 8)
+                    .WithKey("idx-" + part.Index);
+                element.OnMountAdd(el => AttachClick(el, () => viewModel.SelectPartCommand.Execute(part)));
+                return element;
+            }));
         }
 
         var rows = (int)Math.Ceiling(cells.Count / (double)columns);
@@ -295,6 +304,7 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
     {
         var viewModel = _viewModel;
         UsePropertySubscription(viewModel, PanelProperties);
+        var colorScheme = UseColorScheme();
 
         // 只有一个分组（绝大多数合集都只有「正片」）时就不摆下拉框，省得占位还误导.
         var showCombo = viewModel.Seasons.Count > 1;
@@ -414,16 +424,19 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
         foreach (var item in viewModel.VisibleItems)
         {
             var itemViewModel = item;
-            var card = new XamlHostElement(
-                () => BuildCard(itemViewModel, "PlayerSeasonVideoCardStyle"),
-                element =>
-                {
-                    var control = (VideoCardControl)element;
-                    control.Style = ResolveStyle("PlayerSeasonVideoCardStyle");
-                    control.ViewModel = itemViewModel;
-                })
+
+            // 合集分页每补 6 张就重渲染一次：按条目实例做 key，已铺过的卡片直接复用元素，
+            // 新一批只构建新增的那 6 张，不会每次把全部可见卡片重建（XAML 宿主 + 样式解析）.
+            var card = Memo((itemViewModel, colorScheme), () => new XamlHostElement(
+                    () => BuildCard(itemViewModel, "PlayerSeasonVideoCardStyle"),
+                    element =>
+                    {
+                        var control = (VideoCardControl)element;
+                        control.Style = ResolveStyle("PlayerSeasonVideoCardStyle");
+                        control.ViewModel = itemViewModel;
+                    })
                 .Margin(0, 0, 0, 8)
-                .WithKey("season-card-" + itemViewModel.Data.Identifier.Id);
+                .WithKey("season-card-" + itemViewModel.Data.Identifier.Id));
             cards.Add(card);
         }
 
@@ -601,21 +614,24 @@ public sealed class VideoPlaylistPanel : ReactiveComponentBase
     {
         var viewModel = _viewModel;
         UsePropertySubscription(viewModel, nameof(VideoPlayerPlaylistSectionDetailViewModel.Items));
+        var colorScheme = UseColorScheme();
 
         var cards = new List<Element>();
         foreach (var item in viewModel.Items)
         {
             var itemViewModel = item;
-            var card = new XamlHostElement(
-                () => new VideoCardControl { Style = ResolveStyle("PlayerPlaylistVideoCardStyle"), ViewModel = itemViewModel },
-                element =>
-                {
-                    var control = (VideoCardControl)element;
-                    control.Style = ResolveStyle("PlayerPlaylistVideoCardStyle");
-                    control.ViewModel = itemViewModel;
-                })
+
+            // 列表刷新/追加时按条目实例复用卡片元素：没变的条目不再重建 XAML 宿主.
+            var card = Memo((itemViewModel, colorScheme), () => new XamlHostElement(
+                    () => new VideoCardControl { Style = ResolveStyle("PlayerPlaylistVideoCardStyle"), ViewModel = itemViewModel },
+                    element =>
+                    {
+                        var control = (VideoCardControl)element;
+                        control.Style = ResolveStyle("PlayerPlaylistVideoCardStyle");
+                        control.ViewModel = itemViewModel;
+                    })
                 .Margin(0, 0, 0, 8)
-                .WithKey("playlist-card-" + itemViewModel.Data.Identifier.Id);
+                .WithKey("playlist-card-" + itemViewModel.Data.Identifier.Id));
             cards.Add(card);
         }
 

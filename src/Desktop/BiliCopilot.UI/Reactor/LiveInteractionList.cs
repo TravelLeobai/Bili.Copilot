@@ -1,9 +1,11 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Core;
+using BiliCopilot.UI.ViewModels.Items;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml.Controls;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -74,22 +76,26 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
             },
             Array.Empty<object>());
 
-        var rows = new List<Element>();
-        foreach (var item in vm.LiveInteractions)
-        {
-            rows.Add(LiveSidePanel.BuildInteractionRow(item));
-        }
+        // 按条目实例做稳定 Key 缓存单元：LiveInteractionViewModel 构造后只读，
+        // 追加新弹幕时只有新条目走 builder，旧行的元素引用直接复用（reconciler 靠 ReferenceEquals 跳过 diff）.
+        // 依赖带上主题：换主题时整批重建，画刷不会停在旧主题色.
+        // builder 用静态方法组传入：不闭包捕获 Render 的局部量，也不会触发 REACTOR_HOOKS_007.
+        var colorScheme = UseColorScheme();
+        var cells = this.UseMemoCellsByKey(
+            vm.LiveInteractions,
+            static item => item,
+            BuildInteractionCell,
+            colorScheme);
 
-        if (rows.Count == 0)
-        {
-            rows.Add(TextBlock("等一条弹幕…")
+        Element[] rows = cells.Length > 0
+            ? cells
+            : [TextBlock("等一条弹幕…")
                 .FontSize(12)
                 .Opacity(0.6)
                 .HAlign(Microsoft.UI.Xaml.HorizontalAlignment.Center)
-                .Margin(0, 24, 0, 0));
-        }
+                .Margin(0, 24, 0, 0)];
 
-        return ScrollView(VStack(0, [.. rows]).Padding(12, 0, 12, 8))
+        return ScrollView(VStack(0, rows).Padding(12, 0, 12, 8))
             .Padding(0)
             .VerticalScrollMode(ScrollingScrollMode.Enabled)
             .OnMountAdd(element =>
@@ -108,6 +114,9 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
                 }
             });
     }
+
+    private static Element BuildInteractionCell(LiveInteractionViewModel item, int _)
+        => LiveSidePanel.BuildInteractionRow(item);
 
     private void ScrollToLatest()
     {

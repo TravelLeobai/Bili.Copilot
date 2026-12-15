@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Windows.Input;
 using BiliCopilot.UI.Controls.Comment;
 using BiliCopilot.UI.Controls.Components;
@@ -27,11 +28,47 @@ namespace BiliCopilot.UI.Reactor;
 /// 评论面板.
 /// 用 Reactor 重写评论列表与评论卡片，输入框沿用原有控件.
 /// </summary>
-public sealed class CommentPanel : Component
+public sealed class CommentPanel : ReactiveComponentBase
 {
 
     // 和 XAML 版评论卡片保持一致（ControlCornerRadius = 8）
     private const double ControlCornerRadiusValue = 8d;
+
+    /// <summary>
+    /// 主评论面板真正渲染到的 <see cref="CommentMainViewModel"/> 属性白名单.
+    /// <para>
+    /// 原来这里是 <c>UseObservableTree(_viewModel)</c>：整树递归订阅，除本视图模型外还会订上
+    /// TopItem / SelectedItem / VideoVote 等嵌套对象上的所有属性（上限 1024 个节点），
+    /// 任何一条属性通知都会把整棵评论面板（头栏、投票卡片、VirtualList、输入框宿主）重跑一遍.
+    /// 列表增删另有 CollectionChanged 订阅；这里只列 Render 与 updater 真正读到的标量.
+    /// </para>
+    /// </summary>
+    private static readonly HashSet<string> MainProperties = new(StringComparer.Ordinal)
+    {
+        nameof(CommentMainViewModel.SelectedItem),
+        nameof(CommentMainViewModel.Sorts),
+        nameof(CommentMainViewModel.SortType),
+        nameof(CommentMainViewModel.TopItem),
+        nameof(CommentMainViewModel.IsLoading),
+        nameof(CommentMainViewModel.IsEmpty),
+        nameof(CommentMainViewModel.VideoVote),
+        nameof(CommentMainViewModel.ReplyTarget),
+        nameof(CommentMainViewModel.ReplyTargetVersion),
+        nameof(CommentMainViewModel.ShouldFocusInput),
+        nameof(CommentMainViewModel.IsReplying),
+    };
+
+    /// <summary>
+    /// 楼中楼详情面板读取的 <see cref="CommentDetailViewModel"/> 属性白名单.
+    /// 列表增删仍走原来的 ListUpdated + Comments.CollectionChanged 两条.
+    /// </summary>
+    private static readonly HashSet<string> DetailProperties = new(StringComparer.Ordinal)
+    {
+        nameof(CommentDetailViewModel.IsLoading),
+        nameof(CommentDetailViewModel.IsEmpty),
+        nameof(CommentDetailViewModel.ReplyTarget),
+        nameof(CommentDetailViewModel.IsReplying),
+    };
 
     private readonly CommentMainViewModel _viewModel;
     private int _version;
@@ -45,7 +82,10 @@ public sealed class CommentPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        var viewModel = UseObservableTree(_viewModel);
+        var viewModel = _viewModel;
+
+        // 细粒度订阅替代 UseObservableTree：只认主面板真正读到的标量属性.
+        UsePropertySubscription(viewModel, MainProperties);
         var (version, setVersion) = UseState(0);
         _ = version;
 
@@ -82,12 +122,22 @@ public sealed class CommentPanel : Component
 
                 void OnChanged(object? sender, EventArgs e) => setVersion(++_version);
                 void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => setVersion(++_version);
+                void OnDetailProperty(object? sender, PropertyChangedEventArgs e)
+                {
+                    if (string.IsNullOrEmpty(e.PropertyName) || DetailProperties.Contains(e.PropertyName))
+                    {
+                        setVersion(++_version);
+                    }
+                }
+
                 detail.ListUpdated += OnChanged;
                 detail.Comments.CollectionChanged += OnCollectionChanged;
+                detail.PropertyChanged += OnDetailProperty;
                 return () =>
                 {
                     detail.ListUpdated -= OnChanged;
                     detail.Comments.CollectionChanged -= OnCollectionChanged;
+                    detail.PropertyChanged -= OnDetailProperty;
                 };
             },
             viewModel.SelectedItem);
@@ -107,9 +157,12 @@ public sealed class CommentPanel : Component
                 {
                     var item = replyItems[index];
                     var key = index == 0 ? "detail-main" : $"reply-{index}-{item.Data.Id}";
-                    // 第一条（主评论）上边距和主列表保持一致，进出楼中楼时卡片位置不跳.
-                    return CreateCard(item, null, false, key, () => setVersion(++_version))
-                        .Margin(12, index == 0 ? 14 : 4, 12, 4);
+
+                    // Memo(key, factory)：VirtualList 容器回收时按 key 命中 LRU 缓存的旧元素，
+                    // 跳过整张卡片的重新构建与 diff（REACTOR 文档的 keyed row cache）.
+                    // 修饰符必须写在 factory 返回值上，不能挂在 Memo 外层，否则缓存失效.
+                    return Memo(key, () => CreateCard(item, null, false, key, () => setVersion(++_version))
+                        .Margin(12, index == 0 ? 14 : 4, 12, 4));
                 },
                 index => index == 0 ? "detail-main" : $"reply-{index}-{replyItems[index].Data.Id}",
                 estimatedItemHeight: 132,
@@ -224,8 +277,10 @@ public sealed class CommentPanel : Component
 
                 // 第一张卡片的上边距 12：和顶栏上方"SelectorBar → 评论列表"那 14 的间距对齐
                 // （面板顶 padding 12 + 顶栏自身 2 = 14；这边是顶栏底 padding 2 + 卡片 12）.
-                return CreateCard(item.Data, item.ShowMore, true, KeyOf(index), Refresh)
-                    .Margin(12, index == 0 ? 14 : 4, 12, 4);
+                // Memo(key, factory) 让滚出再滚回的卡片直接复用上次构建的元素，不重建 XAML 宿主.
+                var key = KeyOf(index);
+                return Memo(key, () => CreateCard(item.Data, item.ShowMore, true, key, Refresh)
+                    .Margin(12, index == 0 ? 14 : 4, 12, 4));
             },
             KeyOf,
             estimatedItemHeight: 132,

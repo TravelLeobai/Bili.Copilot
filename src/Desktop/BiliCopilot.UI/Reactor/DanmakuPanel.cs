@@ -54,9 +54,12 @@ public sealed class DanmakuPanel : ReactiveComponentBase
             index =>
             {
                 var item = items[index];
+                var key = KeyOf(item);
                 // 间距照搬原来那层 ScrollView(VStack(...).Padding(12,4,12,12)) + 卡片 Margin(0,0,0,8)：
                 // VirtualList 自己就是滚动宿主，所以外层的 padding 摊到每张卡片上.
-                return CreateCard(viewModel, item, Refresh, KeyOf(item)).Margin(12, 4, 12, 8);
+                // Memo(key, factory)：容器回收时同一 key 返回上次构建的元素，跳过整张卡片重建；
+                // 修饰符必须落在 factory 返回的元素上，不能挂在 Memo 外层（否则缓存失效）.
+                return Memo(key, () => CreateCard(viewModel, item, Refresh, key).Margin(12, 4, 12, 8));
             },
             index => KeyOf(items[index]),
             estimatedItemHeight: 96,

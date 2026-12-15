@@ -10,6 +10,7 @@ using BiliCopilot.UI.Extensions;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -136,9 +137,21 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             },
             Array.Empty<object>());
 
+        // 主题切换时行的画刷要重解析：把它作为 MemoCells 的依赖，换主题整批重建.
+        // hook 必须直接写在 Render 里（REACTOR_HOOKS_005）：按条目实例做稳定 Key，
+        // 新弹幕只构建新增的那一行，其余行元素引用直接复用.
+        var colorScheme = UseColorScheme();
+        var cellsWatch = System.Diagnostics.Stopwatch.StartNew();
+        var liveCells = this.UseMemoCellsByKey(
+            SnapshotLiveItems(vm),
+            static item => item,
+            BuildLiveCell,
+            vm.LivePanelTab,
+            colorScheme);
+        cellsWatch.Stop();
         var header = BuildHeader(vm);
         var tabs = BuildTabs(vm);
-        var list = BuildContent(vm);
+        var list = BuildContent(vm, liveCells, cellsWatch.Elapsed.TotalMilliseconds);
         var footer = BuildFooter(vm);
 
         return Grid(
@@ -310,63 +323,44 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         _versionTimer.Start();
     }
 
-    private Element BuildContent(PlayerViewModel vm)
+    /// <summary>
+    /// MemoCells 的单元构建器（方法组传入，不闭包捕获任何局部量）.
+    /// 三条选项卡的条目类型不同（榜单 / 大航海 / 互动），但共用同一个 hook 槽位，
+    /// 统一由调用方装箱成 <c>object[]</c>，避免切页时泛型状态类型不匹配.
+    /// </summary>
+    private static Element BuildLiveCell(object item, int _) => item switch
     {
-        // 计时埋点：直播互动列表是每次渲染全量重建（不是虚拟化 ListView），
-        // 这里量的就是「收到一条弹幕后重建整列」的耗时.
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var rows = new List<Element>();
-        switch (vm.LivePanelTab)
-        {
-            case 1:
-                foreach (var rank in vm.LiveRanks)
-                {
-                    rows.Add(BuildRankRow(rank));
-                }
+        LiveRankItemViewModel rank => BuildRankRow(rank),
+        LiveGuardItemViewModel guard => BuildGuardRow(guard),
+        LiveInteractionViewModel interaction => BuildInteractionRow(interaction),
+        _ => TextBlock(string.Empty),
+    };
 
-                break;
-            case 2:
-                foreach (var guard in vm.LiveGuards)
-                {
-                    rows.Add(BuildGuardRow(guard));
-                }
-
-                break;
-            default:
-                foreach (var item in vm.LiveInteractions)
-                {
-                    rows.Add(BuildInteractionRow(item));
-                }
-
-                break;
-        }
-
-        stopwatch.Stop();
-
+    private Element BuildContent(PlayerViewModel vm, Element[] cells, double cellsBuildMs)
+    {
         // 列表会被频繁重建（每条新弹幕、每次滚动都会走一遍），全量打日志会淹掉文件，
-        // 只在条数变化时记一条，够对比就行.
-        if (rows.Count != _lastLoggedRowCount)
+        // 只在条数变化时记一条，够对比就行. cellsBuildMs 是 Render 里 MemoCells 那一步的耗时.
+        if (cells.Length != _lastLoggedRowCount)
         {
-            _lastLoggedRowCount = rows.Count;
+            _lastLoggedRowCount = cells.Length;
             Serilog.Log.Information(
                 "计时[{Group}] 直播弹幕列表构建：{Tab} 页 {Count} 条，{Elapsed:F2} ms",
                 App.DeferContextFlyoutEnabled ? "defer" : "baseline",
                 vm.LivePanelTab,
-                rows.Count,
-                stopwatch.Elapsed.TotalMilliseconds);
+                cells.Length,
+                cellsBuildMs);
         }
 
-        if (rows.Count == 0)
-        {
-            rows.Add(TextBlock(vm.LivePanelTab switch
+        Element[] rows = cells.Length > 0
+            ? cells
+            : [TextBlock(vm.LivePanelTab switch
             {
                 1 => "还没有榜单数据",
                 2 => "还没有大航海数据",
                 _ => "等一条弹幕…",
-            }).FontSize(12).Opacity(0.6).HAlign(HorizontalAlignment.Center).Margin(0, 24, 0, 0));
-        }
+            }).FontSize(12).Opacity(0.6).HAlign(HorizontalAlignment.Center).Margin(0, 24, 0, 0)];
 
-        var list = ScrollView(VStack(0, [.. rows]).Padding(12, 0, 12, 8))
+        var list = ScrollView(VStack(0, rows).Padding(12, 0, 12, 8))
             .Padding(0)
             .VerticalScrollMode(ScrollingScrollMode.Enabled)
             .OnMountAdd(element =>
@@ -386,6 +380,52 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             });
 
         return list;
+    }
+
+    /// <summary>
+    /// 把当前选项卡的条目快照成统一的 <c>object[]</c>。
+    /// 数组本身每次渲染新建（几百字节），换来的是行元素按实例 key 跨渲染复用.
+    /// </summary>
+    private static object[] SnapshotLiveItems(PlayerViewModel vm)
+    {
+        switch (vm.LivePanelTab)
+        {
+            case 1:
+            {
+                var ranks = vm.LiveRanks;
+                var items = new object[ranks.Count];
+                for (var i = 0; i < items.Length; i++)
+                {
+                    items[i] = ranks[i];
+                }
+
+                return items;
+            }
+
+            case 2:
+            {
+                var guards = vm.LiveGuards;
+                var items = new object[guards.Count];
+                for (var i = 0; i < items.Length; i++)
+                {
+                    items[i] = guards[i];
+                }
+
+                return items;
+            }
+
+            default:
+            {
+                var interactions = vm.LiveInteractions;
+                var items = new object[interactions.Count];
+                for (var i = 0; i < items.Length; i++)
+                {
+                    items[i] = interactions[i];
+                }
+
+                return items;
+            }
+        }
     }
 
     /// <summary>
