@@ -12,10 +12,11 @@
   （Fisher 0/10 vs 3/30 双侧 p=0.56，完全相容）。10% 仍不低（Wilson 95% CI 3.5%–25.6%），
   死法与修前同一族（`画质解锁成功 qn=116` 后进程消失 / `章节` 后进程消失，**AOT-TRACE 0/0**，无 WER、无 CrashDump）。
   **`#132352` 那支可能只是死锁之一**，残余 10% 需另查（#121538 GC-期间-GC / #109538 finalizer+ASTA 一类）。
-- ② 功能回归：本轮只取到 **主壳+流行页（列表+封面解码）**、**播放**（24 轮全部到「播放器就绪」，t186 的 10 轮有 rebuild+native-perf
-  fps≈239）——**搜索/收藏/历史/稍后再看/设置/消息/图片灯箱/失效收藏恢复/互动弹幕：未取得有效证据**（见 §3，UIA 导航没点中）。
+- ② 功能回归：**主壳+流行页、播放、弹幕 synth=1000（events=1000、atlas-size、draw p50 0.41–0.45）、搜索/动态/视频/直播/文章/收藏/稍后再看 导航页 均 PASS**；
+  动漫页触发 `AnimeTimelineSideControl.OnControlLoaded` NullReferenceException，但托管 Dev 日志 12-13 也有同异常 → **旧 bug，非 AOT 特有**；
+  **历史记录/消息/设置（导航在滚动区外没点到）、图片灯箱、失效收藏恢复、互动弹幕：未取证**（见 §②，方案见复现命令）。
 - ③ 另见一个**待查现象**：19:03 起屏幕上有系统对话框 `MediaPlayer SMTC window — 应用程序试图释放不属于自己的资源。请单击“确定”，终止应用程序。`
-  （见 §4，未定是否 AOT 特有）。
+  （见 §4；verify-d 在同期 Dev 包上也见到同框 → **非 AOT 特有**，降级为通用待查）。
 - ④ 体积：AOT layout **612.5 MB / 653 文件**（exe 117.4 MB 原生）vs 托管 R2R payload 732.9 MB（−120.4 MB）vs 托管非 R2R 629.8 MB（−17.3 MB）；
   AOT MSIX 319.5 MB vs 托管 2.5.0.0（非 R2R）305.7 MB、2.6.0.0（R2R）341.5 MB。
 
@@ -65,24 +66,27 @@ R2、R11 是「解锁成功之后死」（与 t184 R5/R10 同签名），R22 是
 | 功能 | 结果 | 证据 |
 |---|---|---|
 | 主壳加载 + 流行页（导航栏、分区列表、推荐视频卡片、封面图片解码、刷新） | **PASS**（AOT） | `t188\features\nav-1.png`（截图里能看到推荐列表与 33 张封面解码 `Cover.Decode n=33`）、`features.txt`：初始 descendants=208、每步 alive=True、errsInLog=0 |
-| 播放（OPEN_BV 直进播放器 → 播放器就绪） | **PASS**（AOT） | 本轮 24/30 轮 `播放器就绪`；t186 10 轮有 `DANMAKU | rebuild` + `native-perf`（fps 238–239.6、draw p50 0.16–0.17），t188 无 synth 指标输出 |
-| 弹幕合成（synth=1000 / atlas-size） | **未取证（本轮）** | t181（2.7.0.0、e2f074e 前）做过 synth=1000：`rebuild events=1000`、`native-atlas-size dpi=216 pageDip=2048x2048 sprite=315x41`、draw p50 0.41–0.47；
-t188 因 lane 冲突（verify-d 同机跑 Dev、用户级 `DANMAKU_SYNTH=1000` 被两边互相踩）没能在 2.9.0.0 上稳定取到 synth=1000 的数 |
-| 搜索 / 收藏 / 历史 / 稍后再看 / 设置 / 消息 / 图片灯箱 / 失效收藏恢复 / 互动弹幕 | **未取证** | UIA 巡检脚本 `E:\temp\t188-features.ps1` 只把导航项的 Text 元素 `SetFocus` 了（`how=focus`），页面没切走（13 张截图全是流行页）→ 这轮不算数；需要按 ListItem/SelectionItemPattern 或鼠标点击重做 |
-| 托管 Release 同 HEAD 对照 | **未做** | 没在 857a23e 上另出托管包（时间/磁盘）；对照只有 t186 的 AOT 证据与 t181 旧版弹幕数据 |
+| 播放（OPEN_BV 直进播放器 → 播放器就绪） | **PASS**（AOT） | 本轮 24/30 轮 `播放器就绪`；t186 10 轮有 `DANMAKU | rebuild` + `native-perf`（fps 238–239.6、draw p50 0.16–0.17） |
+| 弹幕合成 synth=1000（2.9.0.0） | **PASS**（AOT） | 19:37–19:38 `r66-aot-play.ps1 -Synth 1000`（`t188\r66-synth1000\aot-play.log`）：`rebuild events=1000`（visibility/items 各一次）、`native-atlas-size dpi=216.0 pageDip=2048x2048 pagePx=4608x4608 sprite=315x41 textLen=12 pages=1`、`native-perf submit-avg=1000.0 submit-max=1000 draw-ms p50 0.41–0.45 p95 0.55–0.65 p99 0.67–0.96 fps 238–239.4 update p50 0.06`、`over-4.17ms 0–2/窗`。CrashDumps 无新增、无 crash-*.txt |
+| 搜索/动态/视频/直播/文章/收藏/稍后再看（导航页，坐标点击 UIA） | **PASS**（AOT） | 19:43–19:44 `E:\temp\t188-aot-nav.ps1`（`t188\features2\features2.txt` + `nav2-xx.png`，点击走 BoundingRectangle→SetCursorPos+mouse_event，复用 verify-d r72 经验）：搜索页 names=29（`搜索视频、番剧或UP主`）、动态 152（`全部动态`）、视频 242（`视频分区|推荐视频`）、直播 194（`新游推荐|这个直播间太带劲了`）、文章 253（`热门文章`）、收藏 318、稍后再看 547（`AI 兴趣条 items=40`）；全程 alive=True。**搜索框未输入查询词**（只验到页面加载） |
+| 动漫（AnimePage） | **有异常 · 非 AOT 特有** | 点 动漫 → `[ERR] Unhandled exception occurred.` + `System.NullReferenceException … at BiliCopilot.UI.Controls.Pgc.AnimeTimelineSideControl.OnControlLoaded()`（19:43:29.940，`features2.txt`）。**同一异常在托管 Dev 日志里 12-13 就有 4 次**（`Dev\Logger\log-2026-12-13.txt`，来自 `wt-release-396de41f5896` 托管 Release 构建）→ 旧 bug，不是 AOT/裁剪引入；进程活着、后续页面正常 |
+| 影视 | 页面加载（131 元素），无新增异常 | `features2.txt` |
+| 历史记录 / 消息 / 设置 | **未取证** | 导航项在侧栏滚动区下方（UIA rect 找不到）→ 没点到 |
+| 图片灯箱 / 失效收藏恢复 / 互动弹幕 | **未取证** | 未做 |
+| 托管 Release 同 HEAD 对照 | **未做** | 没在 857a23e 上另出托管包（时间/磁盘）；对照只有 t186 的 AOT 证据、t181 旧版弹幕数据、以及 verify-d t187 在 Dev 2.4.2.0 上的对照（同机同期：ViewLater 多选 PASS、synth=1000 PASS p50 0.40–0.47 / p95 0.54–0.70、plain 45s PASS、收藏分区切换 PASS） |
 
 **关于 R22**：日志止于 `章节：平台章节 0 条（…）` 后 `合集更新提醒`，还没发 unlock 请求 → 属于「创建播放器前」的静默消失（与 t184 R6 的挂死位点相同，这里直接死）。
 
-## ③ 待查现象：MediaPlayer SMTC 对话框（未定性）
+## ③ 待查现象：MediaPlayer SMTC 对话框（已降级：非 AOT 特有）
 
 `t188\features\nav-1.png`（19:03 第一张截图）起，屏幕上有一个系统模态框：
 标题 `MediaPlayer SMTC window - (FEBE7101-3255-4070-9AF8-D64B1E0EAC7D): Bi…`，内容
 `应用程序试图释放不属于自己的资源。请单击“确定”，终止应用程序。`。
 - 这是 Windows 媒体栈（`Windows.Media.Playback.MediaPlayer` / SystemMediaTransportControls，代码在 `PlayerViewModel.Methods.cs:103`
   `_smtc = _nativeMp.SystemMediaTransportControls`）的窗口，**不是应用自己的 UI**；
-- 本轮 UIA 巡检进程全部 alive/Responding，应用日志无对应异常行；它是否由 AOT 的 COM/SMTC 路径触发、还是之前被强杀进程残留的 SMTC 会话，**未定**；
-- 同期的 Dev（2.4.2.0）没见同框（不同时间窗，不能算对照）。
-→ 记入「转正前需查」，不当作已证实的 AOT 回归。
+- 本轮 UIA 巡检进程全部 alive/Responding，应用日志无对应异常行；
+- **verify-d 在同期 Dev（2.4.2.0，托管）的截图里也见到同框** → 非 AOT 特有，属通用待查（SMTC 会话/被强杀残留一类），不列入转正阻塞。
+
 
 ## ④ 体积/启动对照
 
@@ -101,7 +105,8 @@ t188 因 lane 冲突（verify-d 同机跑 Dev、用户级 `DANMAKU_SYNTH=1000` �
 1. **稳定性未达转正门槛**：3/30（10%，CI 3.5–25.6%）仍有静默死/挂，死法与修前同族（解锁成功后 / 创建播放器前静默消失，无 dump）。
    `#132352` 预热可能消掉了一部分，但不是全部——**需要下一轮定位残余**（建议：AOT 下给 Program.Main 的 WarmUpRuntimeStatics 再加
    `#121538`/`#109538` 相关 workaround 试验，或抓 ETW/GC 事件确认死法；同时避免 unlock 配额把实验环境带偏）。
-2. **功能取证不完整**：只验到主壳+流行页+播放（+t186 的弹幕 perf）；搜索/收藏/历史/稍后再看/设置/灯箱/失效收藏恢复/互动弹幕 **未取证**。
+2. **功能取证仍不全**：本轮补到 弹幕 synth=1000 PASS + 搜索/动态/视频/直播/文章/收藏/稍后再看 页面加载 PASS（动漫页 NRE 为旧 bug）；
+   历史记录/消息/设置 没点到（侧栏滚动区外），图片灯箱/失效收藏恢复/互动弹幕未取证；托管同 HEAD 对照包也没出。
 3. 体积/启动：AOT 比托管 R2R 小 120 MB payload（MSIX 小 22 MB），启动同量级。
 → **AOT 维持 opt-in，不把 PublishAot 设默认**；本轮不改业务代码。
 
@@ -112,4 +117,11 @@ t188 因 lane 冲突（verify-d 同机跑 Dev、用户级 `DANMAKU_SYNTH=1000` �
 pwsh -NoProfile -File E:\temp\t188-stability.ps1 -N 30 -WaitSec 75 -OutRoot <repo>\tools\smoke-results\t188\stability
 # 分析：按 log 里每轮的 'CLI 激活：BILICOPILOT_OPEN_BV=' 切段，统计 '播放器就绪'/'画质解锁成功|被拒绝'/'AOT-TRACE'/'[ERR]'
 # 注意：脚本用 User 级 env（同 r66）；和别的 lane 同时跑会被按名杀/互踩——先约好 lane
+
+# 弹幕 synth=1000（AOT，30 s，r66 原样，-Out 指到 t188\r66-synth1000）
+pwsh -NoProfile -File tools\t68-accept\r66-aot-play.ps1 -Out <repo>\tools\smoke-results\t188\r66-synth1000 -Bv BV146C9zoEJ8 -Synth 1000 -AfterMs 30000
+
+# 导航页巡检（坐标点击版：UIA 元素 BoundingRectangle 中心 → SetCursorPos+mouse_event；SetFocus/SelectionItem 点不动）
+pwsh -NoProfile -File E:\temp\t188-aot-nav.ps1 -OutRoot <repo>\tools\smoke-results\t188\features2
+# 要够到 历史记录/消息/设置：侧栏需先滚动（对侧栏 ScrollPattern 滚动后再取 rect）
 ```
