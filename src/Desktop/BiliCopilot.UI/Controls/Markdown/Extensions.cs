@@ -159,6 +159,8 @@ public static class Extensions
         }
     }
 
+    private const string ImageSizePattern = @"([^)\s]+)\s*=\s*\d+x\d+\s*";
+
     public static string RemoveImageSize(string url)
     {
         if (string.IsNullOrEmpty(url))
@@ -166,13 +168,59 @@ public static class Extensions
             throw new ArgumentException("URL must not be null or empty", nameof(url));
         }
 
-        // Create a regex pattern to match the URL with width and height
-        var pattern = @"([^)\s]+)\s*=\s*\d+x\d+\s*";
+        // 旧实现每次调用都走 Regex.Replace(url, pattern, "$1")（字符串模式经全局正则缓存查找）。
+        // Markdown 的每张图/每个链接都会经过这里，而常见图片地址里根本没有 "=数字x数字"。
+        // 先做一次零分配候选扫描：没有候选就原样返回；有候选才交回原来的正则替换（语义不变）.
+        if (!HasImageSizeCandidate(url.AsSpan()))
+        {
+            return url;
+        }
 
-        // Replace the matched URL with the URL only
-        var result = Regex.Replace(url, pattern, "$1");
+        return Regex.Replace(url, ImageSizePattern, "$1");
+    }
 
-        return result;
+    private static bool HasImageSizeCandidate(ReadOnlySpan<char> span)
+    {
+        var index = 0;
+        while (index < span.Length)
+        {
+            var equals = span[index..].IndexOf('=');
+            if (equals < 0)
+            {
+                return false;
+            }
+
+            var cursor = index + equals + 1;
+            while (cursor < span.Length && char.IsWhiteSpace(span[cursor]))
+            {
+                cursor++;
+            }
+
+            var digitsStart = cursor;
+            while (cursor < span.Length && char.IsDigit(span[cursor]))
+            {
+                cursor++;
+            }
+
+            if (cursor > digitsStart && cursor < span.Length && span[cursor] == 'x')
+            {
+                cursor++;
+                var secondStart = cursor;
+                while (cursor < span.Length && char.IsDigit(span[cursor]))
+                {
+                    cursor++;
+                }
+
+                if (cursor > secondStart)
+                {
+                    return true;
+                }
+            }
+
+            index += equals + 1;
+        }
+
+        return false;
     }
 
     public static Uri GetUri(string url, string @base)
