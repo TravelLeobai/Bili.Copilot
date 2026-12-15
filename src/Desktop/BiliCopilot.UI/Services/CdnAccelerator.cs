@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -514,5 +515,22 @@ internal static class CdnAccelerator
     }
 
     private readonly record struct HostSpeed(string Host, double Mbps, int Ttfb);
+}
+
+/// <summary>
+/// 启动期预热：模块加载时先把 <see cref="CdnAccelerator"/> 与 <see cref="QualityUnlockService"/> 的
+/// 静态构造（建 HttpClient）跑掉。.NET 11 的 ref 程序集里没有
+/// <c>EagerStaticClassConstructionAttribute</c>（CS0246），ModuleInitializer 等效做到
+/// 「cctor 不在 ASTA 续体上懒触发」—— NativeAOT 下懒触发 cctor 落在 ASTA 续体上可能 GC 死锁
+/// （dotnet/runtime#121538，t183 调查）.
+/// </summary>
+internal static class StartupStaticWarmup
+{
+    [ModuleInitializer]
+    internal static void Run()
+    {
+        _ = CdnAccelerator.KnownProxyServers;
+        QualityUnlockService.WarmUp();
+    }
 }
 

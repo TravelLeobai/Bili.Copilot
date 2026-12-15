@@ -3,6 +3,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BiliCopilot.UI.Models.Constants;
@@ -77,6 +78,12 @@ internal static class QualityUnlockService
         UnlockInFlight.Clear();
         ServerBudget.Clear();
     }
+
+    /// <summary>
+    /// 启动期预热（<see cref="StartupStaticWarmup"/> 调用）：读一个 static readonly 字段，确保
+    /// 静态构造（HttpClient）已经在启动期跑完，不留在 ASTA 续体里懒触发.
+    /// </summary>
+    internal static void WarmUp() => _ = UnlockSuccessTtl;
 
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {

@@ -528,12 +528,15 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
             if (unlocked.Success)
             {
+                logger.LogInformation("AOT-TRACE unlock-continuation resumed tid={Tid}", Environment.CurrentManagedThreadId);
+
                 // 先按客户端既有规则优选，再把 cn-gdfs/upos 之类换到能连通的镜像，
                 // 否则 mpv 会在「Failed to open ... Timeout was reached」上挂死.
                 // 解锁分支原来直接返回，绕过了 PlayUrlOptimizer，导致「自动优选」在开着画质解锁时
                 // 根本不生效。这里先按样本实测一轮候选节点，Rewrite 自然就会选到最快的那台.
                 if (CdnAccelerator.IsEnabled && !string.IsNullOrEmpty(unlocked.Video))
                 {
+                    logger.LogInformation("AOT-TRACE before RankHostsAsync tid={Tid}", Environment.CurrentManagedThreadId);
                     await CdnAccelerator.RankHostsAsync(unlocked.Video!, logger);
                 }
 
