@@ -67,6 +67,10 @@ public sealed partial class NavigationViewModel : ViewModelBase, INavServiceView
     public ObservableCollection<AppNavigationItemViewModel> FooterItems { get; } = new();
 
     /// <inheritdoc/>
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2092",
+        Justification = "接口 INavServiceViewModel 在 Richasy.WinUIKernel.Share 包内、其 pageType 参数没有 DAM 标注且改不了；本仓唯一反射点是 OverlayFrame/MainFrame.NavigateTo 的 Activator.CreateInstance，那里已标注 PublicParameterlessConstructor，调用方传的都是 typeof(...) 字面量，语义等价.")]
     public void NavigateTo(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type pageType,
         object? parameter = null)
@@ -123,6 +127,10 @@ public sealed partial class NavigationViewModel : ViewModelBase, INavServiceView
     }
 
     /// <inheritdoc/>
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2092",
+        Justification = "接口 INavServiceViewModel 在 Richasy.WinUIKernel.Share 包内、其 pageType 参数没有 DAM 标注且改不了；本仓唯一反射点是 OverlayFrame/MainFrame.NavigateTo 的 Activator.CreateInstance，那里已标注 PublicParameterlessConstructor，调用方传的都是 typeof(...) 字面量，语义等价.")]
     public void NavigateToOver(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type pageType,
         object? parameter = null)
