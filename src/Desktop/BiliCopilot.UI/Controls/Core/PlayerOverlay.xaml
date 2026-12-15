@@ -179,24 +179,7 @@
                 <!--  跳过日志：贴在跳过按钮上方，新的从下面顶上来，每条自己算两秒  -->
                 <reactor:ReactorHostControl x:Name="AdSkipLogHost" Margin="24,0,0,214" HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False" />
                 <!--  药丸状跳过提示：左下角，命中广告片段时出现，点一下跳到片段末尾  -->
-                <Button
-                    x:Name="SkipPromptButton"
-                    Margin="24,0,0,168"
-                    Padding="16,8"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom"
-                    Command="{x:Bind ViewModel.SkipPromptSegmentCommand}"
-                    CornerRadius="18"
-                    Style="{StaticResource AccentButtonStyle}"
-                    Visibility="{x:Bind local:PlayerOverlay.GetSkipPromptVisibility(ViewModel.IsSkipPromptVisible), Mode=OneWay}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <ic:SymbolIcon FontSize="14" Symbol="FastForward" />
-                        <TextBlock
-                            x:Name="SkipPromptText"
-                            FontSize="13"
-                            Text="{x:Bind ViewModel.SkipPromptText, Mode=OneWay}" />
-                    </StackPanel>
-                </Button>
+                <reactor:ReactorHostControl x:Name="SkipPromptHost" Margin="24,0,0,168" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
                 <local:NextTip
                     x:Name="NextTip"
                     HorizontalAlignment="Center"
