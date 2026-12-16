@@ -69,8 +69,14 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>文字纹理图集单页边长（DIP）：CanvasRenderTarget 的构造尺寸是 DIP，像素 = DIP × dpi/96.</summary>
     private const float AtlasPageDip = 2048f;
 
-    /// <summary>最多几张图集页（按需开页；2048 DIP 页实测单页 ~173 条，6 页可装 ~1040 条）.</summary>
-    private const int MaxAtlasPages = 6;
+    /// <summary>
+    /// 最多几张图集页（按需开页；2048 DIP 页实测单页 ~173 条，6 页可装 ~1040 条）.
+    /// t215：6 页只够 1000 密度，1500/2000 超容量后每帧触发 LRU 回收 + 重建（t212 实测 draw p50 53/67ms、fps 15–20）.
+    /// 提到 12 页（~2080 条容量）让 1500/2000 也能整批常驻、不再每帧回收；每页按当前 DPI 约 36MB（150% 下 3072px 见方），
+    /// 多 6 页 ≈ +216MB GPU（t212 实测 GPU 专用基线 1.68–1.88GB，8GB 卡可接受）.
+    /// 仅在确实需要容量时才按需开页（AddAtlasPageLocked），1000 档不会多开.
+    /// </summary>
+    private const int MaxAtlasPages = 12;
 
     private readonly CanvasAnimatedControl? _canvas;
 
