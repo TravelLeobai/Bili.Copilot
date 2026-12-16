@@ -100,6 +100,38 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>本帧被回收、但本帧已排队的贴图还引用着的旧图集页：等本帧画完再 Dispose（t193）.</summary>
     private readonly List<CanvasRenderTarget> _retiredPages = [];
 
+    /// <summary>
+    /// 空闲的图集页池（t208）：本帧画完的 retired 页不再 Dispose，进池等下次回收直接复用
+    /// （省掉每次 2048 DIP / 3072px CanvasRenderTarget 的分配）.
+    /// </summary>
+    private readonly List<CanvasRenderTarget> _sparePages = [];
+
+    /// <summary>
+    /// 每个 sprite 的栅格化结果缓存（t208）：文本布局/样式（CanvasTextFormat + CanvasTextLayout +
+    /// 描边 DrawTextLayout×4 + 正文）只做一次，缓存成小位图；超容量档页被回收后重建 sprite 只是
+    /// DrawImage 贴图（blit），不再重新样式化/测量 —— t203 实测超容量档 style 占 1463ms 的根因.
+    /// 键与 <see cref="_sprites"/> 相同（文本+字体+字号+加粗+描边+颜色+DPI）.
+    /// </summary>
+    private readonly Dictionary<string, RasterSprite> _rasterCache = new(StringComparer.Ordinal);
+
+    /// <summary>栅格化缓存项：小位图 + 与旧 SpriteEntry 相同的度量.</summary>
+    private sealed class RasterSprite
+    {
+        public required CanvasRenderTarget Target { get; init; }
+
+        public required float InkX { get; init; }
+
+        public required float InkY { get; init; }
+
+        public required float Width { get; init; }
+
+        public required float Height { get; init; }
+
+        public required float Outline { get; init; }
+
+        public long LastUsed { get; set; }
+    }
+
     /// <summary>图集页最近一次被用到的递增序号（比 _frame 更细，能在同一帧里分出新旧；LRU 回收按它挑最久没用的页）.</summary>
     private readonly List<long> _atlasPageLastSeq = [];
     private long _atlasUseSeq;
@@ -470,7 +502,24 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _atlases[candidate].Dispose();
         }
 
-        _atlases[candidate] = new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi);
+        // t208：优先复用空闲页（清空后直接用），省掉一次 3072×3072 CanvasRenderTarget 分配.
+        CanvasRenderTarget nextPage;
+        if (_sparePages.Count > 0)
+        {
+            var spareIndex = _sparePages.Count - 1;
+            nextPage = _sparePages[spareIndex];
+            _sparePages.RemoveAt(spareIndex);
+            using (var clearSession = nextPage.CreateDrawingSession())
+            {
+                clearSession.Clear(Colors.Transparent);
+            }
+        }
+        else
+        {
+            nextPage = new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi);
+        }
+
+        _atlases[candidate] = nextPage;
         _atlasPageLastUsed[candidate] = _frame;
         _atlasPageLastSeq[candidate] = ++_atlasUseSeq;
         _atlasPageIndex = candidate;
@@ -543,7 +592,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             retired.Dispose();
         }
 
+        foreach (var spare in _sparePages)
+        {
+            spare.Dispose();
+        }
+
+        foreach (var raster in _rasterCache.Values)
+        {
+            raster.Target.Dispose();
+        }
+
         _retiredPages.Clear();
+        _sparePages.Clear();
+        _rasterCache.Clear();
         _atlases.Clear();
         _atlasPageLastUsed.Clear();
         _atlasPageLastSeq.Clear();
@@ -859,9 +920,17 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             // 不能提前 Dis：提前会画到已释放的 RT → Draw 回调抛异常 → 0xc000027b（t124 老路）.
             if (_retiredPages.Count > 0)
             {
+                // t208：不再 Dispose，进空闲池让下次回收直接复用（池到 MaxAtlasPages 封顶，多的才释放）.
                 foreach (var retired in _retiredPages)
                 {
-                    retired.Dispose();
+                    if (_sparePages.Count >= MaxAtlasPages)
+                    {
+                        retired.Dispose();
+                    }
+                    else
+                    {
+                        _sparePages.Add(retired);
+                    }
                 }
 
                 _retiredPages.Clear();
@@ -913,71 +982,115 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         CanvasTextLayout? layout = null;
         try
         {
-            format = new CanvasTextFormat
+            if (!_rasterCache.TryGetValue(key, out var raster))
             {
-                FontFamily = _fontFamily,
-                FontSize = size,
-                FontWeight = bold
-                    ? Microsoft.UI.Text.FontWeights.Bold
-                    : Microsoft.UI.Text.FontWeights.Normal,
-                WordWrapping = CanvasWordWrapping.NoWrap,
-                HorizontalAlignment = CanvasHorizontalAlignment.Left,
-                VerticalAlignment = CanvasVerticalAlignment.Top,
-                Options = CanvasDrawTextOptions.NoPixelSnap,
-            };
+                // t208：文本样式化/测量只做一次 —— 结果缓存成小位图；超容量档页被回收后重建 sprite 只 blit.
+                format = new CanvasTextFormat
+                {
+                    FontFamily = _fontFamily,
+                    FontSize = size,
+                    FontWeight = bold
+                        ? Microsoft.UI.Text.FontWeights.Bold
+                        : Microsoft.UI.Text.FontWeights.Normal,
+                    WordWrapping = CanvasWordWrapping.NoWrap,
+                    HorizontalAlignment = CanvasHorizontalAlignment.Left,
+                    VerticalAlignment = CanvasVerticalAlignment.Top,
+                    Options = CanvasDrawTextOptions.NoPixelSnap,
+                };
 
-            // requestedWidth/Height 用 0（NoWrap + requestedWidth 0 是 Win2D 官方口径的测量写法）：
-            // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。
-            // 之前传 4096f：LayoutBounds 是布局盒宽 ≈4096、DrawBounds 宽度也 ≈4096、GetCharacterRegions 并集也偏大，
-            // 三重回归（72 / 105 / 172）同一个根因 —— 都将「一行只能放一张」当成了容量。
-            layout = new CanvasTextLayout(sender, item.Text, format, 0f, 0f);
-            layout.WordWrapping = CanvasWordWrapping.NoWrap;
-            var bounds = layout.LayoutBounds;
-            var inkX = (float)bounds.X;
-            var inkY = (float)bounds.Y;
-            var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
-            var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
+                // requestedWidth/Height 用 0（NoWrap + requestedWidth 0 是 Win2D 官方口径的测量写法）：
+                // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。
+                // 之前传 4096f：LayoutBounds 是布局盒宽 ≈4096、DrawBounds 宽度也 ≈4096、GetCharacterRegions 并集也偏大，
+                // 三重回归（72 / 105 / 172）同一个根因 —— 都将「一行只能放一张」当成了容量。
+                layout = new CanvasTextLayout(sender, item.Text, format, 0f, 0f);
+                layout.WordWrapping = CanvasWordWrapping.NoWrap;
+                var bounds = layout.LayoutBounds;
+                var inkX = (float)bounds.X;
+                var inkY = (float)bounds.Y;
+                var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
+                var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
 
-            EnsureAtlasLocked(sender, dpi);
-            LogAtlasSizeLocked(dpi, width, height, item.Text.Length);
-            if (width > _atlasPageWidth || height > _atlasPageHeight)
-            {
-                // 单条比整页还大（超长弹幕）：本帧跳过，不能让它把整页挤满.
-                return null;
+                EnsureAtlasLocked(sender, dpi);
+                LogAtlasSizeLocked(dpi, width, height, item.Text.Length);
+                if (width > _atlasPageWidth || height > _atlasPageHeight)
+                {
+                    // 单条比整页还大（超长弹幕）：本帧跳过，不能让它把整页挤满.
+                    return null;
+                }
+
+                // 小位图（DPI 与图集页一致）：画好与旧路径同样的描边 + 正文，之后只当贴图用.
+                var target = new CanvasRenderTarget(sender, width, height, dpi);
+                using (var rs = target.CreateDrawingSession())
+                {
+                    var rx = -inkX + outline;
+                    var ry = -inkY + outline;
+                    if (outline > 0f)
+                    {
+                        rs.DrawTextLayout(layout, rx - outline, ry, outlineColor);
+                        rs.DrawTextLayout(layout, rx + outline, ry, outlineColor);
+                        rs.DrawTextLayout(layout, rx, ry - outline, outlineColor);
+                        rs.DrawTextLayout(layout, rx, ry + outline, outlineColor);
+                    }
+
+                    rs.DrawTextLayout(layout, rx, ry, Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B));
+                }
+
+                raster = new RasterSprite
+                {
+                    Target = target,
+                    InkX = inkX,
+                    InkY = inkY,
+                    Width = width,
+                    Height = height,
+                    Outline = outline,
+                };
+
+                // 缓存上限：跟 sprite 上限同口径（可见条数 + 余量）；超了按 LastUsed 淘汰四分之一.
+                var cacheLimit = Math.Max(MaxSprites, _commandCount + 64);
+                if (_rasterCache.Count >= cacheLimit)
+                {
+                    var frameNow = _frame;
+                    var victims = _rasterCache
+                        .Where(pair => pair.Value.LastUsed < frameNow)
+                        .OrderBy(static pair => pair.Value.LastUsed)
+                        .Take(Math.Max(1, cacheLimit / 4))
+                        .Select(static pair => pair.Key)
+                        .ToList();
+                    foreach (var victim in victims)
+                    {
+                        _rasterCache[victim].Target.Dispose();
+                        _rasterCache.Remove(victim);
+                    }
+                }
+
+                _rasterCache[key] = raster;
             }
-            if (!TryPlaceInAtlasLocked(sender, dpi, width, height, out var pageIndex, out var slotX, out var slotY))
+
+            raster.LastUsed = _frame;
+            EnsureAtlasLocked(sender, dpi);
+            if (!TryPlaceInAtlasLocked(sender, dpi, raster.Width, raster.Height, out var pageIndex, out var slotX, out var slotY))
             {
                 // 图集满了（页数到顶）：不重建整页（重建会把本帧已排队的纹理作废），本帧跳过这一条并计数.
                 RecordAtlasOverflowLocked();
                 return null;
             }
 
-            var scale = _atlasScale;
+            // t208：重建 sprite = 一次 DrawImage blit（不再 DrawTextLayout 重画/重排）.
             using (var session = _atlases[pageIndex].CreateDrawingSession())
             {
-                // CanvasRenderTarget 的绘制会话不会自动清屏，这里是增量画进页里的（不清整页）.
-                var originX = -inkX + outline + slotX;
-                var originY = -inkY + outline + slotY;
-                if (outline > 0f)
-                {
-                    session.DrawTextLayout(layout, originX - outline, originY, outlineColor);
-                    session.DrawTextLayout(layout, originX + outline, originY, outlineColor);
-                    session.DrawTextLayout(layout, originX, originY - outline, outlineColor);
-                    session.DrawTextLayout(layout, originX, originY + outline, outlineColor);
-                }
-
-                session.DrawTextLayout(layout, originX, originY, Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B));
+                session.DrawImage(raster.Target, new Rect(slotX, slotY, raster.Width, raster.Height));
             }
 
+            var scale = _atlasScale;
             var sprite = new SpriteEntry
             {
                 Page = pageIndex,
-                Source = new Rect(slotX * scale, slotY * scale, width * scale, height * scale),
-                InkX = inkX,
-                InkY = inkY,
-                Outline = outline,
-                Width = width,
-                Height = height,
+                Source = new Rect(slotX * scale, slotY * scale, raster.Width * scale, raster.Height * scale),
+                InkX = raster.InkX,
+                InkY = raster.InkY,
+                Outline = raster.Outline,
+                Width = raster.Width,
+                Height = raster.Height,
                 LastUsed = _frame,
             };
             _sprites[key] = sprite;
