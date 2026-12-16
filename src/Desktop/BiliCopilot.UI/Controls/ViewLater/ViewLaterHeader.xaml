@@ -65,7 +65,8 @@
                 <Button
                     VerticalAlignment="Center"
                     AutomationProperties.Name="{ext:Locale Name=PlayAll}"
-                    Command="{x:Bind ViewModel.PlaySelectedCommand}">
+                    Command="{x:Bind ViewModel.PlaySelectedCommand}"
+                    IsEnabled="{x:Bind ViewModel.CanBatchOperate, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <ic:SymbolIcon
                             VerticalAlignment="Center"
@@ -79,7 +80,8 @@
                     x:Name="RemoveSelectedButton"
                     VerticalAlignment="Center"
                     AutomationProperties.Name="{ext:Locale Name=Remove}"
-                    Click="OnRemoveSelectedButtonClick">
+                    Click="OnRemoveSelectedButtonClick"
+                    IsEnabled="{x:Bind ViewModel.CanBatchOperate, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <ic:SymbolIcon
                             VerticalAlignment="Center"

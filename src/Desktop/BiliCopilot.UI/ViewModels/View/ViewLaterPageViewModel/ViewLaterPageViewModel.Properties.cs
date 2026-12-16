@@ -39,7 +39,11 @@ public sealed partial class ViewLaterPageViewModel
 
     /// <summary>已选中的条数（与 <see cref="SelectedItems"/> 同步维护，供按钮可用性绑定）.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanBatchOperate))]
     public partial int SelectedCount { get; set; }
+
+    /// <summary>批量操作（播放选中 / 移除选中）是否可用：0 选时禁用.</summary>
+    public bool CanBatchOperate => SelectedCount > 0;
 
     /// <summary>
     /// 已经选中的视频（按选中顺序，不代表列表顺序）.
