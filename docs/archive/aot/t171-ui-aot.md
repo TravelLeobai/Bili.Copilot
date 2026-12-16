@@ -1,3 +1,5 @@
+> **冻结归档（2026-12-15，t195）**：NativeAOT 不转正、保持 opt-in；本文件是 AOT 实验/取证文档，已归档不再更新。现行发布默认走 R2R（`tools/build-release.ps1` 的 `-ReadyToRun` 默认 true，回退 `-NoReadyToRun`）。归档说明见 `docs/archive/aot/README.md`。
+
 # t171 · UI 主工程 NativeAOT 可行性试验（隔离 worktree，不动默认构建）
 
 日期：2026-12-15。基线：`e17b370`（master）。SDK 11.0.100，`TEMP/TMP=E:\temp`。

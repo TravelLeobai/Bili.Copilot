@@ -1,3 +1,5 @@
+> **冻结归档（2026-12-15，t195）**：NativeAOT 不转正、保持 opt-in；本文件是 AOT 实验/取证文档，已归档不再更新。现行发布默认走 R2R（`tools/build-release.ps1` 的 `-ReadyToRun` 默认 true，回退 `-NoReadyToRun`）。归档说明见 `docs/archive/aot/README.md`。
+
 # t184 · AOT 候选修复（e2f074e）实测：r66 N=10 轮死/挂率
 
 日期：2026-12-15 16:40–17:30。被测提交 `e2f074e`（t183：`[ModuleInitializer] StartupStaticWarmup` 预热

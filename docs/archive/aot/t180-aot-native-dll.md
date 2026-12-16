@@ -1,3 +1,5 @@
+> **冻结归档（2026-12-15，t195）**：NativeAOT 不转正、保持 opt-in；本文件是 AOT 实验/取证文档，已归档不再更新。现行发布默认走 R2R（`tools/build-release.ps1` 的 `-ReadyToRun` 默认 true，回退 `-NoReadyToRun`）。归档说明见 `docs/archive/aot/README.md`。
+
 # t180 · AOT 包缺 `bilicopilot_native.dll`（Rust 弹幕引擎 unavailable）修复
 
 日期：2026-12-15。基线 `e802f5b`。素材：`D:\build-temp-dsh\wt-t176a` 的 AOT publish + `dist\2f67bf3a5e0e\payload`。

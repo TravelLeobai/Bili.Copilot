@@ -1,3 +1,5 @@
+> **冻结归档（2026-12-15，t195）**：NativeAOT 不转正、保持 opt-in；本文件是 AOT 实验/取证文档，已归档不再更新。现行发布默认走 R2R（`tools/build-release.ps1` 的 `-ReadyToRun` 默认 true，回退 `-NoReadyToRun`）。归档说明见 `docs/archive/aot/README.md`。
+
 # t188 · AOT 转正就绪验证：N=30 启动稳定性 + 功能回归取证 + 体积/启动对照
 
 日期：2026-12-15 18:45–19:07。基线 HEAD `857a23e`（`bea81e0` + 两笔 docs）。被测 AOT 包 = `Richasy.BiliCopilot.AOT 2.9.0.0`

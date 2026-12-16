@@ -1,3 +1,5 @@
+> **冻结归档（2026-12-15，t195）**：NativeAOT 不转正、保持 opt-in；本文件是 AOT 实验/取证文档，已归档不再更新。现行发布默认走 R2R（`tools/build-release.ps1` 的 `-ReadyToRun` 默认 true，回退 `-NoReadyToRun`）。归档说明见 `docs/archive/aot/README.md`。
+
 # t179 · NativeAOT 正式 MSIX 打包（独立身份 Richasy.BiliCopilot.AOT）
 
 日期：2026-12-15。素材：`D:\build-temp-dsh\wt-t176a` 的 AOT publish（t174/t176）+ `dist\2f67bf3a5e0e\payload`（普通 payload，供 manifest/Logo）。

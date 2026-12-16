@@ -1,3 +1,5 @@
+> **冻结归档（2026-12-15，t195）**：NativeAOT 不转正、保持 opt-in；本文件是 AOT 实验/取证文档，已归档不再更新。现行发布默认走 R2R（`tools/build-release.ps1` 的 `-ReadyToRun` 默认 true，回退 `-NoReadyToRun`）。归档说明见 `docs/archive/aot/README.md`。
+
 # t186 · AOT 真修复测：bea81e0（#132352 RunClassConstructor 预热）r66 N=10
 
 日期：2026-12-15 17:35–18:31。被测提交 `bea81e0`（t185：`Program.Main` 在 `InitializeComWrappers()` 后、`Application.Start`

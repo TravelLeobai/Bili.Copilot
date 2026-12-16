@@ -1,3 +1,5 @@
+> **冻结归档（2026-12-15，t195）**：NativeAOT 不转正、保持 opt-in；本文件是 AOT 实验/取证文档，已归档不再更新。现行发布默认走 R2R（`tools/build-release.ps1` 的 `-ReadyToRun` 默认 true，回退 `-NoReadyToRun`）。归档说明见 `docs/archive/aot/README.md`。
+
 # t177 · NativeAOT publish 产物 → 可注册包 → 启动进主界面（端到端）
 
 日期：2026-12-15 14:2x–14:3x。素材：`D:\build-temp-dsh\wt-t176a` 的 AOT publish 输出（t174/t176，`PublishAot` 只在 worktree 内开，
