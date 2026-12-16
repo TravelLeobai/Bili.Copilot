@@ -125,13 +125,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>指针交换只在这一把极短的锁里做（不做整块拷贝）.</summary>
     private readonly object _frameSwapLock = new();
 
-    /// <summary>
-    /// 读者（DrawCore）当前正在读的指令缓冲（t191）：轮换时不能把它当「下一块 back」回收。
-    /// 不加这个标记，轮换两次后 back 会落回读者手里那块（A→B→C→back=A），下一次写者的
-    /// <c>Array.Copy</c> 就与读者循环并发 = 撕裂读（有 SourceIndex 越界检查，不 UAF，但会错画）.
-    /// </summary>
-    private DanmakuRenderCommand[]? _readerCommands;
-
     private int _commandCount;
     private bool _disposed;
 
@@ -329,17 +322,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             var oldFront = _commands;
             _commands = _commandsBack;
-            if (ReferenceEquals(_commandsSpare, _readerCommands))
-            {
-                // 读者还在读 spare（上一轮刚换下来的 front）：不能让它当 back，改让刚空出来的 oldFront 当 back.
-                _commandsBack = oldFront;
-            }
-            else
-            {
-                _commandsBack = _commandsSpare;
-                _commandsSpare = oldFront;
-            }
-
+            _commandsBack = _commandsSpare;
+            _commandsSpare = oldFront;
             _commandCount = count;
         }
     }
@@ -715,12 +699,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
         finally
         {
-            lock (_frameSwapLock)
-            {
-                // t191：读者读完，放回轮换池（下一轮写者才可能把它当 back）.
-                _readerCommands = null;
-            }
-
             _meter.RecordFrame(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, drawn);
         }
     }
@@ -769,8 +747,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             {
                 commands = _commands;
                 count = _commandCount;
-                // t191：记下读者手里的缓冲，写者轮换时避开它（OnDraw 的 finally 里清掉）.
-                _readerCommands = commands;
             }
 
             var opacity = _opacity;
