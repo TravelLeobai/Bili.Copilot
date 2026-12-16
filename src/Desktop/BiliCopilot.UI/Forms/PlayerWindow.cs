@@ -1,6 +1,8 @@
 using BiliCopilot.UI.Controls.Core;
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Reactor;
 using BiliCopilot.UI.Toolkits;
+using Microsoft.UI.Reactor.Hosting;
 using CommunityToolkit.WinUI.Helpers;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
@@ -23,6 +25,8 @@ public sealed partial class PlayerWindow : IAsyncDisposable
     private readonly AppWindow _rootWindow;
     private readonly DesktopWindowXamlSource _xamlSource;
     private readonly CursorGrid _rootGrid;
+    private ReactorHostControl? _shellHost;
+    private PlayerOverlay? _overlay;
     private InputActivationListener _inputActivationListener;
     private bool? _lastCaptionForegroundVisible;
     private bool _isFirstActivated = true;
@@ -112,6 +116,15 @@ public sealed partial class PlayerWindow : IAsyncDisposable
 
         IsDisposed = true;
 
+        // 先卸载 Reactor 壳（效果清理 / 悬空直接引用），再销毁窗口与 XAML source.
+        if (_shellHost is not null)
+        {
+            _rootGrid.Children.Remove(_shellHost);
+            _shellHost.Dispose();
+            _shellHost = null;
+        }
+
+        _overlay = null;
 
         if (_rootWindow != null)
         {
@@ -156,12 +169,7 @@ public sealed partial class PlayerWindow : IAsyncDisposable
 
 
     public void ShowTip(string message, InfoType type)
-    {
-        if (_rootGrid?.Children.FirstOrDefault() is PlayerOverlay overlay)
-        {
-            overlay.ShowTip(message, type);
-        }
-    }
+        => _overlay?.ShowTip(message, type);
 
 
     /// <summary>
@@ -306,18 +314,47 @@ public sealed partial class PlayerWindow : IAsyncDisposable
 
 
     /// <summary>
-    /// 设置UI元素.
+    /// 用 Reactor 播放器壳承载窗口内容（根组件 <see cref="PlayerShell"/> + 成熟 XAML 覆盖层）.
+    /// <para>
+    /// 【生命周期】只在此处创建一次 <see cref="ReactorHostControl"/>；重新挂载前先 Dispose 旧 host，
+    /// 避免旧 Reactor 树继续在窗口里跑 Render/Effect。视频承载元素仍由 <see cref="SetVideoHost"/>
+    /// 插到 _rootGrid 索引 0（壳之下），不需要重建壳.
+    /// </para>
+    /// </summary>
+    /// <param name="shell">播放器壳组件（由 PlayerViewModel 持有，内部只托管既有覆盖层实例）.</param>
+    /// <param name="overlay">成熟的 XAML 播放器覆盖层（只创建一次）.</param>
+    public void SetShell(PlayerShell shell, PlayerOverlay overlay)
+    {
+        if (_shellHost is not null)
+        {
+            _rootGrid.Children.Remove(_shellHost);
+            _shellHost.Dispose();
+            _shellHost = null;
+        }
+
+        _overlay = overlay;
+
+        // 首次挂载时根网格里还没有壳；避免清掉可能已由 SetVideoHost 放进来的视频承载元素.
+        _shellHost = new ReactorHostControl();
+        _rootGrid.Children.Add(_shellHost);
+        _shellHost.Mount(shell);
+    }
+
+
+    /// <summary>
+    /// 设置UI元素（保留给非 Reactor 兜底路径）.
     /// </summary>
     /// <param name="element">UI元素.</param>
     public void SetUIElement(UIElement? element)
     {
-        if (_rootGrid.Children.Count > 0)
+        if (_shellHost is not null)
         {
-            _rootGrid.Children.Clear();
+            _rootGrid.Children.Remove(_shellHost);
+            _shellHost.Dispose();
+            _shellHost = null;
         }
 
-
-        if (element is not null)
+        if (element is not null && !_rootGrid.Children.Contains(element))
         {
             _rootGrid.Children.Add(element);
         }
@@ -360,20 +397,21 @@ public sealed partial class PlayerWindow : IAsyncDisposable
 
     public void DelayUpdateTitleBarPadding(bool delaySec = false)
     {
-        if (_rootGrid?.Children.FirstOrDefault() is PlayerOverlay overlay)
+        var overlay = _overlay;
+        if (overlay is not null)
         {
             this.Get<DispatcherQueue>().TryEnqueue(async () =>
             {
                 if (delaySec)
                 {
-                    overlay?.HeaderBar.HorizontalAlignment = HorizontalAlignment.Left;
+                    overlay.HeaderBar.HorizontalAlignment = HorizontalAlignment.Left;
                     await Task.Delay(800);
-                    overlay?.HeaderBar.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    overlay.HeaderBar.HorizontalAlignment = HorizontalAlignment.Stretch;
                     await Task.Delay(800);
                 }
 
 
-                if (overlay?.HeaderBar?.ActualWidth > 0 && _rootWindow.IsVisible && !PInvoke.IsIconic(new(Handle)))
+                if (overlay.HeaderBar?.ActualWidth > 0 && _rootWindow.IsVisible && !PInvoke.IsIconic(new(Handle)))
                 {
                     overlay.HeaderBar.UpdatePadding();
                 }
