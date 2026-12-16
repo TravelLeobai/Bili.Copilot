@@ -41,8 +41,16 @@ internal sealed class DanmakuCanvasBody : Component
         var canvas = Win2DAnimatedCanvas(
             onUpdate: static (args, state) => ((NativeDanmakuCanvas)state!).ReactorUpdateHandler?.Invoke(args),
             onDraw: static (session, args, state) => ((NativeDanmakuCanvas)state!).DrawFromReactor(session, args),
-            drawState: _owner)
-            .Set(_owner.AttachReactorControl);
+            drawState: _owner);
+
+        // 与旧路径对齐的两个画布属性（preview.17 里是 init-only，只能在对象初始化/with 里设）：
+        // 透明底（ClearColor）+ 共享设备（UseSharedDevice，和图集/纹理用的共享设备一致）.
+        canvas = canvas with
+        {
+            ClearColor = Microsoft.UI.Colors.Transparent,
+            UseSharedDevice = true,
+        };
+        canvas = canvas.Set(_owner.AttachReactorControl);
 
         // 目标帧率：面板 SyncDanmakuFrameRate 算出的 hz（Max(60, Min(panelHz, 240))）经 .TargetFps 交给 Reactor；
         // 未设时保持 Reactor 默认（60），与旧路径未设步长前的行为一致.
