@@ -31,12 +31,20 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private DanmakuRenderer? _danmakuRenderer;
     private NativeDanmakuEngine? _nativeEngine;
     /// <summary>
-    /// 是否让 Reactor.Advanced 的 <c>Win2DAnimatedCanvas</c> 接管弹幕画布（t150）.
-    /// 默认关：新路径的高刷步长同步（旧路径是 <c>CanvasAnimatedControl.TargetElapsedTime</c>）与 1000 密度档数字
-    /// 还没在真机验收，先当实验开关；设 <c>BILICOPILOT_DANMAKU_REACTOR_CANVAS=1</c> 走 Reactor 画布，设 0 走旧路.
+    /// 是否让 Reactor.Advanced 的 <c>Win2DAnimatedCanvas</c> 接管弹幕画布（t150 落地，t205 转正为默认）.
+    /// <para>
+    /// 转正依据（t201 配对，verify-d，2026-12-16，Release / 240Hz，synth=1000 各 3 轮）：
+    /// Reactor 路径 p50 0.43 / p95 0.58 / p99 0.75 ms，旧路径 0.50 / 0.69 / 0.92 ms；
+    /// fps 238.8 vs 238.2；overflow / draw-error / update-error 全 0；普通播放 ≥45s 两路均无 error 无崩溃.
+    /// 按「不劣才转正」的口径批准翻默认.
+    /// </para>
+    /// <para>
+    /// 现值：默认走 Reactor 画布；设 <c>BILICOPILOT_DANMAKU_REACTOR_CANVAS=0</c> 可显式回退旧的
+    /// <c>CanvasAnimatedControl</c> 路径（旧路径完整保留，可逆）.
+    /// </para>
     /// </summary>
     private static readonly bool UseReactorDanmakuCanvas =
-        string.Equals(Environment.GetEnvironmentVariable("BILICOPILOT_DANMAKU_REACTOR_CANVAS"), "1", StringComparison.Ordinal);
+        !string.Equals(Environment.GetEnvironmentVariable("BILICOPILOT_DANMAKU_REACTOR_CANVAS"), "0", StringComparison.Ordinal);
 
     private NativeDanmakuCanvas? _nativeCanvas;
     private List<DanmakuItem> _nativeItems = [];
