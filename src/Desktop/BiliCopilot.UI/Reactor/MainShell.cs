@@ -21,6 +21,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using static Microsoft.UI.Reactor.Factories;
+using System.Collections.Frozen;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -41,12 +42,12 @@ public sealed class MainShell : ReactiveComponentBase
         nameof(NavigationViewModel.IsOverlayOpen),
     };
 
-    private static readonly HashSet<string> NavItemProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> NavItemProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(AppNavigationItemViewModel.ShowUnread),
         nameof(AppNavigationItemViewModel.IsVisible),
         nameof(AppNavigationItemViewModel.IsSelected),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly NavigationViewModel _viewModel;
     private readonly AccountViewModel _accountViewModel;

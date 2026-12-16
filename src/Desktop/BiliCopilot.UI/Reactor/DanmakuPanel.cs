@@ -9,6 +9,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using static Microsoft.UI.Reactor.Factories;
+using System.Collections.Frozen;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -18,11 +19,11 @@ namespace BiliCopilot.UI.Reactor;
 /// </summary>
 public sealed class DanmakuPanel : ReactiveComponentBase
 {
-    private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> PanelProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(VideoPlayerDanmakuSectionDetailViewModel.IsLoading),
         nameof(VideoPlayerDanmakuSectionDetailViewModel.IsEmpty),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly VideoPlayerDanmakuSectionDetailViewModel _viewModel;
     private int _version;

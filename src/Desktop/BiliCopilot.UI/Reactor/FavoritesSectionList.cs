@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using static Microsoft.UI.Reactor.Factories;
+using System.Collections.Frozen;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -82,11 +83,11 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
     /// 现在只认这两个：选中态与加载条。集合的增删另有 CollectionChanged 订阅。
     /// </para>
     /// </summary>
-    private static readonly HashSet<string> SectionListPropertyNames = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> SectionListPropertyNames = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(FavoritesPageViewModel.CurrentSection),
         nameof(FavoritesPageViewModel.IsLoading),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>
     /// 行控件缓存：SectionKey → 该分区的 XAML 侧栏项。

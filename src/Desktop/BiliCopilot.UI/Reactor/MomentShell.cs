@@ -8,6 +8,7 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using static Microsoft.UI.Reactor.Factories;
+using System.Collections.Frozen;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -17,11 +18,11 @@ namespace BiliCopilot.UI.Reactor;
 /// </summary>
 public sealed class MomentShell : ReactiveComponentBase
 {
-    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> ShellProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(MomentPageViewModel.SelectedSection),
         nameof(MomentPageViewModel.CommentsOpenVersion),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly MomentPageViewModel _viewModel;
     private bool _renderMarked;

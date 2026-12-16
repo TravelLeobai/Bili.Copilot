@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Richasy.BiliKernel.Models.Media;
 using static Microsoft.UI.Reactor.Factories;
+using System.Collections.Frozen;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -25,12 +26,12 @@ namespace BiliCopilot.UI.Reactor;
 /// </summary>
 public sealed class VideoPartsPanel : ReactiveComponentBase
 {
-    private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> PanelProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(VideoPlayerPartSectionDetailViewModel.OnlyIndex),
         nameof(VideoPlayerPartSectionDetailViewModel.Parts),
         nameof(VideoPlayerPartSectionDetailViewModel.SelectedPart),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly VideoPlayerPartSectionDetailViewModel _viewModel;
 

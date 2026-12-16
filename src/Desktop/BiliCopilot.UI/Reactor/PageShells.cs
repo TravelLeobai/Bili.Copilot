@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using static Microsoft.UI.Reactor.Factories;
+using System.Collections.Frozen;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -99,12 +100,12 @@ public sealed class ViewLaterShell : Component
 /// </summary>
 public sealed class HistoryShell : ReactiveComponentBase
 {
-    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> ShellProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(HistoryPageViewModel.IsSearchMode),
         nameof(HistoryPageViewModel.SelectedSection),
         nameof(HistoryPageViewModel.Sections),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly HistoryPageViewModel _viewModel;
     private readonly HistoryHeader _header = new();
@@ -203,12 +204,12 @@ public sealed class HistoryShell : ReactiveComponentBase
 /// </summary>
 public sealed class FavoritesShell : ReactiveComponentBase
 {
-    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> ShellProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(FavoritesPageViewModel.IsNavColumnManualHide),
         nameof(FavoritesPageViewModel.NavColumnWidth),
         nameof(FavoritesPageViewModel.CurrentSection),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly FavoritesPageViewModel _viewModel;
     private readonly FavoritesPageSideHeader _sideHeader = new();
@@ -358,12 +359,12 @@ public sealed class FavoritesShell : ReactiveComponentBase
 /// </summary>
 public sealed class LivePartitionShell : ReactiveComponentBase
 {
-    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> ShellProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(LivePartitionPageViewModel.IsFollowRoomsEmpty),
         nameof(LivePartitionPageViewModel.SelectedDetail),
         nameof(LivePartitionPageViewModel.SelectedMainSection),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly LivePartitionPageViewModel _viewModel;
     private readonly LiveRecommendMainBody _recommendBody = new();

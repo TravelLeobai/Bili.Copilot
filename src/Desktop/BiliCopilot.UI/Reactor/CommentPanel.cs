@@ -21,6 +21,7 @@ using Microsoft.UI.Xaml.Media;
 using Richasy.BiliKernel.Models;
 using Richasy.WinUIKernel.Share.Toolkits;
 using static Microsoft.UI.Reactor.Factories;
+using System.Collections.Frozen;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -62,13 +63,13 @@ public sealed class CommentPanel : ReactiveComponentBase
     /// 楼中楼详情面板读取的 <see cref="CommentDetailViewModel"/> 属性白名单.
     /// 列表增删仍走原来的 ListUpdated + Comments.CollectionChanged 两条.
     /// </summary>
-    private static readonly HashSet<string> DetailProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> DetailProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(CommentDetailViewModel.IsLoading),
         nameof(CommentDetailViewModel.IsEmpty),
         nameof(CommentDetailViewModel.ReplyTarget),
         nameof(CommentDetailViewModel.IsReplying),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly CommentMainViewModel _viewModel;
 
