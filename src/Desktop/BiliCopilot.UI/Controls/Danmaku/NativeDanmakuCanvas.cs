@@ -90,7 +90,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private double _reactorTargetFps;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SpriteEntry> _sprites = new(StringComparer.Ordinal);
-    private readonly List<(SpriteEntry Sprite, Rect Destination, float Alpha)> _pending = [];
+    /// <summary>
+    /// 本帧待贴图的 sprite；<c>Page</c> 是加入时的图集页对象引用。
+    /// 拿引用而不是下标：页被回收（换新 RT）后，本帧已排队的贴图仍指向旧 RT，
+    /// 旧 RT 延后到本帧 SpriteBatch 画完再 Dispose —— 回收不动本帧已排队的贴图（t193）.
+    /// </summary>
+    private readonly List<(CanvasRenderTarget Page, SpriteEntry Sprite, Rect Destination, float Alpha)> _pending = [];
+
+    /// <summary>本帧被回收、但本帧已排队的贴图还引用着的旧图集页：等本帧画完再 Dispose（t193）.</summary>
+    private readonly List<CanvasRenderTarget> _retiredPages = [];
+
+    /// <summary>图集页最近一次被用到的递增序号（比 _frame 更细，能在同一帧里分出新旧；LRU 回收按它挑最久没用的页）.</summary>
+    private readonly List<long> _atlasPageLastSeq = [];
+    private long _atlasUseSeq;
 
     /// <summary>按 source_index 的精灵快路径：命中时免掉每帧的 key 字符串拼装 + 字典哈希.</summary>
     private SpriteEntry?[] _spriteByItem = [];
@@ -112,6 +124,13 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     /// <summary>指针交换只在这一把极短的锁里做（不做整块拷贝）.</summary>
     private readonly object _frameSwapLock = new();
+
+    /// <summary>
+    /// 读者（DrawCore）当前正在读的指令缓冲（t191）：轮换时不能把它当「下一块 back」回收。
+    /// 不加这个标记，轮换两次后 back 会落回读者手里那块（A→B→C→back=A），下一次写者的
+    /// <c>Array.Copy</c> 就与读者循环并发 = 撕裂读（有 SourceIndex 越界检查，不 UAF，但会错画）.
+    /// </summary>
+    private DanmakuRenderCommand[]? _readerCommands;
 
     private int _commandCount;
     private bool _disposed;
@@ -310,8 +329,17 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             var oldFront = _commands;
             _commands = _commandsBack;
-            _commandsBack = _commandsSpare;
-            _commandsSpare = oldFront;
+            if (ReferenceEquals(_commandsSpare, _readerCommands))
+            {
+                // 读者还在读 spare（上一轮刚换下来的 front）：不能让它当 back，改让刚空出来的 oldFront 当 back.
+                _commandsBack = oldFront;
+            }
+            else
+            {
+                _commandsBack = _commandsSpare;
+                _commandsSpare = oldFront;
+            }
+
             _commandCount = count;
         }
     }
@@ -379,8 +407,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     }
 
     /// <summary>
-    /// 回收一个本帧没用过的图集页：清掉页上所有 sprite 索引、重建空白 CanvasRenderTarget、复位货架笔.
-    /// 返回 false 表示所有页本帧都还在被用（此时才真放弃这一条）.
+    /// 回收最久没被用到的图集页：清掉页上所有 sprite 索引、重建空白 CanvasRenderTarget、复位货架笔.
+    /// t193：之前这里跳过所有「本帧用过」的页，6 页都被本帧用到时会返回 false → 新 sprite 无处放 → 那条弹幕被跳过.
+    /// 现在按 <see cref="_atlasPageLastSeq"/> 做真 LRU（同帧里也能分出新旧），连本帧用过的页也敢回收：
+    /// 本帧已排队的贴图拿着旧页对象引用（见 <see cref="_pending"/>），旧页延后到本帧画完再 Dispose，
+    /// 命令一条不丢，被清掉的 sprite 下一帧重新光栅化（只多一次光栅化）.
+    /// 只有一张页都没有时才返回 false.
     /// </summary>
     private bool TryRecyclePageLocked(ICanvasResourceCreator sender, float dpi)
     {
@@ -393,12 +425,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         var oldest = long.MaxValue;
         for (var i = 0; i < _atlases.Count; i++)
         {
-            var used = i < _atlasPageLastUsed.Count ? _atlasPageLastUsed[i] : 0;
-            if (used >= _frame)
-            {
-                continue;
-            }
-
+            var used = i < _atlasPageLastSeq.Count ? _atlasPageLastSeq[i] : 0;
             if (used < oldest)
             {
                 oldest = used;
@@ -410,6 +437,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         {
             return false;
         }
+
+        var usedThisFrame = candidate < _atlasPageLastUsed.Count && _atlasPageLastUsed[candidate] >= _frame;
 
         List<string>? dead = null;
         foreach (var pair in _sprites)
@@ -431,9 +460,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         Array.Clear(_spriteByItem);
         Array.Clear(_skippedByItem);
 
-        _atlases[candidate].Dispose();
+        if (usedThisFrame)
+        {
+            // 本帧已经排进 _pending 的贴图还引用着这张旧页：等本帧 SpriteBatch 画完再 Dispose（t193）.
+            _retiredPages.Add(_atlases[candidate]);
+        }
+        else
+        {
+            _atlases[candidate].Dispose();
+        }
+
         _atlases[candidate] = new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi);
         _atlasPageLastUsed[candidate] = _frame;
+        _atlasPageLastSeq[candidate] = ++_atlasUseSeq;
         _atlasPageIndex = candidate;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
@@ -499,8 +538,15 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             page.Dispose();
         }
 
+        foreach (var retired in _retiredPages)
+        {
+            retired.Dispose();
+        }
+
+        _retiredPages.Clear();
         _atlases.Clear();
         _atlasPageLastUsed.Clear();
+        _atlasPageLastSeq.Clear();
         _atlasPageIndex = 0;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
@@ -536,6 +582,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         _atlasRowHeight = 0f;
         _atlases.Add(new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi));
         _atlasPageLastUsed.Add(0);
+        _atlasPageLastSeq.Add(0);
     }
 
     /// <summary>加一张新页并把笔移到页首.</summary>
@@ -543,6 +590,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     {
         _atlases.Add(new CanvasRenderTarget(sender, _atlasPageWidth, _atlasPageHeight, dpi));
         _atlasPageLastUsed.Add(0);
+        _atlasPageLastSeq.Add(0);
         _atlasPageIndex = _atlases.Count - 1;
         _atlasPenX = 0f;
         _atlasPenY = 0f;
@@ -577,6 +625,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 }
 
                 _atlasPageLastUsed[page] = _frame;
+                _atlasPageLastSeq[page] = ++_atlasUseSeq;
                 return true;
             }
 
@@ -666,6 +715,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
         finally
         {
+            lock (_frameSwapLock)
+            {
+                // t191：读者读完，放回轮换池（下一轮写者才可能把它当 back）.
+                _readerCommands = null;
+            }
+
             _meter.RecordFrame(Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, drawn);
         }
     }
@@ -714,6 +769,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             {
                 commands = _commands;
                 count = _commandCount;
+                // t191：记下读者手里的缓冲，写者轮换时避开它（OnDraw 的 finally 里清掉）.
+                _readerCommands = commands;
             }
 
             var opacity = _opacity;
@@ -764,6 +821,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 {
                     // 缓存命中的页也要盖本帧戳：不然它会被当成「本帧没用的旧页」回收掉.
                     _atlasPageLastUsed[sprite.Page] = _frame;
+                    _atlasPageLastSeq[sprite.Page] = ++_atlasUseSeq;
                 }
 
                 var alpha = Math.Clamp(command.Alpha * opacity, 0f, 1f);
@@ -774,7 +832,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     command.Y + sprite.InkY - sprite.Outline,
                     sprite.Width,
                     sprite.Height);
-                _pending.Add((sprite, destination, alpha));
+                _pending.Add((_atlases[sprite.Page], sprite, destination, alpha));
                 drawn++;
             }
 
@@ -788,12 +846,25 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 // 纹理都在少数几张图集页里 → 一个 SpriteBatch，按页分组提交（每页才断一次批）.
                 using (var batch = args.DrawingSession.CreateSpriteBatch())
                 {
-                    foreach (var (sprite, destination, alpha) in _pending)
+                    foreach (var (page, sprite, destination, alpha) in _pending)
                     {
                         // tint 只乘 alpha（RGB 保持 1）：纹理里已按本条的正文色与描边色栅格化过.
-                        batch.DrawFromSpriteSheet(_atlases[sprite.Page], destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                        // t193：用加入时记录的页对象（而不是 _atlases[下标]）—— 页可能在本帧被回收换新.
+                        batch.DrawFromSpriteSheet(page, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
                     }
                 }
+            }
+
+            // t193：本帧被回收、又被本帧贴图引用过的旧页，等 SpriteBatch 画完再 Dispose.
+            // 不能提前 Dis：提前会画到已释放的 RT → Draw 回调抛异常 → 0xc000027b（t124 老路）.
+            if (_retiredPages.Count > 0)
+            {
+                foreach (var retired in _retiredPages)
+                {
+                    retired.Dispose();
+                }
+
+                _retiredPages.Clear();
             }
         }
     }
