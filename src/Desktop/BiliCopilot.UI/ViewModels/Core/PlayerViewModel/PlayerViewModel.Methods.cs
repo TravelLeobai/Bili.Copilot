@@ -76,27 +76,8 @@ public sealed partial class PlayerViewModel
             //   · 旧实例仍挂在系统媒体控制（SMTC）上，两个实例同时响应播放键；
             //   · 旧实例的 ButtonPressed 仍指着本 VM，对象图不出栈。
             // 所以先解绑再换新，保证「重入时每个事件只挂一次」。
-            if (_smtc is not null)
-            {
-                _smtc.ButtonPressed -= OnSmtcButtonPressed;
-                _smtc.IsEnabled = false;
-                _smtc = null;
-            }
-
-            if (_nativeMp is not null)
-            {
-                try
-                {
-                    _nativeMp.CommandManager.IsEnabled = false;
-                    _nativeMp.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    logger.LogDebug(ex, "释放旧的 MediaPlayer 失败（继续换新）");
-                }
-
-                _nativeMp = null;
-            }
+            // t199：与 DisposeAsync 共用同一条摘除路径（先摘 SMTC 再释放 MediaPlayer）.
+            DetachSmtcAndDisposeMediaPlayer("reinit");
 
             _nativeMp = new Windows.Media.Playback.MediaPlayer();
             _nativeMp.CommandManager.IsEnabled = false; // 禁用原生播放器的命令管理器.
@@ -418,7 +399,13 @@ public sealed partial class PlayerViewModel
 
     private void OnConnectorPropertiesUpdated(object? sender, PlayerInformationUpdatedEventArgs e)
     {
-        var updater = _smtc!.DisplayUpdater;
+        var smtc = _smtc;
+        if (smtc is null)
+        {
+            return;
+        }
+
+        var updater = smtc.DisplayUpdater;
         //updater.AppMediaId = GetSnapshotItemId();
         updater.Type = MediaPlaybackType.Video;
         updater.VideoProperties.Title = e.Title;
@@ -446,6 +433,11 @@ public sealed partial class PlayerViewModel
     {
         queue.TryEnqueue(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             if (args.Button is SystemMediaTransportControlsButton.Play or SystemMediaTransportControlsButton.Pause)
             {
                 PlayPauseCommand.Execute(default);

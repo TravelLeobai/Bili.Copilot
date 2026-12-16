@@ -71,6 +71,50 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     private CancellationTokenSource? _initCts;
 
     /// <inheritdoc/>
+    /// <summary>
+    /// 先摘 SMTC、再释放 MediaPlayer（t199，按 t196 调查）。
+    /// <para>
+    /// 原 DisposeAsync 先 <c>_nativeMp.Dispose()</c> 再 <c>_smtc.ButtonPressed -= …</c>，与 InitializeInternalAsync
+    /// 的「先摘 SMTC 再 Dispose」相反 —— 在已释放的 MediaPlayer 上碰它拥有的 SystemMediaTransportControls，
+    /// 会弹「应用程序试图释放不属于自己的资源」模态框。
+    /// </para>
+    /// </summary>
+    /// <param name="reason">调用来源（dispose / reinit），写进生命周期日志.</param>
+    private void DetachSmtcAndDisposeMediaPlayer(string reason)
+    {
+        var smtc = _smtc;
+        _smtc = null;
+        if (smtc is not null)
+        {
+            try
+            {
+                smtc.ButtonPressed -= OnSmtcButtonPressed;
+                smtc.IsEnabled = false;
+                Services.PlayerLifecycle.Log("smtc-detach", $"PlayerVM#{LifecycleId}", reason);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "摘 SMTC 失败（{Reason}）", reason);
+            }
+        }
+
+        var mp = _nativeMp;
+        _nativeMp = null;
+        if (mp is not null)
+        {
+            try
+            {
+                mp.CommandManager.IsEnabled = false;
+                mp.Dispose();
+                Services.PlayerLifecycle.Log("native-mp-dispose", $"PlayerVM#{LifecycleId}", reason);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "释放 MediaPlayer 失败（{Reason}）", reason);
+            }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -98,8 +142,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 #endif
 
         Danmaku.ClearAll();
-        _nativeMp?.Dispose();
-        _nativeMp = null;
+        DetachSmtcAndDisposeMediaPlayer("dispose");
 
         if (_rightKeyLongPressTimer != null)
         {
@@ -115,11 +158,6 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             _tripleTimer = null;
         }
 
-        if (_smtc != null)
-        {
-            _smtc.ButtonPressed -= OnSmtcButtonPressed;
-            _smtc = null;
-        }
 
         if (Connector != null)
         {
@@ -1451,9 +1489,11 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             var overlay = new PlayerOverlay { ViewModel = this };
             Services.PerfWidgetMountTrace.MarkCtorEnd("control=PlayerOverlay host=DesktopWindowXamlSource");
 
-            // 性能探针（三级）第二级起点：控件挂进窗口可视树.
+            // 性能探针（三级）第二级起点：Reactor 播放器壳（PlayerShell）挂进窗口可视树，
+            // 壳内用 XamlHostElement 托管同一个 PlayerOverlay 实例；不重建播放器实例.
             Services.PerfWidgetMountTrace.MarkMount();
-            Window!.SetUIElement(overlay);
+            var shell = new BiliCopilot.UI.Reactor.PlayerShell(this, overlay);
+            Window!.SetShell(shell, overlay);
             Services.PerfWidgetMountTrace.Mark("set-ui-element-done");
             _uiElementSetted = true;
 
