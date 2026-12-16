@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Services.Diagnostics;
 using BiliCopilot.UI.Services.Notifications;
 using Microsoft.UI.Dispatching;
 using AppInstance = Microsoft.Windows.AppLifecycle.AppInstance;
@@ -56,6 +57,9 @@ public static class Program
         {
             return;
         }
+
+        // t210：env 门控的 FirstChanceException 诊断（BILICOPILOT_DIAG_FCE=1 才订阅；未设时零影响）.
+        FirstChanceExceptionDiagnostics.InstallIfEnabled();
 
         Microsoft.UI.Xaml.Application.Start(static p =>
         {
