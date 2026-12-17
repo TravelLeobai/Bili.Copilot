@@ -92,7 +92,7 @@ function Get-UiaElementsSafe {
         $child = $null
         try { $child = $walker.GetFirstChild($el) } catch { continue }
         while ($child -ne $null) {
-            $stack.Push(@($child, $depth + 1))
+            $stack.Push(@($child, ($depth + 1)))
             try { $child = $walker.GetNextSibling($child) } catch { $child = $null }
         }
     }
