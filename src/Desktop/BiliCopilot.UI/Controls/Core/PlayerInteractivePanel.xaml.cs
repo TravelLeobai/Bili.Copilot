@@ -187,7 +187,7 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             // 一旦句柄作废就是原生 c0000005（事件日志 1026）。宁可这次不弹.
             var canShowMenu = !ViewModel!.IsConnecting
                 && ViewModel.Player?.IsPlaybackInitialized == true
-                && ViewModel.Client?.IsDisposed != true;
+                && (ViewModel.Player?.IsWebEngine == true || ViewModel.Client?.IsDisposed != true);
 
             if (canShowMenu)
             {
@@ -575,6 +575,26 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             Serilog.Log.Warning(ex, "播放器「更多」菜单弹出失败（已忽略）");
         }
     }
+
+    /// <summary>「字幕设置」菜单项被点击（由播放器顶栏的设置按钮打开同一份菜单）.</summary>
+    internal event EventHandler? SubtitleSettingsRequested;
+
+    /// <summary>从顶栏设置按钮弹出与右键同一份播放器菜单（不经过右键那套 client-disposed 守卫）.</summary>
+    /// <param name="anchor">锚点元素（设置按钮）.</param>
+    internal void ShowContextMenuAt(FrameworkElement anchor)
+    {
+        try
+        {
+            FlyoutBase.GetAttachedFlyout(this)?.ShowAt(anchor);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "播放器设置菜单弹出失败（已忽略）");
+        }
+    }
+
+    private void OnSubtitleSettingClick(object sender, RoutedEventArgs e)
+        => SubtitleSettingsRequested?.Invoke(this, EventArgs.Empty);
 
     private void OnAnime4KItemClick(object sender, RoutedEventArgs e)
     {

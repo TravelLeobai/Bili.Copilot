@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Danmaku;
 using BiliCopilot.UI.Models.Constants;
@@ -208,7 +208,7 @@ public sealed partial class PlayerViewModel
             position,
             Player.Position,
             Player.Duration,
-            IsWebEngine ? "web" : "mpv");
+            UseWebEngine ? "web" : "mpv");
 
         try
         {

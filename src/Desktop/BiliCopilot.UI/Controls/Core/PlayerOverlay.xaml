@@ -95,7 +95,9 @@
             VerticalAlignment="Stretch"
             Fill="Black"
             Visibility="{x:Bind ViewModel.IsBlackBackgroundVisible, Mode=OneWay}" />
-        <local:PlayerInteractivePanel ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
+        <local:PlayerInteractivePanel
+            x:Name="InteractivePanel"
+            ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
         <Rectangle
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
@@ -600,6 +602,7 @@
                                 x:Name="HeaderSettingButton"
                                 Width="32"
                                 AutomationProperties.Name="播放器设置"
+                                Click="OnHeaderSettingButtonClick"
                                 Height="32"
                                 Margin="8,0,0,0"
                                 Padding="0"
@@ -616,16 +619,6 @@
                                         <SymbolIconSource Symbol="Setting" />
                                     </AnimatedIcon.FallbackIconSource>
                                 </AnimatedIcon>
-                                <Button.Flyout>
-                                    <MenuFlyout Placement="Bottom">
-                                        <MenuFlyoutItem
-                                            MinWidth="140"
-                                            MinHeight="40"
-                                            Click="OnSubtitleSettingItemClick"
-                                            IsEnabled="{x:Bind ViewModel.Player.IsPlaybackInitialized, Mode=OneWay}"
-                                            Text="{ext:Locale Name=SubtitleSetting}" />
-                                    </MenuFlyout>
-                                </Button.Flyout>
                             </Button>
                             <Button
                                 Height="32"

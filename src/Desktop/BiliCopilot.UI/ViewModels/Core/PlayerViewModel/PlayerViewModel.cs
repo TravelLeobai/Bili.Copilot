@@ -2375,7 +2375,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                     "自动跳过未生效：目标 {Target:F1}s，半秒后位置仍是 {Position:F1}s（引擎 {Engine}，片段 {Start:F1}-{End:F1}s）",
                     target,
                     position,
-                    IsWebEngine ? "web" : "mpv",
+                    UseWebEngine ? "web" : "mpv",
                     segment.Start,
                     segment.End);
                 PushAdSkipLog($"跳过没生效（当前 {FormatSkipStamp(position)}），正在重试");

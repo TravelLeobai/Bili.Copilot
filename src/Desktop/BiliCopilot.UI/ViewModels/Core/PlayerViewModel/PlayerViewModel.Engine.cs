@@ -264,7 +264,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        if (IsWebEngine && _webPlayer is not null)
+        if (UseWebEngine && _webPlayer is not null)
         {
             Player?.UpdateWebVolume(volume);
             await _webPlayer.SetVolumeAsync(volume);
@@ -281,7 +281,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        if (IsWebEngine && _webPlayer is not null)
+        if (UseWebEngine && _webPlayer is not null)
         {
             Player?.UpdateWebRate(speed);
             await _webPlayer.SetRateAsync(speed);
@@ -298,7 +298,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        if (IsWebEngine && _webPlayer is not null)
+        if (UseWebEngine && _webPlayer is not null)
         {
             await _webPlayer.SeekAsync(position);
             return;
@@ -316,7 +316,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        if (IsWebEngine && _webPlayer is not null)
+        if (UseWebEngine && _webPlayer is not null)
         {
             await _webPlayer.PauseAsync();
             return;
@@ -332,7 +332,7 @@ public sealed partial class PlayerViewModel
             return;
         }
 
-        if (IsWebEngine && _webPlayer is not null)
+        if (UseWebEngine && _webPlayer is not null)
         {
             await _webPlayer.ResumeAsync();
             return;
@@ -343,7 +343,7 @@ public sealed partial class PlayerViewModel
 
     private async Task ApplyFullScreenAsync(bool isFullScreen)
     {
-        if (IsWebEngine)
+        if (UseWebEngine)
         {
             Player?.UpdateWebFullScreen(isFullScreen);
             if (isFullScreen)
@@ -363,7 +363,7 @@ public sealed partial class PlayerViewModel
 
     private async Task ApplyCompactOverlayAsync(bool isCompactOverlay)
     {
-        if (IsWebEngine)
+        if (UseWebEngine)
         {
             Player?.UpdateWebCompactOverlay(isCompactOverlay);
             if (isCompactOverlay)
