@@ -778,7 +778,7 @@ internal struct DanmakuEngineConfig
         TextOpacity = 0.8f,
         LaneHeight = 0f,
         RollingDurationMs = 8000,
-        StaticDurationMs = 4000,
+        StaticDurationMs = 3000,
         RollingDensity = -1,
         EnableRolling = 1,
         EnableTop = 1,

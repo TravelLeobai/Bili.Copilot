@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
@@ -1089,10 +1090,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     var ry = -inkY + margin;
                     if (outline > 0f)
                     {
-                        rs.DrawTextLayout(layout, rx - outline, ry, outlineColor);
-                        rs.DrawTextLayout(layout, rx + outline, ry, outlineColor);
-                        rs.DrawTextLayout(layout, rx, ry - outline, outlineColor);
-                        rs.DrawTextLayout(layout, rx, ry + outline, outlineColor);
+                        // 旧引擎（Danmaku.Legacy.DanmakuRender.RenderDanmakuItem）的画法：
+                        // CanvasGeometry.CreateText(layout) 取字形轮廓 → DrawGeometry 按 outlineSize 沿轮廓描一圈。
+                        // 之前是上下左右各偏 outline 画一遍文字（四向偏移），斜角处呈菱形、笔画比旧版粗，
+                        // 这里换回旧引擎的「轮廓描边 + 正文填充」两步.
+                        using var glyph = CanvasGeometry.CreateText(layout);
+                        rs.DrawGeometry(glyph, rx, ry, outlineColor, outline);
                     }
 
                     rs.DrawTextLayout(layout, rx, ry, Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B));

@@ -156,7 +156,7 @@ impl Default for DanmakuEngineConfig {
             text_opacity: 0.8,
             lane_height: 0.0,
             rolling_duration_ms: 8000,
-            static_duration_ms: 4000,
+            static_duration_ms: 3000,
             rolling_density: -1,
             enable_rolling: 1,
             enable_top: 1,
@@ -440,16 +440,24 @@ impl BiliDanmakuEngine {
     fn apply_filters_and_durations(&mut self) {
         let n = self.store.len();
         let viewport_w = self.config.viewport_width.max(1.0);
-        let speed_factor = (self.config.rolling_speed / 6.0).clamp(0.1, 10.0);
-        let base_rolling_ms = if self.config.rolling_duration_ms > 0 {
-            self.config.rolling_duration_ms as f32
+        // 速度语义沿用旧引擎（Danmaku.Legacy.DanmakuRender.SetRollingSpeed）：
+        //   _rollingSpeed = value * 0.02 * scale（物理 px/ms，value = DanmakuSpeed * 5）。
+        // 旧引擎的坐标乘了 scale、这里用 DIP，两边约掉 scale 后就是 0.02 * rolling_speed DIP/ms。
+        // 旧引擎还有 AdjustRollingSpeedByWidth：speed * (1 + min(width*0.0015, 0.2)) —— 长弹幕跑得快一点，
+        // 这样长短不同的弹幕过屏时间不会差太多；这里把系数除进每条弹幕的时长里。
+        // config.rolling_duration_ms 只在没给速度时当「视口宽 / 时长」的兜底。
+        let base_speed = if self.config.rolling_speed > 0.0 {
+            self.config.rolling_speed * 0.02
+        } else if self.config.rolling_duration_ms > 0 {
+            viewport_w / self.config.rolling_duration_ms as f32
         } else {
-            8000.0
-        } / speed_factor;
+            0.12
+        };
+        // 旧引擎 DefaultBottomAndTopDurationMs = 3000。
         let static_ms = if self.config.static_duration_ms > 0 {
             self.config.static_duration_ms
         } else {
-            4000
+            3000
         };
 
         let mut max_dur = 0u32;
@@ -490,7 +498,8 @@ impl BiliDanmakuEngine {
                 match mode {
                     MODE_ROLLING | MODE_REVERSE_ROLLING => {
                         let w = self.effective_width(i);
-                        let ms = base_rolling_ms * ((viewport_w + w) / viewport_w);
+                        let width_factor = (w * 0.0015).min(0.2) + 1.0;
+                        let ms = (viewport_w + w) / (base_speed * width_factor);
                         (ms.round() as u32).max(500)
                     }
                     MODE_TOP | MODE_BOTTOM => static_ms,
@@ -562,7 +571,13 @@ impl BiliDanmakuEngine {
         } else {
             ((total_lanes as f32 * ratio).ceil() as usize).clamp(1, total_lanes)
         };
-        let static_lane_count = rolling_lane_count.max(1);
+        // 旧引擎各层的 Y 槽长度（DanmakuRender.RenderLayer.UpdateYSlotManagerLength）：
+        //   滚动 / 逆向滚动 = 视口高 × ratio；
+        //   顶部 = 视口高 × min(ratio, 0.75)；
+        //   底部 = 视口高 × 0.5。
+        // 原来顶部/底部跟滚动共用 ratio 份轨道（area=100% 时铺满全屏），与旧引擎不一致。
+        let top_lane_count = ((total_lanes as f32 * ratio.min(0.75)).ceil() as usize).clamp(1, total_lanes);
+        let bottom_lane_count = ((total_lanes as f32 * 0.5).ceil() as usize).clamp(1, total_lanes);
 
         self.rolling_lanes.clear();
         self.rolling_lanes
@@ -571,9 +586,9 @@ impl BiliDanmakuEngine {
         self.reverse_lanes
             .resize(rolling_lane_count, RollingLaneState::default());
         self.top_release_ms.clear();
-        self.top_release_ms.resize(static_lane_count, 0);
+        self.top_release_ms.resize(top_lane_count, 0);
         self.bottom_release_ms.clear();
-        self.bottom_release_ms.resize(static_lane_count, 0);
+        self.bottom_release_ms.resize(bottom_lane_count, 0);
 
         let min_start = seek_ms.saturating_sub(self.max_duration_ms);
         let start_idx = self.store.start_ms.partition_point(|&s| s < min_start);
@@ -586,7 +601,8 @@ impl BiliDanmakuEngine {
         };
         let mut active_rolling_ends: Vec<u32> = Vec::new();
         let mut assigned_count = 0usize;
-        const HORIZONTAL_GAP_PX: f32 = 16.0;
+        // 旧引擎的释放条件 X < CanvasWidth - Width - 48（物理像素）；150% 缩放下约 32 DIP。
+        const HORIZONTAL_GAP_PX: f32 = 32.0;
 
         for i in start_idx..n {
             if self.store.end_ms[i] <= seek_ms {
@@ -1634,5 +1650,46 @@ mod tests {
                 ERR_CAPACITY
             );
         }
+    }
+
+    #[test]
+    fn rolling_duration_follows_legacy_speed_and_width_factor() {
+        // 旧引擎 DanmakuRender：speed = rolling_speed * 0.02 * (1 + min(w * 0.0015, 0.2))，
+        // duration = (viewport_w + w) / speed。rolling_speed=6 时：
+        //   w=200 → 系数 1.2 → 0.144 px/ms → t=5000 时 x = 1920 - 720 = 1200
+        //   w=60  → 系数 1.09 → 0.1308 px/ms → t=5000 时 x = 1920 - 654 = 1266
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1920.0,
+            viewport_height: 1080.0,
+            lane_height: 30.0,
+            rolling_speed: 6.0,
+            ..Default::default()
+        };
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_set_config(engine, &cfg, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+        }
+
+        let items = [
+            make_input(0, 1, 0, MODE_ROLLING, 7, 200.0),
+            make_input(1, 2, 0, MODE_ROLLING, 8, 60.0),
+        ];
+        unsafe {
+            assert_eq!(bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 0), 2);
+        }
+
+        let mut cmds = vec![DanmakuRenderCommand::default(); 4];
+        let vis = unsafe {
+            bili_danmaku_engine_query_visible(engine, 5000, cmds.as_mut_ptr(), cmds.len())
+        };
+        assert_eq!(vis, 2);
+        assert!((cmds[0].x - 1200.0).abs() < 1.0, "w=200 x={}", cmds[0].x);
+        assert!((cmds[1].x - 1266.0).abs() < 1.0, "w=60 x={}", cmds[1].x);
+
+        unsafe { bili_danmaku_engine_destroy(engine) };
     }
 }

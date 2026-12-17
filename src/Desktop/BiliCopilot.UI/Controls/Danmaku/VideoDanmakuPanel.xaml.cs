@@ -975,8 +975,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             TextOpacity = (float)Math.Clamp(ViewModel.DanmakuOpacity, 0d, 1d),
             LaneHeight = 0f,
             RollingDurationMs = 8000,
-            StaticDurationMs = 4000,
-            RollingDensity = ViewModel.IsDanmakuLimit ? 120 : -1,
+            StaticDurationMs = 3000,
+            // 旧引擎 SetRollingDensity(-1)：不限同屏条数，只受轨道容量（每轨道前一条尾进屏+间距 才放行）约束。
+            // 之前的 120 条上限是新加的，高密度段会比旧引擎多丢一批弹幕。
+            RollingDensity = -1,
             EnableRolling = ViewModel.IsRollingEnabled ? (byte)1 : (byte)0,
             EnableTop = ViewModel.IsTopEnabled ? (byte)1 : (byte)0,
             EnableBottom = ViewModel.IsBottomEnabled ? (byte)1 : (byte)0,
