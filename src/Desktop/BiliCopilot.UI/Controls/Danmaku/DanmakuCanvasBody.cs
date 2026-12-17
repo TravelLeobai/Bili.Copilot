@@ -6,6 +6,7 @@ using Microsoft.UI;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Advanced.Win2D;
 using static Microsoft.UI.Reactor.Advanced.Factories;
+using static Microsoft.UI.Reactor.Factories;
 
 namespace BiliCopilot.UI.Controls.Danmaku;
 
@@ -57,4 +58,22 @@ internal sealed class DanmakuCanvasBody : Component
         var fps = _owner.ReactorTargetFps;
         return fps > 0 ? canvas.TargetFps(fps) : canvas;
     }
+}
+
+/// <summary>
+/// 弹幕画布暂停态的空壳：<see cref="NativeDanmakuCanvas.SetPaused"/> 暂停时把 Reactor 根换成它，
+/// 让原 <c>DanmakuCanvasBody</c>（及其 Win2D <c>CanvasAnimatedControl</c>）整棵卸载 —— Unloaded 后
+/// Win2D 会停掉游戏线程，Draw 回调与 Present 都不再发生；恢复时重新挂 <see cref="DanmakuCanvasBody"/>.
+/// <para>
+/// 为什么不用 <c>CanvasAnimatedControl.Paused</c>/Reactor 的 <c>IsPaused</c>：
+/// ① Reactor 的 <c>IsPaused</c> 只跳过 onUpdate，onDraw 仍每 tick 触发，停不了 Draw+Present；
+/// ② Win2D-on-WinUI3 下切 <c>CanvasAnimatedControl.Paused</c> 会唤醒一 tick 后永久停住游戏线程，
+/// 同一控制实例恢复不回来。卸载/重挂是唯一既能停 Present 又能可靠恢复的路径.
+/// </para>
+/// </summary>
+internal sealed class DanmakuCanvasPausedBody : Component
+{
+    /// <inheritdoc/>
+    public override Element Render()
+        => TextBlock(string.Empty);
 }

@@ -537,6 +537,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         _nativeEngine?.Clear();
         _lastNativeProgressMs = 0;
         _lastNativeVisibleCount = 0;
+        SyncCanvasRunning();
     }
 
     private void OnRequestResetStyle(object? sender, EventArgs e)
@@ -611,19 +612,42 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// </summary>
     private void SyncCanvasRunning()
     {
-        if (_danmakuCanvas is null)
-        {
-            return;
-        }
-
-        var shouldRun = ViewModel is { IsShowDanmaku: true, IsPaused: false };
+        // Reactor 路径（_danmakuCanvas 为 null）额外按「原生引擎里是否真有弹幕」停空转：
+        // plain（BV 弹幕 0 条 / 清空后）submit=0 时整张 Win2D 画布卸载，Draw+Present 归零；
+        // 有批次时 SyncNativeEngineBatch 结束会再调本方法恢复。旧路径（_danmakuCanvas 非 null）保持原语义不变.
+        var hasDrawable = _danmakuCanvas is not null
+            || (_nativeCanvas is not null
+                && _nativeItems.Count > 0
+                && _nativeEngine is { IsNativeActive: true, ItemCount: > 0 });
+        var shouldRun = ViewModel is { IsShowDanmaku: true, IsPaused: false } && hasDrawable;
         var paused = !shouldRun;
-        if (_danmakuCanvas.Paused == paused)
+
+        if (_danmakuCanvas is not null)
+        {
+            // 旧路径：直接切 CanvasAnimatedControl.Paused（原语义不变）.
+            if (_danmakuCanvas.Paused == paused)
+            {
+                return;
+            }
+
+            _danmakuCanvas.Paused = paused;
+        }
+        else if (_nativeCanvas is not null)
+        {
+            // Reactor 路径：_danmakuCanvas 为 null，启停统一交给 NativeDanmakuCanvas.SetPaused
+            // （暂停时卸载 Win2D 画布，避免无弹幕/隐藏弹幕时仍 240Hz 空转 Draw+Present）.
+            if (_nativeCanvas.IsPaused == paused)
+            {
+                return;
+            }
+
+            _nativeCanvas.SetPaused(paused);
+        }
+        else
         {
             return;
         }
 
-        _danmakuCanvas.Paused = paused;
         lock (_nativeGate)
         {
             if (paused)
@@ -797,6 +821,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 // select：把渲染器时间对准当前进度.
                 var selectStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 UpdateDanmakuTime(_lastProgress);
+
+                // 空批次（缓存 0 条/弹幕全被过滤）时上面不会进 SyncNativeEngineBatch：在这里补一次启停同步，
+                // 让 Reactor 画布在无弹幕可画时卸载停 Present，有批次时（SyncNativeEngineBatch 内）恢复.
+                SyncCanvasRunning();
                 timings.SelectMilliseconds = DanmakuRebuildTimings.Elapsed(selectStartedAt);
 
                 // style：套样式.
@@ -945,6 +973,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     {
         if (_nativeEngine is not { IsNativeActive: true } engine || items.Count == 0)
         {
+            // 空批次/清屏后不留下空转的 Reactor 画布（plain submit=0 的常见路径）.
+            SyncCanvasRunning();
             return;
         }
 
@@ -1024,6 +1054,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         {
             inputPool.Return(inputs);
         }
+
+        // 新批次已进引擎：若画布此前因无弹幕被卸载，这里重新挂载恢复 Draw.
+        SyncCanvasRunning();
     }
 
     /// <summary>

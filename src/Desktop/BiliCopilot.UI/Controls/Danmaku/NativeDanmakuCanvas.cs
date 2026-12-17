@@ -396,6 +396,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
     }
 
+    /// <summary>当前是否处于暂停态（旧路径 = CanvasAnimatedControl.Paused；Reactor 路径 = 画布已卸载）.</summary>
+    internal bool IsPaused => _paused;
+
     /// <summary>暂停/恢复画布时钟.</summary>
     /// <param name="paused">true = 暂停.</param>
     public void SetPaused(bool paused)
@@ -409,6 +412,25 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         if (_canvas is not null)
         {
             _canvas.Paused = paused;
+            return;
+        }
+
+        if (_reactorHost is null || _disposed)
+        {
+            return;
+        }
+
+        // Reactor 路径：暂停 = 用空壳换根，把 Win2DAnimatedCanvas 整棵卸载（Win2D Unloaded 会停游戏线程，
+        // Draw/Present 归零）；恢复 = 重新挂 DanmakuCanvasBody，重新建/租一个 CanvasAnimatedControl。
+        // 不直接切 CanvasAnimatedControl.Paused：Win2D-on-WinUI3 下切过去会永久停住游戏线程、恢复不回来。
+        if (paused)
+        {
+            _reactorControl = null;
+            _reactorHost.Mount(new DanmakuCanvasPausedBody());
+        }
+        else
+        {
+            _reactorHost.Mount(new DanmakuCanvasBody(this));
         }
     }
 
@@ -537,6 +559,23 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     }
 
     private long _lastAtlasSizeLogTick;
+
+    private long _lastBoundsOverflowLogTick;
+
+    /// <summary>墨迹（DrawBounds）超出布局盒（LayoutBounds）时的诊断行（5 秒一条）：之前这类字会被位图截掉半截.</summary>
+    private void LogBoundsOverflowLocked(Rect bounds, Rect draw, int textLength)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastBoundsOverflowLogTick < 5000)
+        {
+            return;
+        }
+
+        _lastBoundsOverflowLogTick = now;
+        Serilog.Log.Information(
+            "DANMAKU | native-bounds-overflow textLen={Len} layout=({Lx:F1},{Ly:F1},{Lw:F1},{Lh:F1}) draw=({Dx:F1},{Dy:F1},{Dw:F1},{Dh:F1})",
+            textLength, bounds.X, bounds.Y, bounds.Width, bounds.Height, draw.X, draw.Y, draw.Width, draw.Height);
+    }
 
     private void LogAtlasSizeLocked(float dpi, float spriteWidth, float spriteHeight, int textLength)
     {
@@ -1011,10 +1050,27 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 layout = new CanvasTextLayout(sender, item.Text, format, 0f, 0f);
                 layout.WordWrapping = CanvasWordWrapping.NoWrap;
                 var bounds = layout.LayoutBounds;
-                var inkX = (float)bounds.X;
-                var inkY = (float)bounds.Y;
-                var width = Math.Max(1f, (float)Math.Ceiling(bounds.Width + (2 * outline)));
-                var height = Math.Max(1f, (float)Math.Ceiling(bounds.Height + (2 * outline)));
+                var draw = layout.DrawBounds;
+
+                // 尺寸取 LayoutBounds 与 DrawBounds 的并集，再留 1 DIP 安全边：
+                // 只用 LayoutBounds 时，个别文本的墨迹（DrawBounds）会超出布局盒 —— 栅格位图按 LayoutBounds 建，
+                // 溢出的半截字形直接被 CanvasRenderTarget 截掉（弹幕一多、图集/栅格缓存紧张后就冒出来）.
+                var minX = (float)Math.Min(bounds.X, draw.X);
+                var minY = (float)Math.Min(bounds.Y, draw.Y);
+                var maxX = (float)Math.Max(bounds.X + bounds.Width, draw.X + draw.Width);
+                var maxY = (float)Math.Max(bounds.Y + bounds.Height, draw.Y + draw.Height);
+                var margin = outline + 1f;
+                var inkX = minX;
+                var inkY = minY;
+                var width = Math.Max(1f, (float)Math.Ceiling(maxX - minX + (2 * margin)));
+                var height = Math.Max(1f, (float)Math.Ceiling(maxY - minY + (2 * margin)));
+
+                if (draw.X < bounds.X - 0.5f || draw.Y < bounds.Y - 0.5f
+                    || draw.X + draw.Width > bounds.X + bounds.Width + 0.5f
+                    || draw.Y + draw.Height > bounds.Y + bounds.Height + 0.5f)
+                {
+                    LogBoundsOverflowLocked(bounds, draw, item.Text.Length);
+                }
 
                 EnsureAtlasLocked(sender, dpi);
                 LogAtlasSizeLocked(dpi, width, height, item.Text.Length);
@@ -1028,8 +1084,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 var target = new CanvasRenderTarget(sender, width, height, dpi);
                 using (var rs = target.CreateDrawingSession())
                 {
-                    var rx = -inkX + outline;
-                    var ry = -inkY + outline;
+                    var rx = -inkX + margin;
+                    var ry = -inkY + margin;
                     if (outline > 0f)
                     {
                         rs.DrawTextLayout(layout, rx - outline, ry, outlineColor);
@@ -1048,7 +1104,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     InkY = inkY,
                     Width = width,
                     Height = height,
-                    Outline = outline,
+                    Outline = margin,
                 };
 
                 // 缓存上限：跟 sprite 上限同口径（可见条数 + 余量）；超了按 LastUsed 淘汰四分之一.
