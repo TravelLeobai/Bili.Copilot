@@ -58,7 +58,12 @@ public sealed partial class PlayerViewModel
                 var aid = connector._view.Information.Identifier.Id;
                 var cid = connector._part.Identifier.Id;
                 Danmaku.Title = connector._view.Information.Identifier.Title;
-                var totalMinutes = Math.Ceiling(TimeSpan.FromSeconds(connector._view.Information.Duration ?? 0).TotalMinutes);
+                // 按当前分 P 的时长算分片数（整稿 Duration 是多 P 之和：10 P 的 34016s 会被算成 95 段，
+                // 而当前 P 只有 ~54 分钟 → 10 段；多出来的 85 段请求全是白跑 + 空响应）.
+                var durationSeconds = connector._part?.Duration > 0
+                    ? connector._part.Duration
+                    : connector._view.Information.Duration ?? 0;
+                var totalMinutes = Math.Ceiling(TimeSpan.FromSeconds(durationSeconds).TotalMinutes);
                 segmentCount = Convert.ToInt32(Math.Ceiling(totalMinutes / 6.0)); // 6 minutes per segment
                 var tasks = new List<Task>(segmentCount);
                 for (var i = 0; i < segmentCount; i++)
