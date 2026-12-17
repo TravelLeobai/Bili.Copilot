@@ -546,15 +546,18 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         }
     }
 
+    /// <summary>Rust 侧返回码：输出缓冲容量不够（调用方应扩容后重查，而不是当空结果用）.</summary>
+    internal const long QueryErrorCapacity = -2;
+
     /// <summary>
-    /// 查询当前时间点可见窗口并输出平铺渲染指令（零分配路径）。
+    /// 查询当前时间点可见窗口并输出平铺渲染指令（零分配路径），返回 Rust 原始返回码（0 成功，负值失败）.
     /// </summary>
-    internal unsafe bool TryQueryVisible(uint currentMs, Span<DanmakuRenderCommand> output, out int count)
+    internal unsafe long QueryVisible(uint currentMs, Span<DanmakuRenderCommand> output, out int count)
     {
         count = 0;
         if (_handle.IsInvalid || _handle.IsClosed)
         {
-            return false;
+            return -1;
         }
 
         try
@@ -564,18 +567,24 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
                 var result = NativeQueryVisible(_handle, currentMs, output.IsEmpty ? null : pOut, (nuint)output.Length);
                 if (result < 0)
                 {
-                    return false;
+                    return result;
                 }
 
                 count = (int)Math.Min(result, output.Length);
-                return true;
+                return 0;
             }
         }
         catch (Exception ex) when (IsNativeLoadException(ex))
         {
-            return false;
+            return -1;
         }
     }
+
+    /// <summary>
+    /// 查询当前时间点可见窗口并输出平铺渲染指令（零分配路径）。
+    /// </summary>
+    internal bool TryQueryVisible(uint currentMs, Span<DanmakuRenderCommand> output, out int count)
+        => QueryVisible(currentMs, output, out count) == 0;
 
     /// <inheritdoc/>
     public void Dispose()

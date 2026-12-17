@@ -173,7 +173,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private int _commandCount;
     private bool _disposed;
 
-    private float _opacity = 0.8f;
     private float _fontScale = 1f;
     private string _fontFamily = "Microsoft YaHei UI";
     private bool _isBold;
@@ -434,18 +433,20 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
     }
 
-    /// <summary>样式：透明度 / 字号缩放 / 字体 / 加粗 / 描边宽度 / 描边色（与旧渲染器同名参数语义一致）.</summary>
-    /// <param name="opacity">文字不透明度（0~1）.</param>
+    /// <summary>样式：字号缩放 / 字体 / 加粗 / 描边宽度 / 描边色（与旧渲染器同名参数语义一致）.</summary>
     /// <param name="fontScale">字号缩放.</param>
     /// <param name="fontFamily">字体族.</param>
     /// <param name="isBold">全局加粗.</param>
     /// <param name="outlineSize">描边宽度（px）.</param>
     /// <param name="borderColor">描边/外框颜色.</param>
-    public void SetStyle(double opacity, double fontScale, string? fontFamily, bool isBold, double outlineSize, Color borderColor)
+    /// <remarks>
+    /// 不接收全局不透明度：Rust 的 query_visible 已把 <c>text_opacity</c> 乘进每条指令的 alpha，
+    /// 画布再乘一次就变成 opacity²（设 50% 实际画出 25%）. 画布只做 <c>Clamp(command.Alpha)</c>.
+    /// </remarks>
+    public void SetStyle(double fontScale, string? fontFamily, bool isBold, double outlineSize, Color borderColor)
     {
         lock (_gate)
         {
-            _opacity = (float)Math.Clamp(opacity, 0d, 1d);
             var newScale = (float)Math.Clamp(fontScale, 0.5d, 3d);
             var newFamily = string.IsNullOrWhiteSpace(fontFamily) ? "Microsoft YaHei UI" : fontFamily!;
             var newOutline = (float)Math.Clamp(outlineSize, 0d, 8d);
@@ -879,8 +880,6 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 _readerCommands = commands;
             }
 
-            var opacity = _opacity;
-
             for (var i = 0; i < count; i++)
             {
                 var command = commands[i];
@@ -930,7 +929,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     _atlasPageLastSeq[sprite.Page] = ++_atlasUseSeq;
                 }
 
-                var alpha = Math.Clamp(command.Alpha * opacity, 0f, 1f);
+                // 全局不透明度已经在 Rust 的 alpha 里（query_visible 乘 text_opacity），这里只夹一下：
+                // 再乘一次就是 opacity²（设置 50% → 实际 25%）.
+                var alpha = Math.Clamp(command.Alpha, 0f, 1f);
                 // 纹理的左上角对应「布局原点 + (墨迹偏移 - 描边留边)」；把墨迹原点放回 (command.X + InkX, command.Y + InkY)，
                 // 与原 DrawTextLayout(layout, command.X, command.Y) 的落点一致.
                 var destination = new Rect(
