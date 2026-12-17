@@ -188,7 +188,7 @@ internal static class GlobalDependencies
             .AddSingleton<ISettingsToolkit, SettingsToolkit>()
             .AddSingleton<IFileToolkit, FileToolkit>()
             .AddSingleton<IResourceToolkit, ResourceToolkit>()
-            .AddSingleton<IFontToolkit, SharedFontToolkit>();
+            .AddSingleton<IFontToolkit, SafeFontToolkit>();
         return builder;
     }
 

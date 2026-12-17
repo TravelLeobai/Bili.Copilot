@@ -117,12 +117,7 @@ public sealed partial class PlayerWindow : IAsyncDisposable
         IsDisposed = true;
 
         // 先卸载 Reactor 壳（效果清理 / 悬空直接引用），再销毁窗口与 XAML source.
-        if (_shellHost is not null)
-        {
-            _rootGrid.Children.Remove(_shellHost);
-            _shellHost.Dispose();
-            _shellHost = null;
-        }
+        DetachShell();
 
         _overlay = null;
 
@@ -502,12 +497,55 @@ public sealed partial class PlayerWindow : IAsyncDisposable
 
     private void OnWindowDestroying(AppWindow sender, object args)
     {
+        // 窗口销毁前（此刻 XAML 岛还活着）先把 Reactor 壳摘掉并释放.
+        // 放在这里而不是等 PlayerViewModel.DisposeAsync 的续体：Destroying 回调一返回窗口就没了，
+        // 续体回到 UI 线程时 _rootGrid.Children 的 IVector 已失效，Remove 就是原生 0xc0000005
+        // （2026-12-17 四个 coreclr dump 的调用栈都是 PlayerWindow.DisposeAsync → IList.RemoveAt）.
+        DetachShell();
         IsClosed = true;
         _inputActivationListener.InputActivationChanged -= OnInputActivationChanged;
         _rootWindow.Destroying -= OnWindowDestroying;
         _rootWindow.Changed -= OnWindowChanged;
         SaveCurrentWindowStats();
         _inputActivationListener = default;
+    }
+
+    /// <summary>把 Reactor 壳从根网格摘下并释放（幂等）.</summary>
+    private void DetachShell()
+    {
+        var host = _shellHost;
+        _shellHost = null;
+        if (host is null)
+        {
+            return;
+        }
+
+        // 窗口已关闭（Destroying 之后）就别再碰 XAML 树：岛已经拆了，Children 的 IVector 调用会原生 AV.
+        if (IsClosed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_rootGrid.Children.Contains(host))
+            {
+                _rootGrid.Children.Remove(host);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "摘除 Reactor 壳失败（已忽略）");
+        }
+
+        try
+        {
+            host.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "释放 Reactor 壳失败（已忽略）");
+        }
     }
 
 
