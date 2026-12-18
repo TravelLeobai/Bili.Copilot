@@ -117,6 +117,9 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
     private string GetPlayPauseTip(bool isPlaying)
         => isPlaying ? ResourceToolkit.GetLocalizedString(Models.Constants.StringNames.Pause) : ResourceToolkit.GetLocalizedString(Models.Constants.StringNames.Play);
 
+    private string GetMuteTip(bool isMute)
+        => ResourceToolkit.GetLocalizedString(isMute ? Models.Constants.StringNames.Unmute : Models.Constants.StringNames.Mute);
+
     private bool IsLoading(MpvPlayerState state, bool isLoading)
         => state is MpvPlayerState.Seeking or MpvPlayerState.Buffering || isLoading;
 

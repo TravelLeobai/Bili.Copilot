@@ -26,11 +26,15 @@
             </Grid.ColumnDefinitions>
             <HyperlinkButton
                 HorizontalAlignment="Stretch"
+                AutomationProperties.AutomationId="NextTipPlayNowButton"
+                AutomationProperties.Name="{ext:Locale Name=PlayNow}"
                 Command="{x:Bind ViewModel.PlayNextCommand, Mode=OneWay}"
                 Content="{ext:Locale Name=PlayNow}" />
             <HyperlinkButton
                 Grid.Column="1"
                 HorizontalAlignment="Stretch"
+                AutomationProperties.AutomationId="NextTipCancelButton"
+                AutomationProperties.Name="{ext:Locale Name=Cancel}"
                 Background="Transparent"
                 Command="{x:Bind ViewModel.HideNextTipCommand, Mode=OneWay}"
                 Content="{ext:Locale Name=Cancel}"

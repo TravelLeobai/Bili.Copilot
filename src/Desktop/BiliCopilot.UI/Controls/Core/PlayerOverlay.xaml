@@ -235,10 +235,14 @@
                         Spacing="8">
                         <HyperlinkButton
                             HorizontalAlignment="Center"
+                            AutomationProperties.AutomationId="PlayerRetryButton"
+                            AutomationProperties.Name="{ext:Locale Name=Reload}"
                             Command="{x:Bind ViewModel.RetryPlaybackCommand, Mode=OneWay}"
                             Content="{ext:Locale Name=Reload}" />
                         <HyperlinkButton
                             HorizontalAlignment="Center"
+                            AutomationProperties.AutomationId="PlayerErrorBackButton"
+                            AutomationProperties.Name="{ext:Locale Name=Back}"
                             Command="{x:Bind ViewModel.BackCommand, Mode=OneWay}"
                             Content="{ext:Locale Name=Back}" />
                     </StackPanel>
@@ -429,6 +433,8 @@
                             <Grid Visibility="{x:Bind ViewModel.Player.IsCompactOverlay, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
                                 <Button
                                     ext:AnimatedIconHelper.TargetIcon="{x:Bind BackAnimatedIcon}"
+                                    AutomationProperties.AutomationId="PlayerBackButton"
+                                    AutomationProperties.Name="{ext:Locale Name=Back}"
                                     Command="{x:Bind ViewModel.BackCommand, Mode=OneWay}"
                                     Style="{StaticResource LeftEdgeButtonStyle}"
                                     ToolTipService.ToolTip="{ext:Locale Name=Back}"
@@ -448,6 +454,8 @@
                                 </Button>
                             </Grid>
                             <Button
+                                AutomationProperties.AutomationId="PlayerExitCompactOverlayButton"
+                                AutomationProperties.Name="{ext:Locale Name=ExitCompactOverlay}"
                                 Command="{x:Bind ViewModel.ToggleCompactOverlayCommand, Mode=OneWay}"
                                 Style="{StaticResource LeftEdgeButtonStyle}"
                                 ToolTipService.ToolTip="{ext:Locale Name=ExitCompactOverlay}"
@@ -475,6 +483,7 @@
                             <DropDownButton
                                 x:Name="LiveStreamSelector"
                                 Height="32"
+                                AutomationProperties.AutomationId="PlayerLiveStreamSelector"
                                 AutomationProperties.Name="直播画质与线路"
                                 Margin="12,0,0,0"
                                 Padding="8,0,8,0"
@@ -489,6 +498,7 @@
                             <DropDownButton
                                 x:Name="SourceSelector"
                                 Height="32"
+                                AutomationProperties.AutomationId="PlayerSourceSelector"
                                 AutomationProperties.Name="画质与播放线路"
                                 Margin="12,0,0,0"
                                 Padding="8,0,8,0"
@@ -579,6 +589,8 @@
                             <Button
                                 Width="32"
                                 Height="32"
+                                AutomationProperties.AutomationId="PlayerTopMostButton"
+                                AutomationProperties.Name="{ext:Locale Name=TopWindow}"
                                 Margin="8,0,0,0"
                                 Padding="0"
                                 VerticalAlignment="Center"
@@ -601,6 +613,7 @@
                             <Button
                                 x:Name="HeaderSettingButton"
                                 Width="32"
+                                AutomationProperties.AutomationId="PlayerSettingsButton"
                                 AutomationProperties.Name="播放器设置"
                                 Click="OnHeaderSettingButtonClick"
                                 Height="32"
@@ -622,6 +635,8 @@
                             </Button>
                             <Button
                                 Height="32"
+                                AutomationProperties.AutomationId="PlayerCloseWindowButton"
+                                AutomationProperties.Name="{ext:Locale Name=CloseWindow}"
                                 Margin="20,0,0,0"
                                 VerticalAlignment="Center"
                                 Click="OnCloseButtonClick"
@@ -663,6 +678,8 @@
                             </StackPanel>
                             <ToggleSwitch
                                 Grid.Column="1"
+                                AutomationProperties.AutomationId="PlayerSubtitleEnabledToggle"
+                                AutomationProperties.Name="{ext:Locale Name=SubtitleEnabled}"
                                 MinWidth="0"
                                 MinHeight="0"
                                 Margin="0"
@@ -712,6 +729,8 @@
                         </Grid>
                         <Slider
                             x:Name="SubtitlePositionSlider"
+                            AutomationProperties.AutomationId="PlayerSubtitlePositionSlider"
+                            AutomationProperties.Name="字幕位置"
                             Margin="0,-8,0,0"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.IsSubtitleEnabled, Mode=OneWay}"
@@ -754,6 +773,8 @@
                         </Grid>
                         <Slider
                             x:Name="SubtitleFontSizeSlider"
+                            AutomationProperties.AutomationId="PlayerSubtitleFontSizeSlider"
+                            AutomationProperties.Name="字幕字号"
                             Margin="0,-8,0,0"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.IsSubtitleEnabled, Mode=OneWay}"
@@ -768,6 +789,8 @@
                             ToolTipService.ToolTip="{ext:Locale Name=SubtitleFontFamilyDescription}" />
                         <ComboBox
                             x:Name="SubtitleFontComboBox"
+                            AutomationProperties.AutomationId="PlayerSubtitleFontComboBox"
+                            AutomationProperties.Name="字幕字体"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.IsSubtitleEnabled, Mode=OneWay}"
                             ItemsSource="{x:Bind ViewModel.Fonts, Mode=OneWay}"
@@ -780,6 +803,8 @@
                             Text="{ext:Locale Name=SubtitleDelaySeconds}"
                             ToolTipService.ToolTip="{ext:Locale Name=SubtitleDelaySecondsDescription}" />
                         <NumberBox
+                            AutomationProperties.AutomationId="PlayerSubtitleDelayNumberBox"
+                            AutomationProperties.Name="字幕延迟"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.IsSubtitleEnabled, Mode=OneWay}"
                             Maximum="99"
@@ -888,6 +913,7 @@
                                 Width="28"
                                 Height="28"
                                 Padding="0"
+                                AutomationProperties.AutomationId="PlayerCloseStatisticsButton"
                                 AutomationProperties.Name="关闭统计信息"
                                 Background="Transparent"
                                 BorderThickness="0"
