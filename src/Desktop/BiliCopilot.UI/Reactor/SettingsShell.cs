@@ -1,239 +1,328 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Settings;
-using Microsoft.UI.Dispatching;
+using BiliCopilot.UI.ViewModels.View;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using BiliCopilot.UI.ViewModels.View;
+using Microsoft.UI.Xaml.Media;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace BiliCopilot.UI.Reactor;
 
 /// <summary>
-/// 使用 Reactor 重写的设置页面外壳.
-/// 分组标题与滚动容器由 Reactor 声明式渲染，具体设置项复用原有设置控件.
+/// Reactor 重写的设置页面外壳：顶部 BreadcrumbBar 层级导航 + 左侧分类栏 + 右侧内容页.
 /// <para>
-/// 设置控件按需构造（上游 15fd07c 的延迟加载思路）：原来构造函数一次性 new 出 16 个设置控件，
-/// 进设置页就要把「网络/通用/关于」等折在下面的分区全部建出来（每个控件都有自己的模板/绑定/Loaded）。
-/// 这里改成先铺前 <see cref="InitialRealized"/> 个条目，滚到接近底部或视口没填满时再按批补，
-/// 控件实例首次挂载时才构造、之后常驻缓存（不回收，Loaded 只跑一次）.
+/// 三级结构：设置（首页总览）→ 分类（该类的子页列表）→ 子页（具体设置控件）.
+/// 面包屑点「设置」回首页，点分类回分类页；左侧分类栏同理。
+/// </para>
+/// <para>
+/// 设置控件仍是原有一批 XAML 控件，首次进入某个子页时才构造；打开过后保持挂载，切换时只切
+/// Visibility —— 这类控件（LayoutUserControlBase）的 OnUnloaded 会退订 Loaded/Unloaded 事件，
+/// 卸载后重挂 OnControlLoaded 不会再触发，状态订阅会丢.
 /// </para>
 /// </summary>
 public sealed class SettingsShell : Component
 {
-    /// <summary>首次进入设置页先铺出来的条目数（含分组标题）。</summary>
-    /// <remarks>
-    /// 默认 8 条渐进铺；设环境变量 <c>BILICOPILOT_SETTINGS_FULL=1</c> 时一次铺满。
-    /// <para>
-    /// 加这个开关是因为 UIA 实测发现：渐进铺法下「通知」等后半页的条目**根本不在可访问树里**
-    /// （深度 9 遍历零命中），且列表没有暴露 <c>ScrollPattern</c>，自动化与屏幕阅读器都到达不了。
-    /// 这既是验证障碍也是可访问性缺陷，正式修法是暴露滚动入口；在此之前先给验证留一个入口，
-    /// 产品默认行为保持不变。
-    /// </para>
-    /// </remarks>
-    private static readonly int InitialRealized =
-        Environment.GetEnvironmentVariable("BILICOPILOT_SETTINGS_FULL") == "1" ? int.MaxValue : 8;
+    private readonly List<SettingCategory> _categories;
 
-    /// <summary>每次补铺的条目数。</summary>
-    private const int GrowBatch = 6;
+    /// <summary>已构造的设置控件缓存（按 leaf key），只增不回收.</summary>
+    private readonly Dictionary<string, FrameworkElement> _controlCache = new(StringComparer.Ordinal);
 
-    /// <summary>距底部小于该像素（或内容不足一屏）时补铺下一批。</summary>
-    private const double GrowThreshold = 400d;
+    /// <summary>已经打开过的叶子页 key（保持常驻挂载，切换只切 Visibility）.</summary>
+    private readonly HashSet<string> _openedLeaves = new(StringComparer.Ordinal);
 
-    private readonly SettingsPageViewModel _viewModel;
-
-    /// <summary>有序条目表：分组标题或设置控件工厂。构造时只建表，不构造控件。</summary>
-    private readonly List<Entry> _entries;
-
-    /// <summary>已构造的设置控件缓存（按控件 Key），只增不回收。</summary>
-    private readonly Dictionary<string, FrameworkElement> _controlCache = new();
-
-    private ScrollView? _scrollView;
-    private DispatcherQueue? _dispatcher;
-    private int _realizedCount;
-    private Action<int>? _setRealizedCount;
-    private bool _growTickQueued;
+    private BreadcrumbBar? _breadcrumb;
+    private int _crumbCount;
+    private Action<int>? _crumbClicked;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsShell"/> class.
     /// </summary>
+    /// <param name="viewModel">设置页视图模型.</param>
     public SettingsShell(SettingsPageViewModel viewModel)
     {
-        _viewModel = viewModel;
-        _entries = new List<Entry>
-        {
-            new("播放器", null, null),
-            new(null, () => new PlayerControlSettingControl(), "settings-PlayerControlSettingControl"),
-            new(null, () => new PlayerBehaviorSettingControl(), "settings-PlayerBehaviorSettingControl"),
-            new(null, () => new MpvExtraSettingControl(), "settings-MpvExtraSettingControl"),
-            new(null, () => new ScreenshotSettingControl(), "settings-ScreenshotSettingControl"),
-            new(null, () => new DownloadSettingControl(), "settings-DownloadSettingControl"),
-            new("自动化", null, null),
-            new(null, () => new AdSkipSettingControl(), "settings-AdSkipSettingControl"),
-            new("网络与加速", null, null),
-            new(null, () => new ProxySettingControl(), "settings-ProxySettingControl"),
-            new(null, () => new QualityUnlockSettingControl(), "settings-QualityUnlockSettingControl"),
-            new("通用", null, null),
-            new(null, () => new ThemeSettingControl(), "settings-ThemeSettingControl"),
-            new(null, () => new LayoutSettingSection(), "settings-LayoutSettingSection"),
-            new(null, () => new CacheSettingControl(), "settings-CacheSettingControl"),
-            new(null, () => new InvalidFavoriteRestoreSettingSection(), "settings-InvalidFavoriteRestoreSettingSection"),
-            new(null, () => new NavigationSettingControl(), "settings-NavigationSettingControl"),
-            new(null, () => new ScrollSettingControl(), "settings-ScrollSettingControl"),
-            new(null, () => new NotificationSettingControl(), "settings-NotificationSettingControl"),
-            new(null, () => new LoggerSettingControl(), "settings-LoggerSettingControl"),
-            new("关于", null, null),
-            new(null, () => new AboutSettingControl(), "settings-AboutSettingControl"),
-        };
+        _ = viewModel;
+        _categories =
+        [
+            new("appearance", "外观与布局", "Color",
+                [
+                    new("settings-ThemeSettingControl", "主题与背景", "应用主题与亚克力背景", () => new ThemeSettingControl()),
+                    new("settings-LayoutSettingSection", "动态卡片布局", "动态视频卡片密度与已看标记", () => new LayoutSettingSection()),
+                    new("settings-ScrollSettingControl", "滚动", "列表滚动加速", () => new ScrollSettingControl()),
+                ]),
+            new("navigation", "导航与窗口", "Window",
+                [
+                    new("settings-NavigationSettingControl", "导航栏", "侧边导航与顶栏可见项", () => new NavigationSettingControl()),
+                    new("settings-CloseBehaviorSettingControl", "关闭行为", "关闭窗口时的行为", () => new CloseBehaviorSettingControl()),
+                ]),
+            new("player", "播放器", "Play",
+                [
+                    new("settings-PlayerControlSettingControl", "播放控制", "编码偏好、快进快退与倍速", () => new PlayerControlSettingControl()),
+                    new("settings-PlayerBehaviorSettingControl", "播放行为", "解码、画质与自动连播", () => new PlayerBehaviorSettingControl()),
+                    new("settings-MpvExtraSettingControl", "MPV 进阶", "渲染设备、音频与缓存参数", () => new MpvExtraSettingControl()),
+                    new("settings-ScreenshotSettingControl", "截图", "截图目录与截图后行为", () => new ScreenshotSettingControl()),
+                ]),
+            new("network", "网络与画质", "Globe",
+                [
+                    new("settings-QualityUnlockSettingControl", "画质解锁", "画质偏好与解锁服务器", () => new QualityUnlockSettingControl()),
+                    new("settings-ProxySettingControl", "播放代理与加速", "代理、CDN 替换与预取", () => new ProxySettingControl()),
+                ]),
+            new("automation", "自动化", "History",
+                [
+                    new("settings-AdSkipSettingControl", "空降助手", "跳过片头、弹幕跳转与广告分析", () => new AdSkipSettingControl()),
+                ]),
+            new("storage", "下载与缓存", "Download",
+                [
+                    new("settings-DownloadSettingControl", "下载", "下载目录、弹幕与外部下载器", () => new DownloadSettingControl()),
+                    new("settings-CacheSettingControl", "缓存", "图像缓存", () => new CacheSettingControl()),
+                ]),
+            new("notify", "通知与搜索", "Alert",
+                [
+                    new("settings-NotificationSettingControl", "通知", "动态、直播、回复与后台通知", () => new NotificationSettingControl()),
+                    new("settings-SearchRecommendSettingSection", "搜索", "搜索页推荐显示", () => new SearchRecommendSettingSection()),
+                ]),
+            new("ai", "AI 平台", "Robot",
+                [
+                    new("settings-AIResponseSettingControl", "AI 响应", "流式响应开关", () => new AIResponseSettingControl()),
+                    new("settings-PromptTemplateSettingControl", "提示词模板", "自定义各场景提示词", () => new PromptTemplateSettingControl()),
+                ]),
+            new("system", "系统与关于", "Info",
+                [
+                    new("settings-LoggerSettingControl", "日志", "日志模块与日志级别", () => new LoggerSettingControl()),
+                    new("settings-InvalidFavoriteRestoreSettingSection", "失效收藏恢复", "恢复失效的收藏视频", () => new InvalidFavoriteRestoreSettingSection()),
+                    new("settings-AboutSettingControl", "关于", "版本与项目信息", () => new AboutSettingControl()),
+                ]),
+        ];
     }
 
     /// <inheritdoc/>
     public override Element Render()
     {
-        // 【不要在这里 UseObservableTree(_viewModel)】
-        // 本壳的条目表是构造时静态建好的（分组标题 + 控件工厂），Render 不读视图模型任何一个属性。
-        // 而 UseObservableTree 按官方文档「订阅每层嵌套属性、每次渲染遍历整个对象图」，
-        // 于是任意设置 VM 的属性变化都会把整页重渲一遍。实测代价很实在：
-        // 首次进设置页时某个控件初始化会同步写一次设置（日志同秒出现「CDN 设置已保存」），
-        // 该写入 → PropertyChanged → 整页重渲 → 正好在布局过程中重建视觉树 →
-        // native AV（Microsoft.UI.Xaml.Controls 3.3.0.0 / 0xc0000005 / +0x9dbd）。
-        // 这与搜索页 SearchShell 的做法一致：只订阅真正参与渲染的属性；本组件参与渲染的属性是零个。
-        // 各设置控件自己绑定各自的 VM，不依赖外壳的订阅。
-        var (realizedCount, setRealizedCount) = UseState(InitialRealized);
+        var (sectionIndex, setSectionIndex) = UseState(-1);
+        var (leafIndex, setLeafIndex) = UseState(-1);
 
-        // 滚动回调与补铺 tick 都在 Render 之外跑，读字段拿最新值；setter 每轮同步.
-        _realizedCount = realizedCount;
-        _setRealizedCount = setRealizedCount;
-        _dispatcher = DispatcherQueue.GetForCurrentThread();
-
-        // 内容不足一屏时 ViewChanged 不会持续触发，靠这条按 realizedCount 触发的 effect
-        // 排一个低优先级 tick 复查「视口填满没」，形成自动补铺链，直到铺满或内容溢出视口.
-        UseEffect(
-            () =>
+        // 面包屑点击：把 setter 存到字段里（点击回调在 Render 之外执行）.
+        _crumbClicked = index =>
+        {
+            if (index <= 0)
             {
-                QueueGrowTick();
-                return () => { };
-            },
-            realizedCount);
+                setSectionIndex(-1);
+                setLeafIndex(-1);
+            }
+            else if (index == 1)
+            {
+                setLeafIndex(-1);
+            }
+        };
 
-        var header = Grid(
+        var currentCategory = sectionIndex >= 0 && sectionIndex < _categories.Count ? _categories[sectionIndex] : null;
+        var currentLeaf = currentCategory is not null && leafIndex >= 0 && leafIndex < currentCategory.Leaves.Length
+            ? currentCategory.Leaves[leafIndex]
+            : null;
+
+        var crumbs = currentLeaf is not null
+            ? new[] { "设置", currentCategory!.Title, currentLeaf.Title }
+            : currentCategory is not null
+                ? new[] { "设置", currentCategory.Title }
+                : new[] { "设置" };
+        _crumbCount = crumbs.Length;
+
+        if (currentLeaf is not null)
+        {
+            _openedLeaves.Add(currentLeaf.Key);
+        }
+
+        var breadcrumb = BuildBreadcrumb(crumbs);
+
+        // 左侧分类栏（首页 + 各分类）.
+        var navItems = new List<Element>
+        {
+            BuildNavItem("首页", "Home", sectionIndex < 0, () => { setSectionIndex(-1); setLeafIndex(-1); }),
+        };
+        for (var i = 0; i < _categories.Count; i++)
+        {
+            var index = i;
+            navItems.Add(BuildNavItem(_categories[i].Title, _categories[i].Icon, sectionIndex == i,
+                () => { setSectionIndex(index); setLeafIndex(-1); }));
+        }
+
+        var nav = ScrollView(VStack(2, [.. navItems]).Padding(8, 0, 8, 8))
+            .VerticalScrollMode(ScrollingScrollMode.Enabled);
+
+        // 右侧内容：叶子控件宿主常驻（只切 Visibility），首页/分类页按需另建.
+        var contentChildren = new List<Element>
+        {
+            BuildLeavesHost(currentLeaf),
+        };
+        if (currentLeaf is null)
+        {
+            contentChildren.Add(currentCategory is null
+                ? BuildOverview(i => { setSectionIndex(i); setLeafIndex(-1); })
+                : BuildCategoryPage(currentCategory, setLeafIndex));
+        }
+
+        var content = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Star()],
-            TextBlock("设置").SemiBold().FontSize(18).VAlign(VerticalAlignment.Center))
-            .Height(56)
-            .Padding(16, 0);
+            [.. contentChildren]);
 
-        // UseMemoCells：条目表构造后不再变，22 个 cell 只构建一次；realizedCount 增长时
-        // 只是把缓存的 Element 多摊几个出去，不再每轮重渲重建 XamlHostElement 让 reconciler 重新 diff.
-        var cells = this.UseMemoCells(_entries, BuildEntryCell);
-        var take = Math.Min(realizedCount, cells.Length);
-
-        var body = ScrollView(VStack(4, cells[..take]).Padding(16, 0))
-            .OnMountAdd(element =>
-            {
-                if (element is ScrollView scroll)
-                {
-                    _scrollView = scroll;
-                    scroll.ViewChanged += OnScrollViewChanged;
-                }
-            })
-            .OnUnmountAdd(element =>
-            {
-                if (element is ScrollView scroll)
-                {
-                    scroll.ViewChanged -= OnScrollViewChanged;
-                    if (ReferenceEquals(_scrollView, scroll))
-                    {
-                        _scrollView = null;
-                    }
-                }
-            });
+        var body = Grid(
+            columns: [GridSize.Px(228), GridSize.Star()],
+            rows: [GridSize.Star()],
+            nav.Grid(row: 0, column: 0),
+            content.Grid(row: 0, column: 1));
 
         return Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star()],
-            header.Grid(row: 0),
+            breadcrumb.Grid(row: 0),
             body.Grid(row: 1));
     }
 
-    private Element BuildEntryCell(Entry entry, int index)
-        => entry.Title is not null
-            ? SectionTitle(entry.Title)
-            : Control(entry);
-
-    private static Element SectionTitle(string text)
-        => TextBlock(text).FontSize(13).SemiBold().Margin(0, 12, 0, 4);
-
-    private Element Control(Entry entry)
-        => new XamlHostElement(
-            () => GetOrCreateControl(entry),
-            _ => { })
-            .WithKey(entry.ControlKey!);
-
-    private FrameworkElement GetOrCreateControl(Entry entry)
+    private Element BuildBreadcrumb(IReadOnlyList<string> crumbs)
     {
-        if (!_controlCache.TryGetValue(entry.ControlKey!, out var control))
+        if (_breadcrumb is null)
         {
-            control = entry.Factory!();
-            _controlCache[entry.ControlKey!] = control;
+            var bar = new BreadcrumbBar();
+            bar.ItemClicked += OnBreadcrumbItemClicked;
+            _breadcrumb = bar;
+        }
+
+        // XamlHostElement 的 apply 回调只在挂载时跑一次：数据变了要在这里直接给控件赋新值.
+        _breadcrumb.ItemsSource = crumbs;
+        return new XamlHostElement(() => _breadcrumb, _ => { })
+            .WithKey("settings-breadcrumb")
+            .Padding(16, 10, 16, 6);
+    }
+
+    private void OnBreadcrumbItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
+    {
+        if (args.Index < _crumbCount - 1)
+        {
+            _crumbClicked?.Invoke(args.Index);
+        }
+    }
+
+    private static Element BuildNavItem(string title, string icon, bool selected, Action onClick)
+    {
+        var item = Button(HStack(10, Icon(icon), TextBlock(title).FontSize(14)), onClick)
+            .AutomationName(title)
+            .SubtleButton()
+            .HAlign(HorizontalAlignment.Stretch)
+            .HorizontalContentAlignment(HorizontalAlignment.Left)
+            .Padding(12, 8, 12, 8);
+
+        item = item.CornerRadius(6);
+        if (selected)
+        {
+            item = item.Background(ResolveBrush("ControlFillColorSecondaryBrush"));
+        }
+
+        return item;
+    }
+
+    private static Element BuildCard(string title, string description, string icon, Action onClick)
+        => Button(
+                HStack(
+                    12,
+                    Icon(icon),
+                    VStack(2,
+                        TextBlock(title).FontSize(14).SemiBold(),
+                        TextBlock(description).FontSize(12).Opacity(0.7))),
+                onClick)
+            .AutomationName(title)
+            .SubtleButton()
+            .HAlign(HorizontalAlignment.Stretch)
+            .HorizontalContentAlignment(HorizontalAlignment.Left)
+            .Padding(16, 12, 16, 12)
+            .CornerRadius(6)
+            .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"));
+
+    private Element BuildOverview(Action<int> openCategory)
+    {
+        var cards = new List<Element>();
+        for (var i = 0; i < _categories.Count; i++)
+        {
+            var index = i;
+            var category = _categories[i];
+            cards.Add(BuildCard(category.Title, $"{category.Leaves.Length} 组设置", category.Icon, () => openCategory(index)));
+        }
+
+        return ScrollView(VStack(8, [.. cards]))
+            .Padding(16, 0, 16, 16)
+            .VerticalScrollMode(ScrollingScrollMode.Enabled);
+    }
+
+    private static Element BuildCategoryPage(SettingCategory category, Action<int> openLeaf)
+    {
+        var cards = new List<Element>();
+        for (var i = 0; i < category.Leaves.Length; i++)
+        {
+            var index = i;
+            var leaf = category.Leaves[i];
+            cards.Add(BuildCard(leaf.Title, leaf.Description, category.Icon, () => openLeaf(index)));
+        }
+
+        return ScrollView(VStack(8, [.. cards]))
+            .Padding(16, 0, 16, 16)
+            .VerticalScrollMode(ScrollingScrollMode.Enabled);
+    }
+
+    private Element BuildLeavesHost(SettingLeaf? currentLeaf)
+    {
+        var cells = new List<Element>();
+        foreach (var category in _categories)
+        {
+            foreach (var leaf in category.Leaves)
+            {
+                if (!_openedLeaves.Contains(leaf.Key))
+                {
+                    continue;
+                }
+
+                var isVisible = currentLeaf is not null && string.Equals(leaf.Key, currentLeaf.Key, StringComparison.Ordinal);
+                cells.Add(ScrollView(Control(leaf))
+                    .Padding(16, 0, 16, 16)
+                    .VerticalScrollMode(ScrollingScrollMode.Enabled)
+                    .IsVisible(isVisible));
+            }
+        }
+
+        return Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Star()],
+            [.. cells]);
+    }
+
+    private Element Control(SettingLeaf leaf)
+        => new XamlHostElement(
+                () => GetOrCreateControl(leaf),
+                _ => { })
+            .WithKey(leaf.Key);
+
+    private FrameworkElement GetOrCreateControl(SettingLeaf leaf)
+    {
+        if (!_controlCache.TryGetValue(leaf.Key, out var control))
+        {
+            control = leaf.Factory();
+            _controlCache[leaf.Key] = control;
         }
 
         return control;
     }
 
-    private void OnScrollViewChanged(ScrollView sender, object args)
-    {
-        // 绝不能在 ViewChanged 里同步改状态：那会在 WinUI 自己的布局回调栈里触发 Reactor 重渲，
-        // 等于在布局过程中重写视觉树（还要把 _controlCache 里的控件在新旧 VStack 之间搬），
-        // 实测直接把进程打进 native AV —— Microsoft.UI.Xaml.Controls 3.3.0.0 / 0xc0000005 / +0x9dbd，
-        // 1.16.0→1.18 全部复现，且只有设置页会崩（全仓只有这里在布局回调里改树）。
-        // 延迟通道（QueueGrowTick，Low 优先级 + 去重）本来就是为这条路写的，之前没接上。
-        QueueGrowTick();
-    }
+    private static Brush ResolveBrush(string name)
+        => Application.Current.Resources.TryGetValue(name, out var value) && value is Brush brush
+            ? brush
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
-    private void QueueGrowTick()
-    {
-        if (_growTickQueued || _dispatcher is null)
-        {
-            return;
-        }
+    /// <summary>子页：对应一个设置控件.</summary>
+    private sealed record SettingLeaf(string Key, string Title, string Description, Func<FrameworkElement> Factory);
 
-        _growTickQueued = true;
-        if (!_dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () =>
-        {
-            _growTickQueued = false;
-            TryGrow();
-        }))
-        {
-            _growTickQueued = false;
-        }
-    }
-
-    private void TryGrow()
-    {
-        // 卸载后 _scrollView 被置空，tick 即便排到了也不该再驱动重绘.
-        if (_setRealizedCount is null || _scrollView is null || _realizedCount >= _entries.Count)
-        {
-            return;
-        }
-
-        var scroll = _scrollView;
-        if (scroll.ScrollableHeight - scroll.VerticalOffset < GrowThreshold)
-        {
-            var next = Math.Min(_realizedCount + GrowBatch, _entries.Count);
-            if (next != _realizedCount)
-            {
-                // 先落字段再 setter：同一拍里 ViewChanged 与 tick 可能都进来，避免重复增长.
-                _realizedCount = next;
-                _setRealizedCount(next);
-            }
-        }
-    }
-
-    /// <summary>有序条目：分组标题（Title 非空）或设置控件（Factory + ControlKey 非空）。</summary>
-    private readonly record struct Entry(string? Title, Func<FrameworkElement>? Factory, string? ControlKey);
+    /// <summary>分类：一组子页.</summary>
+    private sealed record SettingCategory(string Key, string Title, string Icon, SettingLeaf[] Leaves);
 }
