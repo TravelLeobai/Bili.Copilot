@@ -76,7 +76,7 @@ public sealed class SettingsShell : Component
                 ]),
             new("mpv-extra", "MPV 进阶", FluentIcons.Common.Symbol.Edit,
                 [
-                    new("settings-MpvExtraSettingControl", "MPV 进阶", "渲染设备、音频与缓存参数", () => new MpvExtraSettingControl()),
+                    new("settings-mpv-extra", "MPV 进阶", "渲染设备、音频与缓存参数", null, () => SettingsCards.MpvExtraPage(_viewModel)),
                 ]),
             new("screenshot", "截图", FluentIcons.Common.Symbol.Screenshot,
                 [
@@ -88,7 +88,7 @@ public sealed class SettingsShell : Component
                 ]),
             new("proxy", "播放代理与加速", FluentIcons.Common.Symbol.Globe,
                 [
-                    new("settings-ProxySettingControl", "播放代理与加速", "代理、CDN 替换与预取", () => new ProxySettingControl()),
+                    new("settings-proxy", "播放代理与加速", "代理、CDN 替换与预取", null, () => SettingsCards.ProxyPage(_viewModel)),
                 ]),
             new("ad-skip", "空降助手", FluentIcons.Common.Symbol.History,
                 [
