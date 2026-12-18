@@ -205,6 +205,7 @@ public sealed class SettingsShell : Component
             {
                 Height = 56,
                 Padding = new Thickness(16, 0, 16, 0),
+                Margin = new Thickness(13, 11, 0, 0),
             };
 
             // 与动态/消息/直播页的顶栏同一套字号：Title 18 / SemiBold（见 MomentHeader.xaml）.
