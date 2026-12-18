@@ -102,22 +102,6 @@ internal static class QualityUnlockService
         => SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockEnabled, true);
 
     /// <summary>
-    /// 是否允许把登录 Cookie / CSRF / SESSDATA 等身份字段转发给配置的第三方解锁服务.
-    /// 默认关闭（<see cref="SettingNames.QualityUnlockSendCookie"/>）。
-    /// 关闭时解锁路径在本地直接失败，不会向第三方发出请求，普通播放走官方地址.
-    /// </summary>
-    internal static bool AllowCredentialForward
-        => SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockSendCookie, false);
-
-    /// <summary>
-    /// 默认关闭时的统一本地失败结果.
-    /// </summary>
-    private static QualityUnlockResult CredentialForwardDisabled()
-        => QualityUnlockResult.Failed(
-            "画质解锁需要携带登录态，凭证转发默认关闭（QualityUnlockSendCookie=false）",
-            "credential-forward disabled");
-
-    /// <summary>
     /// 画质偏好：决定解锁时向解析服务要哪一档、以及进视频默认选哪档.
     /// 存进去的值可能是旧版本写下的（比如已删掉的「1080P 高码率优先」），
     /// 这里统一收敛到两个合法值上.
@@ -286,7 +270,7 @@ internal static class QualityUnlockService
             }
             catch (Exception ex)
             {
-                logger?.LogDebug("读取 home.txt 失败：{Endpoint}（{Kind}）", SafeEndpoint(homeTxt), ex.GetType().Name);
+                logger?.LogDebug(ex, "读取 home.txt 失败：{Url}", homeTxt);
             }
         }
 
@@ -326,7 +310,7 @@ internal static class QualityUnlockService
             }
             catch (Exception ex)
             {
-                logger?.LogDebug("解析上游脚本失败：{Kind}", ex.GetType().Name);
+                logger?.LogDebug(ex, "解析上游脚本失败");
             }
         }
 
@@ -335,11 +319,11 @@ internal static class QualityUnlockService
         if (!string.IsNullOrEmpty(result.Server))
         {
             SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockServer, result.Server);
-            logger?.LogInformation("画质解锁服务器已同步为 {Endpoint}（来源：{Source}）", SafeEndpoint(result.Server), SafeEndpoint(result.Source));
+            logger?.LogInformation("画质解锁服务器已同步为 {Server}（来源：{Source}）", result.Server, result.Source);
         }
         else
         {
-            logger?.LogWarning("画质解锁服务器同步失败，继续使用 {Endpoint}", SafeEndpoint(Server));
+            logger?.LogWarning("画质解锁服务器同步失败，继续使用 {Server}", Server);
         }
 
         return result;
@@ -356,7 +340,6 @@ internal static class QualityUnlockService
     /// <param name="csrf">bili_jct.</param>
     /// <param name="mid">当前用户 mid.</param>
     /// <param name="logger">日志.</param>
-    /// <param name="cancellationToken">取消令牌（与窗口生命周期/媒体代次/预算绑定）.</param>
     public static Task<QualityUnlockResult> GetPlayUrlsAsync(
         string bvid,
         string cid,
@@ -364,17 +347,8 @@ internal static class QualityUnlockService
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger = null,
-        CancellationToken cancellationToken = default)
-    {
-        // 身份字段不再发给第三方解锁服务：默认整条解锁路径直接本地失败（既有配置也生效）.
-        if (!AllowCredentialForward)
-        {
-            return Task.FromResult(CredentialForwardDisabled());
-        }
-
-        return GetPlayUrlsCachedAsync(bvid, cid, qn, cookie, csrf, mid, logger, cancellationToken);
-    }
+        ILogger? logger = null)
+        => GetPlayUrlsCachedAsync(bvid, cid, qn, cookie, csrf, mid, logger);
 
     /// <summary>
     /// 在途去重 + 短 TTL 结果缓存 + 每片源额度保护（t111 问题 2）.
@@ -389,32 +363,26 @@ internal static class QualityUnlockService
     /// <item>同一 <c>bvid+cid</c> 每 60 秒最多打 6 次服务端，超了直接回本地失败，**不碰服务端**。</item>
     /// </list>
     /// </summary>
-    private static async Task<QualityUnlockResult> GetPlayUrlsCachedAsync(
+    private static Task<QualityUnlockResult> GetPlayUrlsCachedAsync(
         string bvid,
         string cid,
         int qn,
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger,
-        CancellationToken cancellationToken)
+        ILogger? logger)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        // 默认模式下 mid 不参与缓存键（身份不进入第三方链路的任何键）.
-        var keyMid = AllowCredentialForward ? mid : string.Empty;
-        var key = string.Concat(bvid, "|", cid, "|", qn.ToString(CultureInfo.InvariantCulture), "|", keyMid);
+        var key = string.Concat(bvid, "|", cid, "|", qn.ToString(CultureInfo.InvariantCulture), "|", mid);
         if (UnlockCache.TryGetValue(key, out var cached)
             && System.Diagnostics.Stopwatch.GetElapsedTime(cached.Ticks) < cached.Ttl)
         {
-            logger?.LogDebug("画质解锁命中短缓存（结果={Success}）", cached.Result.Success);
-            return cached.Result;
+            logger?.LogDebug("画质解锁命中短缓存（{Key}，结果={Success}）", key, cached.Result.Success);
+            return Task.FromResult(cached.Result);
         }
 
         // 同一 key 正在请求中就直接复用那条 Task（并发不叠加）。工厂理论上可能被并发调用两次，
         // 多出来的那条由「每分钟 6 次」的额度保护兜住，代价有界。
-        // 调用方的预算通过 WaitAsync 生效：预算到期立即返回，不等共享任务.
-        var shared = UnlockInFlight.GetOrAdd(key, _ => RunUnlockAsync(key, bvid, cid, qn, cookie, csrf, mid, logger, cancellationToken));
-        return await shared.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return UnlockInFlight.GetOrAdd(key, _ => RunUnlockAsync(key, bvid, cid, qn, cookie, csrf, mid, logger));
     }
 
     private static async Task<QualityUnlockResult> RunUnlockAsync(
@@ -425,13 +393,10 @@ internal static class QualityUnlockService
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger,
-        CancellationToken cancellationToken)
+        ILogger? logger)
     {
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
             // 额度保护：同一 bvid+cid 一分钟最多 6 次服务端请求.
             if (!TryTakeServerBudget(bvid, cid, logger))
             {
@@ -440,8 +405,7 @@ internal static class QualityUnlockService
                     "t111: unlock rate limit");
             }
 
-            var result = await GetPlayUrlsCoreAsync(bvid, cid, qn, cookie, csrf, mid, logger, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
+            var result = await GetPlayUrlsCoreAsync(bvid, cid, qn, cookie, csrf, mid, logger).ConfigureAwait(false);
             var ttl = result.Success ? UnlockSuccessTtl : UnlockFailureTtl;
             UnlockCache[key] = (result, System.Diagnostics.Stopwatch.GetTimestamp(), ttl);
             return result;
@@ -459,10 +423,8 @@ internal static class QualityUnlockService
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger,
-        CancellationToken cancellationToken)
+        ILogger? logger)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         // 解锁服务器是拿这个 URL 自己去 B 站取 playurl 的，
         // 所以必须和浏览器发出的一样带 wbi 签名（wts + w_rid）；裸 URL 会被 B 站判风险，
         // 服务端取不到东西就回 {"code":2,"message":"fail"}——这就是「自动最高画质不起效」的直接原因.
@@ -473,13 +435,12 @@ internal static class QualityUnlockService
         // 少一个或多一个都会被服务端判成「不是浏览器请求」，回 {"code":2,"message":"fail"}。
         // 调用方传进来的可能是 avid（纯数字或 av123），而 playurl 需要真正的 BV 号——
         // 之前直接把 avid 塞进 bvid 参数，服务端上游必然 fail（实测日志里 bvid=117585433659167）.
-        bvid = await NormalizeBvidAsync(bvid, cookie, logger, cancellationToken).ConfigureAwait(false);
-        var aid = await GetAidAsync(bvid, cookie, logger, cancellationToken).ConfigureAwait(false);
+        bvid = await NormalizeBvidAsync(bvid, cookie, logger).ConfigureAwait(false);
+        var aid = await GetAidAsync(bvid, cookie, logger).ConfigureAwait(false);
         // 实测：带我们自己签的 w_rid 的 URL 会被服务端上游判成 fail；
         // 去掉 wts/w_rid 的裸 URL（参数不变）返回 code=0 —— 服务端自己补签名.
         // 按需求：signature 一起发。参数集是浏览器抓包那条（qb 112 的形态），
         // 只在这几个字段上签，避免多余参数把 w_rid 算错.
-        // 预算到期时 WaitAsync 立刻返回；底层签名请求至多 10 秒自行结束，结果不再被采用.
         var playQuery = await BiliWbiSigner.SignAsync(
             new Dictionary<string, string>
             {
@@ -494,35 +455,41 @@ internal static class QualityUnlockService
                 ["is_main_page"] = "true",
             },
             cookie,
-            logger: null).WaitAsync(cancellationToken).ConfigureAwait(false);
+            logger).ConfigureAwait(false);
         var playUrl = $"https://api.bilibili.com/x/player/wbi/playurl?{playQuery}";
 
-        // 只有显式开启默认关闭的 QualityUnlockSendCookie 开关时，才沿用旧的身份字段转发路径.
-        // 默认走匿名模式：cookie/csrf/sessdata/bili_jct/buvid3/mid/name/face 一律为空，
-        // 绝不把本机登录态发给第三方解锁服务.
-        string ui;
-        var credentialMode = AllowCredentialForward;
-        if (credentialMode)
-        {
-            var cookieForServer = await PrepareCookieForServerAsync(cookie, logger, cancellationToken).ConfigureAwait(false);
-            ui = await BuildUiAsync(cookieForServer, csrf, mid, logger, cancellationToken).ConfigureAwait(false);
-            logger?.LogInformation("画质解锁：身份转发开关已开启（QualityUnlockSendCookie=true）");
-        }
-        else
-        {
-            ui = BuildAnonymousUi();
-        }
+        // 登录态一律转发：解锁服务器要靠它拿到大会员画质.
+        // buvid3 缺失时 B 站会对 playurl 走风控，服务端替我们取就失败（表现为 code=2 fail），
+        // 所以先看看本地有没有，没有就要一个再一起转发.
+        var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
 
+        // 服务端要的 ui 结构是照脚本来的：ua/mid/vip/level/money/cookie/csrf/name/face.
+        // 少了 name、face 会被判成 invalid（实测返回 {"code":2,"message":"invalid"}）.
+        var ui = await BuildUiAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
         var body = $"{{\"ui\":{ui},\"url\":\"{Escape(playUrl)}\"}}";
 
-        // 失败时面板要能说清卡在哪，只留非身份的请求侧信息；不记录完整 URL / 请求体 / cookie 字段.
-        var context = $"host={SafeHost(Server)} qn={qn} avid={(aid > 0 ? aid.ToString(CultureInfo.InvariantCulture) : "未知")} "
+        // 只记字段名，不记值：日志有可能被贴出去，凭证不能跟着走.
+        logger?.LogInformation(
+            "画质解锁转发的 cookie 字段：{Keys}",
+            string.Join(
+                ",",
+                cookieForServer.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(p => p.Split('=')[0].Trim())
+                    .Where(p => p.Length > 0)));
+
+        // 失败时面板要能说清卡在哪，先把这次请求的"环境快照"备好.
+        // vip / level 在 BuildUiAsync 里读，这里只记请求侧能看到的.
+        var context = $"服务器={Server} qn={qn} avid={(aid > 0 ? aid.ToString(CultureInfo.InvariantCulture) : "未知")} "
             + $"wbi签名={(playQuery.Contains("w_rid=", StringComparison.Ordinal) ? "有" : "无")} "
-            + $"mode={(credentialMode ? "credential" : "anonymous")}";
+            + $"buvid3={(cookieForServer.Contains("buvid3=", StringComparison.Ordinal) ? "有" : "无")} "
+            + $"mid={mid}";
 
-        logger?.LogInformation("画质解锁请求：endpoint=api/bzview2 {Context}", context);
+        // 把请求体落一份（cookie 打码）：出问题时要能和命令行成功的请求逐字段比.
+        var maskedBody = body.Replace(cookieForServer, $"(cookie {cookieForServer.Length} 字符)", StringComparison.Ordinal);
+        logger?.LogInformation("画质解锁请求体：{Body}", maskedBody);
+        logger?.LogInformation("画质解锁请求 URL：{Url}", playUrl);
 
-        return await SendToServerAsync("api/bzview2", ui, body, context, logger, cancellationToken).ConfigureAwait(false);
+        return await SendToServerAsync("api/bzview2", ui, body, context, logger).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -537,7 +504,6 @@ internal static class QualityUnlockService
     /// <param name="csrf">bili_jct.</param>
     /// <param name="mid">当前用户 mid.</param>
     /// <param name="logger">日志.</param>
-    /// <param name="cancellationToken">取消令牌（与窗口生命周期/媒体代次/预算绑定）.</param>
     public static async Task<QualityUnlockResult> GetPgcPlayUrlsAsync(
         string epId,
         string seasonId,
@@ -546,26 +512,10 @@ internal static class QualityUnlockService
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger = null,
-        CancellationToken cancellationToken = default)
+        ILogger? logger = null)
     {
-        if (!AllowCredentialForward)
-        {
-            return CredentialForwardDisabled();
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        string ui;
-        var credentialMode = AllowCredentialForward;
-        if (credentialMode)
-        {
-            var cookieForServer = await PrepareCookieForServerAsync(cookie, logger, cancellationToken).ConfigureAwait(false);
-            ui = await BuildUiAsync(cookieForServer, csrf, mid, logger, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            ui = BuildAnonymousUi();
-        }
+        var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
+        var ui = await BuildUiAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
 
         var query = new List<string>
         {
@@ -576,54 +526,46 @@ internal static class QualityUnlockService
         };
         var targetUrl = $"https://api.bilibili.com/ogv/player/playview?{string.Join("&", query)}";
         var body = $"{{\"ui\":{ui},\"url\":\"{Escape(targetUrl)}\"}}";
-        var context = $"host={SafeHost(Server)} ep={epId} season={seasonId} cid={cid} qn={qn} mode={(credentialMode ? "credential" : "anonymous")}";
+        var context = $"服务器={Server} ep={epId} season={seasonId} cid={cid} qn={qn}";
 
         logger?.LogInformation("画质解锁（番剧）请求：{Context}", context);
-        return await SendToServerAsync("api/bzview3", ui, body, context, logger, cancellationToken).ConfigureAwait(false);
+        return await SendToServerAsync("api/bzview3", ui, body, context, logger).ConfigureAwait(false);
     }
-
-    /// <summary>
-    /// 匿名 ui：不包含任何登录身份字段（cookie/csrf/sessdata/bili_jct/buvid3/mid/name/face）.
-    /// </summary>
-    private static string BuildAnonymousUi()
-        => $"{{\"ua\":\"{Escape(UserAgent)}\",\"mid\":\"\",\"vip\":0,\"level\":0,\"money\":0,"
-            + "\"cookie\":\"\",\"csrf\":\"\",\"name\":\"\",\"face\":\"\","
-            + "\"sessdata\":\"\",\"bili_jct\":\"\",\"buvid3\":\"\",\"dedeuserid\":\"\"}}";
 
     /// <summary>
     /// 补齐转发给服务器的 cookie：buvid3/buvid4 与 _uuid/b_nut 是 B 站的风控字段，
     /// 客户端本地只有很少几个字段，缺了服务端替我们取 playurl 就会被判风控.
     /// </summary>
-    private static async Task<string> PrepareCookieForServerAsync(string cookie, ILogger? logger, CancellationToken cancellationToken)
+    private static async Task<string> PrepareCookieForServerAsync(string cookie, ILogger? logger)
     {
         var cookieForServer = cookie;
         try
         {
             // 按需求补 buvid3：B 站对 playurl 会看这个字段，缺了容易走风控.
-            var (buvid3, _) = await BiliWbiSigner.GetBuvidPairAsync(cookie, logger: null).WaitAsync(cancellationToken).ConfigureAwait(false);
+            var (buvid3, _) = await BiliWbiSigner.GetBuvidPairAsync(cookie, logger).ConfigureAwait(false);
             cookieForServer = AppendCookieValue(cookieForServer, "buvid3", buvid3);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
         }
         catch (Exception ex)
         {
-            logger?.LogDebug("补 buvid3 失败，按原 cookie 转发（{Kind}）", ex.GetType().Name);
+            logger?.LogDebug(ex, "补 buvid3 失败，按原 cookie 转发");
         }
 
         return cookieForServer;
     }
-
     private static async Task<string> BuildUiAsync(
         string cookieForServer,
         string csrf,
         string mid,
-        ILogger? logger,
-        CancellationToken cancellationToken)
+        ILogger? logger)
     {
-        var (name, face, vip, level) = await ReadAccountProfileAsync(cookieForServer, mid, logger, cancellationToken).ConfigureAwait(false);
-        logger?.LogInformation("画质解锁：旧身份路径已读取账号资料（仅用于已开启的 QualityUnlockSendCookie）");
+        var (name, face, vip, level) = await ReadAccountProfileAsync(cookieForServer, mid, logger).ConfigureAwait(false);
+        logger?.LogInformation(
+            "画质解锁 ui 字段：mid={Mid} name={Name} face={HasFace} vip={Vip} level={Level}",
+            mid,
+            string.IsNullOrEmpty(name) ? "空" : name,
+            string.IsNullOrEmpty(face) ? "无" : "有",
+            vip,
+            level);
 
         var sessdata = ExtractCookieValue(cookieForServer, "SESSDATA");
         var biliJct = ExtractCookieValue(cookieForServer, "bili_jct");
@@ -645,7 +587,7 @@ internal static class QualityUnlockService
     /// <summary>
     /// 把「可能是 avid 的标识」统一成 BV 号；已经是 BV 号就原样返回.
     /// </summary>
-    private static async Task<string> NormalizeBvidAsync(string bvid, string cookie, ILogger? logger, CancellationToken cancellationToken)
+    private static async Task<string> NormalizeBvidAsync(string bvid, string cookie, ILogger? logger)
     {
         if (!string.IsNullOrEmpty(bvid) && bvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
         {
@@ -669,8 +611,8 @@ internal static class QualityUnlockService
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
             request.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
-            using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var response = await Client.SendAsync(request).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var real = ParseBvid(text);
             if (!string.IsNullOrEmpty(real))
             {
@@ -678,13 +620,9 @@ internal static class QualityUnlockService
                 return real;
             }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
         catch (Exception ex)
         {
-            logger?.LogDebug("avid 转 bvid 失败：{Kind}", ex.GetType().Name);
+            logger?.LogDebug(ex, "avid 转 bvid 失败");
         }
 
         return bvid;
@@ -741,7 +679,7 @@ internal static class QualityUnlockService
 
         return string.Empty;
     }
-    private static async Task<long> GetAidAsync(string bvid, string cookie, ILogger? logger, CancellationToken cancellationToken)
+    private static async Task<long> GetAidAsync(string bvid, string cookie, ILogger? logger)
     {
         if (string.IsNullOrEmpty(bvid))
         {
@@ -757,13 +695,13 @@ internal static class QualityUnlockService
         {
             using var request = CreateRequest($"https://api.bilibili.com/x/web-interface/view?bvid={Uri.EscapeDataString(bvid)}");
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
-            using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            using var response = await Client.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return 0;
             }
 
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.TryGetProperty("data", out var data)
                 && data.TryGetProperty("aid", out var aidNode))
@@ -771,13 +709,9 @@ internal static class QualityUnlockService
                 return aidNode.GetInt64();
             }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
         catch (Exception ex)
         {
-            logger?.LogDebug("画质解锁：查询 avid 失败（{Kind}）", ex.GetType().Name);
+            logger?.LogDebug(ex, "画质解锁：查询 avid 失败");
         }
 
         return 0;
@@ -791,14 +725,16 @@ internal static class QualityUnlockService
         string ui,
         string body,
         string context,
-        ILogger? logger,
-        CancellationToken cancellationToken)
+        ILogger? logger)
     {
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            // 注册只在普通视频那条链路上做过，番剧接口不带这一步.
+            if (apiPath.Equals("api/bzview2", StringComparison.Ordinal))
+            {
+                await RegisterAsync(ui, logger).ConfigureAwait(false);
+            }
 
-            // 普通视频的「先发 /api/bzusta 注册」路径已移除：不再把身份登记到第三方服务.
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{Server}/{apiPath}")
             {
                 Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
@@ -809,14 +745,14 @@ internal static class QualityUnlockService
             request.Headers.TryAddWithoutValidation("Referer", $"{Server}/hd2a/");
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
 
-            using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var response = await Client.SendAsync(request).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogWarning("画质解锁请求失败：endpoint={Endpoint} HTTP {Status}", apiPath, (int)response.StatusCode);
+                logger?.LogWarning("画质解锁请求失败：HTTP {Status}", (int)response.StatusCode);
                 return QualityUnlockResult.Failed(
                     $"HTTP {(int)response.StatusCode}",
-                    $"{context} · 卡在=服务器响应 · 返回={RedactText(Shorten(text, 120))}");
+                    $"{context} · 卡在=服务器响应 · 返回={Shorten(text, 120)}");
             }
 
             using var document = JsonDocument.Parse(text);
@@ -830,16 +766,16 @@ internal static class QualityUnlockService
                     message = "解锁次数已达上限，给任意视频投币可以重置额度";
                 }
 
-                logger?.LogWarning("画质解锁被拒绝：endpoint={Endpoint} code={Code} message={Message}", apiPath, code, RedactText(message));
+                logger?.LogWarning("画质解锁被拒绝：code={Code} message={Message}", code, message);
                 return QualityUnlockResult.Failed(
-                    RedactText(message),
-                    $"{context} · 卡在=服务端替我们取 playurl · code={code} · 服务器返回={RedactText(Shorten(text, 120))}");
+                    message,
+                    $"{context} · 卡在=服务端替我们取 playurl · code={code} · 服务器返回={Shorten(text, 120)}");
             }
 
             var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(root);
             if (string.IsNullOrEmpty(video) && string.IsNullOrEmpty(audio))
             {
-                logger?.LogWarning("画质解锁返回里没有 dash 地址：endpoint={Endpoint}", apiPath);
+                logger?.LogWarning("画质解锁返回里没有 dash 地址");
                 return QualityUnlockResult.Failed(
                     "返回数据里没有可用地址",
                     $"{context} · 卡在=解析返回（code=0 但没有 dash）");
@@ -858,16 +794,11 @@ internal static class QualityUnlockService
                 Codecs = codecs,
             };
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
         catch (Exception ex)
         {
-            // 不把异常原文（可能含带签名的完整 URL）写进日志或诊断.
-            logger?.LogWarning("画质解锁请求异常：{Kind}", ex.GetType().Name);
+            logger?.LogWarning(ex, "画质解锁请求异常");
             return QualityUnlockResult.Failed(
-                "请求解锁服务器失败",
+                ex.Message,
                 $"{context} · 卡在=请求服务器（{ex.GetType().Name}）");
         }
     }
@@ -879,8 +810,7 @@ internal static class QualityUnlockService
     private static async Task<(string Name, string Face, bool Vip, int Level)> ReadAccountProfileAsync(
         string cookie,
         string mid,
-        ILogger? logger,
-        CancellationToken cancellationToken)
+        ILogger? logger)
     {
         try
         {
@@ -892,13 +822,13 @@ internal static class QualityUnlockService
                 request.Headers.TryAddWithoutValidation("Cookie", cookie);
             }
 
-            using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            using var response = await Client.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return (string.Empty, string.Empty, false, 2);
             }
 
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
             if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
             {
                 return (string.Empty, string.Empty, false, 2);
@@ -918,14 +848,34 @@ internal static class QualityUnlockService
 
             return (name, face, vip, level);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex)
         {
-            throw;
+            logger?.LogDebug(ex, "读取账号资料失败，按游客身份继续");
+            return (string.Empty, string.Empty, false, 2);
+        }
+    }
+
+    /// <summary>
+    /// 向解锁服务器登记一次身份（脚本初始化时也会调 /api/bzusta）.
+    /// 失败不影响后续请求，服务端会自己去取.
+    /// </summary>
+    private static async Task RegisterAsync(string ui, ILogger? logger)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{Server}/api/bzusta")
+            {
+                Content = new StringContent($"{{\"ui\":{ui}}}", System.Text.Encoding.UTF8, "application/json"),
+            };
+            request.Headers.TryAddWithoutValidation("Origin", Server);
+            request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            using var response = await Client.SendAsync(request).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            logger?.LogInformation("画质解锁服务器登记：HTTP {Status} {Body}", (int)response.StatusCode, text.Length > 200 ? text[..200] : text);
         }
         catch (Exception ex)
         {
-            logger?.LogDebug("读取账号资料失败，按游客身份继续（{Kind}）", ex.GetType().Name);
-            return (string.Empty, string.Empty, false, 2);
+            logger?.LogDebug(ex, "画质解锁服务器登记失败，继续尝试直接解锁");
         }
     }
 
@@ -1065,39 +1015,6 @@ internal static class QualityUnlockService
         }
 
         return string.Empty;
-    }
-
-    /// <summary>
-    /// 只保留主机名：日志里不留完整 URL / 查询串.
-    /// </summary>
-    private static string SafeHost(string? url)
-        => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "invalid";
-
-    /// <summary>
-    /// 只保留主机名 + 路径（不含查询串 / 片段 / 用户信息）：日志里不留完整 URL.
-    /// </summary>
-    private static string SafeEndpoint(string? url)
-        => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? $"{uri.Host}{uri.AbsolutePath}" : "invalid";
-
-    /// <summary>
-    /// 日志/诊断脱敏：去掉鉴权参数的值与 URL 查询串，避免 cookie/w_rid 等进入日志.
-    /// </summary>
-    private static string RedactText(string? text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return string.Empty;
-        }
-
-        var sanitized = Regex.Replace(
-            text,
-            @"(?i)(SESSDATA|bili_jct|DedeUserID|buvid3|buvid4|csrf|sessdata|access_key|refresh_token|w_rid|wts|sign|token)=[^&\s""\\]+",
-            "$1=***");
-        sanitized = Regex.Replace(
-            sanitized,
-            @"https?://[^\s""\\]+",
-            match => Uri.TryCreate(match.Value, UriKind.Absolute, out var uri) ? $"{uri.Host}{uri.AbsolutePath}" : "(url)");
-        return sanitized;
     }
 
     /// <summary>

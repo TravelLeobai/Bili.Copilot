@@ -489,8 +489,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 cookie,
                 csrf,
                 mid,
-                logger,
-                unlockToken);
+                logger).WaitAsync(unlockToken);
 
             if (!unlocked.Success)
             {

@@ -609,8 +609,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                         cookie,
                         csrf,
                         mid,
-                        logger,
-                        unlockToken);
+                        logger).WaitAsync(unlockToken);
                     if (unlocked.Success)
                     {
                         break;
