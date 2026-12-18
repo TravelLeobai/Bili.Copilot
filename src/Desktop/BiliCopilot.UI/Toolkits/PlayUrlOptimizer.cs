@@ -54,6 +54,29 @@ internal static class PlayUrlOptimizer
             allUrls.AddRange(backupUrls.Where(p => !string.IsNullOrWhiteSpace(p)));
         }
 
+        // 「不使用 P2P 节点」（PlayWithoutP2P）：
+        // 照 BiliLite 的 HandleUrl 做法 —— 主地址的 host 不是官方 CDN（bilivideo.com / akamaized.net）
+        // 就认为它是 PCDN 节点，先拿 backup 里第一个官方主机的地址顶上来；
+        // 开关打开时再把 PCDN 地址整个剔掉，连兜底也不再回退到它.
+        if (SettingsToolkit.ReadLocalSetting(SettingNames.PlayWithoutP2P, false))
+        {
+            var officialUrls = allUrls.Where(IsOfficialCdnHost).Distinct().ToList();
+            if (officialUrls.Count > 0)
+            {
+                baseUrl = IsOfficialCdnHost(baseUrl) ? baseUrl : officialUrls[0];
+                allUrls = officialUrls;
+            }
+            else
+            {
+                var nonP2PUrls = allUrls.Where(p => !AppToolkit.IsP2PUrl(p)).Distinct().ToList();
+                if (nonP2PUrls.Count > 0)
+                {
+                    baseUrl = nonP2PUrls.Contains(baseUrl) ? baseUrl : nonP2PUrls[0];
+                    allUrls = nonP2PUrls;
+                }
+            }
+        }
+
         // 直播地址不参与替换：直播走自己的 CDN，换成点播节点会直接没画面.
 
         if (accelerate && CdnAccelerator.IsEnabled)
@@ -165,6 +188,17 @@ internal static class PlayUrlOptimizer
         }
 
         return result;
+    }
+
+    private static bool IsOfficialCdnHost(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        return uri.Host.Contains("bilivideo.com", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Contains("akamaized.net", StringComparison.OrdinalIgnoreCase);
     }
 
     private static List<string> GetCdnHosts()
