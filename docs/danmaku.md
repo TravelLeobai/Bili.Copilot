@@ -24,6 +24,15 @@ C# 只做文字测量与 Win2D 图集绘制（`NativeDanmakuCanvas.cs`）。
 | 去重 / 合并 | 解析阶段按文本 hash + 20s 窗口合并，文本加 `×N` | 同（`BilibiliDanmakuParser`，Rust 做 O(n log n) 排序 + 去重） | 未改 |
 | 暂停 | `Paused` → Update 里不移动 | 时钟停、按上一帧指令重画（最后一帧留屏）；隐藏才卸画布 | 未改 |
 
+## 图集源矩形（2026-12-18）
+
+`CanvasSpriteBatch.DrawFromSpriteSheet` 的 `sourceRect` 是 **DIP**（Win2D 取 device context 的 UnitMode，
+默认 DIPS，按 bitmap.Dpi 做 DipsToPixels —— 见 Win2D 源码 `CanvasSpriteBatch.cpp: MakeSourceRect`；
+本机探针：144 dpi 的 CanvasRenderTarget，源矩形 `(0,0,100,100)` 取到的正是 DIP 0..100 的区域）。
+图集页是 2048 DIP 的 CanvasRenderTarget，`slotX/slotY/raster.Width/raster.Height` 本来就是 DIP。
+之前 `Source` 又乘了 `_atlasScale`（dpi/96=1.5）→ 源区起点 ×2.25 px、尺寸 ×1.5：150% 缩放下字形只有 2/3、
+还取到邻块内容。已改回 DIP。运行时日志 `DANMAKU | draw-session units=… dpi=… atlas-scale=…` 留证（第一帧一条）。
+
 ## 待观察
 
 - 顶部/底部改成 0.75 / 0.5 后，弹幕密集的直播画面顶部能放的条数会少一些（和旧引擎一致）。
