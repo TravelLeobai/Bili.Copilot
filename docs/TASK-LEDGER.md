@@ -1551,3 +1551,4 @@ proc=1  ws=1823MB
 - 2ede5ab：修两个失效测试工程（BizGpu.Tests 开 AllowUnsafeBlocks 修 CS0227；Notify.Tests 加 NativeDanmakuEngine 桩，t151 之后 link 编译不过）；10 个非 UI 测试工程全绿（Notify 151 断言）。
 - NuGet 漏洞审（dotnet list package --vulnerable --include-transitive，BiliCopilot.UI）：无易受攻击包。
 - 2026-12-18 收尾：master=2ede5ab 与 github/master 一致（无未推提交）；用户要求暂停目标。
+- 96d435b：Reactor 界面引入 UseMemoCells/UseMemoCellsByKey/UseMemo —— SettingsShell 条目 cell 用 UseMemoCells（静态表只建一次）、AdSkipLogOverlay 行用 UseMemoCellsByKey（按实例 key 复用）、MomentWaterfall 分桶用 UseMemo（columnCount/version/items 为依赖）。既有 Memo/ItemsRepeater/VirtualList 用法保持。Debug 全解 0 错 23 警。另清掉测试环境变量 BILICOPILOT_OPEN_BV。
