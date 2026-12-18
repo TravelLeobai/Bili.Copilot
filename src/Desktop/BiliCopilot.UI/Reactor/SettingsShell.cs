@@ -83,11 +83,6 @@ public sealed class SettingsShell : Component
                     new("settings-NotificationSettingControl", "通知", "动态、直播、回复与后台通知", () => new NotificationSettingControl()),
                     new("settings-search", "搜索", "搜索页推荐显示", null, () => SettingsCards.SearchPage(_viewModel)),
                 ]),
-            new("ai", "AI 平台", FluentIcons.Common.Symbol.BotSparkle,
-                [
-                    new("settings-ai-response", "AI 响应", "流式响应开关", null, () => SettingsCards.AiResponsePage(_viewModel)),
-                    new("settings-prompt-template", "提示词模板", "自定义各场景提示词", null, () => SettingsCards.PromptTemplatePage(_viewModel)),
-                ]),
             new("system", "系统与关于", FluentIcons.Common.Symbol.Info,
                 [
                     new("settings-LoggerSettingControl", "日志", "日志模块与日志级别", () => new LoggerSettingControl()),
