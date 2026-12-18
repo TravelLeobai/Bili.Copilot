@@ -178,7 +178,7 @@ public sealed class SettingsShell : Component
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
         var searchBox = TextBox(query, q => setQuery(q ?? string.Empty), placeholderText: "搜索设置")
-            .Padding(8, 8, 8, 0)
+            .Padding(14, 2, 12, 6)
             .AutomationName("搜索设置");
         var sidebar = Grid(
             columns: [GridSize.Star()],
@@ -186,9 +186,34 @@ public sealed class SettingsShell : Component
             searchBox.Grid(row: 0),
             nav.Grid(row: 1));
 
-        var content = currentCategory is null
-            ? BuildOverview(i => setSectionIndex(i))
-            : BuildCategoryContent(currentCategory);
+        var isSearching = !string.IsNullOrWhiteSpace(query);
+        SettingsCards.SearchFilter = isSearching ? query : null;
+        Element content;
+        if (isSearching)
+        {
+            // 搜索时把全部 19 个分类的卡片都铺出来，Card 按标题/描述过滤（不匹配的 IsVisible(false)）.
+            var allItems = new List<Element>();
+            foreach (var category in _categories)
+            {
+                foreach (var leaf in category.Leaves)
+                {
+                    if (leaf.Builder is not null)
+                    {
+                        allItems.Add(leaf.Builder());
+                    }
+                }
+            }
+
+            content = ScrollView(VStack(8, [.. allItems]))
+                .Padding(16, 0, 16, 16)
+                .VerticalScrollMode(ScrollingScrollMode.Enabled);
+        }
+        else
+        {
+            content = currentCategory is null
+                ? BuildOverview(i => setSectionIndex(i))
+                : BuildCategoryContent(currentCategory);
+        }
 
         var body = Grid(
             columns: [GridSize.Px(228), GridSize.Star()],
@@ -293,6 +318,11 @@ public sealed class SettingsShell : Component
     }
 
     private Element BuildCategoryContent(SettingCategory category)
+        => ScrollView(VStack(8, [.. BuildCategoryItems(category)]))
+            .Padding(16, 0, 16, 16)
+            .VerticalScrollMode(ScrollingScrollMode.Enabled);
+
+    private List<Element> BuildCategoryItems(SettingCategory category)
     {
         var items = new List<Element>();
         foreach (var leaf in category.Leaves)
@@ -308,9 +338,7 @@ public sealed class SettingsShell : Component
             }
         }
 
-        return ScrollView(VStack(8, [.. items]))
-            .Padding(16, 0, 16, 16)
-            .VerticalScrollMode(ScrollingScrollMode.Enabled);
+        return items;
     }
 
     private Element Control(SettingLeaf leaf)

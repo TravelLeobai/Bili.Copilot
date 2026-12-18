@@ -26,8 +26,12 @@ internal static class SettingsCards
             ? brush
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
+    /// <summary>设置页搜索词（非空时 Card 只显示标题或描述包含该词的卡片）.</summary>
+    internal static string? SearchFilter { get; set; }
+
     private static Element Card(FluentIcons.Common.Symbol icon, string title, string description, Element control)
-        => Grid(
+    {
+        var card = Grid(
                 columns: [GridSize.Auto, GridSize.Star(), GridSize.Px(320)],
                 rows: [GridSize.Auto],
                 new XamlHostElement(
@@ -47,6 +51,22 @@ internal static class SettingsCards
             .Padding(16, 12, 16, 12)
             .CornerRadius(6)
             .Background(Brush("CardBackgroundFillColorDefaultBrush"));
+
+        var filter = SearchFilter;
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            var hit = title.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)
+                || description.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase);
+            if (!hit)
+            {
+                // 没命中返回空占位：不能给卡片加 IsVisible(false)——卡片自身后面的条件可见性
+                // （.IsVisible(vm.X)）会写同一个 Visibility 属性把它覆盖回来.
+                return TextBlock(string.Empty).IsVisible(false);
+            }
+        }
+
+        return card;
+    }
 
     private static Element Toggle(FluentIcons.Common.Symbol icon, string title, string description, bool isOn, Action<bool> onChanged)
         => Card(icon, title, description, ToggleSwitch(isOn, onChanged).VAlign(VerticalAlignment.Center));
