@@ -5,6 +5,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using BiliCopilot.UI.ViewModels.View;
@@ -126,17 +127,12 @@ public sealed class SettingsShell : Component
             .Height(56)
             .Padding(16, 0);
 
-        var children = new List<Element>();
-        var take = Math.Min(realizedCount, _entries.Count);
-        for (var i = 0; i < take; i++)
-        {
-            var entry = _entries[i];
-            children.Add(entry.Title is not null
-                ? SectionTitle(entry.Title)
-                : Control(entry));
-        }
+        // UseMemoCells：条目表构造后不再变，22 个 cell 只构建一次；realizedCount 增长时
+        // 只是把缓存的 Element 多摊几个出去，不再每轮重渲重建 XamlHostElement 让 reconciler 重新 diff.
+        var cells = this.UseMemoCells(_entries, BuildEntryCell);
+        var take = Math.Min(realizedCount, cells.Length);
 
-        var body = ScrollView(VStack(4, [.. children]).Padding(16, 0))
+        var body = ScrollView(VStack(4, cells[..take]).Padding(16, 0))
             .OnMountAdd(element =>
             {
                 if (element is ScrollView scroll)
@@ -163,6 +159,11 @@ public sealed class SettingsShell : Component
             header.Grid(row: 0),
             body.Grid(row: 1));
     }
+
+    private Element BuildEntryCell(Entry entry, int index)
+        => entry.Title is not null
+            ? SectionTitle(entry.Title)
+            : Control(entry);
 
     private static Element SectionTitle(string text)
         => TextBlock(text).FontSize(13).SemiBold().Margin(0, 12, 0, 4);

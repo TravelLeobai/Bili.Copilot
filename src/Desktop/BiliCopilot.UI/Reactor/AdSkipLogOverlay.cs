@@ -2,9 +2,11 @@
 
 using System.Collections.Specialized;
 using BiliCopilot.UI.ViewModels.Core;
+using BiliCopilot.UI.ViewModels.Items;
 using Microsoft.UI;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using static Microsoft.UI.Reactor.Factories;
@@ -48,17 +50,20 @@ internal sealed class AdSkipLogOverlay : Component
             },
             Array.Empty<object>());
 
-        var rows = new List<Element>();
-        foreach (var item in _viewModel.AdSkipLogs)
-        {
-            rows.Add(
-                Border(TextBlock(item.Text).FontSize(12).Foreground(new SolidColorBrush(Colors.White)))
-                    .Padding(12, 6)
-                    .Margin(0, 4, 0, 0)
-                    .CornerRadius(14)
-                    .Background(new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0))));
-        }
+        // UseMemoCellsByKey：日志条目按实例身份做 key，一条新的进来只建这一行，
+        // 其余行复用上次的 Element（reconciler 见引用相等直接短路）；旧的到期删除也不会牵动别人.
+        var rows = this.UseMemoCellsByKey(
+            _viewModel.AdSkipLogs,
+            static item => item,
+            BuildRow);
 
-        return VStack(0, [.. rows]);
+        return VStack(0, rows);
     }
+
+    private static Element BuildRow(AdSkipLogItem item, int index)
+        => Border(TextBlock(item.Text).FontSize(12).Foreground(new SolidColorBrush(Colors.White)))
+            .Padding(12, 6)
+            .Margin(0, 4, 0, 0)
+            .CornerRadius(14)
+            .Background(new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)));
 }

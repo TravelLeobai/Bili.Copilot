@@ -92,16 +92,9 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                     .Margin(24, 32, 0, 0));
         }
 
-        var buckets = new List<MomentItemViewModel>[columnCount];
-        for (var i = 0; i < columnCount; i++)
-        {
-            buckets[i] = new List<MomentItemViewModel>();
-        }
-
-        for (var i = 0; i < items.Count; i++)
-        {
-            buckets[i % columnCount].Add(items[i]);
-        }
+        // UseMemo：分列是 items 的纯函数 —— 只有列数或集合版本（items 变化会 +1）变了才重算；
+        // IsLoading 之类无关状态触发的重渲染直接复用上次的分桶结果.
+        var buckets = UseMemo(() => PartitionColumns(items, columnCount), columnCount, version, items);
 
         var columnElements = new List<Element>(columnCount);
         for (var i = 0; i < columnCount; i++)
@@ -264,6 +257,30 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 把 items 按 i % columnCount 分到各列（瀑布流分列的纯函数，供 UseMemo 缓存）.
+    /// </summary>
+    /// <param name="items">动态条目.</param>
+    /// <param name="columnCount">列数.</param>
+    /// <returns>每列一个列表.</returns>
+    private static List<MomentItemViewModel>[] PartitionColumns(
+        IReadOnlyList<MomentItemViewModel> items,
+        int columnCount)
+    {
+        var buckets = new List<MomentItemViewModel>[columnCount];
+        for (var i = 0; i < columnCount; i++)
+        {
+            buckets[i] = new List<MomentItemViewModel>();
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            buckets[i % columnCount].Add(items[i]);
+        }
+
+        return buckets;
     }
 }
 
