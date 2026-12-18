@@ -1,0 +1,147 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
+using Windows.Foundation;
+
+namespace BiliCopilot.UI.Controls.Danmaku;
+
+/// <summary>
+/// 弹幕文字样式（已限幅）：排轨度量（<c>MeasureDanmakuBatch</c>）与画布栅格
+/// （<see cref="NativeDanmakuCanvas.GetOrCreateSpriteLocked"/>）共用同一份口径.
+/// </summary>
+/// <param name="FontFamily">字体族.</param>
+/// <param name="FontScale">字号缩放（0.5–3）.</param>
+/// <param name="IsBold">全局加粗.</param>
+/// <param name="OutlineSize">描边宽度（0–8 DIP）.</param>
+internal readonly record struct DanmakuTextStyle(
+    string FontFamily,
+    float FontScale,
+    bool IsBold,
+    float OutlineSize)
+{
+    /// <summary>默认字体族.</summary>
+    public const string DefaultFontFamily = "Microsoft YaHei UI";
+
+    /// <summary>
+    /// 从设置值规范化出样式（限幅与 <see cref="NativeDanmakuCanvas.SetStyle"/> 完全一致）.
+    /// </summary>
+    /// <param name="fontScale">字号缩放.</param>
+    /// <param name="fontFamily">字体族.</param>
+    /// <param name="isBold">全局加粗.</param>
+    /// <param name="outlineSize">描边宽度.</param>
+    /// <returns>规范化后的样式.</returns>
+    public static DanmakuTextStyle Normalize(double fontScale, string? fontFamily, bool isBold, double outlineSize)
+        => new(
+            string.IsNullOrWhiteSpace(fontFamily) ? DefaultFontFamily : fontFamily!,
+            (float)Math.Clamp(fontScale, 0.5d, 3d),
+            isBold,
+            (float)Math.Clamp(outlineSize, 0d, 8d));
+}
+
+/// <summary>
+/// 一条弹幕文字的栅格位图度量（DIP）：位图尺寸与墨迹相对布局原点的偏移.
+/// </summary>
+/// <param name="Width">位图宽（LayoutBounds ∪ DrawBounds + 两侧留边，向上取整）.</param>
+/// <param name="Height">位图高.</param>
+/// <param name="InkX">并集左上角 X（相对文字布局原点）.</param>
+/// <param name="InkY">并集左上角 Y.</param>
+/// <param name="Margin">四周留边（描边宽 + 1 DIP 安全边）.</param>
+internal readonly record struct DanmakuTextMetrics(
+    float Width,
+    float Height,
+    float InkX,
+    float InkY,
+    float Margin);
+
+/// <summary>
+/// 弹幕文字度量的唯一实现：排轨与画布都从这里取字号、粗体、描边、位图尺寸，
+/// 避免「按 A 排轨、按 B 栅格」导致的裁字与叠轨.
+/// </summary>
+internal static class DanmakuTextMeasurer
+{
+    /// <summary>基础字号缺失时的兜底.</summary>
+    public const float DefaultBaseFontSize = 20f;
+
+    /// <summary>最小实际字号（与画布栅格一致）.</summary>
+    public const float MinFontSize = 8f;
+
+    /// <summary>描边之外的 1 DIP 安全边（防字形被位图裁掉，不能缩小）.</summary>
+    public const float OutlineSafetyMargin = 1f;
+
+    /// <summary>
+    /// 实际绘制字号：<paramref name="keepDefinedFontSize"/> 为 true 时不乘全局缩放，
+    /// 否则乘缩放；最后不小于 <see cref="MinFontSize"/>.
+    /// </summary>
+    /// <param name="style">已规范化的样式.</param>
+    /// <param name="baseFontSize">弹幕自带基础字号.</param>
+    /// <param name="keepDefinedFontSize">是否保留自带字号.</param>
+    /// <returns>实际字号（浮点，不取整）.</returns>
+    public static float ResolveFontSize(DanmakuTextStyle style, float baseFontSize, bool keepDefinedFontSize)
+    {
+        var fontSize = baseFontSize > 0f ? baseFontSize : DefaultBaseFontSize;
+        if (!keepDefinedFontSize)
+        {
+            fontSize *= style.FontScale;
+        }
+
+        return Math.Max(MinFontSize, fontSize);
+    }
+
+    /// <summary>实际是否加粗：单条指定优先，否则跟随全局.</summary>
+    /// <param name="style">已规范化的样式.</param>
+    /// <param name="isBold">单条加粗（null = 跟随全局）.</param>
+    /// <returns>是否加粗.</returns>
+    public static bool ResolveBold(DanmakuTextStyle style, bool? isBold)
+        => isBold ?? style.IsBold;
+
+    /// <summary>实际描边宽：不描边或描边设置 &lt;= 0 时为 0.</summary>
+    /// <param name="style">已规范化的样式.</param>
+    /// <param name="hasOutline">该条是否描边.</param>
+    /// <returns>描边宽度（DIP）.</returns>
+    public static float ResolveOutline(DanmakuTextStyle style, bool hasOutline)
+        => hasOutline && style.OutlineSize > 0f ? style.OutlineSize : 0f;
+
+    /// <summary>
+    /// 建 <see cref="CanvasTextFormat"/>：排轨度量与画布栅格必须用同一组格式参数
+    /// （含 <see cref="CanvasDrawTextOptions.NoPixelSnap"/>）.
+    /// </summary>
+    /// <param name="style">已规范化的样式.</param>
+    /// <param name="fontSize">实际字号（<see cref="ResolveFontSize"/> 的结果）.</param>
+    /// <param name="bold">实际是否加粗（<see cref="ResolveBold"/> 的结果）.</param>
+    /// <returns>新的文本格式（调用方负责 Dispose）.</returns>
+    public static CanvasTextFormat CreateTextFormat(DanmakuTextStyle style, float fontSize, bool bold)
+        => new()
+        {
+            FontFamily = style.FontFamily,
+            FontSize = fontSize,
+            FontWeight = bold
+                ? Microsoft.UI.Text.FontWeights.Bold
+                : Microsoft.UI.Text.FontWeights.Normal,
+            WordWrapping = CanvasWordWrapping.NoWrap,
+            HorizontalAlignment = CanvasHorizontalAlignment.Left,
+            VerticalAlignment = CanvasVerticalAlignment.Top,
+            Options = CanvasDrawTextOptions.NoPixelSnap,
+        };
+
+    /// <summary>
+    /// 按 LayoutBounds 与 DrawBounds 的并集计算位图框，再在四周各留
+    /// 「描边宽 + 1 DIP」安全边并向上取整.
+    /// </summary>
+    /// <param name="layout">已按 <see cref="CreateTextFormat"/> 建好的文本布局.</param>
+    /// <param name="outline">实际描边宽（<see cref="ResolveOutline"/> 的结果）.</param>
+    /// <returns>位图度量.</returns>
+    public static DanmakuTextMetrics Measure(CanvasTextLayout layout, float outline)
+    {
+        var bounds = layout.LayoutBounds;
+        var draw = layout.DrawBounds;
+        var minX = (float)Math.Min(bounds.X, draw.X);
+        var minY = (float)Math.Min(bounds.Y, draw.Y);
+        var maxX = (float)Math.Max(bounds.X + bounds.Width, draw.X + draw.Width);
+        var maxY = (float)Math.Max(bounds.Y + bounds.Height, draw.Y + draw.Height);
+        var margin = outline + OutlineSafetyMargin;
+        var width = Math.Max(1f, (float)Math.Ceiling(maxX - minX + (2 * margin)));
+        var height = Math.Max(1f, (float)Math.Ceiling(maxY - minY + (2 * margin)));
+        return new DanmakuTextMetrics(width, height, minX, minY, margin);
+    }
+}

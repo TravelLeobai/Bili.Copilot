@@ -451,22 +451,21 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     {
         lock (_gate)
         {
-            var newScale = (float)Math.Clamp(fontScale, 0.5d, 3d);
-            var newFamily = string.IsNullOrWhiteSpace(fontFamily) ? "Microsoft YaHei UI" : fontFamily!;
-            var newOutline = (float)Math.Clamp(outlineSize, 0d, 8d);
-            if (Math.Abs(newScale - _fontScale) > 1e-4
-                || !string.Equals(newFamily, _fontFamily, StringComparison.Ordinal)
-                || isBold != _isBold
-                || Math.Abs(newOutline - _outlineSize) > 1e-4)
+            // 与排轨度量共用同一份规范化口径（默认字体族 / 缩放 0.5–3 / 描边 0–8）.
+            var style = DanmakuTextStyle.Normalize(fontScale, fontFamily, isBold, outlineSize);
+            if (Math.Abs(style.FontScale - _fontScale) > 1e-4
+                || !string.Equals(style.FontFamily, _fontFamily, StringComparison.Ordinal)
+                || style.IsBold != _isBold
+                || Math.Abs(style.OutlineSize - _outlineSize) > 1e-4)
             {
                 // 字号/字体/加粗/描边变了：已栅格化的文字纹理作废（下一次绘制时重建）.
                 ReleaseSpritesLocked();
-                _fontScale = newScale;
-                _fontFamily = newFamily;
-                _outlineSize = newOutline;
+                _fontScale = style.FontScale;
+                _fontFamily = style.FontFamily;
+                _outlineSize = style.OutlineSize;
             }
 
-            _isBold = isBold;
+            _isBold = style.IsBold;
             _borderColor = borderColor;
         }
     }
@@ -1008,15 +1007,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// </summary>
     private SpriteEntry? GetOrCreateSpriteLocked(ICanvasResourceCreator sender, NativeDanmakuDrawItem item, float dpi)
     {
-        var fontSize = item.FontSize;
-        if (!item.KeepDefinedFontSize)
-        {
-            fontSize *= _fontScale;
-        }
-
-        var size = Math.Max(8f, fontSize);
-        var bold = item.IsBold ?? _isBold;
-        var outline = item.HasOutline && _outlineSize > 0f ? _outlineSize : 0f;
+        // 排轨度量（VideoDanmakuPanel.MeasureDanmakuBatch）走同一套字号/粗体/描边口径，
+        // 这里不再自己算：否则 Rust 按一套尺寸排轨、画布按另一套尺寸栅格 → 叠轨/裁字.
+        var style = new DanmakuTextStyle(_fontFamily, _fontScale, _isBold, _outlineSize);
+        var size = DanmakuTextMeasurer.ResolveFontSize(style, item.FontSize, item.KeepDefinedFontSize);
+        var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
+        var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
         var outlineWhite = item.Color.R + item.Color.G + item.Color.B < 32;
         var outlineColor = outlineWhite
             ? Color.FromArgb(255, 255, 255, 255)
@@ -1050,18 +1046,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             if (!_rasterCache.TryGetValue(key, out var raster))
             {
                 // t208：文本样式化/测量只做一次 —— 结果缓存成小位图；超容量档页被回收后重建 sprite 只 blit.
-                format = new CanvasTextFormat
-                {
-                    FontFamily = _fontFamily,
-                    FontSize = size,
-                    FontWeight = bold
-                        ? Microsoft.UI.Text.FontWeights.Bold
-                        : Microsoft.UI.Text.FontWeights.Normal,
-                    WordWrapping = CanvasWordWrapping.NoWrap,
-                    HorizontalAlignment = CanvasHorizontalAlignment.Left,
-                    VerticalAlignment = CanvasVerticalAlignment.Top,
-                    Options = CanvasDrawTextOptions.NoPixelSnap,
-                };
+                format = DanmakuTextMeasurer.CreateTextFormat(style, size, bold);
 
                 // requestedWidth/Height 用 0（NoWrap + requestedWidth 0 是 Win2D 官方口径的测量写法）：
                 // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。
@@ -1072,18 +1057,16 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 var bounds = layout.LayoutBounds;
                 var draw = layout.DrawBounds;
 
-                // 尺寸取 LayoutBounds 与 DrawBounds 的并集，再留 1 DIP 安全边：
+                // 尺寸取 LayoutBounds 与 DrawBounds 的并集，再留「描边宽 + 1 DIP」安全边：
                 // 只用 LayoutBounds 时，个别文本的墨迹（DrawBounds）会超出布局盒 —— 栅格位图按 LayoutBounds 建，
                 // 溢出的半截字形直接被 CanvasRenderTarget 截掉（弹幕一多、图集/栅格缓存紧张后就冒出来）.
-                var minX = (float)Math.Min(bounds.X, draw.X);
-                var minY = (float)Math.Min(bounds.Y, draw.Y);
-                var maxX = (float)Math.Max(bounds.X + bounds.Width, draw.X + draw.Width);
-                var maxY = (float)Math.Max(bounds.Y + bounds.Height, draw.Y + draw.Height);
-                var margin = outline + 1f;
-                var inkX = minX;
-                var inkY = minY;
-                var width = Math.Max(1f, (float)Math.Ceiling(maxX - minX + (2 * margin)));
-                var height = Math.Max(1f, (float)Math.Ceiling(maxY - minY + (2 * margin)));
+                // 这套计算与 MeasureDanmakuBatch 共用 DanmakuTextMeasurer.Measure.
+                var metrics = DanmakuTextMeasurer.Measure(layout, outline);
+                var margin = metrics.Margin;
+                var inkX = metrics.InkX;
+                var inkY = metrics.InkY;
+                var width = metrics.Width;
+                var height = metrics.Height;
 
                 if (draw.X < bounds.X - 0.5f || draw.Y < bounds.Y - 0.5f
                     || draw.X + draw.Width > bounds.X + bounds.Width + 0.5f
