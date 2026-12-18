@@ -539,6 +539,7 @@
                     Margin="0,0,16,0"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="PlayerShowMenuButton"
                     AutomationProperties.Name="{ext:Locale Name=ShowMenu}"
                     Click="OnMenuButtonClick"
                     Style="{StaticResource SidePlayerButtonStyle}"

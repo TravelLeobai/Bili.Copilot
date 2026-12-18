@@ -64,6 +64,8 @@
                 <StackPanel Orientation="Horizontal">
                     <Button
                         x:Name="PrevButton"
+                        AutomationProperties.AutomationId="PlayerPreviousButton"
+                        AutomationProperties.Name="{x:Bind ViewModel.PrevButtonToolTip, Mode=OneWay}"
                         Margin="0,0,8,0"
                         Command="{x:Bind ViewModel.PlayPreviousCommand, Mode=OneWay}"
                         IsEnabled="{x:Bind ViewModel.IsPrevButtonEnabled, Mode=OneWay}"
@@ -77,6 +79,8 @@
                     </Button>
                     <Button
                         x:Name="BackwardButton"
+                        AutomationProperties.AutomationId="PlayerSkipBackwardButton"
+                        AutomationProperties.Name="{x:Bind ViewModel.BackwardTip, Mode=OneWay}"
                         Margin="0,0,8,0"
                         Command="{x:Bind ViewModel.SkipBackwardCommand, Mode=OneWay}"
                         Style="{StaticResource BasicPlayerIconButtonStyle}"
@@ -90,6 +94,8 @@
                     <Grid>
                         <Button
                             x:Name="PlayPauseButton"
+                            AutomationProperties.AutomationId="PlayerPlayPauseButton"
+                            AutomationProperties.Name="{x:Bind GetPlayPauseTip(ViewModel.Player.IsPlaying), Mode=OneWay}"
                             Click="OnPlayPauseButtonClick"
                             IsEnabled="{x:Bind IsPlayPauseEnabled(ViewModel.Player.PlaybackState), Mode=OneWay}"
                             Style="{StaticResource PrimaryPlayerButtonStyle}"
@@ -109,6 +115,8 @@
                     </Grid>
                     <Button
                         x:Name="ForwardButton"
+                        AutomationProperties.AutomationId="PlayerSkipForwardButton"
+                        AutomationProperties.Name="{x:Bind ViewModel.ForwardTip, Mode=OneWay}"
                         Margin="8,0,0,0"
                         Command="{x:Bind ViewModel.SkipForwardCommand, Mode=OneWay}"
                         Style="{StaticResource BasicPlayerIconButtonStyle}"
@@ -121,6 +129,8 @@
                     </Button>
                     <Button
                         x:Name="NextButton"
+                        AutomationProperties.AutomationId="PlayerNextButton"
+                        AutomationProperties.Name="{x:Bind ViewModel.NextButtonToolTip, Mode=OneWay}"
                         Margin="8,0,0,0"
                         Command="{x:Bind ViewModel.PlayNextCommand, Mode=OneWay}"
                         IsEnabled="{x:Bind ViewModel.IsNextButtonEnabled, Mode=OneWay}"
@@ -152,6 +162,8 @@
                     <Button
                         Width="32"
                         Height="32"
+                        AutomationProperties.AutomationId="PlayerMuteButton"
+                        AutomationProperties.Name="{x:Bind GetMuteTip(ViewModel.IsMute), Mode=OneWay}"
                         Command="{x:Bind ViewModel.ToggleMuteStateCommand, Mode=OneWay}"
                         CornerRadius="16"
                         Style="{StaticResource BasicPlayerIconButtonStyle}">
@@ -176,6 +188,8 @@
                     </Button>
                     <Slider
                         Width="80"
+                        AutomationProperties.AutomationId="PlayerVolumeSlider"
+                        AutomationProperties.Name="音量"
                         VerticalAlignment="Center"
                         IsEnabled="{x:Bind ViewModel.IsMute, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
                         LargeChange="10"
@@ -188,6 +202,8 @@
                 </StackPanel>
                 <Button
                     x:Name="SlimVolumeButton"
+                    AutomationProperties.AutomationId="PlayerSlimVolumeButton"
+                    AutomationProperties.Name="音量"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Style="{StaticResource BasicPlayerIconButtonStyle}"
@@ -224,6 +240,8 @@
                                         Text="{ext:Locale Name=CurrentVolume}" />
                                     <HyperlinkButton
                                         Grid.Column="1"
+                                        AutomationProperties.AutomationId="PlayerFlyoutMuteButton"
+                                        AutomationProperties.Name="{x:Bind GetMuteTip(ViewModel.IsMute), Mode=OneWay}"
                                         Padding="4,2"
                                         VerticalAlignment="Center"
                                         Command="{x:Bind ViewModel.ToggleMuteStateCommand, Mode=OneWay}">
@@ -240,6 +258,8 @@
                                     </HyperlinkButton>
                                 </Grid>
                                 <Slider
+                                    AutomationProperties.AutomationId="PlayerFlyoutVolumeSlider"
+                                    AutomationProperties.Name="音量"
                                     VerticalAlignment="Center"
                                     IsEnabled="{x:Bind ViewModel.IsMute, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
                                     LargeChange="10"
@@ -255,6 +275,8 @@
                 </Button>
                 <Button
                     x:Name="SpeedButton"
+                    AutomationProperties.AutomationId="PlayerSpeedButton"
+                    AutomationProperties.Name="{x:Bind GetSpeedText(ViewModel.Player.PlaybackRate), Mode=OneWay}"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Style="{StaticResource BasicPlayerIconButtonStyle}"
@@ -283,6 +305,7 @@
                                     </Grid.ColumnDefinitions>
                                     <ToggleButton
                                         x:Name="HalfSpeedButton"
+                                        AutomationProperties.AutomationId="PlayerSpeed05Button"
                                         HorizontalAlignment="Stretch"
                                         VerticalAlignment="Stretch"
                                         HorizontalContentAlignment="Center"
@@ -293,6 +316,7 @@
                                         Tag="0.5" />
                                     <ToggleButton
                                         x:Name="DefaultSpeedButton"
+                                        AutomationProperties.AutomationId="PlayerSpeed10Button"
                                         Grid.Column="1"
                                         HorizontalAlignment="Stretch"
                                         VerticalAlignment="Stretch"
@@ -304,6 +328,7 @@
                                         Tag="1.0" />
                                     <ToggleButton
                                         x:Name="OneTwoFiveSpeedButton"
+                                        AutomationProperties.AutomationId="PlayerSpeed125Button"
                                         Grid.Column="2"
                                         HorizontalAlignment="Stretch"
                                         VerticalAlignment="Stretch"
@@ -315,6 +340,7 @@
                                         Tag="1.25" />
                                     <ToggleButton
                                         x:Name="OneHalfSpeedButton"
+                                        AutomationProperties.AutomationId="PlayerSpeed15Button"
                                         Grid.Column="3"
                                         HorizontalAlignment="Stretch"
                                         VerticalAlignment="Stretch"
@@ -326,6 +352,7 @@
                                         Tag="1.5" />
                                     <ToggleButton
                                         x:Name="DoubleSpeedButton"
+                                        AutomationProperties.AutomationId="PlayerSpeed20Button"
                                         Grid.Column="4"
                                         HorizontalAlignment="Stretch"
                                         VerticalAlignment="Stretch"
@@ -337,6 +364,7 @@
                                         Tag="2.0" />
                                     <ToggleButton
                                         x:Name="TripleSpeedButton"
+                                        AutomationProperties.AutomationId="PlayerSpeed30Button"
                                         Grid.Column="5"
                                         HorizontalAlignment="Stretch"
                                         VerticalAlignment="Stretch"
@@ -349,6 +377,8 @@
                                 </Grid>
                                 <Slider
                                     Width="350"
+                                    AutomationProperties.AutomationId="PlayerSpeedSlider"
+                                    AutomationProperties.Name="倍速"
                                     Margin="0,0,0,-6"
                                     VerticalAlignment="Center"
                                     LargeChange="0.5"
@@ -365,6 +395,8 @@
                 <Grid Visibility="{x:Bind ViewModel.IsSubtitleEnabled, Mode=OneWay}">
                     <Button
                         x:Name="SubtitleButton"
+                        AutomationProperties.AutomationId="PlayerSubtitleButton"
+                        AutomationProperties.Name="{ext:Locale Name=Subtitle}"
                         Margin="0,0,8,0"
                         VerticalAlignment="Center"
                         Style="{StaticResource BasicPlayerIconButtonStyle}"
@@ -454,6 +486,7 @@
                     Visibility="{x:Bind local:OverlayTransportControls.GetVodDanmakuVisibility(ViewModel.IsDanmakuControlVisible, ViewModel.IsLive), Mode=OneWay}">
                     <ToggleButton
                         x:Name="DanmakuToggleButton"
+                        AutomationProperties.AutomationId="PlayerDanmakuToggleButton"
                         Margin="0,0,8,0"
                         AutomationProperties.Name="{ext:Locale Name=DanmakuSwitch}"
                         Content="弹"
@@ -465,6 +498,7 @@
                         ToolTipService.ToolTip="{ext:Locale Name=DanmakuSwitch}" />
                     <Button
                         x:Name="DanmakuOptionButton"
+                        AutomationProperties.AutomationId="PlayerDanmakuSettingsButton"
                         Margin="0,0,8,0"
                         AutomationProperties.Name="{ext:Locale Name=DanmakuDisplaySettings}"
                         Click="OnDanmakuOptionsButtonClick"
@@ -483,6 +517,7 @@
                 <!--  直播专用弹幕开关：右侧互动面板里的那个已经撤掉，统一由这里控制  -->
                 <ToggleButton
                     x:Name="LiveDanmakuToggleButton"
+                    AutomationProperties.AutomationId="PlayerLiveDanmakuToggleButton"
                     Margin="0,0,8,0"
                     AutomationProperties.Name="{ext:Locale Name=DanmakuSwitch}"
                     Content="弹"
@@ -496,6 +531,7 @@
                 <!--  直播专用弹幕过滤：高亮圆底做成和"弹"一样的 40 圆，大小一致  -->
                 <Button
                     x:Name="LiveDanmakuFilterButton"
+                    AutomationProperties.AutomationId="PlayerLiveDanmakuFilterButton"
                     Margin="0,0,8,0"
                     AutomationProperties.Name="弹幕过滤"
                     Style="{StaticResource BasicPlayerIconButtonStyle}"
@@ -536,6 +572,8 @@
                 </Button>
                 <Button
                     x:Name="CompactOverlayButton"
+                    AutomationProperties.AutomationId="PlayerCompactOverlayButton"
+                    AutomationProperties.Name="{x:Bind GetCompactOverlayTip(ViewModel.Player.IsCompactOverlay), Mode=OneWay}"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Command="{x:Bind ViewModel.ToggleCompactOverlayCommand, Mode=OneWay}"
@@ -545,6 +583,8 @@
                 </Button>
                 <Button
                     x:Name="FullScreenButton"
+                    AutomationProperties.AutomationId="PlayerFullScreenButton"
+                    AutomationProperties.Name="{x:Bind GetFullScreenTip(ViewModel.Player.IsFullScreen), Mode=OneWay}"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Command="{x:Bind ViewModel.ToggleFullScreenCommand, Mode=OneWay}"
@@ -554,6 +594,8 @@
                 </Button>
                 <Button
                     x:Name="OverflowButton"
+                    AutomationProperties.AutomationId="PlayerOverflowButton"
+                    AutomationProperties.Name="{ext:Locale Name=MoreOptions}"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Style="{StaticResource BasicPlayerIconButtonStyle}"
@@ -635,6 +677,8 @@
             <local:DanmakuDensityTrackBar Grid.Column="1" ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
             <Slider
                 x:Name="ProgressSlider"
+                AutomationProperties.AutomationId="PlayerProgressSlider"
+                AutomationProperties.Name="播放进度"
                 Grid.Column="1"
                 Background="#55FFFFFF"
                 IsEnabled="{x:Bind ViewModel.Player.IsLoading, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
@@ -703,6 +747,8 @@
                 </StackPanel>
                 <Slider
                     x:Name="LiveProgressSlider"
+                    AutomationProperties.AutomationId="PlayerLiveProgressSlider"
+                    AutomationProperties.Name="直播进度"
                     Grid.Column="1"
                     VerticalAlignment="Center"
                     IsEnabled="{x:Bind ViewModel.IsLiveSeekable, Mode=OneWay}"
@@ -715,6 +761,7 @@
                     Value="{x:Bind ViewModel.LiveEdgeRatio, Mode=OneWay}" />
                 <Button
                     Grid.Column="2"
+                    AutomationProperties.AutomationId="PlayerCatchUpToLiveButton"
                     Padding="10,4"
                     VerticalAlignment="Center"
                     Command="{x:Bind ViewModel.CatchUpToLiveCommand, Mode=OneWay}"

@@ -35,6 +35,7 @@
                 <Button
                     Padding="14,6"
                     VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="PlayerEndFollowButton"
                     Click="OnFollowClick">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <ic:SymbolIcon
@@ -126,6 +127,8 @@
                                     Height="48"
                                     Padding="0"
                                     HorizontalAlignment="Center"
+                                    AutomationProperties.AutomationId="PlayerReplayButton"
+                                    AutomationProperties.Name="重播"
                                     Command="{x:Bind ViewModel.ReplayFromEndCommand, Mode=OneWay}"
                                     CornerRadius="24"
                                     ToolTipService.ToolTip="重播">
@@ -151,6 +154,8 @@
                                     Height="48"
                                     Padding="0"
                                     HorizontalAlignment="Center"
+                                    AutomationProperties.AutomationId="PlayerShareFromEndButton"
+                                    AutomationProperties.Name="分享"
                                     Command="{x:Bind ViewModel.ShareFromEndCommand, Mode=OneWay}"
                                     CornerRadius="24"
                                     ToolTipService.ToolTip="分享">
