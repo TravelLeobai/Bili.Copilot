@@ -226,6 +226,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>是否已打过一行「绘制会话用什么单位」的诊断（首帧一次）.</summary>
     private bool _loggedDrawSession;
 
+    /// <summary>是否已打过一行「字形样式/字号解析结果」的诊断（第一条 sprite 一次）.</summary>
+    private bool _loggedSpriteStyle;
+
     /// <summary>
     /// 一条弹幕文字对应的纹理缓存项.
     /// </summary>
@@ -1013,6 +1016,22 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         var size = DanmakuTextMeasurer.ResolveFontSize(style, item.FontSize, item.KeepDefinedFontSize);
         var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
+        if (!_loggedSpriteStyle)
+        {
+            _loggedSpriteStyle = true;
+            Serilog.Log.Information(
+                "DANMAKU | sprite-style family={Family} fontScale={Scale:F2} outlineSize={OutlineSize:F2} globalBold={GlobalBold} base={Base:F1} keep={Keep} -> size={Size:F2} bold={BoldResolved} outline={Outline:F2}",
+                _fontFamily,
+                _fontScale,
+                _outlineSize,
+                _isBold,
+                item.FontSize,
+                item.KeepDefinedFontSize,
+                size,
+                bold,
+                outline);
+        }
+
         var outlineWhite = item.Color.R + item.Color.G + item.Color.B < 32;
         var outlineColor = outlineWhite
             ? Color.FromArgb(255, 255, 255, 255)
