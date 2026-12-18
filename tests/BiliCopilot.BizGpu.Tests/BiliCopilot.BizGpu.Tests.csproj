@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- GpuMonitor / PdhGpuCounters 用了 [LibraryImport] 生成的 unsafe 引脚代码（CS0227），测试工程要一起开. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SolutionDir Condition="'$(SolutionDir)' == ''">$(MSBuildThisFileDirectory)..\..\src\</SolutionDir>
   </PropertyGroup>
 
