@@ -129,6 +129,7 @@ public sealed class SettingsShell : Component
     public override Element Render()
     {
         var (sectionIndex, setSectionIndex) = UseState(-1);
+        var (query, setQuery) = UseState(string.Empty);
         var (tick, setTick) = UseState(0);
         _ = tick;
 
@@ -161,7 +162,7 @@ public sealed class SettingsShell : Component
 
         var breadcrumb = BuildBreadcrumb(crumbs);
 
-        // 左侧分类栏（首页 + 各分类）.
+        // 左侧分类栏（搜索框 + 首页 + 各分类），搜索框固定在顶部、不随列表滚动.
         var navItems = new List<Element>
         {
             BuildNavItem("首页", FluentIcons.Common.Symbol.Home, sectionIndex < 0, () => setSectionIndex(-1)),
@@ -176,6 +177,15 @@ public sealed class SettingsShell : Component
         var nav = ScrollView(VStack(8, [.. navItems]).Padding(8, 0, 8, 8))
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
+        var searchBox = TextBox(query, q => setQuery(q ?? string.Empty), placeholderText: "搜索设置")
+            .Padding(8, 8, 8, 0)
+            .AutomationName("搜索设置");
+        var sidebar = Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Auto, GridSize.Star()],
+            searchBox.Grid(row: 0),
+            nav.Grid(row: 1));
+
         var content = currentCategory is null
             ? BuildOverview(i => setSectionIndex(i))
             : BuildCategoryContent(currentCategory);
@@ -183,7 +193,7 @@ public sealed class SettingsShell : Component
         var body = Grid(
             columns: [GridSize.Px(228), GridSize.Star()],
             rows: [GridSize.Star()],
-            nav.Grid(row: 0, column: 0),
+            sidebar.Grid(row: 0, column: 0),
             content.Grid(row: 0, column: 1));
 
         return Grid(

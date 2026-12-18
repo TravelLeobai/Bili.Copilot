@@ -27,7 +27,7 @@ internal static class SettingsCards
 
     private static Element Card(FluentIcons.Common.Symbol icon, string title, string description, Element control)
         => Grid(
-                columns: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+                columns: [GridSize.Auto, GridSize.Star(), GridSize.Px(200)],
                 rows: [GridSize.Auto],
                 new XamlHostElement(
                         () => new FluentIcons.WinUI.SymbolIcon { Symbol = icon },
@@ -42,7 +42,7 @@ internal static class SettingsCards
                     .Grid(row: 0, column: 1)
                     .VAlign(VerticalAlignment.Center)
                     .Margin(0, 0, 12, 0),
-                control.Grid(row: 0, column: 2).VAlign(VerticalAlignment.Center))
+                control.Grid(row: 0, column: 2).VAlign(VerticalAlignment.Center).HAlign(HorizontalAlignment.Right))
             .Padding(16, 12, 16, 12)
             .CornerRadius(6)
             .Background(Brush("CardBackgroundFillColorDefaultBrush"));
