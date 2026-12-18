@@ -185,9 +185,7 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             // 设备丢失/换源重建期间 mpv client 可能已经作废，这时弹菜单会把交互继续往下带
             // （菜单项里有点播相关命令），而 mpv 侧此时仍在线程池里跑 PlayAsync，
             // 一旦句柄作废就是原生 c0000005（事件日志 1026）。宁可这次不弹.
-            var canShowMenu = !ViewModel!.IsConnecting
-                && ViewModel.Player?.IsPlaybackInitialized == true
-                && (ViewModel.Player?.IsWebEngine == true || ViewModel.Client?.IsDisposed != true);
+            var canShowMenu = CanShowContextMenu();
 
             if (canShowMenu)
             {
@@ -211,14 +209,28 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             {
                 Serilog.Log.Information(
                     "播放器右键菜单跳过：连接中={Connecting} 已初始化={Initialized} client已释放={Disposed}",
-                    ViewModel.IsConnecting,
-                    ViewModel.Player?.IsPlaybackInitialized,
-                    ViewModel.Client?.IsDisposed);
+                    ViewModel?.IsConnecting,
+                    ViewModel?.Player?.IsPlaybackInitialized,
+                    ViewModel?.Client?.IsDisposed);
             }
         }
 
         ReleasePointerCapture(e.Pointer);
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// 播放器菜单能不能弹（右键与顶栏设置按钮共用同一份守卫）：
+    /// 连接中 / 播放尚未初始化 / mpv client 已释放时都不弹，避免菜单项拿到作废 client 撞原生 c0000005.
+    /// </summary>
+    /// <returns>能否弹出.</returns>
+    private bool CanShowContextMenu()
+    {
+        var vm = ViewModel;
+        return vm is not null
+            && !vm.IsConnecting
+            && vm.Player?.IsPlaybackInitialized == true
+            && (vm.Player?.IsWebEngine == true || vm.Client?.IsDisposed != true);
     }
 
     private void OnTempControlTimerTick(DispatcherQueueTimer sender, object args)
@@ -448,6 +460,11 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
 
     private void OnFlyoutOpened(object sender, object e)
     {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
         ViewModel.IsPopupVisible = true;
         var enabled = Services.CdnAccelerator.IsEnabled;
         var activeHost = Services.CdnAccelerator.ActiveHostDisplay;
@@ -555,7 +572,10 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
 
     private void OnFlyoutClosed(object sender, object e)
     {
-        ViewModel.IsPopupVisible = false;
+        if (ViewModel is not null)
+        {
+            ViewModel.IsPopupVisible = false;
+        }
     }
 
     private void OnMenuButtonClick(object sender, RoutedEventArgs e)
@@ -579,10 +599,20 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
     /// <summary>「字幕设置」菜单项被点击（由播放器顶栏的设置按钮打开同一份菜单）.</summary>
     internal event EventHandler? SubtitleSettingsRequested;
 
-    /// <summary>从顶栏设置按钮弹出与右键同一份播放器菜单（不经过右键那套 client-disposed 守卫）.</summary>
+    /// <summary>从顶栏设置按钮弹出与右键同一份播放器菜单（复用同一份 client-disposed 守卫）.</summary>
     /// <param name="anchor">锚点元素（设置按钮）.</param>
     internal void ShowContextMenuAt(FrameworkElement anchor)
     {
+        if (!CanShowContextMenu())
+        {
+            Serilog.Log.Information(
+                "播放器设置菜单跳过：连接中={Connecting} 已初始化={Initialized} client已释放={Disposed}",
+                ViewModel?.IsConnecting,
+                ViewModel?.Player?.IsPlaybackInitialized,
+                ViewModel?.Client?.IsDisposed);
+            return;
+        }
+
         try
         {
             FlyoutBase.GetAttachedFlyout(this)?.ShowAt(anchor);
