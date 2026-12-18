@@ -1517,3 +1517,20 @@ proc=1  ws=1823MB
 
 **未证部分（如实保留）**：这只证明「Reactor 路径不创建 AnimatedIcon」，不证明「模板实例化时的动画资源加载零开销」。
 要证后者需要实例计数或 ETW，当前无采样依据，不做推断。
+
+---
+
+## 2026-12-16 ~ 12-18 弹幕渲染 / 播放器壳修复补记（t205–t224）
+
+- t205 08bef1b：Reactor.Advanced 的 Win2DAnimatedCanvas 转正为默认弹幕画布（env BILICOPILOT_DANMAKU_REACTOR_CANVAS=0 才回退旧 CanvasAnimatedControl）；PlayerShell 完整 Reactor 化 44d9501；画布 ClearColor/UseSharedDevice 对齐 16da65d。
+- t208 f35d208 / t215 011de5e：图集超容量改「栅格缓存 blit + 页池复用」；MaxAtlasPages 6→12。t220 abe0318：无弹幕暂停 Reactor 画布（卸载），字形位图按 Layout∪Draw 并集 + 1 DIP 边。
+- t210 8a510ef：FirstChanceException 诊断钩子（env 门控）。
+- 17b6afe：网页回落态音量/倍速/跳转/暂停走 UseWebEngine；右键菜单与顶栏设置按钮共用同一份完整菜单（字幕设置第一项）。
+- a978524：两个高频崩溃族 —— SafeFontToolkit（字体枚举并发竞态 0xc000027b）、PlayerWindow.DetachShell（关窗后碰已拆 XAML 岛 0xc0000005）。
+- 372ecf4：倍速/透明度双乘、原生重建 500ms 白等与过期批次、可见缓冲按需扩容（区分容量错误）、引擎读写统一 _nativeGate、配置去重、统一启停 SyncCanvasRunning、暂停不卸画布。
+- 329d3b4：分片数按当前分 P 时长算（整稿 Duration 是多 P 之和）。
+- 7d0b724：对齐旧引擎（Danmaku.Legacy / Danmaku.Core）——滚动速度 speed = rolling_speed*0.02 DIP/ms + 宽度修正 1+min(w*0.0015, 0.2)、静止 3000ms、顶部 0.75 / 底部 0.5 轨道区、去掉同屏条数上限、间距 32 DIP、描边改字形轮廓几何（CanvasGeometry.CreateText + DrawGeometry）。
+- 0a305dc：图集源矩形按 DIP 取（不再乘 dpi/96；150% 下字形只剩 2/3 且取错邻块）；EnsureAtlasLocked 补清页 LRU 表。4008819 补 docs/danmaku.md。
+- 86b4998：合并 perf/rife-fp16 实验文档。
+- 2026-12-18 分支清理：GitHub 23 支中 13 支已等价合入、8 支内容已被 master 取代、1 支文档分支合并；22 个远端分支已删，只剩 master。
+- 进行中（子 agent，worktree 独立）：playback P0/P1（普通源优先 / 预算 CTS / 超时后同片恢复 / 凭证不转发 / speed=0）、弹幕排轨度量与字形度量统一。
