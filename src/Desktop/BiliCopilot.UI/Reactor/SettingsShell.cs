@@ -46,47 +46,80 @@ public sealed class SettingsShell : Component
         _viewModel = viewModel;
         _categories =
         [
-            new("appearance", "外观与布局", FluentIcons.Common.Symbol.Color,
+            new("theme", "主题与背景", FluentIcons.Common.Symbol.Color,
                 [
                     new("settings-theme", "主题与背景", "应用主题与亚克力背景", null, () => SettingsCards.ThemePage(_viewModel)),
+                ]),
+            new("layout", "动态卡片布局", FluentIcons.Common.Symbol.Grid,
+                [
                     new("settings-layout", "动态卡片布局", "动态视频卡片密度与已看标记", null, () => SettingsCards.LayoutPage(_viewModel)),
+                ]),
+            new("scroll", "滚动", FluentIcons.Common.Symbol.ArrowSort,
+                [
                     new("settings-scroll", "滚动", "列表滚动加速", null, () => SettingsCards.ScrollPage(_viewModel)),
                 ]),
-            new("navigation", "导航与窗口", FluentIcons.Common.Symbol.Window,
+            new("navigation", "导航栏", FluentIcons.Common.Symbol.Navigation,
                 [
                     new("settings-navigation", "导航栏", "侧边导航与顶栏可见项", null, () => SettingsCards.NavigationPage(_viewModel)),
+                ]),
+            new("close-behavior", "关闭行为", FluentIcons.Common.Symbol.Dismiss,
+                [
                     new("settings-close-behavior", "关闭行为", "关闭窗口时的行为", null, () => SettingsCards.CloseBehaviorPage(_viewModel)),
                 ]),
-            new("player", "播放器", FluentIcons.Common.Symbol.Play,
+            new("player-control", "播放控制", FluentIcons.Common.Symbol.VideoClip,
                 [
                     new("settings-player-control", "播放控制", "编码偏好、快进快退与倍速", null, () => SettingsCards.PlayerControlPage(_viewModel)),
+                ]),
+            new("player-behavior", "播放行为", FluentIcons.Common.Symbol.EyeOff,
+                [
                     new("settings-player-behavior", "播放行为", "解码、画质与自动连播", null, () => SettingsCards.PlayerBehaviorPage(_viewModel)),
+                ]),
+            new("mpv-extra", "MPV 进阶", FluentIcons.Common.Symbol.Edit,
+                [
                     new("settings-MpvExtraSettingControl", "MPV 进阶", "渲染设备、音频与缓存参数", () => new MpvExtraSettingControl()),
+                ]),
+            new("screenshot", "截图", FluentIcons.Common.Symbol.Screenshot,
+                [
                     new("settings-screenshot", "截图", "截图目录与截图后行为", null, () => SettingsCards.ScreenshotPage(_viewModel)),
                 ]),
-            new("network", "网络与画质", FluentIcons.Common.Symbol.Globe,
+            new("quality-unlock", "画质解锁", FluentIcons.Common.Symbol.Hd,
                 [
                     new("settings-quality-unlock", "画质解锁", "画质偏好与解锁服务器", null, () => SettingsCards.QualityUnlockPage(_viewModel)),
+                ]),
+            new("proxy", "播放代理与加速", FluentIcons.Common.Symbol.Globe,
+                [
                     new("settings-ProxySettingControl", "播放代理与加速", "代理、CDN 替换与预取", () => new ProxySettingControl()),
                 ]),
-            new("automation", "自动化", FluentIcons.Common.Symbol.History,
+            new("ad-skip", "空降助手", FluentIcons.Common.Symbol.History,
                 [
                     new("settings-AdSkipSettingControl", "空降助手", "跳过片头、弹幕跳转与广告分析", () => new AdSkipSettingControl()),
                 ]),
-            new("storage", "下载与缓存", FluentIcons.Common.Symbol.ArrowDownload,
+            new("download", "下载", FluentIcons.Common.Symbol.ArrowDownload,
                 [
                     new("settings-download", "下载", "下载目录、弹幕与外部下载器", null, () => SettingsCards.DownloadPage(_viewModel)),
+                ]),
+            new("cache", "缓存", FluentIcons.Common.Symbol.Image,
+                [
                     new("settings-cache", "缓存", "图像缓存", null, () => SettingsCards.CachePage(_viewModel)),
                 ]),
-            new("notify", "通知与搜索", FluentIcons.Common.Symbol.Alert,
+            new("notification", "通知", FluentIcons.Common.Symbol.Alert,
                 [
                     new("settings-NotificationSettingControl", "通知", "动态、直播、回复与后台通知", () => new NotificationSettingControl()),
+                ]),
+            new("search", "搜索", FluentIcons.Common.Symbol.Search,
+                [
                     new("settings-search", "搜索", "搜索页推荐显示", null, () => SettingsCards.SearchPage(_viewModel)),
                 ]),
-            new("system", "系统与关于", FluentIcons.Common.Symbol.Info,
+            new("logger", "日志", FluentIcons.Common.Symbol.Document,
                 [
                     new("settings-LoggerSettingControl", "日志", "日志模块与日志级别", () => new LoggerSettingControl()),
+                ]),
+            new("invalid-favorite", "失效收藏恢复", FluentIcons.Common.Symbol.Star,
+                [
                     new("settings-invalid-favorite", "失效收藏恢复", "恢复失效的收藏视频", null, () => SettingsCards.InvalidFavoriteRestorePage(_viewModel)),
+                ]),
+            new("about", "关于", FluentIcons.Common.Symbol.Info,
+                [
                     new("settings-AboutSettingControl", "关于", "版本与项目信息", () => new AboutSettingControl()),
                 ]),
         ];
