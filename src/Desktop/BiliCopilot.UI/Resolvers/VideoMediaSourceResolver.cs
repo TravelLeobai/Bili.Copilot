@@ -21,6 +21,8 @@ namespace BiliCopilot.UI.Resolvers;
 
 internal sealed partial class VideoMediaSourceResolver(IPlayerService playerService, IBiliCookiesResolver cookiesResolver, ILogger<VideoMediaSourceResolver> logger) : MediaSourceResolverBase
 {
+    private const int UnlockBudgetSeconds = 8;
+
     private MediaSnapshot _snapshot;
     private string? _stagedVideoUrl;
     private string? _stagedAudioUrl;
@@ -30,8 +32,15 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     private TaskCompletionSource<bool>? _initTask;
     private CancellationTokenSource? _initCts;
     private DashMediaInformation? _playbackInfo;
+    private CancellationToken _mediaToken = CancellationToken.None;
+    private int _mediaGeneration;
+    private MpvMediaSource? _preResolvedSource;
+    private int _preResolvedGeneration = -1;
 
     public void Initialize(MediaSnapshot snapshot, VideoPart part)
+        => Initialize(snapshot, part, CancellationToken.None, 0);
+
+    public void Initialize(MediaSnapshot snapshot, VideoPart part, CancellationToken mediaToken, int mediaGeneration)
     {
         // 换集 / 换源的第一站：先把上一路播放的代理登记与缓存租约放掉（归属键不同才释放；
         // 同一集换画质由 TryWrap 里的「同键旧登记清理」负责）。
@@ -40,7 +49,12 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         _snapshot = snapshot;
         _part = part;
         _playbackInfo = default;
+        _mediaToken = mediaToken;
+        _mediaGeneration = mediaGeneration;
+        _preResolvedSource = null;
+        _preResolvedGeneration = -1;
         _initTask?.TrySetCanceled();
+        _initTask = null;
         _initCts?.Cancel();
     }
 
@@ -172,10 +186,51 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
     public override IMpvMediaSourceResolver Clone() => throw new NotImplementedException();
 
-    public override async Task<MpvMediaSource> GetSourceAsync()
+    public override Task<MpvMediaSource> GetSourceAsync()
+    {
+        var generation = _mediaGeneration;
+        if (_preResolvedSource is not null
+            && _preResolvedGeneration == generation
+            && !_mediaToken.IsCancellationRequested)
+        {
+            return Task.FromResult(_preResolvedSource);
+        }
+
+        return ResolveAsync(_mediaToken, forceNormal: false);
+    }
+
+    /// <summary>
+    /// 带代次/生命周期的取源入口：预算到期只取消本次取源，迟到结果不会写回当前源.
+    /// </summary>
+    internal async Task<MpvMediaSource> ResolveAsync(CancellationToken cancellationToken, bool forceNormal = false)
+    {
+        var generation = _mediaGeneration;
+        if (!forceNormal
+            && _preResolvedSource is not null
+            && _preResolvedGeneration == generation
+            && !cancellationToken.IsCancellationRequested
+            && !_mediaToken.IsCancellationRequested)
+        {
+            return _preResolvedSource;
+        }
+
+        ThrowIfStale(cancellationToken, generation);
+        var source = await ResolveCoreAsync(cancellationToken, forceNormal, generation);
+        if (generation == _mediaGeneration
+            && !cancellationToken.IsCancellationRequested
+            && !_mediaToken.IsCancellationRequested)
+        {
+            _preResolvedSource = source;
+            _preResolvedGeneration = generation;
+        }
+
+        return source;
+    }
+
+    private async Task<MpvMediaSource> ResolveCoreAsync(CancellationToken cancellationToken, bool forceNormal, int generation)
     {
         var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
-        var speed = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.PlayerSpeed, 1d);
+        var speed = NormalizePlaybackRate(SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.PlayerSpeed, 1d));
         var cookies = cookiesResolver.GetCookieString();
         const string referer = InternalHttpExtensions.VideoReferer;
         const string userAgent = InternalHttpExtensions.VideoUserAgent;
@@ -195,10 +250,12 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             MediaName = _snapshot.Video.Identifier.Title,
         };
 
-        await LoadMediaInfoAsync();
+        await LoadMediaInfoAsync(cancellationToken);
+        ThrowIfStale(cancellationToken, generation);
 
         // 续期成功后的一次"快速重载"：直接用新地址，不再重解析 playurl（见 TryStageRefreshedAddress 注释）.
-        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
+        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync(cancellationToken, forceNormal, generation);
+        ThrowIfStale(cancellationToken, generation);
 
         // t116 P1：「续期载体」挂在媒体源上，与代理开关无关。
         // 放在 GetPlayUrlsAsync 之后，确保 ActualQuality 反映真实生效的 qn（含解锁画质，避免误绑低档）。
@@ -232,6 +289,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 preferCodec: AppToolkit.GetPreferCodecId(),
                 refetchPlaybackInfo: RefreshPlaybackInfoAsync);
             var wrapped = await MediaBufferProxyBridge.TryWrapAsync(proxyRequest, cookies, logger);
+            ThrowIfStale(cancellationToken, generation);
             if (wrapped.Proxied)
             {
                 videoUrl = wrapped.VideoUrl;
@@ -254,7 +312,22 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             fileUrl = audioUrl;
         }
 
+        ThrowIfStale(cancellationToken, generation);
         return new MpvMediaSource(fileUrl, _snapshot.Video.Identifier.Id, _snapshot.Video.Identifier.Title, options);
+    }
+
+    private static double NormalizePlaybackRate(double value)
+        => double.IsFinite(value) && value > 0 ? value : 1d;
+
+    private void ThrowIfStale(CancellationToken cancellationToken, int generation)
+    {
+        if (generation != _mediaGeneration)
+        {
+            throw new OperationCanceledException("媒体代次已变化，丢弃迟到的取源结果.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        _mediaToken.ThrowIfCancellationRequested();
     }
 
     public async Task<List<PlayerFormatInformation>?> GetSourcesAsync()
@@ -315,7 +388,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             ct);
     }
 
-    internal async Task LoadMediaInfoAsync()
+    internal async Task LoadMediaInfoAsync(CancellationToken cancellationToken = default)
     {
         if (_snapshot is null || _part is null)
         {
@@ -326,6 +399,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         {
             return;
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        _mediaToken.ThrowIfCancellationRequested();
 
         // 预解析命中：动态页的预取已经在点击前把「分P cid + dash 信息」取回来了，
         // 这里直接用，省掉一次 playurl 往返（预取链与播放链共用同一份解析结果）。
@@ -354,20 +430,39 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             return;
         }
 
-        _initTask = new TaskCompletionSource<bool>();
-        _initCts = new CancellationTokenSource();
+        var generation = _mediaGeneration;
+        var task = new TaskCompletionSource<bool>();
+        _initTask = task;
+        _initCts = CancellationTokenSource.CreateLinkedTokenSource(_mediaToken);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_initCts.Token, cancellationToken);
         try
         {
-            _playbackInfo = await playerService.GetVideoPlayDetailAsync(_snapshot.Video.Identifier, Convert.ToInt64(_part.Identifier.Id), _initCts.Token);
+            var info = await playerService.GetVideoPlayDetailAsync(_snapshot.Video.Identifier, Convert.ToInt64(_part.Identifier.Id), linked.Token);
+            if (generation != _mediaGeneration || linked.IsCancellationRequested)
+            {
+                task.TrySetCanceled(linked.Token);
+                _initTask = null;
+                throw new OperationCanceledException("媒体代次已变化，丢弃迟到的播放信息.", linked.Token);
+            }
+
+            _playbackInfo = info;
+        }
+        catch (OperationCanceledException)
+        {
+            task.TrySetCanceled();
+            _initTask = null;
+            throw;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, $"获取 {_snapshot.Video.Identifier.Title} 播放信息失败");
-            _initTask.TrySetException(new InvalidOperationException("获取 Dash 播放信息失败."));
-            return;
+            var error = new InvalidOperationException("获取 Dash 播放信息失败.");
+            task.TrySetException(error);
+            _initTask = null;
+            throw error;
         }
 
-        _initTask.TrySetResult(true);
+        task.TrySetResult(true);
     }
 
     /// <summary>
@@ -455,8 +550,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     private static string ReadHost(string? url)
         => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "—";
 
-    private async Task<(string? video, string? audio)> GetPlayUrlsAsync()
+    private async Task<(string? video, string? audio)> GetPlayUrlsAsync(CancellationToken cancellationToken, bool forceNormal, int generation)
     {
+        ThrowIfStale(cancellationToken, generation);
         var videoSegments = _playbackInfo!.Videos;
         var audioSegments = _playbackInfo.Audios;
         var selectedFormat = GetCurrentFormat();
@@ -474,180 +570,203 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         const string userAgent = InternalHttpExtensions.VideoUserAgent;
         const string referer = InternalHttpExtensions.VideoReferer;
 
-        // 启用了画质解锁时，先让第三方服务器代取 playurl（可拿到高画质 dash 地址）.
+        // 启用了画质解锁且未走「只取普通源」重试时，先试可选的第三方解锁（默认因凭证隔离直接本地失败）.
         LastUnlockSummary = QualityUnlockService.IsEnabled ? "未尝试" : "否（设置里没开画质解锁）";
         _unlockedQuality = 0;
         _unlockedWidth = 0;
         _unlockedHeight = 0;
         _unlockedBandwidth = 0;
         _unlockedCodecs = null;
-        if (QualityUnlockService.IsEnabled)
+        if (!forceNormal && QualityUnlockService.IsEnabled)
         {
             var cookie = cookiesResolver.GetCookieString();
             var csrf = ExtractCookie(cookie, "bili_jct");
             var mid = this.Get<AccountViewModel>().MyProfile?.User?.Id ?? string.Empty;
-            // 档位要按「片源真实上限」来试：直接要 120(4K) 遇到只有 1080P 的片源，
-            // 服务端上游会失败并回 {"code":2,"message":"fail"}（实测：1080P 片源要 4K 必挂）。
-            // 所以从高到低逐个试，成功即停；每失败一次会消耗一次解析额度，最多试 3 档.
-            // 按设置里的画质偏好决定要哪几档（自动最高 / 1080P60 优先 / 1080P 高码率优先）.
             var ladder = QualityUnlockService.GetQualityLadder(selectedFormat.Quality);
-            // 记下「用户要的档位」（阶梯第一档）——解锁降档时必须让它可见（t111 问题 1，§5.3）.
             LastUnlockRequestedQuality = ladder.Length > 0 ? ladder[0] : selectedFormat.Quality;
             LastUnlockedQuality = 0;
             QualityUnlockResult unlocked = default;
-            // 整条阶梯要有时间预算：mpv 初始化在等这个地址，超过 20 秒就会被判超时、
-            // 整轮播放被放弃（现象就是点视频后白屏、连接中半天不动）。
-            // 实测单次解锁请求 4~6 秒（含服务端取 playurl），三次阶梯轻松破 20 秒，
-            // 所以给 8 秒预算，超了就直接用普通地址，画质解锁下次再说.
-            var unlockBudget = TimeSpan.FromSeconds(8);
-            var unlockStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            foreach (var candidate in ladder.Distinct())
-            {
-                if (System.Diagnostics.Stopwatch.GetElapsedTime(unlockStart) > unlockBudget)
-                {
-                    logger.LogWarning(
-                        "画质解锁：阶梯预算 {Budget}s 用完，改用普通播放地址（中断于 qn={Candidate}）",
-                        unlockBudget.TotalSeconds,
-                        candidate);
-                    break;
-                }
 
-                unlocked = await QualityUnlockService.GetPlayUrlsAsync(
-                    _snapshot.Video.Identifier.Id,
-                    _part.Identifier.Id,
-                    candidate,
-                    cookie,
-                    csrf,
-                    mid,
-                    logger);
-                if (unlocked.Success)
+            // 单个 CTS 贯穿整条可选链：签名 / 注册（已移除）/ HTTP / 读正文 / 节点探测.
+            // 与窗口生命周期 + 媒体代次联动：预算到期只放弃增强、继续普通源；关窗/换片取消则直接退出.
+            using var unlockCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mediaToken);
+            unlockCts.CancelAfter(TimeSpan.FromSeconds(UnlockBudgetSeconds));
+            var unlockToken = unlockCts.Token;
+            var unlockBudgetExpired = false;
+            try
+            {
+                foreach (var candidate in ladder.Distinct())
                 {
-                    break;
+                    if (unlockToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    unlocked = await QualityUnlockService.GetPlayUrlsAsync(
+                        _snapshot.Video.Identifier.Id,
+                        _part.Identifier.Id,
+                        candidate,
+                        cookie,
+                        csrf,
+                        mid,
+                        logger,
+                        unlockToken);
+                    if (unlocked.Success)
+                    {
+                        break;
+                    }
                 }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
+            {
+                unlockBudgetExpired = true;
+                logger.LogWarning(
+                    "画质解锁：{Budget}s 预算用完，改用普通播放地址（不阻塞起播）",
+                    UnlockBudgetSeconds);
+            }
+
+            unlockBudgetExpired |= unlockToken.IsCancellationRequested
+                && !cancellationToken.IsCancellationRequested
+                && !_mediaToken.IsCancellationRequested;
+
+            if (unlockBudgetExpired)
+            {
+                // 迟到结果一律丢弃：不覆盖当前源、不写回画质设置，继续走普通源.
+                unlocked = default;
+                LastUnlockSummary = "否（解锁超时，已改用常规地址）";
+                LastUnlockDiagnostic = "budget-expired";
+                logger.LogWarning("画质解锁：超出 {Budget}s 预算，改用普通播放地址（qn={Qn}）", UnlockBudgetSeconds, selectedFormat.Quality);
             }
 
             if (unlocked.Success)
             {
-                logger.LogInformation("AOT-TRACE unlock-continuation resumed tid={Tid}", Environment.CurrentManagedThreadId);
-
-                // 先按客户端既有规则优选，再把 cn-gdfs/upos 之类换到能连通的镜像，
-                // 否则 mpv 会在「Failed to open ... Timeout was reached」上挂死.
-                // 解锁分支原来直接返回，绕过了 PlayUrlOptimizer，导致「自动优选」在开着画质解锁时
-                // 根本不生效。这里先按样本实测一轮候选节点，Rewrite 自然就会选到最快的那台.
-                if (CdnAccelerator.IsEnabled && !string.IsNullOrEmpty(unlocked.Video))
+                try
                 {
-                    logger.LogInformation("AOT-TRACE before RankHostsAsync tid={Tid}", Environment.CurrentManagedThreadId);
-                    await CdnAccelerator.RankHostsAsync(unlocked.Video!, logger);
-                }
+                    logger.LogInformation("AOT-TRACE unlock-continuation resumed tid={Tid}", Environment.CurrentManagedThreadId);
 
-                var unlockedVideo = string.IsNullOrEmpty(unlocked.Video)
-                    ? null
-                    : QualityUnlockService.PreferMirrorHost(CdnAccelerator.Rewrite(unlocked.Video!, true));
-                var unlockedAudio = string.IsNullOrEmpty(unlocked.Audio)
-                    ? null
-                    : QualityUnlockService.PreferMirrorHost(CdnAccelerator.Rewrite(unlocked.Audio!, true));
-
-                // 解锁地址也要验活：这条分支绕过了 PlayUrlOptimizer，原来拿到什么就用什么。
-                // 实测 2026-12-01：解锁返回的 upos-sz-mirrorhw 会 302 到第三方域 zz12.yirujs.com，
-                // mpv 报 Could not resolve hostname、网页播放器报 no supported sources，用户侧就是「转两下报错」。
-                // 验活失败就**不用这次解锁结果**，落到下面常规地址选择（那里会挑到能用的节点）.
-                var unlockUsable = true;
-                var audioFallbackToNormal = false;
-                if (unlockedVideo is not null
-                    && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer))
-                {
-                    // 别急着放弃：换个 CDN 节点再试一次。upsig 只对 query 计算、不含主机名，
-                    // 所以普通 upos 节点之间换 host 签名照样有效（mcdn 那类 bound 地址已在 TryRebindAsync 里排除）.
-                    var rebound = await PlayUrlOptimizer.TryRebindAsync(unlockedVideo, userAgent, referer);
-                    if (rebound is not null)
+                    // 先按客户端既有规则优选，再把 cn-gdfs/upos 之类换到能连通的镜像，
+                    // 否则 mpv 会在「Failed to open ... Timeout was reached」上挂死.
+                    if (CdnAccelerator.IsEnabled && !string.IsNullOrEmpty(unlocked.Video))
                     {
-                        logger.LogInformation("画质解锁地址换节点后可用：{From} => {To}", unlockedVideo, rebound);
-                        unlockedVideo = rebound;
+                        logger.LogInformation("AOT-TRACE before RankHostsAsync tid={Tid}", Environment.CurrentManagedThreadId);
+                        await CdnAccelerator.RankHostsAsync(unlocked.Video!, logger).WaitAsync(unlockToken);
                     }
-                    else
+
+                    var unlockedVideo = string.IsNullOrEmpty(unlocked.Video)
+                        ? null
+                        : QualityUnlockService.PreferMirrorHost(CdnAccelerator.Rewrite(unlocked.Video!, true));
+                    var unlockedAudio = string.IsNullOrEmpty(unlocked.Audio)
+                        ? null
+                        : QualityUnlockService.PreferMirrorHost(CdnAccelerator.Rewrite(unlocked.Audio!, true));
+
+                    // 解锁地址也要验活：这条分支绕过了 PlayUrlOptimizer，原来拿到什么就用什么。
+                    // 验活失败就**不用这次解锁结果**，落到下面常规地址选择.
+                    var unlockUsable = true;
+                    var audioFallbackToNormal = false;
+                    if (unlockedVideo is not null
+                        && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer).WaitAsync(unlockToken))
                     {
-                        logger.LogWarning("画质解锁地址验活失败（可能被劫持或该节点不可用），本次改用常规地址：{Host}", unlockedVideo);
-                        LastUnlockSummary = "否（解锁地址不可用）";
-                        LastUnlockDiagnostic = unlockedVideo;
-                        unlockUsable = false;
+                        var rebound = await PlayUrlOptimizer.TryRebindAsync(unlockedVideo, userAgent, referer).WaitAsync(unlockToken);
+                        if (rebound is not null)
+                        {
+                            logger.LogInformation("画质解锁地址换节点后可用：{FromHost} => {ToHost}", ReadHost(unlockedVideo), ReadHost(rebound));
+                            unlockedVideo = rebound;
+                        }
+                        else
+                        {
+                            logger.LogWarning("画质解锁地址验活失败（可能被劫持或该节点不可用），本次改用常规地址：{Host}", ReadHost(unlockedVideo));
+                            LastUnlockSummary = "否（解锁地址不可用）";
+                            LastUnlockDiagnostic = ReadHost(unlockedVideo);
+                            unlockUsable = false;
+                        }
                     }
-                }
 
-                // 音轨也要验：实测视频地址换好节点后，音频那条还挂在被劫持的 mirrorhw 上，
-                // mpv 直接 Could not resolve hostname → 整场回落网页播放器.
-                //
-                // 但**音轨不可用不该连坐视频**：DASH 的视频轨和音频轨是两条独立流，
-                // 视频拿到 4K、音轨退回常规地址（那里本来就有 30280）完全合法。
-                // 2026-12-09 实测：解锁回的音频被 CdnAccelerator 换成 mcdn 的 bound 地址
-                // （`*.mcdn.bilivideo.cn:8082`，签名与主机名绑定，TryRebindAsync 明确排除），
-                // 验活必然失败；原来这里置 unlockUsable=false，于是连已经验活通过的 4K 视频一起丢掉，
-                // 用户看到的就是「画质解锁没生效」。
-                if (unlockUsable && unlockedAudio is not null
-                    && !await PlayUrlOptimizer.IsPlayableAsync(unlockedAudio, userAgent, referer))
-                {
-                    var reboundAudio = await PlayUrlOptimizer.TryRebindAsync(unlockedAudio, userAgent, referer);
-                    if (reboundAudio is not null)
+                    if (unlockUsable && unlockedAudio is not null
+                        && !await PlayUrlOptimizer.IsPlayableAsync(unlockedAudio, userAgent, referer).WaitAsync(unlockToken))
                     {
-                        logger.LogInformation("画质解锁音轨换节点后可用：{To}", reboundAudio);
-                        unlockedAudio = reboundAudio;
+                        var reboundAudio = await PlayUrlOptimizer.TryRebindAsync(unlockedAudio, userAgent, referer).WaitAsync(unlockToken);
+                        if (reboundAudio is not null)
+                        {
+                            logger.LogInformation("画质解锁音轨换节点后可用：{Host}", ReadHost(reboundAudio));
+                            unlockedAudio = reboundAudio;
+                        }
+                        else
+                        {
+                            logger.LogWarning(
+                                "画质解锁音轨不可用，保留解锁视频、音轨退回常规地址：{Host}",
+                                ReadHost(unlockedAudio));
+                            unlockedAudio = null;
+                            audioFallbackToNormal = true;
+                        }
                     }
-                    else
+
+                    if (unlockUsable)
                     {
-                        logger.LogWarning(
-                            "画质解锁音轨不可用，保留解锁视频、音轨退回常规地址：{Host}",
-                            unlockedAudio);
-                        // null 交给下游：它会用常规 playurl 里的音轨（mpv 侧是独立的 audio track）。
-                        unlockedAudio = null;
-                        audioFallbackToNormal = true;
+                        if (audioFallbackToNormal && unlockedAudio is null && aSeg is not null)
+                        {
+                            unlockedAudio = await PlayUrlOptimizer.PickPlayableUrlAsync(
+                                aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger).WaitAsync(unlockToken);
+                        }
+
+                        // 迟到结果不得覆盖当前源 / 强制切画质：应用前再查一次代次与取消.
+                        ThrowIfStale(cancellationToken, generation);
+
+                        var actualQn = unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality;
+                        SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, actualQn);
+                        LastUnlockedQuality = actualQn;
+
+                        // §5.3：不许静默降档。请求 120(4K) 却只拿到 112(1080P+) 时，摘要与日志都要写清楚
+                        // 「请求什么、实际什么、为什么」，并让顶栏画质文案带上这个差异（见 PlayerViewModel.UpdateActualQualityText）。
+                        var downgraded = LastUnlockRequestedQuality > 0 && actualQn < LastUnlockRequestedQuality;
+                        LastUnlockSummary = (downgraded, audioFallbackToNormal) switch
+                        {
+                            (true, true) => $"是（第三方服务器；请求 qn={LastUnlockRequestedQuality} → 实际 qn={actualQn}，片源/账号限制；音轨走常规）",
+                            (true, false) => $"是（第三方服务器；请求 qn={LastUnlockRequestedQuality} → 实际 qn={actualQn}，片源/账号限制）",
+                            (false, true) => $"是（第三方服务器，qn={actualQn}，音轨走常规）",
+                            _ => $"是（第三方服务器，qn={actualQn}）",
+                        };
+                        if (downgraded)
+                        {
+                            logger.LogWarning(
+                                "画质解锁降档（非静默）：请求 qn={Requested}，实际 qn={Actual}（片源上限或账号权限限制；候选列表未做任何删改）",
+                                LastUnlockRequestedQuality,
+                                actualQn);
+                        }
+
+                        _unlockedQuality = actualQn;
+                        _unlockedWidth = unlocked.Width;
+                        _unlockedHeight = unlocked.Height;
+                        _unlockedBandwidth = unlocked.Bandwidth;
+                        _unlockedCodecs = unlocked.Codecs;
+                        LastUnlockDiagnostic = string.Empty;
+                        return (unlockedVideo, unlockedAudio);
                     }
                 }
-
-                if (unlockUsable)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
                 {
-                if (audioFallbackToNormal && unlockedAudio is null && aSeg is not null)
-                {
-                    // 解锁视频 + 常规音轨：DASH 里视频轨与音频轨是两条独立流，
-                    // mpv 会把它们当两条 track 用，混用合法。
-                    unlockedAudio = await PlayUrlOptimizer.PickPlayableUrlAsync(
-                        aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger);
-                }
-
-                var actualQn = unlocked.Quality > 0 ? unlocked.Quality : selectedFormat.Quality;
-                SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, actualQn);
-                LastUnlockedQuality = actualQn;
-
-                // §5.3：不许静默降档。请求 120(4K) 却只拿到 112(1080P+) 时，摘要与日志都要写清楚
-                // 「请求什么、实际什么、为什么」，并让顶栏画质文案带上这个差异（见 PlayerViewModel.UpdateActualQualityText）。
-                var downgraded = LastUnlockRequestedQuality > 0 && actualQn < LastUnlockRequestedQuality;
-                LastUnlockSummary = (downgraded, audioFallbackToNormal) switch
-                {
-                    (true, true) => $"是（第三方服务器；请求 qn={LastUnlockRequestedQuality} → 实际 qn={actualQn}，片源/账号限制；音轨走常规）",
-                    (true, false) => $"是（第三方服务器；请求 qn={LastUnlockRequestedQuality} → 实际 qn={actualQn}，片源/账号限制）",
-                    (false, true) => $"是（第三方服务器，qn={actualQn}，音轨走常规）",
-                    _ => $"是（第三方服务器，qn={actualQn}）",
-                };
-                if (downgraded)
-                {
-                    logger.LogWarning(
-                        "画质解锁降档（非静默）：请求 qn={Requested}，实际 qn={Actual}（片源上限或账号权限限制；候选列表未做任何删改）",
-                        LastUnlockRequestedQuality,
-                        actualQn);
-                }
-
-                _unlockedQuality = actualQn;
-                _unlockedWidth = unlocked.Width;
-                _unlockedHeight = unlocked.Height;
-                _unlockedBandwidth = unlocked.Bandwidth;
-                _unlockedCodecs = unlocked.Codecs;
-                LastUnlockDiagnostic = string.Empty;
-                return (unlockedVideo, unlockedAudio);
+                    // 节点探测超出 8 秒预算：丢掉解锁结果，重置已写入的状态，继续普通源.
+                    unlockBudgetExpired = true;
+                    _unlockedQuality = 0;
+                    _unlockedWidth = 0;
+                    _unlockedHeight = 0;
+                    _unlockedBandwidth = 0;
+                    _unlockedCodecs = null;
+                    LastUnlockedQuality = 0;
+                    LastUnlockSummary = "否（解锁节点探测超时，已改用常规地址）";
+                    LastUnlockDiagnostic = "budget-expired-probe";
+                    logger.LogWarning("画质解锁：节点探测超出 {Budget}s 预算，改用普通播放地址", UnlockBudgetSeconds);
                 }
             }
 
-            LastUnlockSummary = $"否（{unlocked.Message}）";
-            LastUnlockDiagnostic = unlocked.Diagnostic ?? string.Empty;
-            logger.LogInformation("画质解锁不可用（{Message}），改用常规地址", unlocked.Message);
+            if (!unlocked.Success && !unlockBudgetExpired)
+            {
+                LastUnlockSummary = $"否（{unlocked.Message}）";
+                LastUnlockDiagnostic = unlocked.Diagnostic ?? string.Empty;
+                logger.LogInformation("画质解锁不可用（{Message}），改用常规地址", unlocked.Message);
+            }
         }
+
+        ThrowIfStale(cancellationToken, generation);
 
         // 启用了播放代理时，先尝试从解析服务器拿地址（可解锁区域限制）.
         if (ProxiedPlayUrlService.IsEnabled)
@@ -659,13 +778,14 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 selectedFormat.Quality,
                 preferCodec,
                 cookie,
-                logger);
+                logger).WaitAsync(cancellationToken);
+            ThrowIfStale(cancellationToken, generation);
 
             if (!string.IsNullOrEmpty(proxied?.Video) || !string.IsNullOrEmpty(proxied?.Audio))
             {
                 if (CdnAccelerator.IsEnabled && !string.IsNullOrEmpty(proxied.Value.Video))
                 {
-                    await CdnAccelerator.RankHostsAsync(proxied.Value.Video!, logger);
+                    await CdnAccelerator.RankHostsAsync(proxied.Value.Video!, logger).WaitAsync(cancellationToken);
                 }
 
                 var proxiedVideo = proxied!.Value.Video is null
@@ -675,6 +795,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     ? null
                     : CdnAccelerator.Rewrite(proxied.Value.Audio, true);
 
+                ThrowIfStale(cancellationToken, generation);
                 SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, selectedFormat.Quality);
                 return (proxiedVideo, proxiedAudio);
             }
@@ -682,11 +803,12 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
         var videoUrl = vSeg is null
             ? null
-            : await PlayUrlOptimizer.PickPlayableUrlAsync(vSeg.BaseUrl, vSeg.BackupUrls, userAgent, referer, logger);
+            : await PlayUrlOptimizer.PickPlayableUrlAsync(vSeg.BaseUrl, vSeg.BackupUrls, userAgent, referer, logger).WaitAsync(cancellationToken);
         var audioUrl = aSeg is null
             ? null
-            : await PlayUrlOptimizer.PickPlayableUrlAsync(aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger);
+            : await PlayUrlOptimizer.PickPlayableUrlAsync(aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger).WaitAsync(cancellationToken);
 
+        ThrowIfStale(cancellationToken, generation);
         SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, selectedFormat.Quality);
         return (videoUrl, audioUrl);
     }

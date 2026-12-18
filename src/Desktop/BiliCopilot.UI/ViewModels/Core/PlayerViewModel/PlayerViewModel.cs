@@ -41,20 +41,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// </summary>
     private bool _disposed;
 
-    // 20 秒初始化超时是「一次性」故障：超时后被放弃的 surface 仍连着共用的 mpv client，
-    // 本进程之后再也建不出播放器（每次都会等满 20 秒再超时）。置上这个标记后，后续初始化
-    // 直接快速失败，不再让用户干等。只能重启应用恢复，所以不在任何成功路径里清零.
-    private bool _mpvInitPoisoned;
-
-    /// <summary>
-    /// 被毒化的那次媒体身份（<see cref="GetSnapshotMediaId"/>）.
-    /// <para>
-    /// 毒化粒度从「应用级」降到「会话级」：一次 20 秒超时之后，被放弃的 surface 仍占着共用的 mpv client，
-    /// 同一个视频再建就是白等 20 秒，所以对**同一媒体身份**仍然快速失败；但换视频/换集是新的会话，
-    /// 额度还回去、允许重试 —— 用户不必重启应用才能恢复（原来注释写的「只能重启」就是这么来的）。
-    /// </para>
-    /// </summary>
-    private string? _mpvInitPoisonedMediaId;
+    // 媒体代次：每次开始播放/重试/切清晰度都递增，与 _initCts 一起构成「这一次播放尝试」的边界。
+    // 取源、内核初始化、迟到回调都按它判断是否还属于当前媒体，避免旧代次写回状态或 UI.
+    private int _mediaGeneration;
+    private long _mediaInitStartTimestamp;
+    private int _firstFrameLoggedGeneration = -1;
+    private int _firstPositionLoggedGeneration = -1;
 
     /// <summary>
     /// 当前这条初始化调用链里，已经因为「拆 surface 连带释放了共用 client」重建过几次 client.
@@ -325,13 +317,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         Services.PerfWidgetMountTrace.Begin();
 
         // 上一轮初始化如果还在飞，先取消：不然两个初始化会同时往 Player 上写状态.
-        if (_initCts is not null)
-        {
-            await _initCts.CancelAsync();
-            _initCts.Dispose();
-        }
+        var (attemptToken, mediaGeneration) = BeginMediaAttempt();
 
-        _initCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         // 复用条件：只要现有 mpv 实例还能用就复用，换视频（合集/播放列表的下一个）也一样.
         var previousId = GetSnapshotMediaId(_snapshot);
         var currentId = GetSnapshotMediaId(snapshot);
@@ -352,7 +339,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         // 初始化会创建播放器控件、改绑定属性，必须在 UI 线程上继续.
         try
         {
-            await InitializeCoreAsync(snapshot, reusePlayer: reuse, _initCts?.Token ?? default, loadToken);
+            await InitializeCoreAsync(snapshot, reusePlayer: reuse, attemptToken, loadToken, mediaGeneration);
         }
         finally
         {
@@ -366,8 +353,129 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// </summary>
     /// <param name="snapshot">新视频快照.</param>
     /// <returns>任务.</returns>
-    internal Task InitializeWithReuseAsync(MediaSnapshot snapshot)
-        => InitializeCoreAsync(snapshot, reusePlayer: true, _initCts?.Token ?? default);
+    internal async Task InitializeWithReuseAsync(MediaSnapshot snapshot)
+    {
+        var (attemptToken, mediaGeneration) = BeginMediaAttempt();
+        await InitializeCoreAsync(snapshot, reusePlayer: true, attemptToken, 0, mediaGeneration);
+    }
+
+    private (CancellationToken Token, int Generation) BeginMediaAttempt()
+    {
+        if (_initCts is not null)
+        {
+            _initCts.Cancel();
+            _initCts.Dispose();
+        }
+
+        _initCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        var generation = ++_mediaGeneration;
+        _mediaInitStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        _firstFrameLoggedGeneration = -1;
+        _firstPositionLoggedGeneration = -1;
+        return (_initCts.Token, generation);
+    }
+
+    private bool IsStaleMediaAttempt(int mediaGeneration, CancellationToken cancellationToken = default)
+        => _disposed
+            || mediaGeneration != _mediaGeneration
+            || cancellationToken.IsCancellationRequested
+            || _lifetimeCts.IsCancellationRequested
+            || (_initCts?.IsCancellationRequested ?? true);
+
+    private static readonly TimeSpan ResolveBudget = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan NormalResolveBudget = TimeSpan.FromSeconds(6);
+
+    /// <summary>
+    /// 取源阶段（与内核打开分开计时）：普通源优先、可选增强失败/超预算自动回落；
+    /// 取源失败只重试普通源（forceNormal），不创建/污染 mpv 会话.
+    /// </summary>
+    private async Task<bool> EnsureSourceResolvedAsync(MediaSourceResolverBase resolver, CancellationToken cancellationToken, int mediaGeneration)
+    {
+        var owner = $"PlayerVM#{LifecycleId}";
+
+        async Task<(bool Ok, Exception? Error)> TryResolveAsync(bool forceNormal, TimeSpan budget)
+        {
+            var mode = forceNormal ? "normal-only" : "default";
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            attemptCts.CancelAfter(budget);
+            var watch = Services.PlayerLifecycle.Begin(owner, "resolve");
+            try
+            {
+                if (resolver is VideoMediaSourceResolver videoResolver)
+                {
+                    await videoResolver.ResolveAsync(attemptCts.Token, forceNormal);
+                }
+                else if (resolver is PgcMediaSourceResolver pgcResolver)
+                {
+                    await pgcResolver.ResolveAsync(attemptCts.Token, forceNormal);
+                }
+                else
+                {
+                    await resolver.GetSourceAsync();
+                }
+
+                Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=ok");
+                return (true, null);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=timeout");
+                return (false, null);
+            }
+            catch (OperationCanceledException)
+            {
+                Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=cancelled");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=error kind={ex.GetType().Name}");
+                return (false, ex);
+            }
+        }
+
+        try
+        {
+            var first = await TryResolveAsync(forceNormal: false, ResolveBudget);
+            if (first.Ok)
+            {
+                return true;
+            }
+
+            if (IsStaleMediaAttempt(mediaGeneration, cancellationToken))
+            {
+                return false;
+            }
+
+            logger.LogWarning(
+                "取源失败或超时（{Kind}），只重试普通源（不污染 mpv 会话）",
+                first.Error?.GetType().Name ?? "timeout");
+            Services.PlayerLifecycle.Log("resolve-retry", owner, $"gen={mediaGeneration} mode=normal-only");
+
+            var second = await TryResolveAsync(forceNormal: true, NormalResolveBudget);
+            if (second.Ok)
+            {
+                return true;
+            }
+
+            if (IsStaleMediaAttempt(mediaGeneration, cancellationToken))
+            {
+                return false;
+            }
+
+            ErrorMessage = second.Error is null || first.Error is null
+                ? "获取播放地址超时（普通源也未返回），本次未启动播放；可以重试或换一个视频"
+                : "获取播放地址失败，本次未启动播放；可以重试普通源播放";
+            Services.PlayerLifecycle.Log("resolve-failed", owner, $"gen={mediaGeneration} kind={second.Error?.GetType().Name ?? "timeout"}");
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            // 关窗/换片：直接退出，不写错误提示、不碰播放器.
+            Services.PlayerLifecycle.Log("resolve-cancelled", owner, $"gen={mediaGeneration}");
+            return false;
+        }
+    }
 
     /// <summary>
     /// 已经有可用 mpv 实例时，切视频一律复用，不重建.
@@ -420,32 +528,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         && !_mpvInitFailed
         && Player is { IsWebEngine: false, Mpv: not null };
 
-    private async Task InitializeCoreAsync(MediaSnapshot snapshot, bool reusePlayer, CancellationToken cancellationToken = default, int loadToken = 0)
+    private async Task InitializeCoreAsync(MediaSnapshot snapshot, bool reusePlayer, CancellationToken cancellationToken = default, int loadToken = 0, int mediaGeneration = 0)
     {
-        // 一次 20 秒的 mpv 初始化超时之后，被放弃的那个 surface 仍然占着共用的 mpv client，
-        // 于是同一个视频再也建不出播放器：之后每次 create-player 都会等满 20 秒再超时（实测连试 5 次全失败）。
-        // 毒化粒度降到「会话」：只对**同一个媒体身份**快速失败；换视频/换分P 算新的会话，额度还回去再试.
-        if (_mpvInitPoisoned)
-        {
-            var poisonedMediaId = GetSnapshotMediaId(snapshot);
-            if (string.IsNullOrEmpty(_mpvInitPoisonedMediaId)
-                || string.Equals(poisonedMediaId, _mpvInitPoisonedMediaId, StringComparison.Ordinal))
-            {
-                logger.LogWarning("mpv 初始化已在本场次超时过（媒体 {Media}），跳过本次创建：共用的 mpv client 仍被放弃的 surface 占着", poisonedMediaId);
-                IsConnecting = false;
-                ErrorMessage = "这个视频的 mpv 播放器初始化超时过，本场次里不再重试；换一个视频或重开播放窗口会重新尝试";
-                Services.PlayerLifecycle.Log("create-player:poisoned", $"PlayerVM#{LifecycleId}", "fast-fail (no 20s wait)");
-                return;
-            }
-
-            logger.LogInformation(
-                "mpv 初始化毒化随新的媒体身份复位（上次 {Old}，本次 {New}），允许重试",
-                _mpvInitPoisonedMediaId,
-                poisonedMediaId);
-            _mpvInitPoisoned = false;
-            _mpvInitPoisonedMediaId = null;
-        }
-
+        // 同媒体超时后不再永久 fast-fail：上一次超时的实例已被隔离，重试会新建代次 + 独立 client.
         IsLive = snapshot.Type == BiliMediaType.Live;
         _snapshot = snapshot;
 
@@ -545,16 +630,22 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
         catch (Exception ex)
         {
-            // mpv 初始化失败（缺 dll、驱动异常等）时记账，等解析器就绪后改走网页播放器.
+            // mpv 初始化失败（缺 dll、驱动异常、隔离实例数达上限等）时记账，等解析器就绪后改走网页播放器.
             logger.LogWarning(ex, "mpv 初始化失败，本次播放回落到网页播放器");
             _mpvInitFailed = true;
         }
+
+        if (IsStaleMediaAttempt(mediaGeneration, cancellationToken) || Window is null || Window.IsClosed)
+        {
+            return;
+        }
+
         if (Connector != null)
         {
             System.Diagnostics.Debug.WriteLine($"Player initialized with connector: {Connector.GetType().Name}");
             await Connector.InitializeAsync(_snapshot, default);
             logger.LogInformation("初始化：连接器就绪");
-            if (Window.IsClosed)
+            if (IsStaleMediaAttempt(mediaGeneration, cancellationToken) || Window is null || Window.IsClosed)
             {
                 return;
             }
@@ -577,7 +668,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                     var resolver = this.Get<VideoMediaSourceResolver>();
                     var connector = Connector as VideoConnectorViewModel;
                     resolver.WindowHandle = windowHandle;
-                    resolver.Initialize(_snapshot, connector._part);
+                    resolver.Initialize(_snapshot, connector._part, cancellationToken, mediaGeneration);
                     _sourceResolver = resolver;
                 }
                 break;
@@ -586,7 +677,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                     var resolver = this.Get<PgcMediaSourceResolver>();
                     var connector = Connector as PgcConnectorViewModel;
                     resolver.WindowHandle = windowHandle;
-                    resolver.Initialize(_snapshot, connector._episode);
+                    resolver.Initialize(_snapshot, connector._episode, cancellationToken, mediaGeneration);
                     _sourceResolver = resolver;
                 }
                 break;
@@ -609,6 +700,28 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             && !string.Equals(previousOwnerKey, nextOwnerKey, StringComparison.Ordinal))
         {
             MediaBufferProxyBridge.ReleaseOwner(previousOwnerKey);
+        }
+
+        // 先把取源与内核打开分开：有可用源再创建/加载 mpv；取源失败只重试普通源，
+        // 不污染 mpv 会话（也不把普通源失败伪装成内核打开超时）.
+        if (_sourceResolver is VideoMediaSourceResolver or PgcMediaSourceResolver)
+        {
+            var resolveOk = await EnsureSourceResolvedAsync(_sourceResolver!, cancellationToken, mediaGeneration);
+            if (!resolveOk)
+            {
+                if (!IsStaleMediaAttempt(mediaGeneration, cancellationToken))
+                {
+                    StopConnectWatchdog();
+                    IsConnecting = false;
+                }
+
+                return;
+            }
+        }
+
+        if (IsStaleMediaAttempt(mediaGeneration, cancellationToken) || Window is null || Window.IsClosed)
+        {
+            return;
         }
 
         // 解析器就绪后再跑空降检查：音频识别要用它取音轨地址.
@@ -771,7 +884,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                     {
                         // 递归一次：InitializeCoreAsync 开头的 `Client?.IsDisposed != false` 分支会重新
                         // CreateAsync 一个 client。深度计数保证这条链上只重来一次，不会来回拆建.
-                        await InitializeCoreAsync(snapshot, reusePlayer: false, cancellationToken, loadToken);
+                        await InitializeCoreAsync(snapshot, reusePlayer: false, cancellationToken, loadToken, mediaGeneration);
                     }
                     finally
                     {
@@ -808,20 +921,26 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             var mpvInitWatch = Services.PerfProbe.BeginLoadSegment();
             // 性能探针（三级）：mpv 初始化那次 await 的起止，用来把 layout 段里的等待与布局分开.
             Services.PerfWidgetMountTrace.MarkMpvAwaitStart();
+            var loadfileWatch = Services.PlayerLifecycle.Begin($"PlayerVM#{LifecycleId}", "loadfile");
+            var loadfileOutcome = "error";
+            Task? mpvInitTask = null;
             try
             {
                 // mpv 建实例偶尔会卡死（同一窗口里连着换视频时实测过，45 秒都不返回，
-                // 界面就一直白屏+连接中）。给个上限，超时就走网页播放器，别让用户干等.
+                // 界面就一直白屏+连接中）。给个上限，超时就走隔离+重试路径，别让用户干等.
+                // 此时取源已经在 ResolveAsync 阶段完成（GetSourceAsync 直接返回缓存源），
+                // 这里量到的是内核 loadfile/PlayAsync 打开媒体的时间.
                 //
                 // t94：WaitAsync 只取消**等待**、不取消**工作**。超时/取消之后这条 InitializeAsync
                 // 还在线程池上继续跑（它内部接着 await Client.PlayAsync → 一串 Task.Run(SetOption)），
                 // 而释放流程会把 client 连句柄一起 mpv_destroy —— 那条链的下一格闭包就撞悬空句柄
                 // （t81 21:37 的 MpvNative.SetOption ← MpvClient.<PlayAsync>b__5 正是它）。
                 // 所以先把原始 task 记下来，释放前等它跑完（见 PlayerViewModel.KernelQuiesce.cs）.
-                var mpvInitTask = Player.InitializeAsync();
+                mpvInitTask = Player.InitializeAsync();
                 TrackMpvInitTask(mpvInitTask);
                 await mpvInitTask.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
-                logger.LogInformation("初始化：播放器就绪");
+                logger.LogInformation("初始化：播放器就绪（gen={Gen}）", mediaGeneration);
+                loadfileOutcome = "ok";
 
                 // t107：视频一起来，mpv 自己建的 class=mpv 子窗口就压在 XAML 岛上面，鼠标全落在 mpv 上，
                 // 面板的左键播放/暂停、双击全屏、右键菜单、滚轮、拖拽都收不到。这里把那个子窗口
@@ -829,80 +948,92 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 // mpv 的子窗口是它拿到 wid 之后自己建的，偶尔比 PlayAsync 返回晚一点点，所以带有界重试。
                 EnsureMpvClickThrough();
 
-                // 真起来了就说明这条路没毒：把会话级毒化清掉（上次超时可能只是那一个媒体地址的问题）.
-                _mpvInitPoisoned = false;
-                _mpvInitPoisonedMediaId = null;
                 // 常驻帧率探针：补帧菜单要靠源帧率决定给不给 3×、要不要整个隐藏.
                 if (Client is not null)
                 {
                     await Services.VideoFrameRateProbe.EnsureLoadedAsync(Client, logger).ConfigureAwait(true);
                 }
-                Services.PlayerLifecycle.End($"PlayerVM#{LifecycleId}", "create-player", createWatch, $"mpv={Player?.GetHashCode():X}");
+                Services.PlayerLifecycle.End($"PlayerVM#{LifecycleId}", "create-player", createWatch, $"mpv={Player?.GetHashCode():X} gen={mediaGeneration}");
             }
             catch (TimeoutException)
             {
-                // 「20 秒超时」的真实含义（反编译 Richasy.MpvKernel.Player 0.0.2-preview2 得到）：
-                // PlayerSurface.InitializeAsync 里是 `_cachedSource = await GetSourceAsync()` 之后
-                // `await Client.PlayAsync(url, options)` —— 它等的是**播放真的起来**（文件打开 + 开始解码），
-                // 不只是「mpv 实例建好」。媒体地址打不开时 PlayAsync 会一直挂着，于是整条链在 20 秒处被判超时，
-                // 「媒体 403」就伪装成了「mpv 建不起来」。
-                // 日志佐证（2026-11-24 22:10）：22:10:45.493 Load.MpvInit 20021ms 超时 →
-                // 22:10:46.343 mpv 才打出 `HTTP error 403` / `Failed to open https://upos-sz-…` →
-                // 22:10:46.663 还有 VideoReconfig。mpv 明明活着、在报事件，只是打不开那个地址。
-                //
-                // 以前这里只报告状态、不碰那个实例（Dispose 会撞原生层 c0000005），然后整轮放弃。
-                // 现在仍然是「只报错、放弃」，但不再把它说成「mpv 建不起来」——失败原因在媒体地址那一层。
+                // 「20 秒超时」的真实含义：PlayerSurface.InitializeAsync 里是
+                // `_cachedSource = await GetSourceAsync()` 之后 `await Client.PlayAsync(url, options)` ——
+                // 取源已经提前完成，这里超时的是真正内核打开媒体的那一层（loadfile/PlayAsync）.
+                // 不投毒、不永久 fast-fail：把忙碌中的旧 surface + client 隔离，等它静止后回收；
+                // 用户重试用新代次 + 独立 client，同媒体可以恢复.
                 Services.PerfProbe.Count(Services.PerfProbe.LoadMpvInitTimeoutCounterName);
-                // 文案里把代价写清楚：放弃之后本进程再也建不出 mpv（client 被占），不是「再点一次就好」。
-                logger.LogWarning("mpv 初始化 20 秒未完成（等的是 PlayAsync 真的开播：媒体地址打不开/403 时必然超时），放弃这轮 mpv；被放弃的 surface 仍占着共用的 mpv client，本场次内同一个视频不再尝试创建 mpv 播放器");
-                Services.PlayerLifecycle.Log("create-player:timeout", $"PlayerVM#{LifecycleId}", "abandoned, no dispose, session poisoned (media address likely dead)");
-                // 这里刻意**不** Dispose 这个 surface（Dispose 会撞原生层，见上面的注释），代价是它仍然连着
-                // mpv、会继续以 ~60Hz 抛 Position/PlaybackState。所以先把订阅摘掉（否则本 VM 会被这个
-                // 被放弃的 surface 一直推事件），并让 OnPlayerPropertyChanged /
-                // HandlePlayerPropertyChangedAsync / TrackWatchedVideo 都容忍 Player 为 null。
-                // 2026-11-24 实测过一次：超时后旧 surface 继续推事件，6,438 条空引用警告把日志冲掉。
-                if (Player is not null)
+                loadfileOutcome = "timeout";
+
+                var timedOutSurface = Player;
+                var timedOutClient = Client;
+                var timedOutTask = mpvInitTask ?? Volatile.Read(ref _inFlightMpvInitTask);
+                logger.LogWarning(
+                    "内核打开媒体超时（20 秒，gen={Gen}）：隔离旧 mpv 实例并等待其静止后回收；同媒体可重试（新代次 + 独立 client）",
+                    mediaGeneration);
+                Services.PlayerLifecycle.Log(
+                    "create-player:timeout",
+                    $"PlayerVM#{LifecycleId}",
+                    $"isolated gen={mediaGeneration} mpv={(timedOutSurface is null ? "null" : "yes")} client={(timedOutClient is null ? "null" : "yes")}");
+
+                // 先摘订阅再隔离：被放弃的 surface 仍会以 ~60Hz 抛 Position/PlaybackState，
+                // 不摘掉的话旧事件会写当前代次的 UI；旧 client 的事件同理.
+                if (timedOutSurface is not null)
                 {
-                    Player.PropertyChanged -= OnPlayerPropertyChanged;
+                    timedOutSurface.PropertyChanged -= OnPlayerPropertyChanged;
+                }
+
+                if (timedOutClient is not null)
+                {
+                    timedOutClient.ErrorOccurred -= OnClientErrorOccurred;
+                    timedOutClient.CacheStateChanged -= OnClientCacheStateChanged;
                 }
 
                 Player = null;
-                _mpvInitPoisoned = true;
+                Client = null;
+                _cacheBridge = null;
+                _cacheStateReader.Reset();
 
-                // 记下「被毒化的是哪个媒体」：毒化只在这个会话（媒体身份）内生效，换视频/换集自动复位.
-                _mpvInitPoisonedMediaId = GetSnapshotMediaId(_snapshot);
-                IsConnecting = false;
+                // 换代：旧 client 的在飞/排队调用立即失效；下一次重试会新建独立 client.
+                BumpClientGeneration("内核打开超时：隔离旧实例");
+                QuarantineTimedOutMpv(timedOutSurface, timedOutClient, timedOutTask, $"create-player:timeout gen={mediaGeneration}");
 
-                // 为什么不在这里「换网页播放器重试一次」：TryFallbackToWebEngineAsync 会先
-                // `await Player.DisposeAsync()` 再建 web player —— 而这里的 surface 正是被放弃、
-                // 已经 Dispose 过一次的那个，再 Dispose 就是原生层闪退。
-                // 2026-11-24 22:46 的一次实测正好踩到同一个坑：mpv 打不开地址后走了**既有的**
-                // 失败回落（同一条 Dispose 路径），22:46:47「网页播放器就绪」，
-                // 22:46:54 进程报 MoAppCrash（coreclr.dll / Microsoft.UI.Xaml.Controls.dll / combase.dll）。
-                // 所以在超时分支里只报错、不碰那个实例；「重新解析地址」这件事本来每次初始化都会做
-                // （见上面的反编译结论：InitializeAsync 每次都调 GetSourceAsync），不需要在这里补.
-                ErrorMessage = "视频地址打不开（可能是签名过期或版权限制），mpv 没能起播；换一个视频或重开播放窗口会重新尝试";
+                if (!IsStaleMediaAttempt(mediaGeneration, cancellationToken))
+                {
+                    IsConnecting = false;
+                    ErrorMessage = "播放内核打开媒体超时（取源已完成），旧实例已隔离；可以重试这个视频（会新建播放器实例）或使用网页播放器";
+                }
+
                 return;
             }
             catch (OperationCanceledException)
             {
                 // 窗口关了 / 已经开始下一个视频：这是正常取消，不是失败，
                 // 不能回落网页播放器，也不该写错误提示.
-                logger.LogInformation("初始化被取消（窗口关闭或换了新视频）");
-                Services.PlayerLifecycle.Log("create-player:cancelled", $"PlayerVM#{LifecycleId}", "lifetime token cancelled");
+                loadfileOutcome = "cancelled";
+                logger.LogInformation("初始化被取消（窗口关闭或换了新视频，gen={Gen}）", mediaGeneration);
+                Services.PlayerLifecycle.Log("create-player:cancelled", $"PlayerVM#{LifecycleId}", $"lifetime token cancelled gen={mediaGeneration}");
                 return;
             }
             catch (Exception ex)
             {
+                loadfileOutcome = "error";
+                if (IsStaleMediaAttempt(mediaGeneration, cancellationToken))
+                {
+                    return;
+                }
+
                 logger.LogWarning(ex, "mpv 播放器初始化失败，尝试回落到网页播放器");
                 if (!await TryFallbackToWebEngineAsync())
                 {
-                    ErrorMessage = ex.Message;
+                    ErrorMessage = "mpv 播放内核打开失败：" + ex.Message;
                     return;
                 }
             }
             finally
             {
+                Services.PlayerLifecycle.End($"PlayerVM#{LifecycleId}", "loadfile", loadfileWatch, $"gen={mediaGeneration} outcome={loadfileOutcome}");
+
                 // 性能探针（三级）：mpv await 收尾（正常/超时/取消都到这儿）.
                 Services.PerfWidgetMountTrace.MarkMpvAwaitEnd();
 

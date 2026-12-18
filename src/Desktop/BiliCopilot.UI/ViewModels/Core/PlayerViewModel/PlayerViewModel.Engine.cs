@@ -112,7 +112,7 @@ public sealed partial class PlayerViewModel
             _forceWebFallback = true;
 
             var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
-            var rate = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerSpeed, 1d);
+            var rate = NormalizePlaybackRate(SettingsToolkit.ReadLocalSetting(SettingNames.PlayerSpeed, 1d));
             Player.UpdateWebVolume(volume);
             Player.UpdateWebRate(rate);
 
@@ -184,7 +184,7 @@ public sealed partial class PlayerViewModel
         _webPlayer.CookieString = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
         Player?.ResetWebPlayback();
         var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
-        var speed = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerSpeed, 1d);
+        var speed = NormalizePlaybackRate(SettingsToolkit.ReadLocalSetting(SettingNames.PlayerSpeed, 1d));
         Player?.UpdateWebVolume(volume);
         Player?.UpdateWebRate(speed);
         await _webPlayer.LoadAsync(videoUrl, audioUrl);
@@ -276,6 +276,8 @@ public sealed partial class PlayerViewModel
 
     private async Task ApplySpeedAsync(double speed)
     {
+        // 入口拒绝非有限/非正值（异常回到 1.0），保留合法用户倍速.
+        speed = NormalizePlaybackRate(speed);
         if (Player is null)
         {
             return;

@@ -438,7 +438,7 @@ public sealed partial class PlayerViewModel
     /// <param name="what">调用名（日志用）.</param>
     /// <returns>是否真的执行.</returns>
     internal Task SetSpeedClientAsync(double speed, string what = "面板变速")
-        => TryInvokeClientAsync(c => c.SetSpeedAsync(speed), what);
+        => TryInvokeClientAsync(c => c.SetSpeedAsync(NormalizePlaybackRate(speed)), what);
 
     /// <summary>
     /// 给控件层用的收口包装：音量.
@@ -466,4 +466,154 @@ public sealed partial class PlayerViewModel
     /// <returns>是否真的执行.</returns>
     internal Task ReplayClientAsync(double position, string what = "面板重播")
         => TryInvokeClientAsync(_ => Player is { } player ? player.ReplayAsync(position) : Task.CompletedTask, what);
+
+    /// <summary>
+    /// 最多同时保留的隔离 mpv 实例数：超时实例在静止前不销毁，达到上限时新播放改用独立网页播放器.
+    /// </summary>
+    private const int MaxIsolatedMpvInstances = 2;
+
+    /// <summary>
+    /// 隔离实例等待静止的上限：到时仍未静止就保持隔离（不销毁），计入上限.
+    /// </summary>
+    private static readonly TimeSpan IsolatedMpvWaitTimeout = TimeSpan.FromSeconds(60);
+
+    private readonly Lock _isolatedMpvGate = new();
+    private readonly List<IsolatedMpvInstance> _isolatedMpv = [];
+
+    private sealed class IsolatedMpvInstance(PlayerSurface? surface, MpvClient? client, Task? initTask, string reason)
+    {
+        public PlayerSurface? Surface { get; } = surface;
+
+        public MpvClient? Client { get; } = client;
+
+        public Task? InitTask { get; } = initTask;
+
+        public string Reason { get; } = reason;
+    }
+
+    /// <summary>
+    /// 是否还能安全新建 mpv 实例（隔离中的实例数未达上限）.
+    /// </summary>
+    private bool CanCreateNewMpvClient()
+    {
+        lock (_isolatedMpvGate)
+        {
+            return _isolatedMpv.Count < MaxIsolatedMpvInstances;
+        }
+    }
+
+    /// <summary>
+    /// 隔离内核打开超时的旧实例：不立即 Dispose（可能正有在飞闭包用这个 handle），
+    /// 等它的初始化链静止后再回收；数量受限，超过上限时后续播放改走独立网页播放器.
+    /// </summary>
+    private void QuarantineTimedOutMpv(PlayerSurface? surface, MpvClient? client, Task? initTask, string reason)
+    {
+        if (surface is null && client is null)
+        {
+            return;
+        }
+
+        var item = new IsolatedMpvInstance(surface, client, initTask, reason);
+        lock (_isolatedMpvGate)
+        {
+            _isolatedMpv.Add(item);
+        }
+
+        logger.LogWarning(
+            "隔离超时的 mpv 实例（{Reason}）：当前隔离数={Count}/{Max}",
+            reason,
+            IsolatedMpvCount(),
+            MaxIsolatedMpvInstances);
+        Services.PlayerLifecycle.Log("mpv-isolate", $"PlayerVM#{LifecycleId}", $"{reason} isolated={IsolatedMpvCount()}");
+
+        _ = Task.Run(() => ReclaimIsolatedMpvAsync(item));
+    }
+
+    private int IsolatedMpvCount()
+    {
+        lock (_isolatedMpvGate)
+        {
+            return _isolatedMpv.Count;
+        }
+    }
+
+    /// <summary>
+    /// 等隔离实例的初始化链与在飞内核调用静止后，回到 UI 线程拆掉它的 surface/client.
+    /// </summary>
+    private async Task ReclaimIsolatedMpvAsync(IsolatedMpvInstance item)
+    {
+        try
+        {
+            if (item.InitTask is { IsCompleted: false } initTask)
+            {
+                try
+                {
+                    await initTask.WaitAsync(IsolatedMpvWaitTimeout).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    logger.LogWarning("隔离的 mpv 实例 60 秒内仍未静止，保持隔离不销毁（{Reason}）", item.Reason);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // 初始化链以异常/取消收尾也算已经静止.
+                    logger.LogDebug("隔离 mpv 初始化链以异常收尾（{Kind}），视为已静止", ex.GetType().Name);
+                }
+            }
+
+            // 再等在飞内核调用归零（只等当前快照；新代次的调用由它自己的释放流程负责）.
+            Task? idle;
+            lock (_kernelInFlightGate)
+            {
+                idle = GetKernelIdleTaskLocked();
+            }
+
+            if (idle is not null)
+            {
+                try
+                {
+                    await idle.WaitAsync(IsolatedMpvWaitTimeout).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    logger.LogWarning("隔离的 mpv 实例还有在飞内核调用未返回，保持隔离不销毁（{Reason}）", item.Reason);
+                    return;
+                }
+            }
+
+            if (!queue.TryEnqueue(() => _ = DisposeIsolatedMpvAsync(item)))
+            {
+                await DisposeIsolatedMpvAsync(item).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "回收隔离 mpv 实例失败（{Reason}）：保持隔离", item.Reason);
+        }
+    }
+
+    private async Task DisposeIsolatedMpvAsync(IsolatedMpvInstance item)
+    {
+        try
+        {
+            // 复用既有安全拆除顺序（surface → client，各自带 5 秒上限），不另起一套.
+            await DisposeDetachedMpvAsync(item.Surface, item.Client, item.Reason).ConfigureAwait(true);
+
+            lock (_isolatedMpvGate)
+            {
+                _isolatedMpv.Remove(item);
+            }
+
+            logger.LogInformation(
+                "隔离的 mpv 实例已静止并回收（{Reason}）：剩余隔离数={Count}",
+                item.Reason,
+                IsolatedMpvCount());
+            Services.PlayerLifecycle.Log("mpv-isolate", $"PlayerVM#{LifecycleId}", $"reclaimed {item.Reason} remaining={IsolatedMpvCount()}");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "回收隔离 mpv 实例失败（{Reason}）：保持隔离不销毁", item.Reason);
+        }
+    }
 }

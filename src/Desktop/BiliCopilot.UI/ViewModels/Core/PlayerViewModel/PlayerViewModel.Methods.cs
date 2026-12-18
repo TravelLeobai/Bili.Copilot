@@ -68,6 +68,16 @@ public sealed partial class PlayerViewModel
 
         if (Client?.IsDisposed != false)
         {
+            // 隔离中的超时实例已达上限：不能安全新建 mpv，改用独立网页播放器（由 InitializeCoreAsync 的回落分支接住）.
+            if (!CanCreateNewMpvClient())
+            {
+                Services.PlayerLifecycle.Log(
+                    "mpv-isolate",
+                    $"PlayerVM#{LifecycleId}",
+                    $"cannot-create-new isolated={IsolatedMpvCount()}/{MaxIsolatedMpvInstances} → web fallback");
+                throw new InvalidOperationException("隔离的 mpv 实例已达上限，无法安全新建，改用独立网页播放器");
+            }
+
             // 性能探针（三级）：检查点，用来量 Windows.Media.Playback.MediaPlayer + SMTC 这段同步开销.
             Services.PerfWidgetMountTrace.Mark("native-mp-create");
 
@@ -1208,7 +1218,7 @@ public sealed partial class PlayerViewModel
         // 它还会继续播，看起来就像"UI 崩了但视频正常". 这里兜一层，至少留下日志.
         try
         {
-            await HandlePlayerPropertyChangedAsync(e);
+            await HandlePlayerPropertyChangedAsync(sender, e);
         }
         catch (Exception ex)
         {
@@ -1216,7 +1226,7 @@ public sealed partial class PlayerViewModel
         }
     }
 
-    private async Task HandlePlayerPropertyChangedAsync(PropertyChangedEventArgs e)
+    private async Task HandlePlayerPropertyChangedAsync(object? sender, PropertyChangedEventArgs e)
     {
         // 这个方法里的每条分支都作用于 Player，而 Player 确实会是 null：
         //   ① 重建窗口期——InitializeCoreAsync 先 Dispose 旧 surface 再把 Player 置空，之后才建新的；
@@ -1224,8 +1234,9 @@ public sealed partial class PlayerViewModel
         //      （同时 Dispose 会撞原生层），而它仍然连着 mpv，会继续以 ~60Hz 抛 Position/PlaybackState。
         // ② 的旧事件会一直发下去（surface 没人 Dispose），所以必须在入口丢掉：
         // 没有 Player 就没有任何可更新的状态，继续往下走只会是另一个空引用.
-        if (Player is null)
+        if (Player is null || _disposed || (sender is not null && !ReferenceEquals(sender, Player)))
         {
+            // 旧代次 surface 的迟到回调：不能改当前代次的 UI/状态.
             return;
         }
 
@@ -1273,6 +1284,13 @@ public sealed partial class PlayerViewModel
             // 不再碰 WinRT（设置读的是 RefreshTickPathCache 缓存下来的字段），
             // 也不再每 tick 格式化一次时间字符串.
             var position = Player.Position;
+            if (position > 0.05 && _firstPositionLoggedGeneration != _mediaGeneration)
+            {
+                _firstPositionLoggedGeneration = _mediaGeneration;
+                var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
+                Services.PlayerLifecycle.Log("first-position", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
+                logger.LogInformation("首个有效 position：gen={Gen} elapsed={Elapsed}ms position={Position:F2}", _mediaGeneration, elapsed, position);
+            }
             IsPreviewProgressChanging = false;
             var wholeSecond = (int)position;
             if (wholeSecond != _positionTextSecond)
@@ -1436,14 +1454,31 @@ public sealed partial class PlayerViewModel
         }
         else if (e.PropertyName == nameof(Player.PlaybackRate) && Player.IsPlaybackInitialized)
         {
-            Danmaku.ExtraSpeed = Player.PlaybackRate;
+            // 入口/写回都拒绝非有限或非正倍速；异常回到 1.0，保留合法用户倍速（0.25/1.5/3 等）.
+            var rawRate = Player.PlaybackRate;
+            var safeRate = NormalizePlaybackRate(rawRate);
+            if (!double.IsFinite(rawRate) || rawRate <= 0)
+            {
+                logger.LogWarning("播放器上报无效倍速 {Raw}，写回/应用时回到 1.0", rawRate);
+                _ = ApplySpeedAsync(safeRate);
+            }
+
+            Danmaku.ExtraSpeed = safeRate;
             if (_isPlayerSpeedShare)
             {
-                SettingsToolkit.WriteLocalSetting(SettingNames.PlayerSpeed, Player.PlaybackRate);
+                SettingsToolkit.WriteLocalSetting(SettingNames.PlayerSpeed, safeRate);
             }
         }
         else if (e.PropertyName == nameof(Player.IsPlaybackInitialized) && Player.IsPlaybackInitialized && !(Window?.IsClosed ?? true))
         {
+            if (_firstFrameLoggedGeneration != _mediaGeneration)
+            {
+                _firstFrameLoggedGeneration = _mediaGeneration;
+                var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
+                Services.PlayerLifecycle.Log("first-frame", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
+                logger.LogInformation("首帧就绪：gen={Gen} elapsed={Elapsed}ms", _mediaGeneration, elapsed);
+            }
+
             ErrorMessage = default;
             _prevPosition = 0;
             CheckBlackBackgroundVisible();
@@ -1553,6 +1588,12 @@ public sealed partial class PlayerViewModel
         _isPlayerSpeedShare = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedShare, true);
         _subtitleFontSize = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontSize, 32d);
     }
+
+    /// <summary>
+    /// 倍速兜底：非有限或非正值一律回到 1.0，合法用户倍速原样保留.
+    /// </summary>
+    private static double NormalizePlaybackRate(double value)
+        => double.IsFinite(value) && value > 0 ? value : 1d;
 
     /// <summary>
     /// 按当前位置更新章节的「已播放 / 正在播放」标记.

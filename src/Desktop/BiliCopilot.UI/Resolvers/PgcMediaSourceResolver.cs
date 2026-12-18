@@ -20,6 +20,8 @@ namespace BiliCopilot.UI.Resolvers;
 
 internal sealed partial class PgcMediaSourceResolver(IPlayerService playerService, IBiliCookiesResolver cookiesResolver, ILogger<PgcMediaSourceResolver> logger) : MediaSourceResolverBase
 {
+    private const int UnlockBudgetSeconds = 8;
+
     private MediaSnapshot _snapshot;
     private string? _stagedVideoUrl;
     private string? _stagedAudioUrl;
@@ -28,15 +30,27 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     private CancellationTokenSource? _initCts;
     private DashMediaInformation? _playbackInfo;
     private int _unlockedQuality;
+    private CancellationToken _mediaToken = CancellationToken.None;
+    private int _mediaGeneration;
+    private MpvMediaSource? _preResolvedSource;
+    private int _preResolvedGeneration = -1;
 
     public void Initialize(MediaSnapshot snapshot, EpisodeInformation episode)
+        => Initialize(snapshot, episode, CancellationToken.None, 0);
+
+    public void Initialize(MediaSnapshot snapshot, EpisodeInformation episode, CancellationToken mediaToken, int mediaGeneration)
     {
         // 换集第一站：先释放上一路播放的代理登记与缓存租约（格式与 GetSourceAsync 的 ownerKey 一致）.
         MediaBufferProxyBridge.ReleasePreviousOwner(BuildProxyOwnerKey(snapshot, episode));
         _snapshot = snapshot;
         _episode = episode;
         _playbackInfo = default;
+        _mediaToken = mediaToken;
+        _mediaGeneration = mediaGeneration;
+        _preResolvedSource = null;
+        _preResolvedGeneration = -1;
         _initTask?.TrySetCanceled();
+        _initTask = null;
         _initCts?.Cancel();
     }
 
@@ -114,10 +128,51 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
 
     public override IMpvMediaSourceResolver Clone() => throw new NotImplementedException();
 
-    public override async Task<MpvMediaSource> GetSourceAsync()
+    public override Task<MpvMediaSource> GetSourceAsync()
+    {
+        var generation = _mediaGeneration;
+        if (_preResolvedSource is not null
+            && _preResolvedGeneration == generation
+            && !_mediaToken.IsCancellationRequested)
+        {
+            return Task.FromResult(_preResolvedSource);
+        }
+
+        return ResolveAsync(_mediaToken, forceNormal: false);
+    }
+
+    /// <summary>
+    /// 带代次/生命周期的取源入口：预算到期只取消本次取源，迟到结果不会写回当前源.
+    /// </summary>
+    internal async Task<MpvMediaSource> ResolveAsync(CancellationToken cancellationToken, bool forceNormal = false)
+    {
+        var generation = _mediaGeneration;
+        if (!forceNormal
+            && _preResolvedSource is not null
+            && _preResolvedGeneration == generation
+            && !cancellationToken.IsCancellationRequested
+            && !_mediaToken.IsCancellationRequested)
+        {
+            return _preResolvedSource;
+        }
+
+        ThrowIfStale(cancellationToken, generation);
+        var source = await ResolveCoreAsync(cancellationToken, forceNormal, generation);
+        if (generation == _mediaGeneration
+            && !cancellationToken.IsCancellationRequested
+            && !_mediaToken.IsCancellationRequested)
+        {
+            _preResolvedSource = source;
+            _preResolvedGeneration = generation;
+        }
+
+        return source;
+    }
+
+    private async Task<MpvMediaSource> ResolveCoreAsync(CancellationToken cancellationToken, bool forceNormal, int generation)
     {
         var volume = BiliCopilot.UI.Services.Media.PlayerVolumeDefaults.Read();
-        var speed = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.PlayerSpeed, 1d);
+        var speed = NormalizePlaybackRate(SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.PlayerSpeed, 1d));
         var cookies = cookiesResolver.GetCookieString();
         const string referer = InternalHttpExtensions.VideoReferer;
         const string userAgent = InternalHttpExtensions.VideoUserAgent;
@@ -140,9 +195,11 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             MediaName = title,
         };
 
-        await LoadMediaInfoAsync();
+        await LoadMediaInfoAsync(cancellationToken);
+        ThrowIfStale(cancellationToken, generation);
 
-        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync();
+        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync(cancellationToken, forceNormal, generation);
+        ThrowIfStale(cancellationToken, generation);
 
         // t116 P1：番剧同样把续期载体挂到媒体源上（不依赖代理开关），放在 GetPlayUrlsAsync 之后
         // 以拿到真实生效画质 ActualQuality；若为解锁高画质且常规 playurl 无同档段，则不构造降档续期.
@@ -173,6 +230,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 preferCodec: AppToolkit.GetPreferCodecId(),
                 refetchPlaybackInfo: RefreshPlaybackInfoAsync);
             var wrapped = await MediaBufferProxyBridge.TryWrapAsync(proxyRequest, cookies, logger);
+            ThrowIfStale(cancellationToken, generation);
             if (wrapped.Proxied)
             {
                 videoUrl = wrapped.VideoUrl;
@@ -195,7 +253,22 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             fileUrl = audioUrl;
         }
 
+        ThrowIfStale(cancellationToken, generation);
         return new MpvMediaSource(fileUrl, id, title, options);
+    }
+
+    private static double NormalizePlaybackRate(double value)
+        => double.IsFinite(value) && value > 0 ? value : 1d;
+
+    private void ThrowIfStale(CancellationToken cancellationToken, int generation)
+    {
+        if (generation != _mediaGeneration)
+        {
+            throw new OperationCanceledException("媒体代次已变化，丢弃迟到的取源结果.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        _mediaToken.ThrowIfCancellationRequested();
     }
 
     public async Task<List<PlayerFormatInformation>?> GetSourcesAsync()
@@ -262,7 +335,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             seasonType);
     }
 
-    internal async Task LoadMediaInfoAsync()
+    internal async Task LoadMediaInfoAsync(CancellationToken cancellationToken = default)
     {
         if (_snapshot is null || _episode is null)
         {
@@ -273,6 +346,9 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         {
             return;
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        _mediaToken.ThrowIfCancellationRequested();
 
         if (_initTask?.Task.IsCompleted == true)
         {
@@ -287,38 +363,60 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             return;
         }
 
-        _initTask = new TaskCompletionSource<bool>();
-        _initCts = new CancellationTokenSource();
+        var generation = _mediaGeneration;
+        var task = new TaskCompletionSource<bool>();
+        _initTask = task;
+        _initCts = CancellationTokenSource.CreateLinkedTokenSource(_mediaToken);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_initCts.Token, cancellationToken);
         try
         {
             var cid = _episode.GetExtensionIfNotNull<long>(EpisodeExtensionDataId.Cid);
             var seasonType = _episode.GetExtensionIfNotNull<string>(EpisodeExtensionDataId.SeasonType);
-            _playbackInfo = await playerService.GetPgcPlayDetailAsync(cid.ToString(), _episode.Identifier.Id, seasonType);
+            var info = await playerService.GetPgcPlayDetailAsync(cid.ToString(), _episode.Identifier.Id, seasonType).WaitAsync(linked.Token);
+            if (generation != _mediaGeneration || linked.IsCancellationRequested)
+            {
+                task.TrySetCanceled(linked.Token);
+                _initTask = null;
+                throw new OperationCanceledException("媒体代次已变化，丢弃迟到的播放信息.", linked.Token);
+            }
+
+            _playbackInfo = info;
+        }
+        catch (OperationCanceledException)
+        {
+            task.TrySetCanceled();
+            _initTask = null;
+            throw;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, $"获取 {_episode.Identifier.Title} 播放信息失败");
-            _initTask.TrySetException(new InvalidOperationException("获取 Dash 播放信息失败."));
-            return;
+            var error = new InvalidOperationException("获取 Dash 播放信息失败.");
+            task.TrySetException(error);
+            _initTask = null;
+            throw error;
         }
 
-        _initTask.TrySetResult(true);
+        task.TrySetResult(true);
     }
 
-    private async Task<(string? video, string? audio)> GetPlayUrlsAsync()
+    private async Task<(string? video, string? audio)> GetPlayUrlsAsync(CancellationToken cancellationToken, bool forceNormal, int generation)
     {
+        ThrowIfStale(cancellationToken, generation);
         _unlockedQuality = 0;
 
-        // 开了画质解锁就先让解析服务器用 ogv/player/playview 代取一遍（bzview3 那条接口），
-        // 失败再走原来的 getPgcPlayDetail 地址.
-        if (QualityUnlockService.IsEnabled)
+        // 开了画质解锁且未走「只取普通源」重试时，先让解析服务器代取一遍；
+        // 失败/超时/预算到期再走原来的 getPgcPlayDetail 地址.
+        if (!forceNormal && QualityUnlockService.IsEnabled)
         {
-            var unlocked = await TryUnlockAsync();
+            var unlocked = await TryUnlockAsync(cancellationToken, generation);
             if (unlocked is { } unlockedUrls)
             {
                 return unlockedUrls;
             }
         }
+
+        ThrowIfStale(cancellationToken, generation);
 
         if (_playbackInfo?.Videos is null || _playbackInfo.Audios is null)
         {
@@ -346,20 +444,24 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
 
         var videoUrl = vSeg is null
             ? null
-            : await PlayUrlOptimizer.PickPlayableUrlAsync(vSeg.BaseUrl, vSeg.BackupUrls, userAgent, referer, logger);
+            : await PlayUrlOptimizer.PickPlayableUrlAsync(vSeg.BaseUrl, vSeg.BackupUrls, userAgent, referer, logger).WaitAsync(cancellationToken);
         var audioUrl = aSeg is null
             ? null
-            : await PlayUrlOptimizer.PickPlayableUrlAsync(aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger);
+            : await PlayUrlOptimizer.PickPlayableUrlAsync(aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger).WaitAsync(cancellationToken);
 
+        ThrowIfStale(cancellationToken, generation);
         SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedPgcQuality, selectedFormat.Quality);
         return (videoUrl, audioUrl);
     }
 
     /// <summary>
-    /// 通过解析服务器拿番剧地址；不可用时返回 null，让调用方回退.
+    /// 通过解析服务器拿番剧地址；不可用/超预算时返回 null，让调用方回退.
     /// </summary>
-    private async Task<(string? video, string? audio)?> TryUnlockAsync()
+    private async Task<(string? video, string? audio)?> TryUnlockAsync(CancellationToken cancellationToken, int generation)
     {
+        using var unlockCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mediaToken);
+        unlockCts.CancelAfter(TimeSpan.FromSeconds(UnlockBudgetSeconds));
+        var unlockToken = unlockCts.Token;
         try
         {
             var cookie = cookiesResolver.GetCookieString();
@@ -387,13 +489,17 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 cookie,
                 csrf,
                 mid,
-                logger);
+                logger,
+                unlockToken);
 
             if (!unlocked.Success)
             {
                 logger.LogInformation("番剧画质解锁不可用（{Message}），改用常规地址", unlocked.Message);
                 return null;
             }
+
+            // 迟到结果不得写回当前源/画质设置.
+            ThrowIfStale(cancellationToken, generation);
 
             var video = string.IsNullOrEmpty(unlocked.Video) ? null : CdnAccelerator.Rewrite(unlocked.Video!, true);
             var audio = string.IsNullOrEmpty(unlocked.Audio) ? null : CdnAccelerator.Rewrite(unlocked.Audio!, true);
@@ -411,9 +517,18 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             logger.LogInformation("番剧画质解锁成功：qn={Quality}", unlocked.Quality);
             return (video, audio);
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
+        {
+            logger.LogWarning("番剧画质解锁：{Budget}s 预算用完，改用常规地址", UnlockBudgetSeconds);
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "番剧画质解锁异常，回退常规地址");
+            logger.LogWarning("番剧画质解锁异常（{Kind}），回退常规地址", ex.GetType().Name);
             return null;
         }
     }
