@@ -11,6 +11,7 @@ using BiliCopilot.UI.ViewModels.Items;
 using BiliCopilot.UI.ViewModels.View;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -158,7 +159,6 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
                 continue;
             }
 
-            var control = GetOrCreateRow(section);
             var isSelected = ReferenceEquals(current, section);
 
             // 悬停状态原来放在本组件里：鼠标每划过一个分区就 setHoveredKey → 整个侧栏
@@ -167,7 +167,7 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
             // 选中态仍由 props 的 IsSelected 驱动，只有选中/取消的这两行会跟着重渲染.
             rows.Add(
                 Component<FavoriteSectionRow, FavoriteSectionRowProps>(
-                    new FavoriteSectionRowProps(viewModel, section, control, isSelected))
+                    new FavoriteSectionRowProps(viewModel, section, isSelected))
                     .WithKey(key));
         }
 
@@ -363,7 +363,6 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
     private sealed record FavoriteSectionRowProps(
         FavoritesPageViewModel ViewModel,
         IFavoriteSectionDetailViewModel Section,
-        FrameworkElement Control,
         bool IsSelected);
 
     /// <summary>
@@ -401,7 +400,12 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
                 [GridSize.Star(), GridSize.Px(DividerThickness)],
                 // 行内容在 Star 行里垂直居中，与旧模板 ContentControl VerticalAlignment="Center" 对齐；
                 // UserControl 默认 Stretch 会把文字顶到行上沿.
-                ViewLaterShell.Host(props.Control, target => ApplyRow(target, section))
+                HStack(
+                        10,
+                        new XamlHostElement(
+                            () => new FluentIcons.WinUI.SymbolIcon { Symbol = SectionIcon(section) },
+                            _ => { }),
+                        TextBlock(section.SectionTitle).FontSize(14))
                     .Grid(row: 0, column: 0)
                     .VAlign(VerticalAlignment.Center),
                 Rectangle()
@@ -435,5 +439,12 @@ public sealed class FavoritesSectionList : Component<FavoritesSectionListProps>
                 .OnPointerEntered((_, _) => setIsHovered(true))
                 .OnPointerExited((_, _) => setIsHovered(false));
         }
+
+        private static FluentIcons.Common.Symbol SectionIcon(IFavoriteSectionDetailViewModel section) => section switch
+        {
+            VideoFavoriteSectionDetailViewModel => FluentIcons.Common.Symbol.Video,
+            PgcFavoriteSectionDetailViewModel => FluentIcons.Common.Symbol.ShoppingBag,
+            _ => FluentIcons.Common.Symbol.Document,
+        };
     }
 }
