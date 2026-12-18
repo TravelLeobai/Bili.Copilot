@@ -104,7 +104,7 @@ public sealed class SettingsShell : Component
                 ]),
             new("notification", "通知", FluentIcons.Common.Symbol.Alert,
                 [
-                    new("settings-NotificationSettingControl", "通知", "动态、直播、回复与后台通知", () => new NotificationSettingControl()),
+                    new("settings-notification", "通知", "动态、直播、回复与后台通知", null, () => SettingsCards.NotificationPage(_viewModel)),
                 ]),
             new("search", "搜索", FluentIcons.Common.Symbol.Search,
                 [
@@ -112,7 +112,7 @@ public sealed class SettingsShell : Component
                 ]),
             new("logger", "日志", FluentIcons.Common.Symbol.Document,
                 [
-                    new("settings-LoggerSettingControl", "日志", "日志模块与日志级别", () => new LoggerSettingControl()),
+                    new("settings-logger", "日志", "日志模块与日志级别", null, () => SettingsCards.LoggerPage(_viewModel)),
                 ]),
             new("invalid-favorite", "失效收藏恢复", FluentIcons.Common.Symbol.Star,
                 [
@@ -120,7 +120,7 @@ public sealed class SettingsShell : Component
                 ]),
             new("about", "关于", FluentIcons.Common.Symbol.Info,
                 [
-                    new("settings-AboutSettingControl", "关于", "版本与项目信息", () => new AboutSettingControl()),
+                    new("settings-about", "关于", "版本与项目信息", null, () => SettingsCards.AboutPage(_viewModel)),
                 ]),
         ];
     }

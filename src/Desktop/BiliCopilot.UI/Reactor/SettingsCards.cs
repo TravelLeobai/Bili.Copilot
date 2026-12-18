@@ -8,6 +8,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Richasy.MpvKernel;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace BiliCopilot.UI.Reactor;
@@ -390,4 +391,120 @@ internal static class SettingsCards
 
     private static string UnlockPrefLabel(UnlockQualityPreference preference)
         => preference == UnlockQualityPreference.FullHd60 ? "1080P 60 帧优先（无 60 帧时退高码率）" : "自动选择最高画质";
+
+    public static Element NotificationPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.Alert, L(StringNames.NotificationSetting), L(StringNames.NotificationSettingDescription), vm.IsNotificationEnabled, v => vm.IsNotificationEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Alert, L(StringNames.VideoDynamicNotification), string.Empty, vm.IsVideoMomentNotificationEnabled, v => vm.IsVideoMomentNotificationEnabled = v)
+                .IsVisible(vm.IsNotificationEnabled),
+            Toggle(FluentIcons.Common.Symbol.Alert, L(StringNames.LiveStartNotification), string.Empty, vm.IsLiveStartNotificationEnabled, v => vm.IsLiveStartNotificationEnabled = v)
+                .IsVisible(vm.IsNotificationEnabled),
+            Toggle(FluentIcons.Common.Symbol.Alert, "订阅合集更新提醒", "订阅的合集里出现新视频时提醒", vm.IsSeasonUpdateNotificationEnabled, v => vm.IsSeasonUpdateNotificationEnabled = v)
+                .IsVisible(vm.IsNotificationEnabled),
+            Toggle(FluentIcons.Common.Symbol.Alert, L(StringNames.ReplyNotification), string.Empty, vm.IsReplyNotificationEnabled, v => vm.IsReplyNotificationEnabled = v)
+                .IsVisible(vm.IsNotificationEnabled),
+            Toggle(FluentIcons.Common.Symbol.Alert, "关闭应用后后台通知", "由 Windows 系统定时唤醒检查新视频动态，不常驻后台进程、空闲不占内存（默认关闭）", vm.IsBackgroundNotificationEnabled, v => vm.IsBackgroundNotificationEnabled = v),
+            Choice(FluentIcons.Common.Symbol.Alert, "后台检查间隔", "系统会按省电与网络策略在设定间隔附近调度，并非精确到秒", ["每 30 分钟", "每 1 小时", "每 2 小时", "每 4 小时"], vm.BackgroundNotificationIntervalIndex, i => vm.BackgroundNotificationIntervalIndex = i),
+            Toggle(FluentIcons.Common.Symbol.Alert, "省电模式时暂停后台检查", "配合 Windows 节能模式与系统后台高开销提示，在省电时自动跳过检查", vm.PauseBackgroundNotificationOnBatterySaver, v => vm.PauseBackgroundNotificationOnBatterySaver = v),
+            Card(
+                FluentIcons.Common.Symbol.Alert,
+                "系统通知与后台权限",
+                vm.NotificationSystemStatusText,
+                HStack(
+                    8,
+                    Button("通知设置", () => vm.OpenSystemNotificationSettingsCommand.Execute(null)),
+                    Button("后台权限", () => vm.OpenSystemBackgroundSettingsCommand.Execute(null)))));
+
+    public static Element LoggerPage(SettingsPageViewModel vm)
+    {
+        var level = vm.LogLevel switch
+        {
+            MpvLogLevel.V => 3,
+            MpvLogLevel.Info => 2,
+            MpvLogLevel.Warn => 1,
+            _ => 0,
+        };
+        var appLevel = vm.AppLogLevel switch
+        {
+            AppLogLevel.Verbose => 4,
+            AppLogLevel.Debug => 3,
+            AppLogLevel.Information => 2,
+            AppLogLevel.Warning => 1,
+            _ => 0,
+        };
+        var levelNames = new[] { L(StringNames.Error), L(StringNames.Warn), L(StringNames.Info), L(StringNames.Verb) };
+        var appLevelNames = new[] { L(StringNames.Error), L(StringNames.Warn), L(StringNames.Info), L(StringNames.Debug), L(StringNames.Verb) };
+        return VStack(
+            8,
+            Card(
+                FluentIcons.Common.Symbol.Document,
+                L(StringNames.LoggerModule),
+                L(StringNames.LoggerModuleDescription),
+                Button(L(StringNames.OpenFolder), () => _ = OpenLoggerFolderAsync())),
+            Choice(
+                FluentIcons.Common.Symbol.Document,
+                L(StringNames.LogLevel),
+                L(StringNames.LogLevelDescription),
+                levelNames,
+                level,
+                i => vm.LogLevel = i switch
+                {
+                    3 => MpvLogLevel.V,
+                    2 => MpvLogLevel.Info,
+                    1 => MpvLogLevel.Warn,
+                    _ => MpvLogLevel.Error,
+                }),
+            Choice(
+                FluentIcons.Common.Symbol.Document,
+                L(StringNames.AppLogLevel),
+                L(StringNames.AppLogLevelDescription),
+                appLevelNames,
+                appLevel,
+                i => vm.AppLogLevel = i switch
+                {
+                    4 => AppLogLevel.Verbose,
+                    3 => AppLogLevel.Debug,
+                    2 => AppLogLevel.Information,
+                    1 => AppLogLevel.Warning,
+                    _ => AppLogLevel.Error,
+                }));
+    }
+
+    private static async Task OpenLoggerFolderAsync()
+    {
+        try
+        {
+            var path = Path.Combine(Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalFolder.Path, "Logger");
+            var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(path);
+            await Windows.System.Launcher.LaunchFolderAsync(folder);
+        }
+        catch
+        {
+        }
+    }
+
+    public static Element AboutPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Card(FluentIcons.Common.Symbol.Info, "哔哩助理", vm.Copyright ?? string.Empty, TextBlock(vm.PackageVersion ?? string.Empty).VAlign(VerticalAlignment.Center)),
+            Card(
+                FluentIcons.Common.Symbol.Info,
+                "相关链接",
+                string.Empty,
+                HStack(
+                    8,
+                    Button(L(StringNames.BiliHomePage), () => _ = OpenUriAsync("https://space.bilibili.com/5992670")),
+                    Button(L(StringNames.ProjectHomePage), () => _ = OpenUriAsync("https://github.com/Richasy/Bili.Copilot")))));
+
+    private static async Task OpenUriAsync(string url)
+    {
+        try
+        {
+            await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+        }
+        catch
+        {
+        }
+    }
 }
