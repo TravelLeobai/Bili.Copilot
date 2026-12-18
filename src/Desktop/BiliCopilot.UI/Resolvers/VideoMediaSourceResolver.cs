@@ -56,6 +56,8 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         _initTask?.TrySetCanceled();
         _initTask = null;
         _initCts?.Cancel();
+        _initCts?.Dispose();
+        _initCts = null;
     }
 
     /// <summary>
@@ -431,6 +433,14 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         }
 
         var generation = _mediaGeneration;
+        // 覆盖前先取消并释放旧的（上一次失败/取消后残留的）初始化 token 源，避免浅层泄漏.
+        if (_initCts is not null)
+        {
+            await _initCts.CancelAsync();
+            _initCts.Dispose();
+            _initCts = null;
+        }
+
         var task = new TaskCompletionSource<bool>();
         _initTask = task;
         _initCts = CancellationTokenSource.CreateLinkedTokenSource(_mediaToken);

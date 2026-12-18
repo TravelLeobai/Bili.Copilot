@@ -42,6 +42,7 @@
             <MenuFlyoutItem
                 x:Name="SubtitleSettingMenuItem"
                 Click="OnSubtitleSettingClick"
+                IsEnabled="{x:Bind ViewModel.Player.IsPlaybackInitialized, Mode=OneWay}"
                 Style="{StaticResource ContextMenuFlyoutItemStyle}"
                 Text="{ext:Locale Name=SubtitleSetting}" />
             <MenuFlyoutSeparator />

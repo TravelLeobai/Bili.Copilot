@@ -1201,7 +1201,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             ViewModel.DanmakuFontFamily,
             ViewModel.IsDanmakuBold,
             ViewModel.OutlineSize);
-        _lastMeasuredStyle = style;
         var formats = new Dictionary<(float Size, bool Bold), CanvasTextFormat>();
         try
         {
@@ -1235,6 +1234,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 widths[i] = metrics.Width;
                 heights[i] = metrics.Height;
             }
+
+            // 测量成功后才记录样式：测量抛异常（设备失效等）时不写，下一次仍会触发重测.
+            _lastMeasuredStyle = style;
         }
         catch (Exception)
         {

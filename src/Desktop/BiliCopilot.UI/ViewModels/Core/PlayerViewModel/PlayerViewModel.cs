@@ -189,6 +189,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             Services.PlayerLifecycle.Log("dispose", $"PlayerVM#{LifecycleId}", "mpv handle kept alive (drain timeout)");
         }
 
+        // 隔离中的超时实例不能挂到进程结束：VM 销毁时有界收口；等待是异步的（不阻塞 UI 线程），
+        // 超时则交给后台回收循环继续重试，句柄在确认内核静止前不会被销毁.
+        await ReclaimIsolatedMpvOnDisposeAsync("VM Dispose");
+
         if (Window?.IsDisposed == false)
         {
             Window.SizeChanged -= OnWindowSizeChanged;
@@ -736,12 +740,19 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             {
                 // 上一条的历史保存是"锦上添花"，不能让它把新视频的初始化卡住.
                 await _historyResolver.SaveHistoryAsync(Player.Position, Player.Duration, Richasy.MpvKernel.Core.Enums.MpvPlayerState.End, true)
-                    .WaitAsync(TimeSpan.FromSeconds(5));
+                    .WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "保存上一条播放历史失败或超时，继续初始化");
             }
+        }
+
+        // 历史保存期间可能已经换视频/换集（旧 attempt 被取消）：恢复后不能再碰
+        // _historyResolver / _sourceResolver / Player / Sources，否则会覆盖新代次状态.
+        if (IsStaleMediaAttempt(mediaGeneration, cancellationToken))
+        {
+            return;
         }
 
         // TODO: 创建历史记录处理器
@@ -987,6 +998,32 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 {
                     timedOutClient.ErrorOccurred -= OnClientErrorOccurred;
                     timedOutClient.CacheStateChanged -= OnClientCacheStateChanged;
+                }
+
+                // 隔离前先停旧 client：超时的内核可能晚些才把 loadfile 跑完，不先停的话
+                // 旧实例被隔离后还会继续解码/出声。跟正常释放一样先 Pause 再 Stop，
+                // 每次最多等 2 秒；超时也不阻塞隔离与后续重试.
+                if (timedOutClient is { IsDisposed: false })
+                {
+                    try
+                    {
+                        Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "isolate-pause-begin");
+                        await TryInvokeDetachedClientAsync(timedOutClient, c => c.PauseAsync(), nameof(MpvClient.PauseAsync)).WaitAsync(TimeSpan.FromSeconds(2));
+                    }
+                    catch (Exception ex)
+                    {
+                        Services.PlayerLifecycle.Log("isolate", $"PlayerVM#{LifecycleId}", $"pause before isolate skipped: {ex.GetType().Name}");
+                    }
+
+                    try
+                    {
+                        Services.PlayerLifecycle.Log("step", $"PlayerVM#{LifecycleId}", "isolate-stop-begin");
+                        await TryInvokeDetachedClientAsync(timedOutClient, c => c.StopAsync(), nameof(MpvClient.StopAsync)).WaitAsync(TimeSpan.FromSeconds(2));
+                    }
+                    catch (Exception ex)
+                    {
+                        Services.PlayerLifecycle.Log("isolate", $"PlayerVM#{LifecycleId}", $"stop before isolate skipped: {ex.GetType().Name}");
+                    }
                 }
 
                 Player = null;
