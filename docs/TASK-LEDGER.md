@@ -1548,3 +1548,6 @@ proc=1  ws=1823MB
 - 事件日志发现两次崩溃（Application Error 1000）：11:08:04 ucrtbase.dll 0xc0000409（7d0b724 版；dump 41144）；12:50:15 Microsoft.UI.Xaml.dll 0xc000027b（0a305dc 版；dump 29968）。dotnet-dump 读不到 stowed exception（pe 无托管异常），WinDbg winget 安装 403。栈定位：UI 线程在 Reactor VirtualList（LazyVStackElement<int> → ElementFactory<int>.GetElement → Reconciler.Mount → TextBlock..ctor → ComWrappers 锁）里崩；应用侧对应 Reactor/DanmakuPanel.cs 与 CommentPanel.cs。Reactor preview.18 的 ElementFactory/LazyStack/VirtualList 与 17 完全相同，升级不解决。13:29 之后的构建未再崩。
 - 3ca4a21：Reactor DanmakuPanel / CommentPanel 的 VirtualList 行构建与 key 取表加越界保护（越界返回 Empty()/占位 key），防集合在 realize 前变短时旧索引抛异常（对应 12:50 崩溃的可疑路径，防御性，未复现）。
 - 0685169 构建 15:23 起连续运行 20 分钟（至 15:43）无崩溃、0 条 [ERR]，Application Error 无新增；稳定性过 10 分钟线。
+- 2ede5ab：修两个失效测试工程（BizGpu.Tests 开 AllowUnsafeBlocks 修 CS0227；Notify.Tests 加 NativeDanmakuEngine 桩，t151 之后 link 编译不过）；10 个非 UI 测试工程全绿（Notify 151 断言）。
+- NuGet 漏洞审（dotnet list package --vulnerable --include-transitive，BiliCopilot.UI）：无易受攻击包。
+- 2026-12-18 收尾：master=2ede5ab 与 github/master 一致（无未推提交）；用户要求暂停目标。
