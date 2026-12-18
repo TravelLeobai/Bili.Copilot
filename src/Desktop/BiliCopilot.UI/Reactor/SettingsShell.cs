@@ -150,7 +150,7 @@ public sealed class SettingsShell : Component
                 () => { setSectionIndex(index); setLeafIndex(-1); }));
         }
 
-        var nav = ScrollView(VStack(2, [.. navItems]).Padding(8, 0, 8, 8))
+        var nav = ScrollView(VStack(8, [.. navItems]).Padding(8, 0, 8, 8))
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
         // 右侧内容：叶子控件宿主常驻（只切 Visibility），首页/分类页按需另建.
@@ -214,9 +214,10 @@ public sealed class SettingsShell : Component
             .SubtleButton()
             .HAlign(HorizontalAlignment.Stretch)
             .HorizontalContentAlignment(HorizontalAlignment.Left)
-            .Padding(12, 8, 12, 8);
+            .Padding(12, 0, 12, 0)
+            .MinHeight(40);
 
-        item = item.CornerRadius(6);
+        item = item.CornerRadius(4);
         if (selected)
         {
             item = item.Background(ResolveBrush("ControlFillColorSecondaryBrush"));
