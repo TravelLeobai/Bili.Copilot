@@ -331,10 +331,9 @@ pub struct BiliDanmakuEngine {
     blocked_colors: FastHashSet<u32>,
     max_duration_ms: u32,
     last_seek_ms: u32,
-    rolling_lanes: Vec<RollingLaneState>,
-    reverse_lanes: Vec<RollingLaneState>,
-    top_release_ms: Vec<u32>,
-    bottom_release_ms: Vec<u32>,
+    /// 全模式共用的轨道占用表（按「自顶向下」的轨道序号索引）。
+    /// 滚动 / 逆向滚动 / 顶部 / 底部弹幕都落在这里，同一 y 位置的轨道不会被两种模式同时占着.
+    lanes: Vec<RollingLaneState>,
 }
 
 impl Default for BiliDanmakuEngine {
@@ -352,10 +351,7 @@ impl BiliDanmakuEngine {
             blocked_colors: FastHashSet::default(),
             max_duration_ms: 0,
             last_seek_ms: 0,
-            rolling_lanes: Vec::new(),
-            reverse_lanes: Vec::new(),
-            top_release_ms: Vec::new(),
-            bottom_release_ms: Vec::new(),
+            lanes: Vec::new(),
         }
     }
 
@@ -363,10 +359,7 @@ impl BiliDanmakuEngine {
         self.store.clear();
         self.max_duration_ms = 0;
         self.last_seek_ms = 0;
-        self.rolling_lanes.clear();
-        self.reverse_lanes.clear();
-        self.top_release_ms.clear();
-        self.bottom_release_ms.clear();
+        self.lanes.clear();
     }
 
     /// 装载批量弹幕：按 `(start_ms, id, source_index)` 排序并在 20,000ms 滑动窗口内 O(n) 合并重复弹幕。
@@ -579,16 +572,11 @@ impl BiliDanmakuEngine {
         let top_lane_count = ((total_lanes as f32 * ratio.min(0.75)).ceil() as usize).clamp(1, total_lanes);
         let bottom_lane_count = ((total_lanes as f32 * 0.5).ceil() as usize).clamp(1, total_lanes);
 
-        self.rolling_lanes.clear();
-        self.rolling_lanes
-            .resize(rolling_lane_count, RollingLaneState::default());
-        self.reverse_lanes.clear();
-        self.reverse_lanes
-            .resize(rolling_lane_count, RollingLaneState::default());
-        self.top_release_ms.clear();
-        self.top_release_ms.resize(top_lane_count, 0);
-        self.bottom_release_ms.clear();
-        self.bottom_release_ms.resize(bottom_lane_count, 0);
+        // 全模式共用一张轨道占用表（长度 = 全屏可用轨道数）：
+        // 滚动/逆向只用 [0, rolling_lane_count)，顶部用 [0, top_lane_count)，
+        // 底部用末尾的 bottom_lane_count 条 —— 同一 y 的轨道因此会跨模式互相避让.
+        self.lanes.clear();
+        self.lanes.resize(total_lanes, RollingLaneState::default());
 
         let min_start = seek_ms.saturating_sub(self.max_duration_ms);
         let start_idx = self.store.start_ms.partition_point(|&s| s < min_start);
@@ -643,14 +631,10 @@ impl BiliDanmakuEngine {
                         / ((viewport_w + w) as f64))
                         .round() as u32;
 
-                    let lanes = if mode == MODE_ROLLING {
-                        &mut self.rolling_lanes
-                    } else {
-                        &mut self.reverse_lanes
-                    };
-
+                    // 滚动与逆向滚动共用同一份滚动轨道（同 y 的两条对向弹幕也会互相避让）.
                     let mut chosen: Option<usize> = None;
-                    for (lane_idx, lane) in lanes.iter().enumerate() {
+                    for lane_idx in 0..rolling_lane_count {
+                        let lane = self.lanes[lane_idx];
                         // 条件 1：前一条尾部已完全进入画布（含间距）；
                         // 条件 2：当前这条弹幕头到达对岸之前追不上前一条尾部。
                         if start_ms >= lane.tail_entered_ms
@@ -662,7 +646,7 @@ impl BiliDanmakuEngine {
                     }
 
                     if let Some(lane_idx) = chosen {
-                        lanes[lane_idx] = RollingLaneState {
+                        self.lanes[lane_idx] = RollingLaneState {
                             tail_entered_ms: start_ms.saturating_add(tail_enter_offset_ms),
                             exit_ms: end_ms,
                         };
@@ -676,15 +660,21 @@ impl BiliDanmakuEngine {
                     }
                 }
                 MODE_TOP => {
+                    // 顶部弹幕占「自顶向下」的 0..top_lane_count 号轨道，与滚动共用同一张占用表：
+                    // 只挑「上一条已完全离场（exit_ms <= start_ms）」的轨道 —— 否则滚动弹幕
+                    // 穿过这条轨道时会和固定在中途的顶部弹幕叠在一起.
                     let mut chosen = None;
-                    for (lane_idx, &release) in self.top_release_ms.iter().enumerate() {
-                        if release <= start_ms {
+                    for lane_idx in 0..top_lane_count.min(self.lanes.len()) {
+                        if self.lanes[lane_idx].exit_ms <= start_ms {
                             chosen = Some(lane_idx);
                             break;
                         }
                     }
                     if let Some(lane_idx) = chosen {
-                        self.top_release_ms[lane_idx] = end_ms;
+                        self.lanes[lane_idx] = RollingLaneState {
+                            tail_entered_ms: end_ms,
+                            exit_ms: end_ms,
+                        };
                         self.store.track_index[i] = lane_idx as i32;
                         assigned_count += 1;
                     } else {
@@ -692,15 +682,21 @@ impl BiliDanmakuEngine {
                     }
                 }
                 MODE_BOTTOM => {
+                    // 底部第 lane_idx 条（自底向上）对应自顶向下的 total_lanes-1-lane_idx 号轨道.
                     let mut chosen = None;
-                    for (lane_idx, &release) in self.bottom_release_ms.iter().enumerate() {
-                        if release <= start_ms {
+                    for lane_idx in 0..bottom_lane_count.min(self.lanes.len()) {
+                        let top_idx = self.lanes.len() - 1 - lane_idx;
+                        if self.lanes[top_idx].exit_ms <= start_ms {
                             chosen = Some(lane_idx);
                             break;
                         }
                     }
                     if let Some(lane_idx) = chosen {
-                        self.bottom_release_ms[lane_idx] = end_ms;
+                        let top_idx = self.lanes.len() - 1 - lane_idx;
+                        self.lanes[top_idx] = RollingLaneState {
+                            tail_entered_ms: end_ms,
+                            exit_ms: end_ms,
+                        };
                         self.store.track_index[i] = lane_idx as i32;
                         assigned_count += 1;
                     } else {
@@ -1479,6 +1475,54 @@ mod tests {
         assert_eq!(vis2, 3);
         assert_eq!(cmds[2].source_index, 2);
         assert_eq!(cmds[2].track_index, 0);
+
+        unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    #[test]
+    fn top_danmaku_blocks_rolling_lane_until_released() {
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1000.0,
+            viewport_height: 120.0,
+            rolling_area_ratio: 1.0,
+            rolling_speed: 6.0,
+            font_size_scale: 1.0,
+            text_opacity: 0.9,
+            lane_height: 30.0,
+            rolling_duration_ms: 8000,
+            static_duration_ms: 4000,
+            rolling_density: -1,
+            ..Default::default()
+        };
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_set_config(engine, &cfg, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+        }
+
+        let items = [
+            make_input(0, 1, 1000, MODE_TOP, 10, 100.0),     // 1000..5000 固定占 0 号轨道
+            make_input(1, 2, 1200, MODE_ROLLING, 11, 200.0), // 不能进 0 号轨道（会穿过顶部弹幕）→ 1 号
+        ];
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 1),
+                2
+            );
+        }
+
+        let mut cmds = vec![DanmakuRenderCommand::default(); 8];
+        let vis = unsafe {
+            bili_danmaku_engine_query_visible(engine, 1500, cmds.as_mut_ptr(), cmds.len())
+        };
+        assert_eq!(vis, 2);
+        assert_eq!(cmds[0].source_index, 0);
+        assert_eq!(cmds[0].track_index, 0);
+        assert_eq!(cmds[1].source_index, 1);
+        assert_eq!(cmds[1].track_index, 1);
 
         unsafe { bili_danmaku_engine_destroy(engine) };
     }
