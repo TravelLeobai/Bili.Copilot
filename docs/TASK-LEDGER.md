@@ -1537,3 +1537,12 @@ proc=1  ws=1823MB
   - 752a41d → 1b93764：弹幕排轨度量与字形度量统一（DanmakuTextMetrics；MeasureDanmakuBatch 与栅格位图同口径，样式变化重测整批）。
   - e523909 → 137330a：播放链路 P0/P1（QualityUnlockService 默认不转发身份；取源/内核分开 + 8s CTS 贯穿 + 普通源优先；超时隔离恢复（隔离实例上限 2）；speed 非正值归一 1.0）。
   - 两者均 Debug 全解构建 0 错误；未跑 Release/UIA。
+
+---
+
+## 2026-12-18 下午：回撤、审查修复与两次崩溃线索
+
+- 用户要求回撤画质解锁链路改动：5734e93 回撤「转发登录态」设置开关（c4f97a4）；ef8586b 把 QualityUnlockService.cs 整份恢复为 e523909 之前（86b4998）的版本——凭证转发/匿名 ui/注册请求/日志口径都回到旧行为；两处调用点改  承接 8s 预算。e523909 其余部分（预算 CTS、普通源优先、同片恢复、speed 归一、分段计时）保留。
+- 独立审查（011de5e..5734e93）无 blocker；已修（d9c9f0a → a8f1e6c、456cf69 → 0685169）：隔离 mpv 收口（隔离前 Pause/Stop、回收超时循环重试、DisposeAsync 有界等待）、SaveHistory 后换代检查、顶栏菜单与右键共用 CanShowContextMenu 守卫、_initCts 释放、_lastMeasuredStyle 成功后再记、弹幕可见缓冲双缓冲、共享 _initTask 等待语义、同代次递归重建保留已解析源。按用户要求未动 QualityUnlockService；视频暂停时 Reactor 画布不停（SyncCanvasRunning 注释写明是故意保帧），不算 bug。
+- Release 验证 0685169：部署注册 2.4.2.0 启动 BV1xNm2zGEAD —— 画质解锁恢复（ui 字段/mid、服务器登记 200、解锁成功 qn=120），resolve 5239ms、create-player 30ms、loadfile 28ms、first-frame 8460ms、first-position 8517ms；弹幕 fps 223–238、submit 53–75、draw p50 0.08–0.09ms；无 ERR。弹幕测试套件全 PASS（LoadBatch 3.40ms，1000×QueryVisible 2.40ms，avgVis 198.6）。
+- 事件日志发现两次崩溃（Application Error 1000）：11:08:04 ucrtbase.dll 0xc0000409（7d0b724 版；dump 41144）；12:50:15 Microsoft.UI.Xaml.dll 0xc000027b（0a305dc 版；dump 29968）。dotnet-dump 读不到 stowed exception（pe 无托管异常），WinDbg winget 安装 403。栈定位：UI 线程在 Reactor VirtualList（LazyVStackElement<int> → ElementFactory<int>.GetElement → Reconciler.Mount → TextBlock..ctor → ComWrappers 锁）里崩；应用侧对应 Reactor/DanmakuPanel.cs 与 CommentPanel.cs。Reactor preview.18 的 ElementFactory/LazyStack/VirtualList 与 17 完全相同，升级不解决。13:29 之后的构建未再崩。
