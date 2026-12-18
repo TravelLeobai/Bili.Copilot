@@ -33,9 +33,6 @@ public sealed class SettingsShell : Component
     /// <summary>已构造的设置控件缓存（按 leaf key），只增不回收.</summary>
     private readonly Dictionary<string, FrameworkElement> _controlCache = new(StringComparer.Ordinal);
 
-    /// <summary>已经打开过的叶子页 key（保持常驻挂载，切换只切 Visibility）.</summary>
-    private readonly HashSet<string> _openedLeaves = new(StringComparer.Ordinal);
-
     private BreadcrumbBar? _breadcrumb;
     private int _crumbCount;
     private Action<int>? _crumbClicked;
@@ -104,7 +101,6 @@ public sealed class SettingsShell : Component
     public override Element Render()
     {
         var (sectionIndex, setSectionIndex) = UseState(-1);
-        var (leafIndex, setLeafIndex) = UseState(-1);
         var (tick, setTick) = UseState(0);
         _ = tick;
 
@@ -120,69 +116,41 @@ public sealed class SettingsShell : Component
             Array.Empty<object>());
 
         // 面包屑点击：把 setter 存到字段里（点击回调在 Render 之外执行）.
+        // 只有两级：设置（首页总览）→ 分类，点「设置」回首页.
         _crumbClicked = index =>
         {
             if (index <= 0)
             {
                 setSectionIndex(-1);
-                setLeafIndex(-1);
-            }
-            else if (index == 1)
-            {
-                setLeafIndex(-1);
             }
         };
 
         var currentCategory = sectionIndex >= 0 && sectionIndex < _categories.Count ? _categories[sectionIndex] : null;
-        var currentLeaf = currentCategory is not null && leafIndex >= 0 && leafIndex < currentCategory.Leaves.Length
-            ? currentCategory.Leaves[leafIndex]
-            : null;
-
-        var crumbs = currentLeaf is not null
-            ? new[] { "设置", currentCategory!.Title, currentLeaf.Title }
-            : currentCategory is not null
-                ? new[] { "设置", currentCategory.Title }
-                : new[] { "设置" };
+        var crumbs = currentCategory is null
+            ? new[] { "设置" }
+            : new[] { "设置", currentCategory.Title };
         _crumbCount = crumbs.Length;
-
-        if (currentLeaf is not null)
-        {
-            _openedLeaves.Add(currentLeaf.Key);
-        }
 
         var breadcrumb = BuildBreadcrumb(crumbs);
 
         // 左侧分类栏（首页 + 各分类）.
         var navItems = new List<Element>
         {
-            BuildNavItem("首页", FluentIcons.Common.Symbol.Home, sectionIndex < 0, () => { setSectionIndex(-1); setLeafIndex(-1); }),
+            BuildNavItem("首页", FluentIcons.Common.Symbol.Home, sectionIndex < 0, () => setSectionIndex(-1)),
         };
         for (var i = 0; i < _categories.Count; i++)
         {
             var index = i;
             navItems.Add(BuildNavItem(_categories[i].Title, _categories[i].Icon, sectionIndex == i,
-                () => { setSectionIndex(index); setLeafIndex(-1); }));
+                () => setSectionIndex(index)));
         }
 
         var nav = ScrollView(VStack(8, [.. navItems]).Padding(8, 0, 8, 8))
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
-        // 右侧内容：叶子控件宿主常驻（只切 Visibility），首页/分类页按需另建.
-        var contentChildren = new List<Element>
-        {
-            BuildLeavesHost(currentLeaf),
-        };
-        if (currentLeaf is null)
-        {
-            contentChildren.Add(currentCategory is null
-                ? BuildOverview(i => { setSectionIndex(i); setLeafIndex(-1); })
-                : BuildCategoryPage(currentCategory, setLeafIndex));
-        }
-
-        var content = Grid(
-            columns: [GridSize.Star()],
-            rows: [GridSize.Star()],
-            [.. contentChildren]);
+        var content = currentCategory is null
+            ? BuildOverview(i => setSectionIndex(i))
+            : BuildCategoryContent(currentCategory);
 
         var body = Grid(
             columns: [GridSize.Px(228), GridSize.Star()],
@@ -245,7 +213,10 @@ public sealed class SettingsShell : Component
         item = item.CornerRadius(4);
         if (selected)
         {
-            item = item.Background(ResolveBrush("ControlFillColorSecondaryBrush"));
+            // 选中描边沿用收藏侧栏那一档（ItemContainerSelectionVisualBackground，粗 2）.
+            item = item
+                .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
+                .WithBorder(ResolveBrush("ItemContainerSelectionVisualBackground"), 2);
         }
 
         return item;
@@ -283,45 +254,25 @@ public sealed class SettingsShell : Component
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
     }
 
-    private static Element BuildCategoryPage(SettingCategory category, Action<int> openLeaf)
+    private Element BuildCategoryContent(SettingCategory category)
     {
-        var cards = new List<Element>();
-        for (var i = 0; i < category.Leaves.Length; i++)
+        var items = new List<Element>();
+        foreach (var leaf in category.Leaves)
         {
-            var index = i;
-            var leaf = category.Leaves[i];
-            cards.Add(BuildCard(leaf.Title, leaf.Description, category.Icon, () => openLeaf(index)));
-        }
-
-        return ScrollView(VStack(8, [.. cards]))
-            .Padding(16, 0, 16, 16)
-            .VerticalScrollMode(ScrollingScrollMode.Enabled);
-    }
-
-    private Element BuildLeavesHost(SettingLeaf? currentLeaf)
-    {
-        var cells = new List<Element>();
-        foreach (var category in _categories)
-        {
-            foreach (var leaf in category.Leaves)
+            if (leaf.Builder is not null)
             {
-                if (!_openedLeaves.Contains(leaf.Key))
-                {
-                    continue;
-                }
-
-                var isVisible = currentLeaf is not null && string.Equals(leaf.Key, currentLeaf.Key, StringComparison.Ordinal);
-                cells.Add(ScrollView(leaf.Builder is not null ? leaf.Builder() : Control(leaf))
-                    .Padding(16, 0, 16, 16)
-                    .VerticalScrollMode(ScrollingScrollMode.Enabled)
-                    .IsVisible(isVisible));
+                items.Add(leaf.Builder());
+            }
+            else
+            {
+                // 还没转成 Reactor 卡片的旧控件：缓存实例，换分类再回来时不重建.
+                items.Add(Control(leaf));
             }
         }
 
-        return Grid(
-            columns: [GridSize.Star()],
-            rows: [GridSize.Star()],
-            [.. cells]);
+        return ScrollView(VStack(8, [.. items]))
+            .Padding(16, 0, 16, 16)
+            .VerticalScrollMode(ScrollingScrollMode.Enabled);
     }
 
     private Element Control(SettingLeaf leaf)
