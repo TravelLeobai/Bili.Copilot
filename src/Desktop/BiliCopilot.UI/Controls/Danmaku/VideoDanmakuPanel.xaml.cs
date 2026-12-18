@@ -53,6 +53,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private NativeDanmakuCanvas? _nativeCanvas;
     private List<DanmakuItem> _nativeItems = [];
+    /// <summary>上一次回传给 Rust 的排轨度量所用样式（字体/缩放/粗体/描边；变了要重新测量整批）.</summary>
+    private DanmakuTextStyle? _lastMeasuredStyle;
     private DanmakuRenderCommand[] _nativeVisibleBuffer = new DanmakuRenderCommand[256];
 
     /// <summary>可见指令缓冲的扩容上限（同帧按需翻倍，到顶仍放不下才认栽并保留上一帧）.</summary>
@@ -747,6 +749,21 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         ResetSpeed();
         SyncNativeEngineConfig();
+
+        // 字体/字号缩放/粗体/描边变了：画布 SetStyle 已作废纹理，排轨度量也得跟着重算，
+        // 否则 Rust 仍用旧宽度排轨、画布按新样式栅格 —— 两边又对不上.
+        if (_nativeCanvas is not null && _nativeItems.Count > 0)
+        {
+            var currentStyle = DanmakuTextStyle.Normalize(
+                ViewModel.DanmakuFontSize,
+                ViewModel.DanmakuFontFamily,
+                ViewModel.IsDanmakuBold,
+                ViewModel.OutlineSize);
+            if (_lastMeasuredStyle != currentStyle)
+            {
+                SyncNativeEngineBatch(_nativeItems, _lastNativeProgressMs);
+            }
+        }
     }
 
     private void ResetSpeed()
@@ -1150,10 +1167,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 item.Text ?? string.Empty,
                 item.TextColor,
                 item.BaseFontSize,
-                null,
+                item.IsBold,
                 item.HasOutline,
                 item.HasBorder,
-                false);
+                item.KeepDefinedFontSize);
         }
 
         _nativeCanvas.SetItems(drawItems);
@@ -1178,10 +1195,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             return (widths, heights);
         }
 
-        var scale = (float)Math.Clamp(ViewModel.DanmakuFontSize, 0.5d, 3d);
-        var bold = ViewModel.IsDanmakuBold;
-        var family = string.IsNullOrWhiteSpace(ViewModel.DanmakuFontFamily) ? "Microsoft YaHei UI" : ViewModel.DanmakuFontFamily;
-        var formats = new Dictionary<(int Size, bool Bold), CanvasTextFormat>();
+        // 与画布 SetStyle / GetOrCreateSpriteLocked 完全同一份样式口径（限幅、默认字体族）.
+        var style = DanmakuTextStyle.Normalize(
+            ViewModel.DanmakuFontSize,
+            ViewModel.DanmakuFontFamily,
+            ViewModel.IsDanmakuBold,
+            ViewModel.OutlineSize);
+        _lastMeasuredStyle = style;
+        var formats = new Dictionary<(float Size, bool Bold), CanvasTextFormat>();
         try
         {
             var device = CanvasDevice.GetSharedDevice();
@@ -1194,25 +1215,25 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     continue;
                 }
 
-                var fontSize = (item.BaseFontSize > 0f ? item.BaseFontSize : 20f) * scale;
-                var key = ((int)MathF.Round(fontSize), bold);
+                // 实际字号 = 同 KeepDefinedFontSize 规则 + 不取整 + 下限 8（与栅格一致）；
+                // 粗体/描边也按单条覆盖 + 全局设置解析（与画布一致）.
+                var fontSize = DanmakuTextMeasurer.ResolveFontSize(style, item.BaseFontSize, item.KeepDefinedFontSize);
+                var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
+                var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
+                var key = (fontSize, bold);
                 if (!formats.TryGetValue(key, out var format))
                 {
-                    format = new CanvasTextFormat
-                    {
-                        FontFamily = family,
-                        FontSize = Math.Max(8, key.Item1),
-                        FontWeight = bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
-                        WordWrapping = CanvasWordWrapping.NoWrap,
-                        HorizontalAlignment = CanvasHorizontalAlignment.Left,
-                        VerticalAlignment = CanvasVerticalAlignment.Top,
-                    };
+                    format = DanmakuTextMeasurer.CreateTextFormat(style, fontSize, bold);
                     formats[key] = format;
                 }
 
-                using var layout = new CanvasTextLayout(device, text, format, 4096f, 0f);
-                widths[i] = (float)layout.LayoutBounds.Width + 4f;
-                heights[i] = (float)layout.LayoutBounds.Height + 2f;
+                // requestedWidth/Height 用 0（不撑成 4096 的布局盒），并取 LayoutBounds ∪ DrawBounds + 留边 —
+                // 与画布栅格出的位图尺寸逐像素一致.
+                using var layout = new CanvasTextLayout(device, text, format, 0f, 0f);
+                layout.WordWrapping = CanvasWordWrapping.NoWrap;
+                var metrics = DanmakuTextMeasurer.Measure(layout, outline);
+                widths[i] = metrics.Width;
+                heights[i] = metrics.Height;
             }
         }
         catch (Exception)
