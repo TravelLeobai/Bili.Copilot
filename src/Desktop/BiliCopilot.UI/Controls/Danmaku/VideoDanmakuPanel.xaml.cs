@@ -57,6 +57,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private DanmakuTextStyle? _lastMeasuredStyle;
     private DanmakuRenderCommand[] _nativeVisibleBuffer = new DanmakuRenderCommand[256];
 
+    /// <summary>
+    /// 上一有效帧的指令（交给 SetFrame 展示）. 查询成功时与 <see cref="_nativeVisibleBuffer"/> 交换：刚查好的
+    /// 缓冲转正当帧展示，旧展示缓冲留作下一帧的查询草稿 —— 零分配.
+    /// QueryVisible 失败（code != 0）时 Rust 可能已往查询草稿写了一半，但展示缓冲和计数都还是上一有效帧，
+    /// 不会出现「半新半旧的指令配旧 count」.
+    /// </summary>
+    private DanmakuRenderCommand[] _nativeFrameBuffer = new DanmakuRenderCommand[256];
+
     /// <summary>可见指令缓冲的扩容上限（同帧按需翻倍，到顶仍放不下才认栽并保留上一帧）.</summary>
     private const int MaxNativeVisibleBuffer = 8192;
     private uint _lastNativeProgressMs;
@@ -960,7 +968,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         var posMs = Convert.ToUInt32(pos * 1000);
         UpdateNativeDanmakuWindow(posMs);
-        _nativeCanvas?.SetFrame(_nativeVisibleBuffer, _lastNativeVisibleCount);
+        _nativeCanvas?.SetFrame(_nativeFrameBuffer, _lastNativeVisibleCount);
 
         // t117：原生画布在跑时，旧渲染器**不再 UpdateTime** —— 时间索引/轨道/碰撞只由 Rust 算一次.
         if (_nativeCanvas is null)
@@ -1282,10 +1290,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         if (code == 0)
         {
+            // 查询成功：把刚写好的查询缓冲转正为展示缓冲，旧展示缓冲留作下一帧的查询草稿（只换引用，不复制、不分配）.
+            // 失败时半覆盖只落在草稿上，动不到已转正的上一有效帧.
+            (_nativeFrameBuffer, _nativeVisibleBuffer) = (_nativeVisibleBuffer, _nativeFrameBuffer);
             _lastNativeVisibleCount = visibleCount;
         }
 
-        // 其它失败（引擎未就绪/异常）：保留上一有效帧的计数，不用空帧覆盖上一有效帧.
+        // 其它失败（引擎未就绪/异常/到顶仍容量不足）：QueryVisible 可能已把查询草稿写了一半，
+        // 但展示缓冲与计数都还停留在上一有效帧，直接保留，不用空帧覆盖上一有效帧.
 
         _nativeCanvas?.RecordUpdate(System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
     }

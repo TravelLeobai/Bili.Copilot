@@ -532,6 +532,17 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         && !_mpvInitFailed
         && Player is { IsWebEngine: false, Mpv: not null };
 
+    /// <summary>
+    /// 是否是同一代次内的 client 连带销毁后的递归重建（<see cref="_clientRebuildDepth"/> &gt; 0），且 resolver
+    /// 已经是本代次初始化用的那个实例. 此时跳过 resolver.Initialize：它会把已解析的 _playbackInfo /
+    /// _preResolvedSource 清掉，让同一代次平白多一次取源网络往返（与预取源缓存设计相悖）.
+    /// 不同代次（换视频/换集）或换了 resolver 实例时照旧重建.
+    /// </summary>
+    private bool IsSameGenerationResolverRebuild(MediaSourceResolverBase resolver, int mediaGeneration)
+        => _clientRebuildDepth > 0
+        && mediaGeneration == _mediaGeneration
+        && ReferenceEquals(_sourceResolver, resolver);
+
     private async Task InitializeCoreAsync(MediaSnapshot snapshot, bool reusePlayer, CancellationToken cancellationToken = default, int loadToken = 0, int mediaGeneration = 0)
     {
         // 同媒体超时后不再永久 fast-fail：上一次超时的实例已被隔离，重试会新建代次 + 独立 client.
@@ -672,7 +683,11 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                     var resolver = this.Get<VideoMediaSourceResolver>();
                     var connector = Connector as VideoConnectorViewModel;
                     resolver.WindowHandle = windowHandle;
-                    resolver.Initialize(_snapshot, connector._part, cancellationToken, mediaGeneration);
+                    if (!IsSameGenerationResolverRebuild(resolver, mediaGeneration))
+                    {
+                        resolver.Initialize(_snapshot, connector._part, cancellationToken, mediaGeneration);
+                    }
+
                     _sourceResolver = resolver;
                 }
                 break;
@@ -681,7 +696,11 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                     var resolver = this.Get<PgcMediaSourceResolver>();
                     var connector = Connector as PgcConnectorViewModel;
                     resolver.WindowHandle = windowHandle;
-                    resolver.Initialize(_snapshot, connector._episode, cancellationToken, mediaGeneration);
+                    if (!IsSameGenerationResolverRebuild(resolver, mediaGeneration))
+                    {
+                        resolver.Initialize(_snapshot, connector._episode, cancellationToken, mediaGeneration);
+                    }
+
                     _sourceResolver = resolver;
                 }
                 break;
