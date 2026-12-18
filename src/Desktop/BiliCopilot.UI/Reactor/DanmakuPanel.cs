@@ -54,6 +54,13 @@ public sealed class DanmakuPanel : ReactiveComponentBase
             items.Count,
             index =>
             {
+                // VirtualList 的 item 数（渲染时的 items.Count）与这里闭包用的 items 是同一个集合；
+                // 万一集合在 realize 前变短，旧索引会越界抛异常（XAML 里就是 stowed exception 0xc000027b）→ 给空元素.
+                if (index < 0 || index >= items.Count)
+                {
+                    return Empty();
+                }
+
                 var item = items[index];
                 var key = KeyOf(item);
                 // 间距照搬原来那层 ScrollView(VStack(...).Padding(12,4,12,12)) + 卡片 Margin(0,0,0,8)：
@@ -62,7 +69,7 @@ public sealed class DanmakuPanel : ReactiveComponentBase
                 // 修饰符必须落在 factory 返回的元素上，不能挂在 Memo 外层（否则缓存失效）.
                 return Memo(key, () => CreateCard(viewModel, item, Refresh, key).Margin(12, 4, 12, 8));
             },
-            index => KeyOf(items[index]),
+            index => index >= 0 && index < items.Count ? KeyOf(items[index]) : $"danmaku-out-{index}",
             estimatedItemHeight: 96,
             spacing: 0);
 

@@ -162,6 +162,12 @@ public sealed class CommentPanel : ReactiveComponentBase
                 replyItems.Count,
                 index =>
                 {
+                    // 越界保护：VirtualList 的 item 数是渲染时的计数，集合在 realize 前变短时旧索引不能直接取 .
+                    if (index < 0 || index >= replyItems.Count)
+                    {
+                        return Empty();
+                    }
+
                     var item = replyItems[index];
                     var key = index == 0 ? "detail-main" : $"reply-{index}-{item.Data.Id}";
 
@@ -171,7 +177,9 @@ public sealed class CommentPanel : ReactiveComponentBase
                     return Memo(key, () => CreateCard(item, null, false, key, refresh)
                         .Margin(12, index == 0 ? 14 : 4, 12, 4));
                 },
-                index => index == 0 ? "detail-main" : $"reply-{index}-{replyItems[index].Data.Id}",
+                index => index == 0 ? "detail-main"
+                    : index > 0 && index < replyItems.Count ? $"reply-{index}-{replyItems[index].Data.Id}"
+                    : $"reply-out-{index}",
                 estimatedItemHeight: 132,
                 spacing: 0,
                 onVisibleRangeChanged: (_, last) =>
@@ -270,14 +278,21 @@ public sealed class CommentPanel : ReactiveComponentBase
         // （滚动位置丢、头像重新解码）。前缀区分「置顶 / 普通」这两个位置，id 保证同一条评论
         // 在前后两次渲染里是同一个 key.
         string KeyOf(int index)
-            => index == 0 && viewModel.TopItem is not null
-                ? $"top-{listItems[index].Data.Data.Id}"
-                : $"c-{listItems[index].Data.Data.Id}";
+            => index < 0 || index >= listItems.Count ? $"c-out-{index}"
+                : index == 0 && viewModel.TopItem is not null
+                    ? $"top-{listItems[index].Data.Data.Id}"
+                    : $"c-{listItems[index].Data.Data.Id}";
 
         var list = VirtualList(
             listItems.Count,
             index =>
             {
+                // 越界保护（同 reply 列表）：集合在 realize 前变短时旧索引返回空元素，不抛异常.
+                if (index < 0 || index >= listItems.Count)
+                {
+                    return Empty();
+                }
+
                 var item = listItems[index];
 
                 // 第一张卡片的上边距 12：和顶栏上方"SelectorBar → 评论列表"那 14 的间距对齐
