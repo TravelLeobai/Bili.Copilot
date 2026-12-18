@@ -179,6 +179,7 @@ public sealed class SettingsShell : Component
 
         var searchBox = TextBox(query, q => setQuery(q ?? string.Empty), placeholderText: "搜索设置")
             .Padding(14, 2, 12, 6)
+            .Margin(16, -20, 0, 0)
             .AutomationName("搜索设置");
         var sidebar = Grid(
             columns: [GridSize.Star()],
