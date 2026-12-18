@@ -352,62 +352,106 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         cancellationToken.ThrowIfCancellationRequested();
         _mediaToken.ThrowIfCancellationRequested();
 
-        if (_initTask?.Task.IsCompleted == true)
+        while (true)
         {
-            return;
-        }
-
-        if (_initTask is not null)
-        {
-#pragma warning disable VSTHRD003 // Avoid awaiting foreign Tasks
-            await _initTask.Task;
-#pragma warning restore VSTHRD003 // Avoid awaiting foreign Tasks
-            return;
-        }
-
-        var generation = _mediaGeneration;
-        // 覆盖前先取消并释放旧的（上一次失败/取消后残留的）初始化 token 源，避免浅层泄漏.
-        if (_initCts is not null)
-        {
-            await _initCts.CancelAsync();
-            _initCts.Dispose();
-            _initCts = null;
-        }
-
-        var task = new TaskCompletionSource<bool>();
-        _initTask = task;
-        _initCts = CancellationTokenSource.CreateLinkedTokenSource(_mediaToken);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_initCts.Token, cancellationToken);
-        try
-        {
-            var cid = _episode.GetExtensionIfNotNull<long>(EpisodeExtensionDataId.Cid);
-            var seasonType = _episode.GetExtensionIfNotNull<string>(EpisodeExtensionDataId.SeasonType);
-            var info = await playerService.GetPgcPlayDetailAsync(cid.ToString(), _episode.Identifier.Id, seasonType).WaitAsync(linked.Token);
-            if (generation != _mediaGeneration || linked.IsCancellationRequested)
+            if (_playbackInfo is not null)
             {
-                task.TrySetCanceled(linked.Token);
-                _initTask = null;
-                throw new OperationCanceledException("媒体代次已变化，丢弃迟到的播放信息.", linked.Token);
+                return;
             }
 
-            _playbackInfo = info;
-        }
-        catch (OperationCanceledException)
-        {
-            task.TrySetCanceled();
-            _initTask = null;
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, $"获取 {_episode.Identifier.Title} 播放信息失败");
-            var error = new InvalidOperationException("获取 Dash 播放信息失败.");
-            task.TrySetException(error);
-            _initTask = null;
-            throw error;
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            _mediaToken.ThrowIfCancellationRequested();
+            var generation = _mediaGeneration;
 
-        task.TrySetResult(true);
+            if (_initTask is not null)
+            {
+                // 并发等待：只等共享初始化结束，不把共享任务的取消当成自己的取消.
+                // 用**自己的** token 等待：自己预算到期才抛自己的取消；首调用方的预算 token 取消只会让
+                // 共享任务 Canceled，这里按「与自己无关」重试（代次已变则丢弃）.
+#pragma warning disable VSTHRD003 // Avoid awaiting foreign Tasks
+                var shared = _initTask.Task;
+#pragma warning restore VSTHRD003 // Avoid awaiting foreign Tasks
+                try
+                {
+                    await shared.WaitAsync(cancellationToken);
+                    // 共享初始化成功或失败（_playbackInfo 仍为 null = 可读失败）都直接返回；
+                    // 不再把首调用方/共享任务的异常抛给等待者.
+                    return;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    if (generation != _mediaGeneration)
+                    {
+                        throw new OperationCanceledException("媒体代次已变化，丢弃迟到的播放信息.");
+                    }
+
+                    _mediaToken.ThrowIfCancellationRequested();
+                    continue;
+                }
+            }
+
+            // 覆盖前先取消并释放旧的（上一次失败/取消后残留的）初始化 token 源，避免浅层泄漏.
+            if (_initCts is not null)
+            {
+                await _initCts.CancelAsync();
+                _initCts.Dispose();
+                _initCts = null;
+            }
+
+            var task = new TaskCompletionSource<bool>();
+            _initTask = task;
+            _initCts = CancellationTokenSource.CreateLinkedTokenSource(_mediaToken);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_initCts.Token, cancellationToken);
+            try
+            {
+                var cid = _episode.GetExtensionIfNotNull<long>(EpisodeExtensionDataId.Cid);
+                var seasonType = _episode.GetExtensionIfNotNull<string>(EpisodeExtensionDataId.SeasonType);
+                var info = await playerService.GetPgcPlayDetailAsync(cid.ToString(), _episode.Identifier.Id, seasonType).WaitAsync(linked.Token);
+                if (generation != _mediaGeneration || linked.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException("媒体代次已变化，丢弃迟到的播放信息.", linked.Token);
+                }
+
+                _playbackInfo = info;
+            }
+            catch (OperationCanceledException)
+            {
+                // 只清自己那一份共享任务/CTS 引用：可能已经被换代/新的初始化覆盖，不能把别人的清掉.
+                if (ReferenceEquals(_initTask, task))
+                {
+                    _initTask = null;
+                }
+
+                task.TrySetCanceled();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, $"获取 {_episode.Identifier.Title} 播放信息失败");
+                if (ReferenceEquals(_initTask, task))
+                {
+                    _initTask = null;
+                }
+
+                // 失败用 false 结束共享任务（不是异常）：并发等待者 await 得到 false 后直接返回可读失败，
+                // 同时恢复 e523909 之前的「失败返回、不抛异常」语义，GetSourcesAsync 不会炸.
+                task.TrySetResult(false);
+                return;
+            }
+
+            if (ReferenceEquals(_initTask, task))
+            {
+                _initTask = null;
+            }
+
+            task.TrySetResult(true);
+            return;
+        }
     }
 
     private async Task<(string? video, string? audio)> GetPlayUrlsAsync(CancellationToken cancellationToken, bool forceNormal, int generation)
