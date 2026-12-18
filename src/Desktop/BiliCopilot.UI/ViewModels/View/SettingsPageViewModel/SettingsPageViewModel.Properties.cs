@@ -125,6 +125,9 @@ public sealed partial class SettingsPageViewModel
     public partial bool QualityUnlockEnabled { get; set; }
 
     [ObservableProperty]
+    public partial bool QualityUnlockSendCookie { get; set; }
+
+    [ObservableProperty]
     public partial UnlockQualityPreference UnlockQualityPreference { get; set; } = UnlockQualityPreference.AutoHighest;
 
 
