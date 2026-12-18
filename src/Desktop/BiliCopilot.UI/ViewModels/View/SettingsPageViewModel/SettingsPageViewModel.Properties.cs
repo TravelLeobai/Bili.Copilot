@@ -69,9 +69,6 @@ public sealed partial class SettingsPageViewModel
     public partial MTCBehavior MTCBehavior { get; set; }
 
     [ObservableProperty]
-    public partial bool PlayerSpeedEnhancement { get; set; }
-
-    [ObservableProperty]
     public partial bool GlobalPlayerSpeed { get; set; }
 
     [ObservableProperty]
@@ -79,12 +76,6 @@ public sealed partial class SettingsPageViewModel
 
     [ObservableProperty]
     public partial string Copyright { get; set; }
-
-    [ObservableProperty]
-    public partial bool IsCopyScreenshot { get; set; }
-
-    [ObservableProperty]
-    public partial bool IsOpenScreenshotFile { get; set; }
 
     [ObservableProperty]
     public partial bool HideWhenCloseWindow { get; set; }
@@ -415,9 +406,6 @@ public sealed partial class SettingsPageViewModel
 
     [ObservableProperty]
     public partial List<MTCBehavior> MTCBehaviorCollection { get; set; }
-
-    [ObservableProperty]
-    public partial bool UseWebPlayerWhenLive { get; set; }
 
     [ObservableProperty]
     public partial bool ShowSearchRecommend { get; set; }

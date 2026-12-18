@@ -56,9 +56,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         IsAutoPlayNextRecommendVideo = SettingsToolkit.ReadLocalSetting(SettingNames.AutoPlayNextRecommendVideo, false);
         PlayNextWithoutTip = SettingsToolkit.ReadLocalSetting(SettingNames.PlayNextWithoutTip, false);
         EndWithPlaylist = SettingsToolkit.ReadLocalSetting(SettingNames.EndWithPlaylist, true);
-        IsCopyScreenshot = SettingsToolkit.ReadLocalSetting(SettingNames.CopyAfterScreenshot, true);
-        IsOpenScreenshotFile = SettingsToolkit.ReadLocalSetting(SettingNames.OpenAfterScreenshot, true);
-        PlayerSpeedEnhancement = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedEnhancement, false);
         GlobalPlayerSpeed = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedShare, true);
         DanmakuJumpEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpEnabled, true);
         DanmakuJumpAutoSkip = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpAutoSkip, false);
@@ -197,7 +194,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
         OpenFolderAfterDownload = SettingsToolkit.ReadLocalSetting(SettingNames.OpenFolderAfterDownload, true);
         DownloadWithDanmaku = SettingsToolkit.ReadLocalSetting(SettingNames.DownloadWithDanmaku, false);
-        UseWebPlayerWhenLive = SettingsToolkit.ReadLocalSetting(SettingNames.UseWebPlayerWhenLive, false);
         ShowSearchRecommend = SettingsToolkit.ReadLocalSetting(SettingNames.ShowSearchRecommend, false);
         RestoreInvalidFavoriteVideos = SettingsToolkit.ReadLocalSetting(SettingNames.RestoreInvalidFavoriteVideos, InvalidFavoriteRestoreService.DefaultRestoreEnabled);
 
@@ -576,15 +572,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         SettingsToolkit.WriteLocalSetting(SettingNames.PreferDecode, value);
         CheckMpvConfigVisible();
     }
-
-    partial void OnIsCopyScreenshotChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.CopyAfterScreenshot, value);
-
-    partial void OnIsOpenScreenshotFileChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.OpenAfterScreenshot, value);
-
-    partial void OnPlayerSpeedEnhancementChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.IsPlayerSpeedEnhancement, value);
 
     partial void OnGlobalPlayerSpeedChanged(bool value)
     {
@@ -977,9 +964,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnIsAIStreamingResponseChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.IsAIStreamingResponse, value);
-
-    partial void OnUseWebPlayerWhenLiveChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.UseWebPlayerWhenLive, value);
 
     partial void OnShowSearchRecommendChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.ShowSearchRecommend, value);
