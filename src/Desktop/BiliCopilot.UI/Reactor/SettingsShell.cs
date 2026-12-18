@@ -28,6 +28,7 @@ namespace BiliCopilot.UI.Reactor;
 public sealed class SettingsShell : Component
 {
     private readonly List<SettingCategory> _categories;
+    private readonly SettingsPageViewModel _viewModel;
 
     /// <summary>已构造的设置控件缓存（按 leaf key），只增不回收.</summary>
     private readonly Dictionary<string, FrameworkElement> _controlCache = new(StringComparer.Ordinal);
@@ -45,55 +46,55 @@ public sealed class SettingsShell : Component
     /// <param name="viewModel">设置页视图模型.</param>
     public SettingsShell(SettingsPageViewModel viewModel)
     {
-        _ = viewModel;
+        _viewModel = viewModel;
         _categories =
         [
-            new("appearance", "外观与布局", "Color",
+            new("appearance", "外观与布局", FluentIcons.Common.Symbol.Color,
                 [
-                    new("settings-ThemeSettingControl", "主题与背景", "应用主题与亚克力背景", () => new ThemeSettingControl()),
-                    new("settings-LayoutSettingSection", "动态卡片布局", "动态视频卡片密度与已看标记", () => new LayoutSettingSection()),
-                    new("settings-ScrollSettingControl", "滚动", "列表滚动加速", () => new ScrollSettingControl()),
+                    new("settings-theme", "主题与背景", "应用主题与亚克力背景", null, () => SettingsCards.ThemePage(_viewModel)),
+                    new("settings-layout", "动态卡片布局", "动态视频卡片密度与已看标记", null, () => SettingsCards.LayoutPage(_viewModel)),
+                    new("settings-scroll", "滚动", "列表滚动加速", null, () => SettingsCards.ScrollPage(_viewModel)),
                 ]),
-            new("navigation", "导航与窗口", "Window",
+            new("navigation", "导航与窗口", FluentIcons.Common.Symbol.Window,
                 [
-                    new("settings-NavigationSettingControl", "导航栏", "侧边导航与顶栏可见项", () => new NavigationSettingControl()),
-                    new("settings-CloseBehaviorSettingControl", "关闭行为", "关闭窗口时的行为", () => new CloseBehaviorSettingControl()),
+                    new("settings-navigation", "导航栏", "侧边导航与顶栏可见项", null, () => SettingsCards.NavigationPage(_viewModel)),
+                    new("settings-close-behavior", "关闭行为", "关闭窗口时的行为", null, () => SettingsCards.CloseBehaviorPage(_viewModel)),
                 ]),
-            new("player", "播放器", "Play",
+            new("player", "播放器", FluentIcons.Common.Symbol.Play,
                 [
-                    new("settings-PlayerControlSettingControl", "播放控制", "编码偏好、快进快退与倍速", () => new PlayerControlSettingControl()),
-                    new("settings-PlayerBehaviorSettingControl", "播放行为", "解码、画质与自动连播", () => new PlayerBehaviorSettingControl()),
+                    new("settings-player-control", "播放控制", "编码偏好、快进快退与倍速", null, () => SettingsCards.PlayerControlPage(_viewModel)),
+                    new("settings-player-behavior", "播放行为", "解码、画质与自动连播", null, () => SettingsCards.PlayerBehaviorPage(_viewModel)),
                     new("settings-MpvExtraSettingControl", "MPV 进阶", "渲染设备、音频与缓存参数", () => new MpvExtraSettingControl()),
-                    new("settings-ScreenshotSettingControl", "截图", "截图目录与截图后行为", () => new ScreenshotSettingControl()),
+                    new("settings-screenshot", "截图", "截图目录与截图后行为", null, () => SettingsCards.ScreenshotPage(_viewModel)),
                 ]),
-            new("network", "网络与画质", "Globe",
+            new("network", "网络与画质", FluentIcons.Common.Symbol.Globe,
                 [
-                    new("settings-QualityUnlockSettingControl", "画质解锁", "画质偏好与解锁服务器", () => new QualityUnlockSettingControl()),
+                    new("settings-quality-unlock", "画质解锁", "画质偏好与解锁服务器", null, () => SettingsCards.QualityUnlockPage(_viewModel)),
                     new("settings-ProxySettingControl", "播放代理与加速", "代理、CDN 替换与预取", () => new ProxySettingControl()),
                 ]),
-            new("automation", "自动化", "History",
+            new("automation", "自动化", FluentIcons.Common.Symbol.History,
                 [
                     new("settings-AdSkipSettingControl", "空降助手", "跳过片头、弹幕跳转与广告分析", () => new AdSkipSettingControl()),
                 ]),
-            new("storage", "下载与缓存", "Download",
+            new("storage", "下载与缓存", FluentIcons.Common.Symbol.ArrowDownload,
                 [
-                    new("settings-DownloadSettingControl", "下载", "下载目录、弹幕与外部下载器", () => new DownloadSettingControl()),
-                    new("settings-CacheSettingControl", "缓存", "图像缓存", () => new CacheSettingControl()),
+                    new("settings-download", "下载", "下载目录、弹幕与外部下载器", null, () => SettingsCards.DownloadPage(_viewModel)),
+                    new("settings-cache", "缓存", "图像缓存", null, () => SettingsCards.CachePage(_viewModel)),
                 ]),
-            new("notify", "通知与搜索", "Alert",
+            new("notify", "通知与搜索", FluentIcons.Common.Symbol.Alert,
                 [
                     new("settings-NotificationSettingControl", "通知", "动态、直播、回复与后台通知", () => new NotificationSettingControl()),
-                    new("settings-SearchRecommendSettingSection", "搜索", "搜索页推荐显示", () => new SearchRecommendSettingSection()),
+                    new("settings-search", "搜索", "搜索页推荐显示", null, () => SettingsCards.SearchPage(_viewModel)),
                 ]),
-            new("ai", "AI 平台", "Robot",
+            new("ai", "AI 平台", FluentIcons.Common.Symbol.BotSparkle,
                 [
-                    new("settings-AIResponseSettingControl", "AI 响应", "流式响应开关", () => new AIResponseSettingControl()),
-                    new("settings-PromptTemplateSettingControl", "提示词模板", "自定义各场景提示词", () => new PromptTemplateSettingControl()),
+                    new("settings-ai-response", "AI 响应", "流式响应开关", null, () => SettingsCards.AiResponsePage(_viewModel)),
+                    new("settings-prompt-template", "提示词模板", "自定义各场景提示词", null, () => SettingsCards.PromptTemplatePage(_viewModel)),
                 ]),
-            new("system", "系统与关于", "Info",
+            new("system", "系统与关于", FluentIcons.Common.Symbol.Info,
                 [
                     new("settings-LoggerSettingControl", "日志", "日志模块与日志级别", () => new LoggerSettingControl()),
-                    new("settings-InvalidFavoriteRestoreSettingSection", "失效收藏恢复", "恢复失效的收藏视频", () => new InvalidFavoriteRestoreSettingSection()),
+                    new("settings-invalid-favorite", "失效收藏恢复", "恢复失效的收藏视频", null, () => SettingsCards.InvalidFavoriteRestorePage(_viewModel)),
                     new("settings-AboutSettingControl", "关于", "版本与项目信息", () => new AboutSettingControl()),
                 ]),
         ];
@@ -104,6 +105,19 @@ public sealed class SettingsShell : Component
     {
         var (sectionIndex, setSectionIndex) = UseState(-1);
         var (leafIndex, setLeafIndex) = UseState(-1);
+        var (tick, setTick) = UseState(0);
+        _ = tick;
+
+        // Reactor 版卡片的可见性/选项依赖 VM 属性（比如画质解锁开着时隐藏「画质偏好」），
+        // VM 一改就整页重渲染一次（设置页属性都是低频，不做白名单）.
+        UseEffect(
+            () =>
+            {
+                void OnVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => setTick(tick + 1);
+                _viewModel.PropertyChanged += OnVmChanged;
+                return () => _viewModel.PropertyChanged -= OnVmChanged;
+            },
+            Array.Empty<object>());
 
         // 面包屑点击：把 setter 存到字段里（点击回调在 Render 之外执行）.
         _crumbClicked = index =>
@@ -141,7 +155,7 @@ public sealed class SettingsShell : Component
         // 左侧分类栏（首页 + 各分类）.
         var navItems = new List<Element>
         {
-            BuildNavItem("首页", "Home", sectionIndex < 0, () => { setSectionIndex(-1); setLeafIndex(-1); }),
+            BuildNavItem("首页", FluentIcons.Common.Symbol.Home, sectionIndex < 0, () => { setSectionIndex(-1); setLeafIndex(-1); }),
         };
         for (var i = 0; i < _categories.Count; i++)
         {
@@ -207,9 +221,10 @@ public sealed class SettingsShell : Component
         }
     }
 
-    private static Element BuildNavItem(string title, string icon, bool selected, Action onClick)
+    private static Element BuildNavItem(string title, FluentIcons.Common.Symbol icon, bool selected, Action onClick)
     {
-        var item = Button(HStack(10, Icon(icon), TextBlock(title).FontSize(14)), onClick)
+        var iconElement = new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { });
+        var item = Button(HStack(10, iconElement, TextBlock(title).FontSize(14)), onClick)
             .AutomationName(title)
             .SubtleButton()
             .HAlign(HorizontalAlignment.Stretch)
@@ -226,11 +241,11 @@ public sealed class SettingsShell : Component
         return item;
     }
 
-    private static Element BuildCard(string title, string description, string icon, Action onClick)
+    private static Element BuildCard(string title, string description, FluentIcons.Common.Symbol icon, Action onClick)
         => Button(
                 HStack(
                     12,
-                    Icon(icon),
+                    new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { }),
                     VStack(2,
                         TextBlock(title).FontSize(14).SemiBold(),
                         TextBlock(description).FontSize(12).Opacity(0.7))),
@@ -286,7 +301,7 @@ public sealed class SettingsShell : Component
                 }
 
                 var isVisible = currentLeaf is not null && string.Equals(leaf.Key, currentLeaf.Key, StringComparison.Ordinal);
-                cells.Add(ScrollView(Control(leaf))
+                cells.Add(ScrollView(leaf.Builder is not null ? leaf.Builder() : Control(leaf))
                     .Padding(16, 0, 16, 16)
                     .VerticalScrollMode(ScrollingScrollMode.Enabled)
                     .IsVisible(isVisible));
@@ -309,7 +324,7 @@ public sealed class SettingsShell : Component
     {
         if (!_controlCache.TryGetValue(leaf.Key, out var control))
         {
-            control = leaf.Factory();
+            control = leaf.Factory!();
             _controlCache[leaf.Key] = control;
         }
 
@@ -322,8 +337,8 @@ public sealed class SettingsShell : Component
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
     /// <summary>子页：对应一个设置控件.</summary>
-    private sealed record SettingLeaf(string Key, string Title, string Description, Func<FrameworkElement> Factory);
+    private sealed record SettingLeaf(string Key, string Title, string Description, Func<FrameworkElement>? Factory, Func<Element>? Builder = null);
 
     /// <summary>分类：一组子页.</summary>
-    private sealed record SettingCategory(string Key, string Title, string Icon, SettingLeaf[] Leaves);
+    private sealed record SettingCategory(string Key, string Title, FluentIcons.Common.Symbol Icon, SettingLeaf[] Leaves);
 }

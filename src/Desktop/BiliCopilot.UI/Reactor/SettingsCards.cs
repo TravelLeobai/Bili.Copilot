@@ -1,0 +1,393 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Toolkits;
+using BiliCopilot.UI.ViewModels.View;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using static Microsoft.UI.Reactor.Factories;
+
+namespace BiliCopilot.UI.Reactor;
+
+/// <summary>
+/// Reactor 版设置卡片（一张卡只改一项设置）.
+/// </summary>
+internal static class SettingsCards
+{
+    private static string L(StringNames name) => ResourceToolkit.GetLocalizedString(name);
+
+    private static Brush Brush(string key)
+        => Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush
+            ? brush
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+    private static Element Card(FluentIcons.Common.Symbol icon, string title, string description, Element control)
+        => Grid(
+                columns: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+                rows: [GridSize.Auto],
+                new XamlHostElement(
+                        () => new FluentIcons.WinUI.SymbolIcon { Symbol = icon },
+                        _ => { })
+                    .Grid(row: 0, column: 0)
+                    .VAlign(VerticalAlignment.Center)
+                    .Margin(0, 0, 16, 0),
+                VStack(
+                        2,
+                        TextBlock(title).FontSize(14).SemiBold(),
+                        TextBlock(description).FontSize(12).Opacity(0.72))
+                    .Grid(row: 0, column: 1)
+                    .VAlign(VerticalAlignment.Center)
+                    .Margin(0, 0, 12, 0),
+                control.Grid(row: 0, column: 2).VAlign(VerticalAlignment.Center))
+            .Padding(16, 12, 16, 12)
+            .CornerRadius(6)
+            .Background(Brush("CardBackgroundFillColorDefaultBrush"));
+
+    private static Element Toggle(FluentIcons.Common.Symbol icon, string title, string description, bool isOn, Action<bool> onChanged)
+        => Card(icon, title, description, ToggleSwitch(isOn, onChanged).VAlign(VerticalAlignment.Center));
+
+    private static Element Choice(FluentIcons.Common.Symbol icon, string title, string description, string[] options, int selectedIndex, Action<int> onSelected)
+        => Card(icon, title, description, ComboBox(options, selectedIndex, onSelected).MinWidth(180));
+
+    // ---------- 外观与布局 ----------
+
+    public static Element ThemePage(SettingsPageViewModel vm)
+    {
+        var themeIndex = vm.AppTheme switch
+        {
+            ElementTheme.Light => 0,
+            ElementTheme.Dark => 1,
+            _ => 2,
+        };
+        return VStack(
+            8,
+            Card(
+                FluentIcons.Common.Symbol.Color,
+                L(StringNames.AppTheme),
+                L(StringNames.AppThemeDescription),
+                RadioButtons(
+                    [L(StringNames.LightTheme), L(StringNames.DarkTheme), L(StringNames.SystemDefault)],
+                    themeIndex,
+                    i => vm.AppTheme = i switch
+                    {
+                        0 => ElementTheme.Light,
+                        1 => ElementTheme.Dark,
+                        _ => ElementTheme.Default,
+                    })),
+            Toggle(
+                FluentIcons.Common.Symbol.ImageAltText,
+                "亚克力背景",
+                "使用系统亚克力材质作为窗口背景，可透出桌面内容",
+                vm.IsAcrylicBackdropEnabled,
+                v => vm.IsAcrylicBackdropEnabled = v));
+    }
+
+    public static Element LayoutPage(SettingsPageViewModel vm)
+    {
+        var styles = vm.MomentVideoOpenedMarkStyleCollection;
+        var labels = styles.Select(MarkLabel).ToArray();
+        var styleIndex = Math.Max(0, styles.IndexOf(vm.MomentVideoOpenedMarkStyle));
+        return VStack(
+            8,
+            Choice(
+                FluentIcons.Common.Symbol.Grid,
+                L(StringNames.MomentVideoLayoutDensity),
+                L(StringNames.MomentVideoLayoutDensityDescription),
+                [
+                    L(StringNames.MomentVideoLayoutDefault),
+                    L(StringNames.MomentVideoLayoutRelaxed1),
+                    L(StringNames.MomentVideoLayoutRelaxed2),
+                    L(StringNames.MomentVideoLayoutRelaxed3),
+                    L(StringNames.MomentVideoLayoutRelaxed4),
+                ],
+                vm.MomentVideoLayoutPreset,
+                i => vm.MomentVideoLayoutPreset = i),
+            Choice(
+                FluentIcons.Common.Symbol.CheckmarkCircle,
+                L(StringNames.MomentVideoOpenedMark),
+                L(StringNames.MomentVideoOpenedMarkDescription),
+                labels,
+                styleIndex,
+                idx =>
+                {
+                    if (idx >= 0 && idx < styles.Count)
+                    {
+                        vm.MomentVideoOpenedMarkStyle = styles[idx];
+                    }
+                }));
+    }
+
+    public static Element ScrollPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(
+                FluentIcons.Common.Symbol.ArrowSort,
+                L(StringNames.ScrollAccelerate),
+                L(StringNames.ScrollAccelerateDescription),
+                vm.ScrollAccelerate,
+                v => vm.ScrollAccelerate = v));
+
+    private static string MarkLabel(MomentVideoOpenedMarkStyle style) => style switch
+    {
+        MomentVideoOpenedMarkStyle.None => L(StringNames.MomentVideoOpenedMarkNone),
+        MomentVideoOpenedMarkStyle.AccentBorder => L(StringNames.MomentVideoOpenedMarkBorder),
+        MomentVideoOpenedMarkStyle.Badge => L(StringNames.MomentVideoOpenedMarkBadge),
+        MomentVideoOpenedMarkStyle.Dimmed => L(StringNames.MomentVideoOpenedMarkDimmed),
+        MomentVideoOpenedMarkStyle.RainbowBorder => L(StringNames.MomentVideoOpenedMarkRainbow),
+        _ => string.Empty,
+    };
+
+    // ---------- 导航与窗口 ----------
+
+    public static Element NavigationPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.Navigation, L(StringNames.TopNavVisibility), L(StringNames.TopNavVisibilityDescription), vm.IsTopNavShown, v => vm.IsTopNavShown = v),
+            Toggle(FluentIcons.Common.Symbol.Search, L(StringNames.Search), L(StringNames.Search), vm.IsSearchHomeNavVisible, v => vm.IsSearchHomeNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.Fire, L(StringNames.Popular), L(StringNames.Popular), vm.IsPopularNavVisible, v => vm.IsPopularNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.Feed, L(StringNames.DynamicFeed), L(StringNames.DynamicFeed), vm.IsMomentNavVisible, v => vm.IsMomentNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.Video, L(StringNames.Video), L(StringNames.Video), vm.IsVideoNavVisible, v => vm.IsVideoNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.Live, L(StringNames.Live), L(StringNames.Live), vm.IsLiveNavVisible, v => vm.IsLiveNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.ShoppingBag, L(StringNames.Anime), L(StringNames.Anime), vm.IsAnimeNavVisible, v => vm.IsAnimeNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.MoviesAndTv, L(StringNames.Cinema), L(StringNames.Cinema), vm.IsCinemaNavVisible, v => vm.IsCinemaNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.Document, L(StringNames.Article), L(StringNames.Article), vm.IsArticleNavVisible, v => vm.IsArticleNavVisible = v));
+
+    public static Element CloseBehaviorPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.Dismiss, L(StringNames.HideWhenClose), L(StringNames.HideWhenCloseDescription), vm.HideWhenCloseWindow, v => vm.HideWhenCloseWindow = v));
+
+    // ---------- 播放器 ----------
+
+    public static Element PlayerControlPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Choice(
+                FluentIcons.Common.Symbol.VideoClip,
+                L(StringNames.PreferCodec),
+                L(StringNames.PreferCodecDescription),
+                vm.PreferCodecCollection.Select(CodecLabel).ToArray(),
+                Math.Max(0, vm.PreferCodecCollection.IndexOf(vm.PreferCodec)),
+                i =>
+                {
+                    if (i >= 0 && i < vm.PreferCodecCollection.Count)
+                    {
+                        vm.PreferCodec = vm.PreferCodecCollection[i];
+                    }
+                }),
+            Card(
+                FluentIcons.Common.Symbol.FastForward,
+                L(StringNames.StepForwardSeconds),
+                L(StringNames.StepForwardSecondsDescription),
+                NumberBox(vm.StepForwardSecond, v => vm.StepForwardSecond = (int)Math.Round(v)).MinWidth(120).AutomationName(L(StringNames.StepForwardSeconds))),
+            Card(
+                FluentIcons.Common.Symbol.Previous,
+                L(StringNames.StepBackwardSeconds),
+                L(StringNames.StepBackwardSecondsDescription),
+                NumberBox(vm.StepBackwardSecond, v => vm.StepBackwardSecond = (int)Math.Round(v)).MinWidth(120).AutomationName(L(StringNames.StepBackwardSeconds))),
+            Card(
+                FluentIcons.Common.Symbol.TopSpeed,
+                L(StringNames.TemporaryPlaybackRate),
+                L(StringNames.TemporaryPlaybackRateDescription),
+                Slider(vm.TempPlaybackRate, 1.1, 4.0, v => vm.TempPlaybackRate = Math.Round(v, 1)).MinWidth(180)),
+            Toggle(FluentIcons.Common.Symbol.TopSpeed, L(StringNames.GlobalPlaybackRate), L(StringNames.GlobalPlaybackRateDescription), vm.GlobalPlayerSpeed, v => vm.GlobalPlayerSpeed = v),
+            Toggle(FluentIcons.Common.Symbol.LayoutColumnTwo, L(StringNames.BottomProgressVisible), L(StringNames.BottomProgressVisibleDescription), vm.BottomProgressVisible, v => vm.BottomProgressVisible = v));
+
+    public static Element PlayerBehaviorPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.EyeOff, L(StringNames.HideMainWindowOnPlay), L(StringNames.HideMainWindowOnPlayDescription), vm.HideMainWindowOnPlay, v => vm.HideMainWindowOnPlay = v),
+            Toggle(FluentIcons.Common.Symbol.DockRow, L(StringNames.UseIntegrationBehavior), L(StringNames.UseIntegrationBehaviorDescription), vm.UseIntegrationWhenSinglePlayWindow, v => vm.UseIntegrationWhenSinglePlayWindow = v)
+                .IsVisible(vm.HideMainWindowOnPlay),
+            Choice(
+                FluentIcons.Common.Symbol.Video,
+                L(StringNames.PreferDecode),
+                L(StringNames.PreferDecodeDescription),
+                vm.PreferDecodeCollection.Select(DecodeLabel).ToArray(),
+                Math.Max(0, vm.PreferDecodeCollection.IndexOf(vm.PreferDecode)),
+                i =>
+                {
+                    if (i >= 0 && i < vm.PreferDecodeCollection.Count)
+                    {
+                        vm.PreferDecode = vm.PreferDecodeCollection[i];
+                    }
+                }),
+            Card(
+                FluentIcons.Common.Symbol.Edit,
+                L(StringNames.CustomMpvConfig),
+                L(StringNames.CustomMpvConfigDescription),
+                Button("打开", () => vm.OpenMpvConfigInEditorCommand.Execute(null)))
+                .IsVisible(vm.IsMpvCustomOptionVisible),
+            Choice(
+                FluentIcons.Common.Symbol.Hd,
+                L(StringNames.PreferQuality),
+                "仅在关闭画质解锁时生效；开着画质解锁时以画质解锁里的「画质偏好」为准",
+                vm.PreferQualityCollection.Select(QualityLabel).ToArray(),
+                Math.Max(0, vm.PreferQualityCollection.IndexOf(vm.PreferQuality)),
+                i =>
+                {
+                    if (i >= 0 && i < vm.PreferQualityCollection.Count)
+                    {
+                        vm.PreferQuality = vm.PreferQualityCollection[i];
+                    }
+                })
+                .IsVisible(!vm.QualityUnlockEnabled),
+            Choice(
+                FluentIcons.Common.Symbol.FullScreenMaximize,
+                L(StringNames.DefaultPlayerDisplayMode),
+                string.Empty,
+                vm.PlayerDisplayModeCollection.Select(DisplayModeLabel).ToArray(),
+                Math.Max(0, vm.PlayerDisplayModeCollection.IndexOf(vm.DefaultPlayerDisplayMode)),
+                i =>
+                {
+                    if (i >= 0 && i < vm.PlayerDisplayModeCollection.Count)
+                    {
+                        vm.DefaultPlayerDisplayMode = vm.PlayerDisplayModeCollection[i];
+                    }
+                }),
+            Toggle(FluentIcons.Common.Symbol.Next, L(StringNames.PlayNextWithoutTip), L(StringNames.PlayNextWithoutTipDescription), vm.PlayNextWithoutTip, v => vm.PlayNextWithoutTip = v),
+            Toggle(FluentIcons.Common.Symbol.Next, L(StringNames.AutoNextRelatedVideo), L(StringNames.AutoNextRelatedVideoDescription), vm.IsAutoPlayNextRecommendVideo, v => vm.IsAutoPlayNextRecommendVideo = v),
+            Toggle(FluentIcons.Common.Symbol.Stop, L(StringNames.StopWhenEndOfPlaylist), L(StringNames.StopWhenEndOfPlaylistDescription), vm.EndWithPlaylist, v => vm.EndWithPlaylist = v),
+            Toggle(FluentIcons.Common.Symbol.Filter, L(StringNames.NoP2P), L(StringNames.NoP2PDescription), vm.NoP2P, v => vm.NoP2P = v),
+            Toggle(FluentIcons.Common.Symbol.Globe, "使用网页播放器", "改用 WebView2 网页播放器播放（参考 BiliLite 的 Shaka/Mpegts 方案）。网页模式不支持着色器、超分辨率与 mpv 字幕", vm.PreferWebEngine, v => vm.PreferWebEngine = v),
+            Toggle(FluentIcons.Common.Symbol.Add, "播放失败自动回落", "mpv 初始化或播放失败时，自动切到网页播放器（Shaka）并从当前进度继续", vm.AutoFallbackToWeb, v => vm.AutoFallbackToWeb = v),
+            Toggle(FluentIcons.Common.Symbol.PresenceBlocked, "屏蔽低等级用户的评论与弹幕", "等级低于 3 的用户发的评论与直播弹幕不再显示。等级未知的内容不受影响；点播弹幕接口不返回发送者等级，暂不受此开关控制", vm.BlockLowLevelUsers, v => vm.BlockLowLevelUsers = v));
+
+    private static string CodecLabel(PreferCodecType codec) => codec switch
+    {
+        PreferCodecType.H265 => L(StringNames.H265),
+        PreferCodecType.H264 => L(StringNames.H264),
+        PreferCodecType.Av1 => L(StringNames.Av1),
+        _ => string.Empty,
+    };
+
+    private static string DecodeLabel(PreferDecodeType decode) => decode switch
+    {
+        PreferDecodeType.Auto => L(StringNames.Automatic),
+        PreferDecodeType.D3D11 => L(StringNames.D3D11Decode),
+        PreferDecodeType.NVDEC => L(StringNames.NVDECDecode),
+        PreferDecodeType.Vulkan => L(StringNames.VulkanDecode),
+        PreferDecodeType.Custom => L(StringNames.Custom),
+        PreferDecodeType.Software => L(StringNames.SoftwareDecode),
+        PreferDecodeType.D3D12 => L(StringNames.D3D12Decode),
+        _ => string.Empty,
+    };
+
+    private static string QualityLabel(PreferQualityType quality) => quality switch
+    {
+        PreferQualityType.HD => L(StringNames.HDFirst),
+        PreferQualityType.High => L(StringNames.PreferHighQuality),
+        PreferQualityType.UHD => L(StringNames.UHDFirst),
+        _ => L(StringNames.Automatic),
+    };
+
+    private static string DisplayModeLabel(PlayerDisplayMode mode) => mode switch
+    {
+        PlayerDisplayMode.Default => L(StringNames.Default),
+        PlayerDisplayMode.FullScreen => L(StringNames.FullScreenMode),
+        PlayerDisplayMode.CompactOverlay => L(StringNames.CompactOverlayMode),
+        _ => string.Empty,
+    };
+
+    // ---------- 截图 / 搜索 / 失效收藏 / AI / 缓存 / 下载 ----------
+
+    public static Element ScreenshotPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Card(
+                FluentIcons.Common.Symbol.FolderOpen,
+                L(StringNames.ScreenshotFolder),
+                vm.ScreenshotFolderPath ?? string.Empty,
+                Button("选择文件夹", () => vm.PickScreenshotFolderCommand.Execute(null))),
+            Choice(
+                FluentIcons.Common.Symbol.Screenshot,
+                L(StringNames.ScreenshotPostBehavior),
+                L(StringNames.ScreenshotPostBehaviorDescription),
+                [L(StringNames.Unset), L(StringNames.CopyImage), L(StringNames.OpenImage)],
+                (int)vm.ScreenshotAction,
+                i => vm.ScreenshotAction = (ScreenshotAction)i));
+
+    public static Element SearchPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.Search, L(StringNames.ShowSearchRecommend), L(StringNames.ShowSearchRecommendDescription), vm.ShowSearchRecommend, v => vm.ShowSearchRecommend = v));
+
+    public static Element InvalidFavoriteRestorePage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.Star, L(StringNames.RestoreInvalidFavoriteVideos), L(StringNames.RestoreInvalidFavoriteVideosDescription), vm.RestoreInvalidFavoriteVideos, v => vm.RestoreInvalidFavoriteVideos = v));
+
+    public static Element AiResponsePage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.Chat, L(StringNames.UseStreamResponse), L(StringNames.UseStreamResponseDescription), vm.IsAIStreamingResponse, v => vm.IsAIStreamingResponse = v));
+
+    public static Element CachePage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Card(
+                FluentIcons.Common.Symbol.Image,
+                L(StringNames.ImageCache),
+                vm.TotalImageCacheSize,
+                Button("清理缓存", () => vm.ClearCacheCommand.Execute(null))));
+
+    public static Element DownloadPage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Card(
+                FluentIcons.Common.Symbol.Folder,
+                L(StringNames.DefaultDownloadFolder),
+                vm.DefaultDownloadPath ?? string.Empty,
+                HStack(8,
+                    Button("选择", () => vm.ChooseDownloadFolderCommand.Execute(null)),
+                    Button("打开", () => vm.OpenDownloadFolderCommand.Execute(null)))),
+            Toggle(FluentIcons.Common.Symbol.ArrowDownload, L(StringNames.DownloadWithDanmaku), string.Empty, vm.DownloadWithDanmaku, v => vm.DownloadWithDanmaku = v),
+            Toggle(FluentIcons.Common.Symbol.Document, L(StringNames.SkipAISubtitle), string.Empty, vm.FilterAISubtitle, v => vm.FilterAISubtitle = v),
+            Toggle(FluentIcons.Common.Symbol.OpenFolder, L(StringNames.OpenFolderWhenDownloaded), string.Empty, vm.OpenFolderAfterDownload, v => vm.OpenFolderAfterDownload = v),
+            Toggle(FluentIcons.Common.Symbol.Link, L(StringNames.UseExternalBBDown), L(StringNames.UseExternalBBDownDescription), vm.UseExternalBBDown, v => vm.UseExternalBBDown = v),
+            Toggle(FluentIcons.Common.Symbol.Copy, L(StringNames.CopyCommandWhenDownload), L(StringNames.CopyCommandWhenDownloadDescription), vm.OnlyCopyCommandWhenDownload, v => vm.OnlyCopyCommandWhenDownload = v)
+                .IsVisible(vm.UseExternalBBDown),
+            Toggle(FluentIcons.Common.Symbol.ContactCard, L(StringNames.GenCommandWithoutCredential), L(StringNames.GenCommandWithoutCredentialDescription), vm.WithoutCredentialWhenGenDownloadCommand, v => vm.WithoutCredentialWhenGenDownloadCommand = v)
+                .IsVisible(vm.UseExternalBBDown));
+
+    public static Element PromptTemplatePage(SettingsPageViewModel vm)
+        => VStack(
+            8,
+            Card(FluentIcons.Common.Symbol.Document, L(StringNames.VideoSummarize), L(StringNames.CustomVideoSummarizeDescription), Button("编辑", () => vm.EditVideoSummarizeCommand.Execute(null))),
+            Card(FluentIcons.Common.Symbol.Document, L(StringNames.VideoEvaluation), L(StringNames.CustomVideoEvaluationDescription), Button("编辑", () => vm.EditVideoEvaluationCommand.Execute(null))),
+            Card(FluentIcons.Common.Symbol.Document, L(StringNames.ArticleSummarize), L(StringNames.CustomArticleSummarizeDescription), Button("编辑", () => vm.EditArticleSummarizeCommand.Execute(null))),
+            Card(FluentIcons.Common.Symbol.Document, L(StringNames.ArticleEvaluation), L(StringNames.CustomArticleEvaluationDescription), Button("编辑", () => vm.EditArticleEvaluationCommand.Execute(null))));
+
+    public static Element QualityUnlockPage(SettingsPageViewModel vm)
+    {
+        var prefs = vm.UnlockQualityPreferenceCollection;
+        return VStack(
+            8,
+            Toggle(FluentIcons.Common.Symbol.ArrowTrending, "启用画质解锁", "关闭后所有请求都直接走 B 站官方接口", vm.QualityUnlockEnabled, v => vm.QualityUnlockEnabled = v),
+            Choice(
+                FluentIcons.Common.Symbol.Hd,
+                "画质偏好",
+                "解锁时要哪一档：自动最高，或 1080P 60 帧（没有 60 帧时退 1080P 高码率）",
+                prefs.Select(UnlockPrefLabel).ToArray(),
+                Math.Max(0, prefs.IndexOf(vm.UnlockQualityPreference)),
+                i =>
+                {
+                    if (i >= 0 && i < prefs.Count)
+                    {
+                        vm.UnlockQualityPreference = prefs[i];
+                    }
+                })
+                .IsVisible(vm.QualityUnlockEnabled),
+            Card(FluentIcons.Common.Symbol.Server, "解析服务器", "油猴脚本里的 box.home，可手改；每天会自动从上游同步一次", TextBox(vm.QualityUnlockServer, s => vm.QualityUnlockServer = s).MinWidth(240).AutomationName("解析服务器"))
+                .IsVisible(vm.QualityUnlockEnabled),
+            Card(FluentIcons.Common.Symbol.Globe, "上游主页", "上游主页，assets/home.txt 与用户脚本都从这里取", TextBox(vm.QualityUnlockHomePage, s => vm.QualityUnlockHomePage = s).MinWidth(240).AutomationName("上游主页"))
+                .IsVisible(vm.QualityUnlockEnabled),
+            Card(FluentIcons.Common.Symbol.ArrowSync, "同步状态", vm.QualityUnlockStatusText, Button("同步", () => vm.SyncQualityUnlockCommand.Execute(null))));
+    }
+
+    private static string UnlockPrefLabel(UnlockQualityPreference preference)
+        => preference == UnlockQualityPreference.FullHd60 ? "1080P 60 帧优先（无 60 帧时退高码率）" : "自动选择最高画质";
+}
