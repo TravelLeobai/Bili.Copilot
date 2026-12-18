@@ -101,6 +101,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         DashScopeKey = SettingsToolkit.ReadLocalSetting(SettingNames.DashScopeKey, string.Empty);
         DashScopeModel = SettingsToolkit.ReadLocalSetting(SettingNames.DashScopeModel, "paraformer-v2");
         QualityUnlockEnabled = Services.QualityUnlockService.IsEnabled;
+        QualityUnlockSendCookie = Services.QualityUnlockService.AllowCredentialForward;
         UnlockQualityPreferenceCollection = [.. Enum.GetValues<UnlockQualityPreference>()];
         UnlockQualityPreference = Services.QualityUnlockService.Preference;
         QualityUnlockServer = Services.QualityUnlockService.Server;
@@ -1095,6 +1096,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnQualityUnlockEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockEnabled, value);
+
+    partial void OnQualityUnlockSendCookieChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockSendCookie, value);
 
     partial void OnUnlockQualityPreferenceChanged(UnlockQualityPreference value)
     {
