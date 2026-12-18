@@ -1533,4 +1533,7 @@ proc=1  ws=1823MB
 - 0a305dc：图集源矩形按 DIP 取（不再乘 dpi/96；150% 下字形只剩 2/3 且取错邻块）；EnsureAtlasLocked 补清页 LRU 表。4008819 补 docs/danmaku.md。
 - 86b4998：合并 perf/rife-fp16 实验文档。
 - 2026-12-18 分支清理：GitHub 23 支中 13 支已等价合入、8 支内容已被 master 取代、1 支文档分支合并；22 个远端分支已删，只剩 master。
-- 进行中（子 agent，worktree 独立）：playback P0/P1（普通源优先 / 预算 CTS / 超时后同片恢复 / 凭证不转发 / speed=0）、弹幕排轨度量与字形度量统一。
+- 2026-12-18 两个子 agent 已交付并合入：
+  - 752a41d → 1b93764：弹幕排轨度量与字形度量统一（DanmakuTextMetrics；MeasureDanmakuBatch 与栅格位图同口径，样式变化重测整批）。
+  - e523909 → 137330a：播放链路 P0/P1（QualityUnlockService 默认不转发身份；取源/内核分开 + 8s CTS 贯穿 + 普通源优先；超时隔离恢复（隔离实例上限 2）；speed 非正值归一 1.0）。
+  - 两者均 Debug 全解构建 0 错误；未跑 Release/UIA。
