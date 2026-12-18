@@ -30,14 +30,6 @@
                 </base:SettingsCard.HeaderIcon>
                 <ToggleSwitch IsOn="{x:Bind ViewModel.QualityUnlockEnabled, Mode=TwoWay}" />
             </base:SettingsCard>
-            <base:SettingsCard Description="开启后会把本机登录 Cookie / CSRF 发给上面配置的解析服务器，画质解锁需要它；默认关闭，关闭时解锁不可用、普通播放不受影响。" Header="转发登录态">
-                <base:SettingsCard.HeaderIcon>
-                    <ic:SymbolIcon Symbol="LockClosed" />
-                </base:SettingsCard.HeaderIcon>
-                <ToggleSwitch
-                    IsEnabled="{x:Bind ViewModel.QualityUnlockEnabled, Mode=OneWay}"
-                    IsOn="{x:Bind ViewModel.QualityUnlockSendCookie, Mode=TwoWay}" />
-            </base:SettingsCard>
             <base:SettingsCard Description="解锁时要哪一档：自动最高，或 1080P 60 帧（没有 60 帧时退 1080P 高码率）" Header="画质偏好">
                 <base:SettingsCard.HeaderIcon>
                     <ic:SymbolIcon Symbol="TopSpeed" />
