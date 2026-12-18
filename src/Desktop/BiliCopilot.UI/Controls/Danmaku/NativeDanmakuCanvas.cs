@@ -223,6 +223,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>上一次记绘制异常的时间（<see cref="Environment.TickCount64"/>），用于日志节流.</summary>
     private long _lastDrawErrorTick;
 
+    /// <summary>是否已打过一行「绘制会话用什么单位」的诊断（首帧一次）.</summary>
+    private bool _loggedDrawSession;
+
     /// <summary>
     /// 一条弹幕文字对应的纹理缓存项.
     /// </summary>
@@ -678,6 +681,10 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
 
         _atlases.Clear();
+        // 页列表清空了，两个并行列表也必须一起清：否则它们的长度和 _atlases 对不上，
+        // 后面 _atlasPageLastUsed[page] 会按旧下标读写（越界/串页），LRU 选页全乱.
+        _atlasPageLastUsed.Clear();
+        _atlasPageLastSeq.Clear();
         _atlasScale = scale;
         // 页尺寸直接按 DIP 给（不是像素）：CanvasRenderTarget(creator, w, h, dpi) 的 w/h 是 DIP，
         // 像素 = DIP × dpi/96。之前写成 2048/scale，等于把页缩成 2048 像素（2.25× 下只有 910 DIP），
@@ -803,6 +810,17 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     {
         var startedAt = Stopwatch.GetTimestamp();
         var drawn = 0;
+        if (!_loggedDrawSession && sender is CanvasDrawingSession session)
+        {
+            _loggedDrawSession = true;
+            // 图集源矩形按 DIP（UnitMode=DIPS）；真机上 units=pixels 时上面的换算就不对了，留一行证词.
+            Serilog.Log.Information(
+                "DANMAKU | draw-session units={Units} dpi={Dpi} atlas-scale={Scale}",
+                session.Units,
+                dpi,
+                _atlasScale);
+        }
+
         try
         {
             DrawCore(sender, dpi, args, ref drawn);
@@ -1147,11 +1165,15 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 session.DrawImage(raster.Target, new Rect(slotX, slotY, raster.Width, raster.Height));
             }
 
-            var scale = _atlasScale;
             var sprite = new SpriteEntry
             {
                 Page = pageIndex,
-                Source = new Rect(slotX * scale, slotY * scale, raster.Width * scale, raster.Height * scale),
+                // Win2D CanvasSpriteBatch.DrawFromSpriteSheet 的源矩形是 DIP 不是像素：它取 device context 的
+                // UnitMode（默认 DIPS），DIPS 时按「位置 DIP → bitmap.Dpi」换算（DipsToPixels，Win2D 源码
+                // CanvasSpriteBatch.cpp MakeSourceRect）。这里 slotX/slotY/raster.Width/Height 本来就是 DIP，
+                // 再乘 _atlasScale（dpi/96=1.5）就是源区起点 ×2.25 px、尺寸 ×1.5 —— 字被压成 2/3 并取到邻块.
+                // 探针实测（CanvasRenderTarget dpi=144，源矩形 0..100 DIP 正好取到 DIP 0..100 的内容）.
+                Source = new Rect(slotX, slotY, raster.Width, raster.Height),
                 InkX = raster.InkX,
                 InkY = raster.InkY,
                 Outline = raster.Outline,
