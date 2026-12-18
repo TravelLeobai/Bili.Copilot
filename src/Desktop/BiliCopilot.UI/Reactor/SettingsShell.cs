@@ -201,7 +201,16 @@ public sealed class SettingsShell : Component
     {
         if (_breadcrumb is null)
         {
-            var bar = new BreadcrumbBar();
+            var bar = new BreadcrumbBar
+            {
+                Height = 56,
+                Padding = new Thickness(16, 0, 16, 0),
+            };
+
+            // 与动态/消息/直播页的顶栏同一套字号：Title 18 / SemiBold（见 MomentHeader.xaml）.
+            bar.Resources["BreadcrumbBarItemThemeFontSize"] = 18d;
+            bar.Resources["BreadcrumbBarItemFontWeight"] = Microsoft.UI.Text.FontWeights.SemiBold;
+            bar.Resources["BreadcrumbBarChevronFontSize"] = 14d;
             bar.ItemClicked += OnBreadcrumbItemClicked;
             _breadcrumb = bar;
         }
@@ -210,7 +219,7 @@ public sealed class SettingsShell : Component
         _breadcrumb.ItemsSource = crumbs;
         return new XamlHostElement(() => _breadcrumb, _ => { })
             .WithKey("settings-breadcrumb")
-            .Padding(16, 10, 16, 6);
+            .VAlign(VerticalAlignment.Center);
     }
 
     private void OnBreadcrumbItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
