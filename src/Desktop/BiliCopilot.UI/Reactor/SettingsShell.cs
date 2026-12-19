@@ -92,7 +92,7 @@ public sealed class SettingsShell : Component
                 ]),
             new("ad-skip", "空降助手", FluentIcons.Common.Symbol.History,
                 [
-                    new("settings-AdSkipSettingControl", "空降助手", "跳过片头、弹幕跳转与广告分析", () => new AdSkipSettingControl()),
+                    new("settings-ad-skip", "空降助手", "跳过片头、弹幕跳转与广告分析", null, () => SettingsCards.AdSkipPage(_viewModel)),
                 ]),
             new("download", "下载", FluentIcons.Common.Symbol.ArrowDownload,
                 [
