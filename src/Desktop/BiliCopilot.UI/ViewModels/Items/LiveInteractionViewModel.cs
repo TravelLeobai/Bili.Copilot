@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Services.Live;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI;
 using Microsoft.UI.Xaml.Media;
@@ -193,7 +194,7 @@ public sealed partial class LiveInteractionViewModel : ObservableObject
     private static bool TryParseColor(string hex, out Windows.UI.Color color)
     {
         color = Colors.Transparent;
-        var value = hex.TrimStart('#');
+        var value = hex.AsSpan().TrimStart('#');
         if (value.Length != 6)
         {
             return false;
@@ -201,9 +202,9 @@ public sealed partial class LiveInteractionViewModel : ObservableObject
 
         try
         {
-            var r = Convert.ToByte(value[..2], 16);
-            var g = Convert.ToByte(value.Substring(2, 2), 16);
-            var b = Convert.ToByte(value.Substring(4, 2), 16);
+            var r = byte.Parse(value[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var g = byte.Parse(value.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            var b = byte.Parse(value.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
             color = Windows.UI.Color.FromArgb(255, r, g, b);
             return true;
         }
