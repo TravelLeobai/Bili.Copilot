@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Frozen;
 using System.Net.Http.Headers;
 
 namespace BiliCopilot.UI.Services.Sponsor;
@@ -21,7 +22,7 @@ public static class SponsorRequestGuard
     /// <summary>
     /// 请求里允许出现的头（白名单）：其余一律视为「可能带凭据」.
     /// </summary>
-    private static readonly HashSet<string> AllowedHeaders = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly FrozenSet<string> AllowedHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Accept",
         "User-Agent",
@@ -31,7 +32,7 @@ public static class SponsorRequestGuard
         "Cache-Control",
         "If-None-Match",
         "Host",
-    };
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 造一个 GET 请求（只带 UA 与 Accept）.
