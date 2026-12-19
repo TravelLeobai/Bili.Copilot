@@ -1561,3 +1561,12 @@ proc=1  ws=1823MB
 - WS-C：AppViewModel / MainWindow 的插值日志改 LoggerMessage 源生成（\1b7a9b5\、\31021a3\）；NativeDanmakuCanvas 帧交换锁改 System.Threading.Lock（\2fc2a96\）
 - WS-A（部分）：MpvSurfaceService 4 个 blittable user32 P/Invoke 改 LibraryImport（\77d08b2\）；EnumChildWindows / GetClassName 按原注释保留 DllImport
 - 仍待做：WS-A 其余（Rust 常驻引擎、SafeHandle、GeneratedComInterface、Rust SIMD）、WS-B 其余（Channels、Pipelines、Span/Memory、CollectionsMarshal）、WS-C 其余（ObjectPool、TimeProvider）、WS-D、WS-E、WS-F、WS-H 集成验收
+
+## 2026-12-19 晚间
+
+- Codex 批次一（c70904e）：设置项真实生效（EndWithPlaylist 写入、默认窗口模式回退旧 PlayerPresenterMode、缓存文件夹选目录/清除命令）、托盘 TryPrepareTray + AppWindow.Closing 隐藏、CommandDanmakuService 注入 TimeProvider、QualityUnlockService 备用匿名服务 bilihelper.cv（仅 bilivideo 域名）+ 超时。
+- Codex 批次二（a6da9f1）：SettingsCards 搜索间距/折叠（CardStack、命中卡片 Margin 8）、XAML 样式精简、CommentPanel/DanmakuPanel/MainShell/MomentWaterfall/SearchShell/SearchStateViews 等 Reactor 面板口径修正。
+- 设置卡片无障碍（53be88c）：Toggle/Choice 补 AutomationName(标题)（UIA 里 ToggleSwitch 是 ControlType.Button + ClassName=ToggleSwitch，没名字定位不到）。
+- 播放（60d3e2a）与直播（b82fe4c）的可播性修复：本机 IPv6 不通，PlayUrlOptimizer 探活拒掉有 AAAA 的 CDN 主机；GlobalDependencies 反射把 BiliKernel BiliHttpClient._client 换成强制 IPv4 的 HttpClient（否则直播/动态/消息 30s 超时）。
+- README 重写（5fdcc1d）：功能清单、技术栈、仓库结构、构建/部署/测试、IPv6 与 UIA 踩坑、边界与致谢。
+- 逐卡 UIA 翻转校验仍未完成（下半段侧栏分类被滚动遮住点不到，需先 ScrollIntoView）。
