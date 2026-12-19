@@ -269,7 +269,7 @@ public sealed partial class AppViewModel : ViewModelBase
 
             if (!File.Exists(servicePath))
             {
-                this.Get<ILogger<AppViewModel>>().LogWarning($"BiliCopilot.Visor not found at: {servicePath}");
+                LogVisorNotFound(this.Get<ILogger<AppViewModel>>(), servicePath);
                 return;
             }
 
@@ -331,7 +331,7 @@ public sealed partial class AppViewModel : ViewModelBase
             }
             else
             {
-                this.Get<ILogger<AppViewModel>>().LogWarning($"Failed to initialize Visor: {response?.Message}");
+                LogVisorInitFailed(this.Get<ILogger<AppViewModel>>(), response?.Message);
             }
         }
         catch (Exception ex)
@@ -353,11 +353,11 @@ public sealed partial class AppViewModel : ViewModelBase
 
             if (response?.Success == true)
             {
-                this.Get<ILogger<AppViewModel>>().LogInformation($"Visor scroll accelerate {(enabled ? "enabled" : "disabled")}.");
+                LogVisorScrollAccelerate(this.Get<ILogger<AppViewModel>>(), enabled ? "enabled" : "disabled");
             }
             else
             {
-                this.Get<ILogger<AppViewModel>>().LogWarning($"Failed to update Visor scroll accelerate: {response?.Message}");
+                LogVisorScrollAccelerateFailed(this.Get<ILogger<AppViewModel>>(), response?.Message);
             }
         }
         catch (Exception ex)
@@ -443,6 +443,16 @@ public sealed partial class AppViewModel : ViewModelBase
             }
         });
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "BiliCopilot.Visor not found at: {ServicePath}")]
+    private static partial void LogVisorNotFound(ILogger logger, string servicePath);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to initialize Visor: {Message}")]
+    private static partial void LogVisorInitFailed(ILogger logger, string? message);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Visor scroll accelerate {State}.")]
+    private static partial void LogVisorScrollAccelerate(ILogger logger, string state);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to update Visor scroll accelerate: {Message}")]
+    private static partial void LogVisorScrollAccelerateFailed(ILogger logger, string? message);
 }
-
-
