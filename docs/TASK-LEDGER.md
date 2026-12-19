@@ -1570,3 +1570,15 @@ proc=1  ws=1823MB
 - 播放（60d3e2a）与直播（b82fe4c）的可播性修复：本机 IPv6 不通，PlayUrlOptimizer 探活拒掉有 AAAA 的 CDN 主机；GlobalDependencies 反射把 BiliKernel BiliHttpClient._client 换成强制 IPv4 的 HttpClient（否则直播/动态/消息 30s 超时）。
 - README 重写（5fdcc1d）：功能清单、技术栈、仓库结构、构建/部署/测试、IPv6 与 UIA 踩坑、边界与致谢。
 - 逐卡 UIA 翻转校验仍未完成（下半段侧栏分类被滚动遮住点不到，需先 ScrollIntoView）。
+
+## 2026-12-19 深夜：任务清单调整 + .NET 11 SIMD 探针结果
+
+- **砍掉**：WS-F（ReadyToRun 实验）、WS-D 的 D3D12 评估。
+- **新增任务**：.NET 11 SIMD 全面挖掘 + Reactor.Advanced 深度应用（优先用于 240FPS 播放器/弹幕架构）。范围：Vector<T> / Vector128 / Vector256 / Vector512（硬件支持时）、System.Runtime.Intrinsics（Zip、Unzip、Concat、Reverse、CreateGeometricSequence、Dot、Half↔Single 批量转换）；Win2DCanvas / Win2DVirtualCanvas / Win2DAnimatedCanvas / UseDrawState / UseDrawCommand / UseCanvasResources / Shared CanvasDevice 以及当前版本其他绘制能力。
+- **本机探针（D:\temp\simdprobe，.NET 11.0.100 / 运行时 .NET 11.0.0，AMD Ryzen 7 5800H 8C16T）**：
+  - Vector.IsHardwareAccelerated=True，Vector<byte>.Count=32，Vector<float>.Count=8；Vector128/Vector256 加速 True，**Vector512 加速 False**；Sse2/Avx/Avx2/Fma = True；Avx512F/BW/DQ、AvxVnni = False；System.Runtime.Intrinsics.X86.F16C 类型在 .NET 11 里不存在（反射查无此类型）。
+  - 反射实测存在：Vector256.Zip/Unzip（返回二元组）、ZipLower/ZipUpper、UnzipEven/UnzipOdd、Reverse、CreateGeometricSequence、Dot；Vector<T>.CreateGeometricSequence、Vector<T>.Zip 也存在。
+  - **Concat 没有两参数重载**：只有 ConcatLowerLower / ConcatLowerUpper / ConcatUpperLower / ConcatUpperUpper 四个。
+  - **Half 批量转换**：Vector256/Vector128/Vector512 都没有名字含 "Half" 的静态方法（没有 ConvertToHalf），需要另找路径（新建 Vector128<Half> / 标量循环 / 手写 F16C 风格）。
+  - Reactor.Advanced 0.1.0-preview.17 的 DLL 里确认含 Win2DCanvas、Win2DAnimatedCanvas、Win2DVirtualCanvas、Win2DCanvasElement、Win2DAnimatedCanvasElement、Win2DVirtualCanvasElement、UseDrawState、UseDrawCommand、UseCanvasResources、UseSharedDevice。
+  - 仓库现状：Reactor/DanmakuCanvasBody.cs 已用 Win2DAnimatedCanvas（TargetFps = Max(60, Min(panelHz, 240))），其余 Win2D 能力尚未用上。

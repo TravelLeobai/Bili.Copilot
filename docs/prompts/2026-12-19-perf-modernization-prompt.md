@@ -104,3 +104,10 @@
 - 关掉再启动一次确认无「重开打不开」。
 - 提交全部 push 到 `master`；`docs/TASK-LEDGER.md` 更新每项状态（Implemented / Verified / Cancelled）。
 - 汇报格式：每个 WS 一段「改了什么文件 / 验证方式 / 实测数字 / 遗留」。
+
+---
+
+## 变更记录（2026-12-19 深夜）
+
+- WS-F（ReadyToRun 实验）与 WS-D 的 D3D12 评估：**取消**。
+- 新增：**NET 11 SIMD 全面挖掘 + Reactor.Advanced 深度应用**——核查 SDK/运行时/CPU 向量支持；Vector<T>/Vector128/Vector256/Vector512（硬件支持时）；System.Runtime.Intrinsics 的 Zip、Unzip、Concat、Reverse、CreateGeometricSequence、Dot、Half 与 Single 批量转换；优先用于 240FPS 播放器架构。同时检查 Win2DCanvas、Win2DVirtualCanvas、Win2DAnimatedCanvas、UseDrawState、UseDrawCommand、UseCanvasResources、Shared CanvasDevice 及当前版本其他绘制能力。探针结果见 docs/TASK-LEDGER.md 同日「任务清单调整」一节。
