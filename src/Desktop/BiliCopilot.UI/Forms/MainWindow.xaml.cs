@@ -158,7 +158,7 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         // 亚克力在内容还没铺开时设上去会被后面的图层盖掉，首帧激活后再设一次.
         ApplyBackdropSetting(SettingsToolkit.ReadLocalSetting(SettingNames.EnableAcrylicBackdrop, true));
         MoveAndResize();
-        this.Get<ILogger<App>>().LogInformation($"App version: {this.Get<IAppToolkit>().GetPackageVersion()}");
+        LogAppVersion(this.Get<ILogger<App>>(), this.Get<IAppToolkit>().GetPackageVersion());
         var localTheme = SettingsToolkit.ReadLocalSetting(SettingNames.AppTheme, ElementTheme.Default);
         this.Get<AppViewModel>().ChangeThemeCommand.Execute(localTheme);
         AppWindow.Changed += OnWindowChanged;
@@ -315,16 +315,7 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
             }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "App version: {Version}")]
+    private static partial void LogAppVersion(ILogger logger, string version);
 }
-
-
-
-
-
-
-
-
-
-
-
-
