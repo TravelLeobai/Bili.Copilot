@@ -2148,6 +2148,8 @@ public sealed class MediaBufferProxy : IDisposable
         }
     }
 
+    private static readonly ConcurrentBag<StringBuilder> HeadBuilderPool = new();
+
     private static string GetContentType(MediaProxyRegistration registration)
         => string.IsNullOrEmpty(registration.Identity.MimeType) ? "application/octet-stream" : registration.Identity.MimeType;
 
@@ -2160,7 +2162,8 @@ public sealed class MediaBufferProxy : IDisposable
         string? contentRange,
         CancellationToken ct)
     {
-        var builder = new StringBuilder(256);
+        var builder = HeadBuilderPool.TryTake(out var pooled) ? pooled : new StringBuilder(256);
+        builder.Clear();
         builder.Append("HTTP/1.1 ").Append(status.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(reason).Append("\r\n");
         builder.Append("Server: BiliCopilot-MediaProxy\r\n");
         builder.Append("Accept-Ranges: bytes\r\n");
@@ -2185,6 +2188,11 @@ public sealed class MediaBufferProxy : IDisposable
         var bytes = Encoding.ASCII.GetBytes(builder.ToString());
         await stream.WriteAsync(bytes, ct);
         await stream.FlushAsync(ct);
+        if (builder.Capacity <= 1024)
+        {
+            builder.Clear();
+            HeadBuilderPool.Add(builder);
+        }
     }
 
     private static async Task<RequestHead?> ReadRequestHeadAsync(NetworkStream stream, CancellationToken ct)
