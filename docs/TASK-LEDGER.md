@@ -1612,3 +1612,7 @@ proc=1  ws=1823MB
 - media_index.rs ind_sidx_box 的兜底字节扫描加 AVX2 路径：ind_sidx_scalar 保留为标量基线，ind_sidx_avx2（#[target_feature(enable = "avx2")] + _mm256_cmpeq_epi8 / _mm256_movemask_epi8，32 字节块里找 's' 候选再校验 4 字节 sidx），
 ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 42 项全过，release dll 已同步到 Debug bin。
 - 下一步 Rust SIMD 候选：danmaku.rs 的 pply_filters_and_durations 分支太碎不适合 SIMD；密度曲线/去重排序可以再看。
+
+## 2026-12-20 00:27：Rust SIMD 第二处
+
+- live.rs 的 dler32：dler32_scalar 保留为基线，新增 dler32_ssse3（#[target_feature(enable = "ssse3")]，16 字节块用 _mm_sad_epu8 + _mm_maddubs_epi16(chunk, tap[16..1]) + _mm_madd_epi16 算 s1/s2，按 65521 取模，尾部标量），入口用 is_x86_feature_detected!("ssse3") 选路。cargo test --release 42 项过，native dll 同步到 Debug bin，C# Debug 全解 0 错。提交 25c72cf。
