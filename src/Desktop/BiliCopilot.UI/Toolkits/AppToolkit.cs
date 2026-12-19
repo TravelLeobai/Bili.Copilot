@@ -85,18 +85,18 @@ internal sealed partial class AppToolkit : SharedAppToolkit
 
         if (hexCode.Length == 6)
         {
-            color.R = byte.Parse(hexCode[..2], NumberStyles.HexNumber);
-            color.G = byte.Parse(hexCode.Substring(2, 2), NumberStyles.HexNumber);
-            color.B = byte.Parse(hexCode.Substring(4, 2), NumberStyles.HexNumber);
+            color.R = byte.Parse(hexCode.AsSpan(0, 2), NumberStyles.HexNumber);
+            color.G = byte.Parse(hexCode.AsSpan(2, 2), NumberStyles.HexNumber);
+            color.B = byte.Parse(hexCode.AsSpan(4, 2), NumberStyles.HexNumber);
             color.A = 255;
         }
 
         if (hexCode.Length == 8)
         {
-            color.R = byte.Parse(hexCode.Substring(2, 2), NumberStyles.HexNumber);
-            color.G = byte.Parse(hexCode.Substring(4, 2), NumberStyles.HexNumber);
-            color.B = byte.Parse(hexCode.Substring(6, 2), NumberStyles.HexNumber);
-            color.A = byte.Parse(hexCode[..2], NumberStyles.HexNumber);
+            color.R = byte.Parse(hexCode.AsSpan(2, 2), NumberStyles.HexNumber);
+            color.G = byte.Parse(hexCode.AsSpan(4, 2), NumberStyles.HexNumber);
+            color.B = byte.Parse(hexCode.AsSpan(6, 2), NumberStyles.HexNumber);
+            color.A = byte.Parse(hexCode.AsSpan(0, 2), NumberStyles.HexNumber);
         }
 
         return color;
