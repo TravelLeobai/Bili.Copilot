@@ -144,13 +144,19 @@ public sealed class SettingsShell : Component
             },
             Array.Empty<object>());
 
+        void Navigate(int index)
+        {
+            setQuery(string.Empty);
+            setSectionIndex(index);
+        }
+
         // 面包屑点击：把 setter 存到字段里（点击回调在 Render 之外执行）.
         // 只有两级：设置（首页总览）→ 分类，点「设置」回首页.
         _crumbClicked = index =>
         {
             if (index <= 0)
             {
-                setSectionIndex(-1);
+                Navigate(-1);
             }
         };
 
@@ -165,44 +171,53 @@ public sealed class SettingsShell : Component
         // 左侧分类栏（搜索框 + 首页 + 各分类），搜索框固定在顶部、不随列表滚动.
         var navItems = new List<Element>
         {
-            BuildNavItem("首页", FluentIcons.Common.Symbol.Home, sectionIndex < 0, () => setSectionIndex(-1)),
+            BuildNavItem("首页", FluentIcons.Common.Symbol.Home, sectionIndex < 0, () => Navigate(-1)),
         };
         for (var i = 0; i < _categories.Count; i++)
         {
             var index = i;
             navItems.Add(BuildNavItem(_categories[i].Title, _categories[i].Icon, sectionIndex == i,
-                () => setSectionIndex(index)));
+                () => Navigate(index)));
         }
 
-        var nav = ScrollView(VStack(8, [.. navItems]).Padding(8, 0, 8, 8))
+        var nav = ScrollView(VStack(8, [.. navItems]).Padding(0, 0, 0, 8))
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
         var searchBox = TextBox(query, q => setQuery(q ?? string.Empty), placeholderText: "搜索设置")
-            .Padding(14, 2, 12, 6)
-            .Margin(16, -20, 0, 0)
+            .Padding(12, 6, 12, 6)
+            .MinHeight(40)
+            .Margin(0, 8, 0, 12)
             .AutomationName("搜索设置");
         var sidebar = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star()],
             searchBox.Grid(row: 0),
-            nav.Grid(row: 1));
+            nav.Grid(row: 1))
+            .Margin(8, 0, 8, 0);
 
-        var isSearching = !string.IsNullOrWhiteSpace(query);
-        SettingsCards.SearchFilter = isSearching ? query : null;
+        var filter = query.Trim();
         Element content;
-        if (isSearching)
+        if (filter.Length > 0)
         {
-            // 搜索时把全部 19 个分类的卡片都铺出来，Card 按标题/描述过滤（不匹配的 IsVisible(false)）.
             var allItems = new List<Element>();
-            foreach (var category in _categories)
+            var previousFilter = SettingsCards.SearchFilter;
+            try
             {
-                foreach (var leaf in category.Leaves)
+                SettingsCards.SearchFilter = filter;
+                foreach (var category in _categories)
                 {
-                    if (leaf.Builder is not null)
+                    foreach (var leaf in category.Leaves)
                     {
-                        allItems.Add(leaf.Builder());
+                        if (leaf.Builder is not null)
+                        {
+                            allItems.Add(leaf.Builder());
+                        }
                     }
                 }
+            }
+            finally
+            {
+                SettingsCards.SearchFilter = previousFilter;
             }
 
             content = ScrollView(VStack(8, [.. allItems]))
