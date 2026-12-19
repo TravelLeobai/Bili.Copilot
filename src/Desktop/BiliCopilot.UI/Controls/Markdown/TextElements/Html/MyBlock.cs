@@ -55,17 +55,15 @@ internal class MyBlock : IAddChild
 
     private void StyleBlock()
     {
-        switch (_htmlNode.Name.ToLower())
+        if (!string.Equals(_htmlNode.Name, "address", StringComparison.OrdinalIgnoreCase))
         {
-            case "address":
-                _paragraph.FontStyle = FontStyle.Italic;
-                foreach (var richTextBlock in _richTextBlocks)
-                {
-                    richTextBlock.FontStyle = FontStyle.Italic;
-                }
+            return;
+        }
 
-                // _flowDocument.RichTextBlock.Style = (Windows.UI.Xaml.Style)Windows.UI.Xaml.Application.Current.Resources["AddressBlockStyle"];
-                break;
+        _paragraph.FontStyle = FontStyle.Italic;
+        foreach (var richTextBlock in _richTextBlocks)
+        {
+            richTextBlock.FontStyle = FontStyle.Italic;
         }
     }
 }
