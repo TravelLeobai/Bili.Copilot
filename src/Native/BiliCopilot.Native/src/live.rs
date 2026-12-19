@@ -754,6 +754,16 @@ const fn reverse_bits(code: u32, len: u8) -> u32 {
 }
 
 fn adler32(data: &[u8]) -> u32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("ssse3") {
+            return unsafe { adler32_ssse3(data) };
+        }
+    }
+    adler32_scalar(data)
+}
+
+fn adler32_scalar(data: &[u8]) -> u32 {
     const MOD_ADLER: u32 = 65521;
     let mut s1 = 1u32;
     let mut s2 = 0u32;
@@ -765,6 +775,44 @@ fn adler32(data: &[u8]) -> u32 {
         s1 %= MOD_ADLER;
         s2 %= MOD_ADLER;
     }
+    (s2 << 16) | s1
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+unsafe fn adler32_ssse3(data: &[u8]) -> u32 {
+    use std::arch::x86_64::*;
+    const MOD_ADLER: u32 = 65521;
+    let mut s1 = 1u32;
+    let mut s2 = 0u32;
+    let zero = _mm_setzero_si128();
+    let ones = _mm_set1_epi16(1);
+    let tap = _mm_setr_epi8(16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1);
+
+    let mut i = 0usize;
+    let len = data.len();
+    while i + 16 <= len {
+        let chunk = _mm_loadu_si128(data.as_ptr().add(i) as *const __m128i);
+        let sad = _mm_sad_epu8(chunk, zero);
+        let sum1 = _mm_cvtsi128_si32(sad) + _mm_cvtsi128_si32(_mm_srli_si128(sad, 8));
+        let madd = _mm_maddubs_epi16(chunk, tap);
+        let madd32 = _mm_madd_epi16(madd, ones);
+        let folded = _mm_add_epi32(madd32, _mm_srli_si128(madd32, 8));
+        let folded = _mm_add_epi32(folded, _mm_srli_si128(folded, 4));
+        let weighted = _mm_cvtsi128_si32(folded);
+
+        s2 = (s2 + 16 * s1 + weighted as u32) % MOD_ADLER;
+        s1 = (s1 + sum1 as u32) % MOD_ADLER;
+        i += 16;
+    }
+
+    for &b in &data[i..] {
+        s1 += b as u32;
+        s2 += s1;
+    }
+
+    s1 %= MOD_ADLER;
+    s2 %= MOD_ADLER;
     (s2 << 16) | s1
 }
 
