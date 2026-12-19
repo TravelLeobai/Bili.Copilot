@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Core;
@@ -29,12 +30,12 @@ public sealed class PlayerShell : ReactiveComponentBase
     /// <summary>
     /// 壳层真正渲染到的属性白名单（不用 UseObservableTree：PositionText / 弹幕等高频属性不触发壳重渲染）.
     /// </summary>
-    private static readonly HashSet<string> ShellProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> ShellProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(PlayerViewModel.IsConnecting),
         nameof(PlayerViewModel.Player),
         nameof(PlayerViewModel.ErrorMessage),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly PlayerViewModel _viewModel;
     private readonly PlayerOverlay _overlay;

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Search;
@@ -38,14 +39,14 @@ public sealed class SearchShell : Component
     /// 每次 IsLoading/IsEmpty 抖动都会把整个外壳（含搜索框宿主、分区栏）重跑一遍 Render。
     /// 现在只认这几个属性，输入框打字、结果集合追加都不再触发外壳重渲染.
     /// </summary>
-    private static readonly HashSet<string> ShellPropertyNames = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> ShellPropertyNames = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(SearchPageViewModel.Keyword),
         nameof(SearchPageViewModel.IsSearching),
         nameof(SearchPageViewModel.HasError),
         nameof(SearchPageViewModel.SelectedSection),
         nameof(SearchPageViewModel.Sections),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly SearchPageViewModel _viewModel;
 

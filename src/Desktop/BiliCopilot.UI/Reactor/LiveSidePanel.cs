@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Frozen;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using BiliCopilot.UI.ViewModels.Core;
@@ -47,7 +48,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     // 会真正影响这个面板的属性（其余一律忽略，尤其是播放位置这类高频属性）.
     // 这份白名单是面板唯一的重渲染来源（Render 里已不再整树订阅），所以面板读到的每个
     // 「会变的标量属性」都必须在这里出现，否则那块 UI 就停在旧值.
-    private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> PanelProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(PlayerViewModel.LiveTitle),
         nameof(PlayerViewModel.LiveUser),
@@ -65,7 +66,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         nameof(PlayerViewModel.IsLiveUserFollowed),
         nameof(PlayerViewModel.LiveCookieText),
         nameof(PlayerViewModel.LiveRoomIdText),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LiveSidePanel"/> class.

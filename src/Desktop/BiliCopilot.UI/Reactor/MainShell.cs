@@ -31,7 +31,7 @@ namespace BiliCopilot.UI.Reactor;
 /// </summary>
 public sealed class MainShell : ReactiveComponentBase
 {
-    private static readonly HashSet<string> NavigationProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> NavigationProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(NavigationViewModel.NavItemsVersion),
         nameof(NavigationViewModel.MenuItems),
@@ -40,7 +40,7 @@ public sealed class MainShell : ReactiveComponentBase
         nameof(NavigationViewModel.IsViewLaterPage),
         nameof(NavigationViewModel.IsHistoryPage),
         nameof(NavigationViewModel.IsOverlayOpen),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> NavItemProperties = new HashSet<string>(StringComparer.Ordinal)
     {

@@ -262,7 +262,7 @@ public sealed class VideoInfoPanel : Component
 /// </summary>
 public sealed class VideoSeasonPanel : ReactiveComponentBase
 {
-    private static readonly HashSet<string> PanelProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> PanelProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(VideoPlayerSeasonSectionDetailViewModel.Seasons),
         nameof(VideoPlayerSeasonSectionDetailViewModel.SelectedSeason),
@@ -273,7 +273,7 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
         nameof(VideoPlayerSeasonSectionDetailViewModel.IsSubscribed),
         nameof(VideoPlayerSeasonSectionDetailViewModel.CanSubscribe),
         nameof(VideoPlayerSeasonSectionDetailViewModel.IsSubscriptionBusy),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly VideoPlayerSeasonSectionDetailViewModel _viewModel;
 
