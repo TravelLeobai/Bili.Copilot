@@ -1552,3 +1552,12 @@ proc=1  ws=1823MB
 - NuGet 漏洞审（dotnet list package --vulnerable --include-transitive，BiliCopilot.UI）：无易受攻击包。
 - 2026-12-18 收尾：master=2ede5ab 与 github/master 一致（无未推提交）；用户要求暂停目标。
 - 96d435b：Reactor 界面引入 UseMemoCells/UseMemoCellsByKey/UseMemo —— SettingsShell 条目 cell 用 UseMemoCells（静态表只建一次）、AdSkipLogOverlay 行用 UseMemoCellsByKey（按实例 key 复用）、MomentWaterfall 分桶用 UseMemo（columnCount/version/items 为依赖）。既有 Memo/ItemsRepeater/VirtualList 用法保持。Debug 全解 0 错 23 警。另清掉测试环境变量 BILICOPILOT_OPEN_BV。
+
+## 2026-12-19：设置页 Reactor 收尾 + 性能现代化清单逐项推进
+
+- 设置页：搜索框接上真实过滤（Card 按标题/描述判断、未命中的返回空占位避免条件 IsVisible 覆盖；\61de7c2\）；搜索框按用户红线区移位（\baa6cf\，Codex 后续又调了侧栏外边距与导航清空搜索词 \519f8f\）
+- 旧 XAML 设置控件全部转 Reactor：MPV 进阶 / 代理与加速 / 空降助手（\74b245\、\29f8c59\）→ 删除 Controls/Settings 下 21 个旧控件 42 个文件（\d6a0713\）；SettingNames 删 26 个零引用死键（\ 176190\，QualityUnlock 两个保留）
+- WS-B：AiInterestAnalyzer 文本截断改缓存 SearchValues<char>（\2fe2701\）；RifeModelIds → FrozenDictionary（\3ed551\）；Reactor 属性白名单与 SponsorRequestGuard.AllowedHeaders → FrozenSet（\9f5fc32\、\37e461e\、\49999fc\）
+- WS-C：AppViewModel / MainWindow 的插值日志改 LoggerMessage 源生成（\1b7a9b5\、\31021a3\）；NativeDanmakuCanvas 帧交换锁改 System.Threading.Lock（\2fc2a96\）
+- WS-A（部分）：MpvSurfaceService 4 个 blittable user32 P/Invoke 改 LibraryImport（\77d08b2\）；EnumChildWindows / GetClassName 按原注释保留 DllImport
+- 仍待做：WS-A 其余（Rust 常驻引擎、SafeHandle、GeneratedComInterface、Rust SIMD）、WS-B 其余（Channels、Pipelines、Span/Memory、CollectionsMarshal）、WS-C 其余（ObjectPool、TimeProvider）、WS-D、WS-E、WS-F、WS-H 集成验收
