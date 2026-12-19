@@ -95,7 +95,7 @@ internal sealed class VoteService : IVoteService
     /// 带上 cid 之后最坏情况只是多存几个键，不会串号.
     /// </para>
     /// </summary>
-    private readonly ConcurrentDictionary<string, int> _voted = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string Cid, string VoteId), int> _voted = new();
 
     /// <summary>在途提交：voteId → 那条任务（同 voteId 并发只发一次）.</summary>
     private readonly ConcurrentDictionary<string, Task<VoteSubmitResult>> _inFlight = new(StringComparer.Ordinal);
@@ -118,7 +118,7 @@ internal sealed class VoteService : IVoteService
 
     /// <inheritdoc/>
     public bool TryGetVoted(string voteId, out int optionIndex)
-        => _voted.TryGetValue(KeyOf(voteId), out optionIndex);
+        => _voted.TryGetValue((_cid, voteId), out optionIndex);
 
     /// <inheritdoc/>
     public Task<VoteSubmitResult> SubmitAsync(string voteId, int optionIndex, string cid, CancellationToken cancellationToken)
@@ -128,7 +128,7 @@ internal sealed class VoteService : IVoteService
             return Task.FromResult(new VoteSubmitResult(VoteSubmitStatus.Failed, -1, "投票参数无效"));
         }
 
-        if (_voted.TryGetValue(KeyOf(voteId), out var votedOption))
+        if (_voted.TryGetValue((_cid, voteId), out var votedOption))
         {
             // 已投：直接回成功态，不发第二次请求（服务端每投一次都记账）.
             return Task.FromResult(new VoteSubmitResult(VoteSubmitStatus.AlreadyVoted, votedOption, "你已经投过这一票了"));
@@ -190,9 +190,6 @@ internal sealed class VoteService : IVoteService
 
 #pragma warning restore VSTHRD003
 
-    /// <summary>已投缓存的键：cid|voteId（见 <c>_voted</c> 的注释）.</summary>
-    private string KeyOf(string voteId) => string.Concat(_cid, "|", voteId);
-
     private async Task<VoteSubmitResult> RunAsync(string voteId, int optionIndex, string cid)
     {
         try
@@ -204,7 +201,7 @@ internal sealed class VoteService : IVoteService
                 // 用调用时传进来的 cid 拼 key，不读可变的 _cid 字段：
                 // ResetForCid 会在 await 期间把它改成新视频的 cid（切视频/切集），
                 // 那样旧视频这次提交就会记到新视频的 key 下，界面会误显示「已投」.
-                _voted[string.Concat(cid, "|", voteId)] = optionIndex;
+                _voted[(cid, voteId)] = optionIndex;
                 return new VoteSubmitResult(VoteSubmitStatus.Submitted, optionIndex, "已投票（mock）");
             }
 
