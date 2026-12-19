@@ -1606,3 +1606,9 @@ proc=1  ws=1823MB
 - SafeHandle 已到位：NativeDanmakuEngine.EngineHandle、NativeMediaIndex.NativeSidxHandle、NativeRangeIndexHandle 都是 SafeHandle 子类（IsInvalid/IsClosed 检查齐全）。
 - [GeneratedComInterface] 已在 Services/BackgroundTaskComServer.cs 使用（另有注释说明不用 ComImport）。
 - 所以 WS-A 真正还剩：Rust 常驻计算引擎的扩展、Rust SIMD（CPU 特性检测 + 标量基线）、以及把更多可 blittable 的原生调用接到已存在的 Rust 引擎。
+
+## 2026-12-20 00:17：Rust 侧第一处 SIMD
+
+- media_index.rs ind_sidx_box 的兜底字节扫描加 AVX2 路径：ind_sidx_scalar 保留为标量基线，ind_sidx_avx2（#[target_feature(enable = "avx2")] + _mm256_cmpeq_epi8 / _mm256_movemask_epi8，32 字节块里找 's' 候选再校验 4 字节 sidx），
+ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 42 项全过，release dll 已同步到 Debug bin。
+- 下一步 Rust SIMD 候选：danmaku.rs 的 pply_filters_and_durations 分支太碎不适合 SIMD；密度曲线/去重排序可以再看。
