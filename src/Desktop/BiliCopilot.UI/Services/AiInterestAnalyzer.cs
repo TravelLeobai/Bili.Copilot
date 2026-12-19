@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Buffers;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +18,9 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 internal static class AiInterestAnalyzer
 {
+    private static readonly SearchValues<char> SentenceEndChars = SearchValues.Create("。！？…；");
+    private static readonly SearchValues<char> ClauseChars = SearchValues.Create("，、,");
+
     /// <summary>
     /// 是否启用兴趣分析.
     /// </summary>
@@ -464,10 +468,10 @@ internal static class AiInterestAnalyzer
         }
 
         var window = text[..limit];
-        var cut = window.LastIndexOfAny(['。', '！', '？', '…', '；']);
+        var cut = window.LastIndexOfAny(SentenceEndChars);
         if (cut < limit / 2)
         {
-            cut = window.LastIndexOfAny(['，', '、', ',']);
+            cut = window.LastIndexOfAny(ClauseChars);
         }
 
         return cut >= limit / 2 ? text[..(cut + 1)].Trim() : window.Trim() + "…";
