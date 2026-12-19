@@ -3,6 +3,8 @@
 using BiliCopilot.UI.Controls.Danmaku;
 using Richasy.BiliKernel.Models.Danmaku;
 using System.Buffers;
+using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace BiliCopilot.UI.Toolkits;
 
@@ -112,14 +114,7 @@ internal static class DanmakuDensityCurveToolkit
                 return true;
             }
 
-            uint max = 0;
-            for (var i = 0; i < bucketCount; i++)
-            {
-                if (buckets[i] > max)
-                {
-                    max = buckets[i];
-                }
-            }
+            var max = (uint)MaxCount(MemoryMarshal.Cast<uint, int>(buckets.AsSpan(0, bucketCount)));
 
             if (max == 0)
             {
@@ -163,6 +158,42 @@ internal static class DanmakuDensityCurveToolkit
     /// <summary>
     /// 托管回退分桶实现（与原生分桶等价，并供差分测试与性能基准对比）。
     /// </summary>
+    /// <summary>
+    /// 向量化求最大值：分桶计数是 5 秒一桶的直方图，桶数上千时用 Vector&lt;int&gt; 每步比 8 个.
+    /// </summary>
+    private static int MaxCount(ReadOnlySpan<int> values)
+    {
+        var max = 0;
+        var i = 0;
+        var width = Vector<int>.Count;
+        if (Vector.IsHardwareAccelerated && values.Length >= width)
+        {
+            var acc = Vector<int>.Zero;
+            for (; i <= values.Length - width; i += width)
+            {
+                acc = Vector.Max(acc, new Vector<int>(values.Slice(i, width)));
+            }
+
+            for (var k = 0; k < width; k++)
+            {
+                if (acc[k] > max)
+                {
+                    max = acc[k];
+                }
+            }
+        }
+
+        for (; i < values.Length; i++)
+        {
+            if (values[i] > max)
+            {
+                max = values[i];
+            }
+        }
+
+        return max;
+    }
+
     internal static IReadOnlyList<Point> SampleManagedOnly(IList<DanmakuInformation>? danmakus)
     {
         if (danmakus is null || danmakus.Count < MinimumDanmakuCount)
@@ -208,14 +239,7 @@ internal static class DanmakuDensityCurveToolkit
             return [];
         }
 
-        var max = 0;
-        for (var i = 0; i <= lastBucket; i++)
-        {
-            if (counts[i] > max)
-            {
-                max = counts[i];
-            }
-        }
+        var max = MaxCount(counts.AsSpan(0, lastBucket + 1));
 
         if (max <= 0)
         {
