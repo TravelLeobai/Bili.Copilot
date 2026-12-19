@@ -162,7 +162,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private DanmakuRenderCommand[] _commandsSpare = new DanmakuRenderCommand[512];
 
     /// <summary>指针交换只在这一把极短的锁里做（不做整块拷贝）.</summary>
-    private readonly object _frameSwapLock = new();
+    private readonly System.Threading.Lock _frameSwapLock = new();
 
     /// <summary>
     /// 读者（DrawCore）当前正在读的指令缓冲（t191）：轮换时不能把它当「下一块 back」回收。
