@@ -23,7 +23,7 @@ namespace BiliCopilot.UI.Services;
 /// 播放器交互从此只走 XAML 面板。键盘（空格/方向键）不受影响 —— 那是窗口级输入，不走子窗口命中。
 /// </para>
 /// </summary>
-internal static class MpvSurfaceService
+internal static partial class MpvSurfaceService
 {
     /// <summary>
     /// 直播面板展开时占掉的宽度（面板 360 + 收起条与间距）.
@@ -282,18 +282,22 @@ internal static class MpvSurfaceService
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc callback, IntPtr lParam);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsWindow(IntPtr hWnd);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder name, int count);
 
-    [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hWnd, out Rect rect);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetClientRect(IntPtr hWnd, out Rect rect);
 
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(IntPtr hWnd);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindowVisible(IntPtr hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int width, int height, int flags);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int width, int height, int flags);
 }
