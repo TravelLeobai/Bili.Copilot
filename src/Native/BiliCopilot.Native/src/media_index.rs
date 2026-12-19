@@ -261,19 +261,74 @@ fn find_sidx_box(data: &[u8]) -> Option<(usize, usize, u32)> {
     }
 
     // 兜底：输入可能带前置非 Box 填充，沿字节扫描 "sidx" 并校验盒长度合法性。
-    for i in 4..=data.len().saturating_sub(4) {
-        if &data[i..i + 4] == b"sidx" {
-            let box_start = i - 4;
+    // 扫描在有 AVX2 时走向量路径、否则标量（两条路径结果一致）.
+    if data.len() >= 8 {
+        let limit = data.len() - 4;
+        let mut i = 4usize;
+        while i <= limit {
+            let Some(hit) = next_sidx_hit(data, i) else {
+                break;
+            };
+            let box_start = hit - 4;
             if let Some((header_size, _, box_size)) = parse_box_header(data, box_start) {
                 let remaining = (data.len() - box_start) as u64;
                 if box_size >= header_size as u64 + 12 && box_size <= remaining {
                     return Some((box_start, box_start + box_size as usize, header_size));
                 }
             }
+            i = hit + 1;
         }
     }
 
     None
+}
+
+fn find_sidx_scalar(data: &[u8], from: usize) -> Option<usize> {
+    let limit = data.len().saturating_sub(4);
+    if from > limit {
+        return None;
+    }
+    (from..=limit).find(|&i| &data[i..i + 4] == b"sidx")
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_sidx_avx2(data: &[u8], from: usize) -> Option<usize> {
+    use std::arch::x86_64::*;
+    let limit = data.len().saturating_sub(4);
+    if from > limit {
+        return None;
+    }
+
+    let needle = _mm256_set1_epi8(b's' as i8);
+    let mut i = from;
+    while i + 32 <= limit + 1 {
+        let chunk = _mm256_loadu_si256(data.as_ptr().add(i) as *const __m256i);
+        let mut mask = _mm256_movemask_epi8(_mm256_cmpeq_epi8(chunk, needle)) as u32;
+        while mask != 0 {
+            let bit = mask.trailing_zeros() as usize;
+            let p = i + bit;
+            if p + 4 <= data.len() && &data[p..p + 4] == b"sidx" {
+                return Some(p);
+            }
+            mask &= mask - 1;
+        }
+        i += 32;
+    }
+    if i <= limit {
+        return find_sidx_scalar(data, i);
+    }
+    None
+}
+
+fn next_sidx_hit(data: &[u8], from: usize) -> Option<usize> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") {
+            return unsafe { find_sidx_avx2(data, from) };
+        }
+    }
+    find_sidx_scalar(data, from)
 }
 
 fn parse_sidx_internal(data: &[u8]) -> Result<BiliSidxIndex, i64> {
