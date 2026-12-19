@@ -1582,3 +1582,20 @@ proc=1  ws=1823MB
   - **Half 批量转换**：Vector256/Vector128/Vector512 都没有名字含 "Half" 的静态方法（没有 ConvertToHalf），需要另找路径（新建 Vector128<Half> / 标量循环 / 手写 F16C 风格）。
   - Reactor.Advanced 0.1.0-preview.17 的 DLL 里确认含 Win2DCanvas、Win2DAnimatedCanvas、Win2DVirtualCanvas、Win2DCanvasElement、Win2DAnimatedCanvasElement、Win2DVirtualCanvasElement、UseDrawState、UseDrawCommand、UseCanvasResources、UseSharedDevice。
   - 仓库现状：Reactor/DanmakuCanvasBody.cs 已用 Win2DAnimatedCanvas（TargetFps = Max(60, Min(panelHz, 240))），其余 Win2D 能力尚未用上。
+
+## 2026-12-19 深夜 – 12-20 凌晨：逐 5 分钟一轮的小步优化（SIMD / Span / Frozen / ArrayPool）
+
+- 41b3149 弹幕密度曲线分桶最大值扫描：Vector<int> 8 路并行 + 标量尾（DanmakuDensityCurveToolkit.MaxCount，原生/托管两条分桶路径共用）。
+- 750e756 CommentVoteModels.HasEnded 拆出 HasEndedAt(now)（TimeProvider/测试注入友好）。
+- 7b72630 Markdown GetMarkdownImageSize：Split('=')/Split('x') 改 ReadOnlySpan 切片 + int.TryParse(span)。
+- 4dedde3 FirstChanceExceptionDiagnostics 去重+写入改用 CollectionsMarshal.GetValueRefOrAddDefault（一次哈希查找）。
+- 357db85 VoteService._voted 缓存键从 cid|voteId 拼接串改为 (cid, voteId) 元组。
+- 47609f3 Markdown TagToType/IsHeading：ToLower() 分配 → FrozenSet(OrdinalIgnoreCase) / 字符判断。
+- 4fb45c1 MyBlock.StyleBlock：Name.ToLower() → string.Equals(OrdinalIgnoreCase)。
+- 63db697 HtmlWriter：r/a/img/details 判断去掉 Name.ToLower()。
+- 49c6097 MyHeading：Substring(1) → AsSpan(1) 的 int.Parse。
+- 7aba4ff NativeDanmakuPerfMeter.Percentiles：排序副本改 ArrayPool<double> 租借。
+- fd2f7e2 Markdown ToLanguage 246 别名的 switch → FrozenDictionary(OrdinalIgnoreCase) 查表。
+- ba6c166 AppToolkit 十六进制颜色解析 5 处 Substring → AsSpan。
+- f7c97a8 CommentPanel 评论图 http→https 升级 → span string.Concat。
+- dd27854 LiveInteractionViewModel.TryParseColor：每条直播消息的颜色解析去掉两次 Substring（AsSpan + yte.Parse(HexNumber)）。
