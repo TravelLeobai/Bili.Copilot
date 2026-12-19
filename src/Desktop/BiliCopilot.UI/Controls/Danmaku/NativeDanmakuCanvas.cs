@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Diagnostics;
+using System.Buffers;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
@@ -1377,11 +1378,18 @@ internal sealed class NativeDanmakuPerfMeter
             return;
         }
 
-        var copy = new double[count];
-        Array.Copy(samples, copy, count);
-        Array.Sort(copy);
-        p50 = copy[(int)((count - 1) * 0.50)];
-        p95 = copy[(int)((count - 1) * 0.95)];
-        p99 = copy[(int)((count - 1) * 0.99)];
+        var copy = ArrayPool<double>.Shared.Rent(count);
+        try
+        {
+            Array.Copy(samples, copy, count);
+            Array.Sort(copy, 0, count);
+            p50 = copy[(int)((count - 1) * 0.50)];
+            p95 = copy[(int)((count - 1) * 0.95)];
+            p99 = copy[(int)((count - 1) * 0.99)];
+        }
+        finally
+        {
+            ArrayPool<double>.Shared.Return(copy);
+        }
     }
 }
