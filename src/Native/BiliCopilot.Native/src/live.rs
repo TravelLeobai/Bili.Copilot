@@ -2331,6 +2331,16 @@ fn extract_pb_user_info(
 mod tests {
     use super::*;
 
+    #[test]
+    fn adler32_simd_matches_scalar() {
+        let data: Vec<u8> = (0..3000u32).map(|i| (i.wrapping_mul(31).wrapping_add(7) & 0xff) as u8).collect();
+        for len in 0..48usize {
+            assert_eq!(adler32(&data[..len]), adler32_scalar(&data[..len]), "len={len}");
+        }
+        assert_eq!(adler32(&data), adler32_scalar(&data));
+        assert_eq!(adler32(&[]), adler32_scalar(&[]));
+    }
+
     fn build_packet(proto_ver: u16, op: i32, body: &[u8]) -> Vec<u8> {
         let total = 16 + body.len();
         let mut pkt = Vec::with_capacity(total);
