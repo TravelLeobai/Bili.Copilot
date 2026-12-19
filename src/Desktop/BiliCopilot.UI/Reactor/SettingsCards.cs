@@ -29,8 +29,20 @@ internal static class SettingsCards
     /// <summary>设置页搜索词（非空时 Card 只显示标题或描述包含该词的卡片）.</summary>
     internal static string? SearchFilter { get; set; }
 
+    // 搜索时仅让匹配的卡片承担间距，隐藏项和空分类不占用垂直空间。
+    private static Element CardStack(params Element[] cards)
+        => VStack(SearchFilter is null ? 8 : 0, cards);
+
     private static Element Card(FluentIcons.Common.Symbol icon, string title, string description, Element control)
     {
+        var filter = SearchFilter;
+        if (filter is not null && !title.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            && !description.Contains(filter, StringComparison.OrdinalIgnoreCase))
+        {
+            // 外层还有条件可见性，保持双层折叠，避免重新显示空文本行。
+            return VStack(0, TextBlock(string.Empty).IsVisible(false)).IsVisible(false);
+        }
+
         var card = Grid(
                 columns: [GridSize.Auto, GridSize.Star(), GridSize.Px(320)],
                 rows: [GridSize.Auto],
@@ -52,20 +64,7 @@ internal static class SettingsCards
             .CornerRadius(6)
             .Background(Brush("CardBackgroundFillColorDefaultBrush"));
 
-        var filter = SearchFilter;
-        if (!string.IsNullOrWhiteSpace(filter))
-        {
-            var hit = title.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase)
-                || description.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase);
-            if (!hit)
-            {
-                // 没命中返回空占位：不能给卡片加 IsVisible(false)——卡片自身后面的条件可见性
-                // （.IsVisible(vm.X)）会写同一个 Visibility 属性把它覆盖回来.
-                return TextBlock(string.Empty).IsVisible(false);
-            }
-        }
-
-        return card;
+        return filter is null ? card : card.Margin(0, 0, 0, 8);
     }
 
     private static Element Toggle(FluentIcons.Common.Symbol icon, string title, string description, bool isOn, Action<bool> onChanged)
@@ -84,8 +83,7 @@ internal static class SettingsCards
             ElementTheme.Dark => 1,
             _ => 2,
         };
-        return VStack(
-            8,
+        return CardStack(
             Card(
                 FluentIcons.Common.Symbol.Color,
                 L(StringNames.AppTheme),
@@ -112,8 +110,7 @@ internal static class SettingsCards
         var styles = vm.MomentVideoOpenedMarkStyleCollection;
         var labels = styles.Select(MarkLabel).ToArray();
         var styleIndex = Math.Max(0, styles.IndexOf(vm.MomentVideoOpenedMarkStyle));
-        return VStack(
-            8,
+        return CardStack(
             Choice(
                 FluentIcons.Common.Symbol.Grid,
                 L(StringNames.MomentVideoLayoutDensity),
@@ -143,8 +140,7 @@ internal static class SettingsCards
     }
 
     public static Element ScrollPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(
                 FluentIcons.Common.Symbol.ArrowSort,
                 L(StringNames.ScrollAccelerate),
@@ -165,8 +161,7 @@ internal static class SettingsCards
     // ---------- 导航与窗口 ----------
 
     public static Element NavigationPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Navigation, L(StringNames.TopNavVisibility), L(StringNames.TopNavVisibilityDescription), vm.IsTopNavShown, v => vm.IsTopNavShown = v),
             Toggle(FluentIcons.Common.Symbol.Search, L(StringNames.Search), L(StringNames.Search), vm.IsSearchHomeNavVisible, v => vm.IsSearchHomeNavVisible = v),
             Toggle(FluentIcons.Common.Symbol.Fire, L(StringNames.Popular), L(StringNames.Popular), vm.IsPopularNavVisible, v => vm.IsPopularNavVisible = v),
@@ -178,15 +173,13 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.Document, L(StringNames.Article), L(StringNames.Article), vm.IsArticleNavVisible, v => vm.IsArticleNavVisible = v));
 
     public static Element CloseBehaviorPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Dismiss, L(StringNames.HideWhenClose), L(StringNames.HideWhenCloseDescription), vm.HideWhenCloseWindow, v => vm.HideWhenCloseWindow = v));
 
     // ---------- 播放器 ----------
 
     public static Element PlayerControlPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Choice(
                 FluentIcons.Common.Symbol.VideoClip,
                 L(StringNames.PreferCodec),
@@ -219,8 +212,7 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.LayoutColumnTwo, L(StringNames.BottomProgressVisible), L(StringNames.BottomProgressVisibleDescription), vm.BottomProgressVisible, v => vm.BottomProgressVisible = v));
 
     public static Element PlayerBehaviorPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.EyeOff, L(StringNames.HideMainWindowOnPlay), L(StringNames.HideMainWindowOnPlayDescription), vm.HideMainWindowOnPlay, v => vm.HideMainWindowOnPlay = v),
             Toggle(FluentIcons.Common.Symbol.DockRow, L(StringNames.UseIntegrationBehavior), L(StringNames.UseIntegrationBehaviorDescription), vm.UseIntegrationWhenSinglePlayWindow, v => vm.UseIntegrationWhenSinglePlayWindow = v)
                 .IsVisible(vm.HideMainWindowOnPlay),
@@ -317,8 +309,7 @@ internal static class SettingsCards
     // ---------- 截图 / 搜索 / 失效收藏 / AI / 缓存 / 下载 ----------
 
     public static Element ScreenshotPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Card(
                 FluentIcons.Common.Symbol.FolderOpen,
                 L(StringNames.ScreenshotFolder),
@@ -333,23 +324,19 @@ internal static class SettingsCards
                 i => vm.ScreenshotAction = (ScreenshotAction)i));
 
     public static Element SearchPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Search, L(StringNames.ShowSearchRecommend), L(StringNames.ShowSearchRecommendDescription), vm.ShowSearchRecommend, v => vm.ShowSearchRecommend = v));
 
     public static Element InvalidFavoriteRestorePage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Star, L(StringNames.RestoreInvalidFavoriteVideos), L(StringNames.RestoreInvalidFavoriteVideosDescription), vm.RestoreInvalidFavoriteVideos, v => vm.RestoreInvalidFavoriteVideos = v));
 
     public static Element AiResponsePage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Chat, L(StringNames.UseStreamResponse), L(StringNames.UseStreamResponseDescription), vm.IsAIStreamingResponse, v => vm.IsAIStreamingResponse = v));
 
     public static Element CachePage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Card(
                 FluentIcons.Common.Symbol.Image,
                 L(StringNames.ImageCache),
@@ -357,8 +344,7 @@ internal static class SettingsCards
                 Button("清理缓存", () => vm.ClearCacheCommand.Execute(null))));
 
     public static Element DownloadPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Card(
                 FluentIcons.Common.Symbol.Folder,
                 L(StringNames.DefaultDownloadFolder),
@@ -376,8 +362,7 @@ internal static class SettingsCards
                 .IsVisible(vm.UseExternalBBDown));
 
     public static Element PromptTemplatePage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Card(FluentIcons.Common.Symbol.Document, L(StringNames.VideoSummarize), L(StringNames.CustomVideoSummarizeDescription), Button("编辑", () => vm.EditVideoSummarizeCommand.Execute(null))),
             Card(FluentIcons.Common.Symbol.Document, L(StringNames.VideoEvaluation), L(StringNames.CustomVideoEvaluationDescription), Button("编辑", () => vm.EditVideoEvaluationCommand.Execute(null))),
             Card(FluentIcons.Common.Symbol.Document, L(StringNames.ArticleSummarize), L(StringNames.CustomArticleSummarizeDescription), Button("编辑", () => vm.EditArticleSummarizeCommand.Execute(null))),
@@ -386,8 +371,7 @@ internal static class SettingsCards
     public static Element QualityUnlockPage(SettingsPageViewModel vm)
     {
         var prefs = vm.UnlockQualityPreferenceCollection;
-        return VStack(
-            8,
+        return CardStack(
             Toggle(FluentIcons.Common.Symbol.ArrowTrending, "启用画质解锁", "关闭后所有请求都直接走 B 站官方接口", vm.QualityUnlockEnabled, v => vm.QualityUnlockEnabled = v),
             Choice(
                 FluentIcons.Common.Symbol.Hd,
@@ -414,8 +398,7 @@ internal static class SettingsCards
         => preference == UnlockQualityPreference.FullHd60 ? "1080P 60 帧优先（无 60 帧时退高码率）" : "自动选择最高画质";
 
     public static Element NotificationPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Alert, L(StringNames.NotificationSetting), L(StringNames.NotificationSettingDescription), vm.IsNotificationEnabled, v => vm.IsNotificationEnabled = v),
             Toggle(FluentIcons.Common.Symbol.Alert, L(StringNames.VideoDynamicNotification), string.Empty, vm.IsVideoMomentNotificationEnabled, v => vm.IsVideoMomentNotificationEnabled = v)
                 .IsVisible(vm.IsNotificationEnabled),
@@ -456,8 +439,7 @@ internal static class SettingsCards
         };
         var levelNames = new[] { L(StringNames.Error), L(StringNames.Warn), L(StringNames.Info), L(StringNames.Verb) };
         var appLevelNames = new[] { L(StringNames.Error), L(StringNames.Warn), L(StringNames.Info), L(StringNames.Debug), L(StringNames.Verb) };
-        return VStack(
-            8,
+        return CardStack(
             Card(
                 FluentIcons.Common.Symbol.Document,
                 L(StringNames.LoggerModule),
@@ -506,8 +488,7 @@ internal static class SettingsCards
     }
 
     public static Element AboutPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Card(FluentIcons.Common.Symbol.Info, "哔哩助理", vm.Copyright ?? string.Empty, TextBlock(vm.PackageVersion ?? string.Empty).VAlign(VerticalAlignment.Center)),
             Card(
                 FluentIcons.Common.Symbol.Info,
@@ -530,8 +511,7 @@ internal static class SettingsCards
     }
 
     public static Element ProxyPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Globe, "启用播放代理", "把取播放地址的请求发到解析服务器，用于解锁港澳台等区域内容", vm.ProxyEnabled, v => vm.ProxyEnabled = v),
             Card(FluentIcons.Common.Symbol.Server, "首选代理服务器", "默认服务器不稳定，建议换成自己信任的解析服务器", TextBox(vm.ProxyServer, t => vm.ProxyServer = t ?? string.Empty).MinWidth(280).AutomationName("首选代理服务器")),
             Card(FluentIcons.Common.Symbol.Server, "自定义港澳代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerHk, t => vm.ProxyServerHk = t ?? string.Empty).MinWidth(280).AutomationName("自定义港澳代理服务器")),
@@ -562,8 +542,7 @@ internal static class SettingsCards
         var gpuDevices = vm.GpuDevices.Count > 0 ? vm.GpuDevices.ToArray() : ["Auto"];
         var audioLayouts = new[] { L(StringNames.Auto), L(StringNames.Stereo), L(StringNames.Mono), L(StringNames.Custom) };
         var profiles = new[] { L(StringNames.Auto), L(StringNames.HighQuality), L(StringNames.Fast) };
-        return VStack(
-            8,
+        return CardStack(
             Toggle(FluentIcons.Common.Symbol.TopSpeed, "记住着色器与超分设置", "关闭后每次启动播放器都从「不启用着色器 / 不启用超分」开始", vm.RememberPlaybackEnhancements, v => vm.RememberPlaybackEnhancements = v),
             Choice(FluentIcons.Common.Symbol.Video, "适用于 D3D11 的视频输出显卡", "--d3d11-adapter", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.D3D11AdapterName)), i => vm.D3D11AdapterName = gpuDevices[i]),
             Choice(FluentIcons.Common.Symbol.Video, "适用于 Vulkan 的视频输出显卡", "--vulkan-device", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.VulkanDeviceName)), i => vm.VulkanDeviceName = gpuDevices[i]),
@@ -589,8 +568,7 @@ internal static class SettingsCards
     }
 
     public static Element AdSkipPage(SettingsPageViewModel vm)
-        => VStack(
-            8,
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.History, "自动跳过", "自动跳过赞助、片头、片尾等片段（数据来自 SponsorBlock）", vm.IsSponsorBlockEnabled, v => vm.IsSponsorBlockEnabled = v),
             Card(FluentIcons.Common.Symbol.Server, "片段数据服务器", "多节点自动故障切换：健康 HTTPS 节点优先，异常节点按指数退避",
                 HStack(8,

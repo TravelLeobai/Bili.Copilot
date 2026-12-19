@@ -85,8 +85,13 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         var items = viewModel.Items;
         if (items.Count == 0)
         {
+            if (viewModel.IsLoading)
+            {
+                return LoadingView.Create();
+            }
+
             return ScrollView(
-                TextBlock(viewModel.IsLoading ? "正在加载…" : "暂无动态")
+                TextBlock("暂无动态")
                     .FontSize(13)
                     .Opacity(0.6)
                     .Margin(24, 32, 0, 0));
@@ -123,7 +128,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
             });
 
         var footer = viewModel.IsLoading
-            ? (Element)TextBlock("正在加载…").FontSize(12).Opacity(0.6).Margin(0, 12, 0, 12)
+            ? LoadingView.Create()
             : TextBlock(string.Empty);
 
         // 底部哨兵：1px 透明元素，挂载时由触发器找到外层 ScrollView；

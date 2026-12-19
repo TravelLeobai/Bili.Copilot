@@ -87,7 +87,6 @@
                 </base:EmptyHolder.ActionElement>
             </base:EmptyHolder>
             <base:LoadingWidget
-                HorizontalAlignment="Center"
                 Text="{ext:Locale Name=LoadingAndWait}"
                 Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
         </Grid>

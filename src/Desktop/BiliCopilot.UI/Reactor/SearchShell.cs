@@ -226,7 +226,7 @@ public sealed class SearchShell : Component
             ViewLaterShell.Host(_resultsHost, _ => ApplySectionContent(viewModel))
                 .WithKey("search-results-host")
                 .Grid(row: 0, column: 0),
-            SearchStateViews.Loading(isSearching)
+            LoadingView.Create()
                 .IsVisible(isSearching)
                 .WithKey("search-state-loading")
                 .Grid(row: 0, column: 0),

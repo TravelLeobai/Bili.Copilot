@@ -120,9 +120,6 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
     private string GetMuteTip(bool isMute)
         => ResourceToolkit.GetLocalizedString(isMute ? Models.Constants.StringNames.Unmute : Models.Constants.StringNames.Mute);
 
-    private bool IsLoading(MpvPlayerState state, bool isLoading)
-        => state is MpvPlayerState.Seeking or MpvPlayerState.Buffering || isLoading;
-
     private string GetTimeText(double seconds)
         => TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss");
 

@@ -191,18 +191,7 @@
                             Text="{x:Bind ViewModel.WatchedInterestText, Mode=OneWay}"
                             TextWrapping="Wrap" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ViewModel.IsInterestAnalyzing, Mode=OneWay}">
-                        <ProgressRing
-                            Width="14"
-                            Height="14"
-                            IsActive="True"
-                            Visibility="{x:Bind ViewModel.IsInterestAnalyzing, Mode=OneWay}" />
-                        <TextBlock
-                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="正在分析观看兴趣…"
-                            Visibility="{x:Bind ViewModel.IsInterestAnalyzing, Mode=OneWay}" />
-                    </StackPanel>
+                    <base:LoadingWidget Margin="0,4" Text="正在分析观看兴趣…" Visibility="{x:Bind ViewModel.IsInterestAnalyzing, Mode=OneWay}" />
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                         MaxLines="1"
@@ -210,7 +199,7 @@
                         Text="{x:Bind ViewModel.TimelineTip, Mode=OneWay}"
                         TextTrimming="CharacterEllipsis"
                         ToolTipService.ToolTip="{ext:Locale Name=MomentWatchedTimeline}" />
-                    <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsHistoryLoading, Mode=OneWay}" />
+                    <base:LoadingWidget Margin="0,4" Text="{ext:Locale Name=LoadingAndWait}" Visibility="{x:Bind ViewModel.IsHistoryLoading, Mode=OneWay}" />
                     <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.HasHistoryError, Mode=OneWay}">
                         <TextBlock
                             Style="{StaticResource CaptionTextBlockStyle}"

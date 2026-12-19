@@ -1,7 +1,8 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
@@ -136,13 +137,12 @@ internal static partial class MpvSurfaceService
         }
 
         var live = IsWindow(mpv);
-        var className = ReadClassName(mpv);
         if (!live)
         {
             Serilog.Log.Warning(
                 "mpv 子窗口设点击穿透跳过：hwnd={Hwnd:X} 已不是有效窗口（class={Class}，多半是换代后被销毁的旧 core）",
                 mpv.ToInt64(),
-                className);
+                ReadClassName(mpv));
             return false;
         }
 
@@ -165,7 +165,7 @@ internal static partial class MpvSurfaceService
             Serilog.Log.Information(
                 "mpv 子窗口已设点击穿透：hwnd={Hwnd:X} class={Class} exStyle {Before:X} -> {After:X}（SetWindowLongPtr 返回旧值 {Previous:X}，GetLastError={LastError}）",
                 mpv.ToInt64(),
-                className,
+                ReadClassName(mpv),
                 (long)before,
                 (long)after,
                 (long)previous,
@@ -176,7 +176,7 @@ internal static partial class MpvSurfaceService
         Serilog.Log.Warning(
             "mpv 子窗口设点击穿透未生效：hwnd={Hwnd:X} class={Class} IsWindow={Live} exStyle {Before:X} -> {After:X}（SetWindowLongPtr 返回 {Previous:X}，GetLastError={LastError}，目标位=0x20）",
             mpv.ToInt64(),
-            className,
+            ReadClassName(mpv),
             live,
             (long)before,
             (long)after,
@@ -185,33 +185,87 @@ internal static partial class MpvSurfaceService
         return false;
     }
 
+    private static unsafe int ReadClassName(IntPtr hwnd, Span<char> buffer)
+    {
+        fixed (char* name = buffer)
+        {
+            return GetClassNameW(hwnd, name, buffer.Length);
+        }
+    }
+
     private static string ReadClassName(IntPtr hwnd)
     {
-        var buffer = new StringBuilder(64);
-        _ = GetClassName(hwnd, buffer, buffer.Capacity);
-        return buffer.ToString();
+        Span<char> buffer = stackalloc char[257];
+        return new string(buffer[..ReadClassName(hwnd, buffer)]);
+    }
+
+    private sealed class ChildSearch(string className, List<IntPtr>? matches)
+    {
+        internal int Count;
+        internal IntPtr LastAny;
+        internal IntPtr LastVisible;
+        internal ExceptionDispatchInfo? Error;
+
+        internal void Visit(IntPtr hwnd)
+        {
+            Span<char> buffer = stackalloc char[257];
+            var length = ReadClassName(hwnd, buffer);
+            if (length == 0 || !buffer[..length].Equals(className.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (matches is not null)
+            {
+                matches.Add(hwnd);
+                return;
+            }
+
+            Count++;
+            LastAny = hwnd;
+            if (IsWindowVisible(hwnd) && GetClientRect(hwnd, out var rect) && rect.Right > 0 && rect.Bottom > 0)
+            {
+                LastVisible = hwnd;
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static int VisitChild(IntPtr hwnd, IntPtr context)
+    {
+        var search = (ChildSearch)GCHandle.FromIntPtr(context).Target!;
+        try
+        {
+            search.Visit(hwnd);
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            // 不让托管异常穿过 Win32 回调边界。
+            search.Error = ExceptionDispatchInfo.Capture(ex);
+            return 0;
+        }
+    }
+
+    private static unsafe void EnumerateChildren(IntPtr parent, ChildSearch search)
+    {
+        // EnumChildWindows 同步枚举。每次调用独立持有状态，嵌套调用不会覆盖外层上下文。
+        var handle = GCHandle.Alloc(search);
+        try
+        {
+            _ = EnumChildWindows(parent, &VisitChild, GCHandle.ToIntPtr(handle));
+            search.Error?.Throw();
+        }
+        finally
+        {
+            handle.Free();
+        }
     }
 
     private static List<IntPtr> FindChildrenByClass(IntPtr parent, string className)
     {
         var result = new List<IntPtr>(2);
-
-        // 回调委托必须用局部变量显式持有，并在 P/Invoke 返回后再 GC.KeepAlive：
-        // EnumChildWindows 在**本次同步调用内**回调这个委托，若委托只以临时 lambda 形式出现，
-        // 后面没有任何人引用它 —— 托管对象在调用进行中就可能被回收，native 侧回调到已回收的 thunk
-        // 就是访问冲突（回调生命周期，t126）.
-        EnumChildProc callback = (handle, _) =>
-        {
-            if (string.Equals(ReadClassName(handle), className, StringComparison.OrdinalIgnoreCase))
-            {
-                result.Add(handle);
-            }
-
-            return true;
-        };
-
-        _ = EnumChildWindows(parent, callback, IntPtr.Zero);
-        GC.KeepAlive(callback);
+        EnumerateChildren(parent, new ChildSearch(className, result));
         return result;
     }
 
@@ -227,30 +281,11 @@ internal static partial class MpvSurfaceService
     /// </summary>
     private static IntPtr FindChildByClass(IntPtr parent, string className)
     {
-        var lastAny = IntPtr.Zero;
-        var lastVisible = IntPtr.Zero;
-        var count = 0;
-
-        // 同 FindChildrenByClass：委托用局部变量显式持有 + 调用后 GC.KeepAlive，保证同步回调期间不被回收.
-        EnumChildProc callback = (handle, _) =>
-        {
-            var buffer = new StringBuilder(64);
-            _ = GetClassName(handle, buffer, buffer.Capacity);
-            if (string.Equals(buffer.ToString(), className, StringComparison.OrdinalIgnoreCase))
-            {
-                count++;
-                lastAny = handle;
-                if (IsWindowVisible(handle) && GetClientRect(handle, out var rect) && rect.Right > 0 && rect.Bottom > 0)
-                {
-                    lastVisible = handle;
-                }
-            }
-
-            return true;
-        };
-
-        _ = EnumChildWindows(parent, callback, IntPtr.Zero);
-        GC.KeepAlive(callback);
+        var search = new ChildSearch(className, null);
+        EnumerateChildren(parent, search);
+        var lastAny = search.LastAny;
+        var lastVisible = search.LastVisible;
+        var count = search.Count;
 
         if (count > 1)
         {
@@ -274,20 +309,16 @@ internal static partial class MpvSurfaceService
         public int Bottom;
     }
 
-    private delegate bool EnumChildProc(IntPtr hWnd, IntPtr lParam);
-
-    // t126：这里保留 [DllImport]（不是漏迁）。[LibraryImport] 不支持「托管委托直接作回调参数」
-    // （EnumChildWindows 的 EnumChildProc）和 StringBuilder 输出串（GetClassName，需手改 char* + 固定缓冲）；
-    // 按 SYSLIB1054 的判据，这两种签名留在 [DllImport] 并在此说明原因.
-    [DllImport("user32.dll")]
-    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc callback, IntPtr lParam);
+    [LibraryImport("user32.dll")]
+    private static unsafe partial int EnumChildWindows(
+        IntPtr parent, delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int> callback, IntPtr context);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsWindow(IntPtr hWnd);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder name, int count);
+    [LibraryImport("user32.dll")]
+    private static unsafe partial int GetClassNameW(IntPtr hWnd, char* name, int count);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

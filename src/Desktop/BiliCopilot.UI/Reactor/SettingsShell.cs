@@ -206,7 +206,7 @@ public sealed class SettingsShell : Component
                 SettingsCards.SearchFilter = previousFilter;
             }
 
-            content = ScrollView(VStack(8, [.. allItems]))
+            content = ScrollView(VStack(0, [.. allItems]))
                 .Padding(16, 0, 16, 16)
                 .VerticalScrollMode(ScrollingScrollMode.Enabled);
         }

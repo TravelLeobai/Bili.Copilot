@@ -186,7 +186,7 @@
                                 </DataTemplate>
                             </GridView.ItemTemplate>
                         </GridView>
-                        <ProgressRing IsActive="{x:Bind ViewModel.IsHotSearchLoading, Mode=OneWay}" Style="{StaticResource PageProgressRingStyle}" />
+                        <base:LoadingWidget Text="{ext:Locale Name=LoadingAndWait}" Visibility="{x:Bind ViewModel.IsHotSearchLoading, Mode=OneWay}" />
                     </Grid>
                 </Flyout>
             </Button.Flyout>

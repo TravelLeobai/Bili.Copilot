@@ -306,6 +306,9 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         }
     }
 
+    internal static Visibility GetLoadingVisibility(MpvPlayerState state, bool isLoading)
+        => IsLoading(state, isLoading) ? Visibility.Visible : Visibility.Collapsed;
+
     /// <summary>
     /// 直播时把标题栏右侧那组按钮往右顶到画面右缘：标题栏 Footer 有效区会被系统
     /// 最小化/最大化/关闭按钮占掉约 140px，用负右边距抵消；点播保持原样.

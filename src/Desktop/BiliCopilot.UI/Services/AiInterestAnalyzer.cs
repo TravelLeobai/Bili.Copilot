@@ -28,24 +28,11 @@ internal static class AiInterestAnalyzer
         => SettingsToolkit.ReadLocalSetting(SettingNames.AiInterestEnabled, true);
 
     /// <summary>
-    /// 结论正文的字数上限（设置页可调，默认 60 字）.
+    /// 结论正文的字数上限（设置页可调，默认 120 字）.
     /// 提示词要求按标记输出，解析时再按这个上限硬裁一次，模型不听话时也不会跑偏.
     /// </summary>
     public static int MaximumLength
-    {
-        get
-        {
-            var value = SettingsToolkit.ReadLocalSetting(SettingNames.AiInterestMaxLength, 120);
-
-            // 旧默认值是 60，写不进「动机 + 依据 + 迁移」三层意思，读到时按新默认的 120 处理.
-            if (value == 60)
-            {
-                value = 120;
-            }
-
-            return Math.Clamp(value, 20, 200);
-        }
-    }
+        => Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiInterestMaxLength, 120), 20, 200);
 
     /// <summary>
     /// 接口与密钥是否已经配好（没配就直接跳过，不发请求）.

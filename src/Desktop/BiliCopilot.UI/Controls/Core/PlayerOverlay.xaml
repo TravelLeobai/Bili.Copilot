@@ -103,18 +103,6 @@
             VerticalAlignment="Stretch"
             Fill="Transparent"
             Visibility="{x:Bind ViewModel.IsWindowDeactivated, Mode=OneWay}" />
-        <base:LoadingWidget
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            Text="{ext:Locale Name=Connecting}"
-            Visibility="{x:Bind ViewModel.IsConnecting, Mode=OneWay}" />
-        <Grid Visibility="{x:Bind ViewModel.IsConnecting, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
-            <base:LoadingWidget
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Text="{ext:Locale Name=Loading}"
-                Visibility="{x:Bind ViewModel.Player.IsLoading, Mode=OneWay}" />
-        </Grid>
         <!--  直播面板展开时整块覆盖层右侧让位，进度条/按钮都跟着缩  -->
         <!--  让位由代码按面板真实宽度设置：见 PlayerOverlay.ApplyLiveInsets  -->
         <Grid x:Name="ContentHost">
@@ -132,43 +120,58 @@
                     IsHitTestVisible="False"
                     ViewModel="{x:Bind ViewModel, Mode=OneWay}"
                     Visibility="{x:Bind local:PlayerOverlay.GetLiveDanmakuVisibility(ViewModel.IsLive, ViewModel.IsLiveDanmakuVisible), Mode=OneWay}" />
-                <local:OverlayTransportControls
-                    x:Name="TransportControls"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Bottom"
-                    ViewModel="{x:Bind ViewModel, Mode=OneWay}"
-                    Visibility="{x:Bind local:PlayerOverlay.GetTransportVisibility(ViewModel.IsControlsVisible, ViewModel.IsPlaybackEnded), Mode=OneWay}">
-                    <local:OverlayTransportControls.LeftElement>
-                        <ContentControl
-                            HorizontalAlignment="Stretch"
-                            VerticalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            VerticalContentAlignment="Stretch"
-                            Content="{x:Bind ViewModel.Connector, Mode=OneWay}"
-                            ContentTemplateSelector="{StaticResource WidgetSelector}"
-                            IsTabStop="False" />
-                    </local:OverlayTransportControls.LeftElement>
-                    <animations:Implicit.ShowAnimations>
-                        <animations:OpacityAnimation
-                            From="0.0"
-                            To="1.0"
-                            Duration="0:0:0.2" />
-                        <animations:TranslationAnimation
-                            From="0,80,0"
-                            To="0,0,0"
-                            Duration="0:0:0.25" />
-                    </animations:Implicit.ShowAnimations>
-                    <animations:Implicit.HideAnimations>
-                        <animations:OpacityAnimation
-                            From="1.0"
-                            To="0.0"
-                            Duration="0:0:0.2" />
-                        <animations:TranslationAnimation
-                            From="0,0,0"
-                            To="0,80,0"
-                            Duration="0:0:0.25" />
-                    </animations:Implicit.HideAnimations>
-                </local:OverlayTransportControls>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <base:LoadingWidget
+                        Text="{ext:Locale Name=Connecting}"
+                        Visibility="{x:Bind ViewModel.IsConnecting, Mode=OneWay}" />
+                    <Grid Visibility="{x:Bind ViewModel.IsConnecting, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
+                        <base:LoadingWidget
+                            Text="{ext:Locale Name=LoadingAndWait}"
+                            Visibility="{x:Bind local:PlayerOverlay.GetLoadingVisibility(ViewModel.Player.PlaybackState, ViewModel.Player.IsLoading), Mode=OneWay}" />
+                    </Grid>
+                    <local:OverlayTransportControls
+                        x:Name="TransportControls"
+                        Grid.Row="1"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Bottom"
+                        ViewModel="{x:Bind ViewModel, Mode=OneWay}"
+                        Visibility="{x:Bind local:PlayerOverlay.GetTransportVisibility(ViewModel.IsControlsVisible, ViewModel.IsPlaybackEnded), Mode=OneWay}">
+                        <local:OverlayTransportControls.LeftElement>
+                            <ContentControl
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch"
+                                Content="{x:Bind ViewModel.Connector, Mode=OneWay}"
+                                ContentTemplateSelector="{StaticResource WidgetSelector}"
+                                IsTabStop="False" />
+                        </local:OverlayTransportControls.LeftElement>
+                        <animations:Implicit.ShowAnimations>
+                            <animations:OpacityAnimation
+                                From="0.0"
+                                To="1.0"
+                                Duration="0:0:0.2" />
+                            <animations:TranslationAnimation
+                                From="0,80,0"
+                                To="0,0,0"
+                                Duration="0:0:0.25" />
+                        </animations:Implicit.ShowAnimations>
+                        <animations:Implicit.HideAnimations>
+                            <animations:OpacityAnimation
+                                From="1.0"
+                                To="0.0"
+                                Duration="0:0:0.2" />
+                            <animations:TranslationAnimation
+                                From="0,0,0"
+                                To="0,80,0"
+                                Duration="0:0:0.25" />
+                        </animations:Implicit.HideAnimations>
+                    </local:OverlayTransportControls>
+                </Grid>
                 <!--  播放结束页：底部控制栏收起，换成 UP 信息 / 重播 / 互动 / 相关推荐  -->
                 <player:PlaybackEndPanel
                     x:Name="EndPanel"
@@ -399,7 +402,6 @@
                 <ProgressBar
                     HorizontalAlignment="Stretch"
                     Background="Transparent"
-                    IsIndeterminate="{x:Bind local:PlayerOverlay.IsLoading(ViewModel.Player.PlaybackState, ViewModel.Player.IsLoading), Mode=OneWay}"
                     Maximum="{x:Bind ViewModel.Player.Duration, Mode=OneWay}"
                     ShowPaused="{x:Bind local:PlayerOverlay.IsPaused(ViewModel.Player.PlaybackState), Mode=OneWay}"
                     Visibility="{x:Bind ViewModel.IsBottomProgressBarVisible, Mode=OneWay}"

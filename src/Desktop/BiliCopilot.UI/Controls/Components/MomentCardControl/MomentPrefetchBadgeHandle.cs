@@ -40,9 +40,11 @@ public sealed class MomentPrefetchBadgeHandle
     /// </summary>
     private static readonly SymbolIconSource CheckFallbackIconSource = new() { Symbol = Symbol.Accept };
 
-    private Border? _root;
+    private Grid? _root;
     private TextBlock? _text;
-    private ProgressRing? _ring;
+    private Richasy.WinUIKernel.Share.Base.LoadingWidget? _loading;
+    private Viewbox? _loadingHost;
+    private Border? _result;
     private AnimatedIcon? _checkIcon;
     private FontIcon? _crossIcon;
 
@@ -77,15 +79,8 @@ public sealed class MomentPrefetchBadgeHandle
             _text.Foreground = accentForeground;
         }
 
-        _ring = new ProgressRing
-        {
-            Width = 10,
-            Height = 10,
-        };
-        if (accentForeground is not null)
-        {
-            _ring.Foreground = accentForeground;
-        }
+        _loading = new Richasy.WinUIKernel.Share.Base.LoadingWidget { Margin = new Thickness(0) };
+        _loadingHost = new Viewbox { Height = 24, Child = _loading };
 
         // 完成/失败的小图标：优先用 WinUI 自带的可动画勾（AnimatedAcceptVisualSource），
         // 失败用一个静态叉（没有现成的动画叉可用）。
@@ -122,25 +117,27 @@ public sealed class MomentPrefetchBadgeHandle
             Orientation = Orientation.Horizontal,
             Spacing = 5,
         };
-        row.Children.Add(_ring);
         row.Children.Add(_checkIcon);
         row.Children.Add(_crossIcon);
         row.Children.Add(_text);
 
-        _root = new Border
+        _result = new Border
         {
             CornerRadius = new CornerRadius(11),
             Padding = new Thickness(8, 3, 8, 3),
+            Background = accentBackground,
+            Child = row,
+        };
+
+        _root = new Grid
+        {
             Margin = new Thickness(8),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
-            Child = row,
         };
-        if (accentBackground is not null)
-        {
-            _root.Background = accentBackground;
-        }
+        _root.Children.Add(_loadingHost);
+        _root.Children.Add(_result);
 
         ApplyToElements();
         return _root;
@@ -167,14 +164,15 @@ public sealed class MomentPrefetchBadgeHandle
 
     private void ApplyToElements()
     {
-        if (_root is null || _text is null || _ring is null || _checkIcon is null || _crossIcon is null)
+        if (_root is null || _text is null || _loading is null || _loadingHost is null || _result is null || _checkIcon is null || _crossIcon is null)
         {
             return;
         }
 
         _text.Text = _pendingText;
-        _ring.IsActive = _pendingBusy;
-        _ring.Visibility = _pendingBusy ? Visibility.Visible : Visibility.Collapsed;
+        _loading.Text = _pendingText;
+        _loadingHost.Visibility = _pendingBusy ? Visibility.Visible : Visibility.Collapsed;
+        _result.Visibility = _pendingBusy ? Visibility.Collapsed : Visibility.Visible;
 
         var showCheck = string.Equals(_pendingIconKind, "check", StringComparison.Ordinal);
         var showCross = string.Equals(_pendingIconKind, "cross", StringComparison.Ordinal);

@@ -12,13 +12,6 @@
     mc:Ignorable="d">
 
     <Grid>
-        <ProgressRing
-            x:Name="LoadingRing"
-            Width="20"
-            Height="20"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            IsActive="{x:Bind ViewModel.IsInitializing, Mode=OneWay}" />
         <Button x:Name="AccountButton" Style="{StaticResource AvatarButtonStyle}">
             <controls:BasicCoverImage
                 x:Name="Avatar"

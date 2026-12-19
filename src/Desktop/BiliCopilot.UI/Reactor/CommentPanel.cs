@@ -193,7 +193,7 @@ public sealed class CommentPanel : ReactiveComponentBase
 
             // 同上：空闲时别留空 TextBlock，否则第一条回复会被顶下去一截.
             var detailStatus = detail.IsLoading
-                ? (Element)TextBlock("正在加载…").FontSize(12).Opacity(0.6).HAlign(HorizontalAlignment.Center)
+                ? LoadingView.Create()
                 : detail.IsEmpty
                     ? TextBlock("还没有回复").FontSize(13).Opacity(0.6).HAlign(HorizontalAlignment.Center)
                     : TextBlock(string.Empty).Height(0);
@@ -221,13 +221,13 @@ public sealed class CommentPanel : ReactiveComponentBase
 
             return Grid(
                 columns: new[] { GridSize.Star() },
-                rows: new[] { GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto },
+                rows: new[] { GridSize.Auto, GridSize.Star(), GridSize.Auto },
                 // 左边距 12 = 评论卡片的 Margin(12,4,12,4)，让箭头左缘与卡片左缘齐平；顶部再加一点留白.
                 // 下边距 7：让"返回按钮 → 第一条回复"的间距和主列表"标题 → 第一条评论"完全一致（实测都是 50px）.
                 backButton.Grid(row: 0, column: 0).Margin(12, 12, 0, 7).HAlign(HorizontalAlignment.Left),
+                detailList.WithKey("detail-list").Grid(row: 1, column: 0),
                 detailStatus.Grid(row: 1, column: 0),
-                detailList.WithKey("detail-list").Grid(row: 2, column: 0),
-                detailInput.WithKey("detail-input").Grid(row: 3, column: 0))
+                detailInput.WithKey("detail-input").Grid(row: 2, column: 0))
                 .Padding(0, 6, 0, 12)
                 .WithKey("panel-detail");
         }
@@ -318,7 +318,7 @@ public sealed class CommentPanel : ReactiveComponentBase
 
         // 空闲时别留一个空 TextBlock：它仍占一行行高，会把第一张卡片和顶栏的间距撑大一截.
         Element status = viewModel.IsLoading
-            ? TextBlock("正在加载…").FontSize(12).Opacity(0.6).Margin(0, 8, 0, 0).HAlign(HorizontalAlignment.Center)
+            ? LoadingView.Create()
             : viewModel.IsEmpty
                 ? TextBlock("还没有评论").FontSize(13).Opacity(0.6).Margin(0, 24, 0, 0).HAlign(HorizontalAlignment.Center)
                 : TextBlock(string.Empty).Height(0);
@@ -371,12 +371,12 @@ public sealed class CommentPanel : ReactiveComponentBase
 
         return Grid(
             columns: new[] { GridSize.Star() },
-            rows: new[] { GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto },
+            rows: new[] { GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto },
             header.WithKey("panel-head").Grid(row: 0, column: 0),
             videoVoteCard.Grid(row: 1, column: 0),
+            list.WithKey("main-list").Grid(row: 2, column: 0),
             status.Grid(row: 2, column: 0),
-            list.WithKey("main-list").Grid(row: 3, column: 0),
-            input.WithKey("main-input").Grid(row: 4, column: 0))
+            input.WithKey("main-input").Grid(row: 3, column: 0))
             .Padding(0, 12, 0, 12)
             .WithKey("panel-main");
     }

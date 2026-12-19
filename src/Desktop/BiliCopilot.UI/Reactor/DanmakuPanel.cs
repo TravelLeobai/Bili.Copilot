@@ -74,16 +74,16 @@ public sealed class DanmakuPanel : ReactiveComponentBase
             spacing: 0);
 
         Element status = viewModel.IsLoading
-            ? TextBlock("正在加载弹幕…").FontSize(12).Opacity(0.6).Margin(0, 8, 0, 0).HAlign(HorizontalAlignment.Center)
+            ? LoadingView.Create()
             : viewModel.IsEmpty
                 ? TextBlock("这个视频还没有弹幕").FontSize(13).Opacity(0.6).Margin(0, 24, 0, 0).HAlign(HorizontalAlignment.Center)
                 : TextBlock(string.Empty);
 
         return Grid(
             columns: new[] { GridSize.Star() },
-            rows: new[] { GridSize.Auto, GridSize.Star() },
-            status.Grid(row: 0, column: 0),
-            list.Grid(row: 1, column: 0));
+            rows: new[] { GridSize.Star() },
+            list.Grid(row: 0, column: 0),
+            status.Grid(row: 0, column: 0));
     }
 
     /// <summary>

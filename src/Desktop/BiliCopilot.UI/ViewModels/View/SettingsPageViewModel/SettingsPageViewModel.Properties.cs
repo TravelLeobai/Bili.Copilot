@@ -282,7 +282,7 @@ public sealed partial class SettingsPageViewModel
     /// AI 分析正文的字数上限（20~200）.
     /// </summary>
     [ObservableProperty]
-    public partial int AiInterestMaxLength { get; set; } = 60;
+    public partial int AiInterestMaxLength { get; set; } = 120;
 
     [ObservableProperty]
     public partial bool AiAutoSave { get; set; } = true;

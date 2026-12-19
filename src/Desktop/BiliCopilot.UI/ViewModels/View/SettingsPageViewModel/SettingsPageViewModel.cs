@@ -87,7 +87,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         AdCloudUrl = SettingsToolkit.ReadLocalSetting(SettingNames.AdCloudUrl, string.Empty);
         AiAdEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdEnabled, false);
         AiInterestEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiInterestEnabled, true);
-        AiInterestMaxLength = SettingsToolkit.ReadLocalSetting(SettingNames.AiInterestMaxLength, 60);
+        AiInterestMaxLength = Services.AiInterestAnalyzer.MaximumLength;
         AiAdEndpoint = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdEndpoint, string.Empty);
         AiAdKey = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdKey, string.Empty);
         AiAdModel = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdModel, string.Empty);
@@ -800,7 +800,16 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiInterestEnabled, value);
 
     partial void OnAiInterestMaxLengthChanged(int value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.AiInterestMaxLength, Math.Clamp(value, 20, 200));
+    {
+        var limit = Math.Clamp(value, 20, 200);
+        if (limit != value)
+        {
+            AiInterestMaxLength = limit;
+            return;
+        }
+
+        SettingsToolkit.WriteLocalSetting(SettingNames.AiInterestMaxLength, limit);
+    }
 
     partial void OnAiAdEnabledChanged(bool value)
     => SettingsToolkit.WriteLocalSetting(SettingNames.AiAdEnabled, value);

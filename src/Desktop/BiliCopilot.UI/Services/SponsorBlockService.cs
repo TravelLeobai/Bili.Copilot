@@ -67,7 +67,9 @@ public static class SponsorBlockService
     private const string UserAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
     private static readonly HttpClient Client = CreateClient();
-    private static readonly ConcurrentDictionary<string, (DateTime Time, IReadOnlyList<SponsorSegment> Segments)> Cache = new();
+    private readonly record struct SegmentOptions(string Categories, double MinDuration, string? Server, bool AllowHttp);
+
+    private static readonly ConcurrentDictionary<string, (long Timestamp, SegmentOptions Options, IReadOnlyList<SponsorSegment> Segments)> Cache = new();
     private static readonly ConcurrentDictionary<string, string> BvidCache = new();
 
     /// <summary>
@@ -220,21 +222,30 @@ public static class SponsorBlockService
         // 缓存键带 cid：换 P 之后不能复用上一 P 的片段表（见类注释）.
         // 上游查询本身只认 bvid，所以带 cid 的代价是换 P 会多查一次 —— 换来的是跳对位置.
         var cacheKey = BuildCacheKey(videoId, cid);
-        if (Cache.TryGetValue(cacheKey, out var cached) && DateTime.Now - cached.Time < TimeSpan.FromMinutes(5))
+        // 片段表已经过筛选。开关、最短时长或节点变化后，旧的空结果也必须失效。
+        var options = ReadSegmentOptions();
+        if (Cache.TryGetValue(cacheKey, out var cached) && cached.Options == options
+            && TimeProvider.System.GetElapsedTime(cached.Timestamp) < TimeSpan.FromMinutes(5))
         {
             logger?.LogInformation("空降助手命中缓存：{VideoId}（cid={Cid}）{Count} 段", videoId, string.IsNullOrEmpty(cid) ? "?" : cid, cached.Segments.Count);
             return cached.Segments;
         }
 
-        var categories = BuildCategoryArray();
+        var categories = options.Categories;
         var actionTypes = BuildActionTypeArray();
         var prefix = ComputeHashPrefix(videoId);
-        var custom = CurrentCustomServer;
-        var allowHttp = AllowHttpMirrorFallback;
-        var candidates = Registry.GetReadCandidates(custom, allowHttp);
+        var candidates = Registry.GetReadCandidates(options.Server, options.AllowHttp);
+        void Store(IReadOnlyList<SponsorSegment> segments)
+        {
+            if (options == ReadSegmentOptions())
+            {
+                Cache[cacheKey] = (TimeProvider.System.GetTimestamp(), options, segments);
+            }
+        }
+
         if (candidates.Count == 0)
         {
-            Cache[cacheKey] = (DateTime.Now, []);
+            Store([]);
             return [];
         }
 
@@ -253,13 +264,13 @@ public static class SponsorBlockService
 
         if (merged.Count > 0)
         {
-            Cache[cacheKey] = (DateTime.Now, merged);
+            Store(merged);
             return merged;
         }
 
         // 所有节点都通了但都没数据，或者全都不通：两种都缓存空结果，5 分钟内不再打网络.
         logger?.LogWarning("空降助手：所有候选节点都没拿到片段（{VideoId}，cid={Cid}，并发试了 {Count} 台）", videoId, string.IsNullOrEmpty(cid) ? "?" : cid, triedCount);
-        Cache[cacheKey] = (DateTime.Now, []);
+        Store([]);
         return [];
     }
 
@@ -598,12 +609,12 @@ public static class SponsorBlockService
             set.Add("selfpromo");
         }
 
-        if (SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeIntro, true))
+        if (SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeIntro, false))
         {
             set.Add("intro");
         }
 
-        if (SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeOutro, true))
+        if (SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeOutro, false))
         {
             set.Add("outro");
         }
@@ -615,6 +626,10 @@ public static class SponsorBlockService
         set.Add("poi_highlight");
         return set;
     }
+
+    private static SegmentOptions ReadSegmentOptions()
+        => new(BuildCategoryArray(), SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockMinDuration, 3d),
+            CurrentCustomServer, AllowHttpMirrorFallback);
 
     private static string BuildCategoryArray() => ToJsonArray(GetEnabledCategorySet());
 

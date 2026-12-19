@@ -145,6 +145,7 @@ public sealed class MainShell : ReactiveComponentBase
         UseCollectionSubscription(viewModel.FooterItems);
         UseFooterItemsStateSubscription(viewModel.FooterItems);
         UsePropertySubscription(account, nameof(AccountViewModel.MyProfile));
+        UsePropertySubscription(account, nameof(AccountViewModel.IsInitializing));
         _ = viewModel.NavItemsVersion;
 
         var sideMenuItems = viewModel.MenuItems
@@ -280,7 +281,8 @@ public sealed class MainShell : ReactiveComponentBase
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star()],
             titleBar.Grid(row: 0),
-            navigation);
+            navigation,
+            LoadingView.Create().IsVisible(account.IsInitializing).Grid(row: 1));
     }
 
     private void UseFooterItemsStateSubscription(System.Collections.ObjectModel.ObservableCollection<AppNavigationItemViewModel> footerItems)

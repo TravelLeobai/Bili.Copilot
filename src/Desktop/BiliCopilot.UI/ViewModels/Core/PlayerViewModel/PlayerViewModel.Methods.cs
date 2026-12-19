@@ -1464,7 +1464,7 @@ public sealed partial class PlayerViewModel
             }
 
             Danmaku.ExtraSpeed = safeRate;
-            if (_isPlayerSpeedShare)
+            if (SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedShare, true))
             {
                 SettingsToolkit.WriteLocalSetting(SettingNames.PlayerSpeed, safeRate);
             }
@@ -1565,7 +1565,6 @@ public sealed partial class PlayerViewModel
 
     private bool _isPlayNextWithoutTip;
     private bool _isAutoPlayNext;
-    private bool _isPlayerSpeedShare;
     private double _subtitleFontSize = 32d;
 
     /// <summary>
@@ -1574,9 +1573,7 @@ public sealed partial class PlayerViewModel
     /// <remarks>
     /// <see cref="SettingsToolkit.ReadLocalSetting{T}"/> 是「服务定位器 + WinRT 本地设置容器」，
     /// 中间没有缓存层（Toolkits/SettingsToolkit.cs:22 → GlobalDependencies.Kernel.GetRequiredService），
-    /// 放在播放位置回调里就是每个 tick 都跨一次容器边界。这四项只在「接近片尾 / 换倍速 /
-    /// 开始播放」时才需要，所以每个视频读一次就够；改了设置后从下一部视频生效。
-    /// （倍速共享不用等下一部：它本来就写回同一个设置键，下次读到的就是新值.）
+    /// 位置回调用的设置每个视频读取一次。倍速共享只在倍速变化时读取，避免旧窗口覆盖新设置。
     /// </remarks>
     private void RefreshTickPathCache()
     {
@@ -1585,7 +1582,6 @@ public sealed partial class PlayerViewModel
         _chapterPlayingIndex = -1;
         _isPlayNextWithoutTip = SettingsToolkit.ReadLocalSetting(SettingNames.PlayNextWithoutTip, false);
         _isAutoPlayNext = SettingsToolkit.ReadLocalSetting(SettingNames.AutoPlayNext, true);
-        _isPlayerSpeedShare = SettingsToolkit.ReadLocalSetting(SettingNames.IsPlayerSpeedShare, true);
         _subtitleFontSize = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontSize, 32d);
     }
 
