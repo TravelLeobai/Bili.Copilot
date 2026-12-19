@@ -69,10 +69,10 @@ internal static class SettingsCards
     }
 
     private static Element Toggle(FluentIcons.Common.Symbol icon, string title, string description, bool isOn, Action<bool> onChanged)
-        => Card(icon, title, description, ToggleSwitch(isOn, onChanged).VAlign(VerticalAlignment.Center));
+        => Card(icon, title, description, ToggleSwitch(isOn, onChanged).VAlign(VerticalAlignment.Center).AutomationName(title));
 
     private static Element Choice(FluentIcons.Common.Symbol icon, string title, string description, string[] options, int selectedIndex, Action<int> onSelected)
-        => Card(icon, title, description, ComboBox(options, selectedIndex, onSelected).MinWidth(180));
+        => Card(icon, title, description, ComboBox(options, selectedIndex, onSelected).MinWidth(180).AutomationName(title));
 
     // ---------- 外观与布局 ----------
 
