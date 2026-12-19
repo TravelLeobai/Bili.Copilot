@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 // Copyright (c) Bili Copilot. All rights reserved.
 
@@ -71,12 +72,12 @@ internal static class FrameInterpolationService
     /// 模型档位到 vs-rife 模型编号的映射（编号定义见 styler00dollar 的 plugin.cpp）：
     /// 19 = v4.4-fast，70 = v4.25-lite，68 = v4.24-ensemble.
     /// </summary>
-    private static readonly Dictionary<FrameInterpolationModel, int> RifeModelIds = new()
+    private static readonly FrozenDictionary<FrameInterpolationModel, int> RifeModelIds = new Dictionary<FrameInterpolationModel, int>
     {
         [FrameInterpolationModel.Lite] = 70,
         [FrameInterpolationModel.Fast] = 19,
         [FrameInterpolationModel.Quality] = 68,
-    };
+    }.ToFrozenDictionary();
 
     /// <summary>
     /// 内置运行库目录名（跟随程序输出目录）.
