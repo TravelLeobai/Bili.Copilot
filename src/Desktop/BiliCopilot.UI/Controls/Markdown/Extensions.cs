@@ -452,14 +452,22 @@ public static class Extensions
             throw new ArgumentException("Link must have a valid URL", nameof(link));
         }
 
-        // Try to parse the width and height from the URL
-        var parts = url?.Split('=');
-        if (parts?.Length == 2)
+        // Try to parse the width and height from the URL（span 切片，不再 Split 出 string[] 和子串）
+        var text = url.AsSpan();
+        var eq = text.IndexOf('=');
+        if (eq > 0)
         {
-            var dimensions = parts[1].Split('x');
-            if (dimensions.Length == 2 && int.TryParse(dimensions[0], out var width) && int.TryParse(dimensions[1], out var height))
+            var value = text[(eq + 1)..];
+            if (value.IndexOf('=') < 0)
             {
-                return new(width, height);
+                var x = value.IndexOf('x');
+                if (x > 0
+                    && value[(x + 1)..].IndexOf('x') < 0
+                    && int.TryParse(value[..x], out var width)
+                    && int.TryParse(value[(x + 1)..], out var height))
+                {
+                    return new(width, height);
+                }
             }
         }
 
