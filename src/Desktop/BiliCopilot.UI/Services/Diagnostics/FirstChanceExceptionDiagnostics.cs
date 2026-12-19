@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 
 namespace BiliCopilot.UI.Services.Diagnostics;
 
@@ -79,17 +80,19 @@ internal static class FirstChanceExceptionDiagnostics
             var now = Environment.TickCount64;
             lock (Gate)
             {
-                if (LastSeen.TryGetValue(key, out var last) && now - last < DedupeWindowMs)
-                {
-                    return;
-                }
-
                 if (LastSeen.Count > 512)
                 {
                     LastSeen.Clear();
                 }
 
-                LastSeen[key] = now;
+                // 一次查找同时拿到值引用：命中查重 + 写入同一条路径，省掉第二次 GetValueRef 的哈希查找.
+                ref var last = ref CollectionsMarshal.GetValueRefOrAddDefault(LastSeen, key, out var exists);
+                if (exists && now - last < DedupeWindowMs)
+                {
+                    return;
+                }
+
+                last = now;
 
                 if (stack.Length > MaxEntryChars)
                 {
