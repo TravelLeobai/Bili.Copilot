@@ -1599,3 +1599,10 @@ proc=1  ws=1823MB
 - ba6c166 AppToolkit 十六进制颜色解析 5 处 Substring → AsSpan。
 - f7c97a8 CommentPanel 评论图 http→https 升级 → span string.Concat。
 - dd27854 LiveInteractionViewModel.TryParseColor：每条直播消息的颜色解析去掉两次 Substring（AsSpan + yte.Parse(HexNumber)）。
+
+## 2026-12-20 00:12：WS-A 现状盘点（写代码前先核实）
+
+- [LibraryImport] 已在 src/Desktop/BiliCopilot.UI 出现 62 处；[DllImport] 只剩 MpvSurfaceService 的 EnumChildWindows（委托回调）/GetClassName（StringBuilder 出参）两处，按原注释保留。
+- SafeHandle 已到位：NativeDanmakuEngine.EngineHandle、NativeMediaIndex.NativeSidxHandle、NativeRangeIndexHandle 都是 SafeHandle 子类（IsInvalid/IsClosed 检查齐全）。
+- [GeneratedComInterface] 已在 Services/BackgroundTaskComServer.cs 使用（另有注释说明不用 ComImport）。
+- 所以 WS-A 真正还剩：Rust 常驻计算引擎的扩展、Rust SIMD（CPU 特性检测 + 标量基线）、以及把更多可 blittable 的原生调用接到已存在的 Rust 引擎。
