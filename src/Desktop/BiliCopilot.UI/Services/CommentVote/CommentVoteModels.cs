@@ -100,5 +100,12 @@ internal sealed class CommentVoteDetail
     /// <summary>
     /// Gets a value indicating whether 投票已经截止.
     /// </summary>
-    public bool HasEnded => EndTime is { } end && end <= DateTimeOffset.UtcNow;
+    public bool HasEnded => HasEndedAt(DateTimeOffset.UtcNow);
+
+    /// <summary>
+    /// 按给定时间判断是否已经截止（测试与 TimeProvider 注入时用，避免直接读系统时钟）.
+    /// </summary>
+    /// <param name="now">当前时间.</param>
+    /// <returns>是否已截止.</returns>
+    public bool HasEndedAt(DateTimeOffset now) => EndTime is { } end && end <= now;
 }
