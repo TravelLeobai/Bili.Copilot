@@ -26,12 +26,12 @@ internal class HtmlWriter
             else if (node.NodeType == HtmlNodeType.Element && node.Name.TagToType() == TextElements.HtmlElementType.Inline)
             {
                 // detect br here
-                var inlineTagName = node.Name.ToLower();
-                if (inlineTagName == "br")
+                var inlineTagName = node.Name;
+                if (string.Equals(inlineTagName, "br", StringComparison.OrdinalIgnoreCase))
                 {
                     renderer.WriteInline(new MyLineBreak());
                 }
-                else if (inlineTagName == "a")
+                else if (string.Equals(inlineTagName, "a", StringComparison.OrdinalIgnoreCase))
                 {
                     IAddChild hyperLink = node.ChildNodes.Any(n => n.Name != "#text")
                         ? new MyHyperlinkButton(node, renderer.Config.BaseUrl)
@@ -40,7 +40,7 @@ internal class HtmlWriter
                     WriteHtml(renderer, node.ChildNodes);
                     renderer.Pop();
                 }
-                else if (inlineTagName == "img")
+                else if (string.Equals(inlineTagName, "img", StringComparison.OrdinalIgnoreCase))
                 {
                     var image = new MyImage(node, renderer.Config);
                     renderer.WriteInline(image);
@@ -56,8 +56,8 @@ internal class HtmlWriter
             else if (node.NodeType == HtmlNodeType.Element && node.Name.TagToType() == TextElements.HtmlElementType.Block)
             {
                 IAddChild block;
-                var tag = node.Name.ToLower();
-                if (tag == "details")
+                var tag = node.Name;
+                if (string.Equals(tag, "details", StringComparison.OrdinalIgnoreCase))
                 {
                     block = new MyDetails(node);
                     node.ChildNodes.Remove(node.ChildNodes.FirstOrDefault(x => x.Name is "summary" or "header"));
