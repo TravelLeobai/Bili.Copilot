@@ -12,6 +12,19 @@ internal sealed class SettingsToolkit : SharedSettingsToolkit
 {
     private Microsoft.Windows.Storage.ApplicationDataContainer _settingContainer;
 
+    // 新设置优先，未设置时沿用旧版本的窗口模式。
+    internal static PlayerDisplayMode ReadPlayerDisplayMode()
+    {
+        var previous = ReadLocalSetting(SettingNames.PlayerPresenterMode, PlayerPresenterMode.Default);
+        var fallback = previous switch
+        {
+            PlayerPresenterMode.FullScreen => PlayerDisplayMode.FullScreen,
+            PlayerPresenterMode.CompactOverlay => PlayerDisplayMode.CompactOverlay,
+            _ => PlayerDisplayMode.Default,
+        };
+        return ReadLocalSetting(SettingNames.DefaultPlayerDisplayMode, fallback);
+    }
+
     /// <summary>
     /// Read local setting.
     /// </summary>

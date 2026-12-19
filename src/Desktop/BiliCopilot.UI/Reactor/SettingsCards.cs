@@ -260,7 +260,7 @@ internal static class SettingsCards
             Choice(
                 FluentIcons.Common.Symbol.FullScreenMaximize,
                 L(StringNames.DefaultPlayerDisplayMode),
-                string.Empty,
+                "下次新建播放窗口时生效，切换分 P 保留当前窗口模式",
                 vm.PlayerDisplayModeCollection.Select(DisplayModeLabel).ToArray(),
                 Math.Max(0, vm.PlayerDisplayModeCollection.IndexOf(vm.DefaultPlayerDisplayMode)),
                 i =>
@@ -580,8 +580,11 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.ArrowDownload, "前后向缓存互相借用", "--demuxer-donate-buffer", vm.DemuxerDonateBuffer, v => vm.DemuxerDonateBuffer = v),
             Toggle(FluentIcons.Common.Symbol.ArrowDownload, "缓存内快速跳转", "--demuxer-seekable-cache", vm.DemuxerSeekableCache, v => vm.DemuxerSeekableCache = v),
             Toggle(FluentIcons.Common.Symbol.ArrowDownload, "将缓存写入硬盘", "--cache-on-disk（直播始终不写磁盘缓存）", vm.CacheOnDisk, v => vm.CacheOnDisk = v),
-            Card(FluentIcons.Common.Symbol.Folder, "缓存文件夹", vm.CacheDirDescription ?? "--demuxer-cache-dir",
-                Button("清除目录设置", () => { BiliCopilot.UI.Toolkits.SettingsToolkit.DeleteLocalSetting(BiliCopilot.UI.Models.Constants.SettingNames.CacheDir); vm.CacheDirDescription = "--demuxer-cache-dir"; vm.HasCustomCacheDir = false; })),
+            Card(FluentIcons.Common.Symbol.Folder, "缓存文件夹",
+                (vm.HasCustomCacheDir ? vm.CacheDirDescription : "使用默认目录") + " · 开启磁盘缓存后，下次点播时生效",
+                HStack(8,
+                    Button("选择目录", () => vm.PickCacheFolderCommand.Execute(null)),
+                    Button("恢复默认目录", () => vm.ClearCacheFolderCommand.Execute(null)).IsVisible(vm.HasCustomCacheDir))),
             Card(FluentIcons.Common.Symbol.ArrowSync, "恢复默认", "只重置这一组缓冲设置，不动其它播放器设置与 mpv.conf", Button("恢复默认", () => vm.ResetMpvCacheOptionsCommand.Execute(null))));
     }
 

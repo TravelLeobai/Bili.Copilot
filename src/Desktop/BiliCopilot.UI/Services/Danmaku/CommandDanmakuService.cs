@@ -39,14 +39,20 @@ public sealed class CommandDanmakuService
     };
 
     private readonly IBiliCookiesResolver _cookies;
-    private readonly Dictionary<string, (DateTime LoadedAt, IReadOnlyList<CommandDanmakuItem> Items)> _cache = new(StringComparer.Ordinal);
+    private readonly TimeProvider _clock;
+    private readonly Dictionary<string, (long LoadedAt, IReadOnlyList<CommandDanmakuItem> Items)> _cache = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CommandDanmakuService"/> class.
     /// </summary>
     /// <param name="cookies">Cookie 解析器（读接口用；匿名也能请求，但登录态下数据更全）.</param>
-    public CommandDanmakuService(IBiliCookiesResolver cookies) => _cookies = cookies;
+    /// <param name="timeProvider">用于计算缓存存活时间的单调时钟。</param>
+    public CommandDanmakuService(IBiliCookiesResolver cookies, TimeProvider? timeProvider = null)
+    {
+        _cookies = cookies;
+        _clock = timeProvider ?? TimeProvider.System;
+    }
 
     /// <summary>
     /// 取某个分 P 的互动弹幕；失败返回空列表（不抛）.
@@ -64,7 +70,7 @@ public sealed class CommandDanmakuService
         var key = $"{aid}:{cid}";
         lock (_gate)
         {
-            if (_cache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.LoadedAt < CacheLifetime)
+            if (_cache.TryGetValue(key, out var cached) && _clock.GetElapsedTime(cached.LoadedAt) < CacheLifetime)
             {
                 return cached.Items;
             }
@@ -75,12 +81,12 @@ public sealed class CommandDanmakuService
         {
             lock (_gate)
             {
-                if (_cache.Count >= CacheCapacity)
+                if (_cache.Count >= CacheCapacity && !_cache.ContainsKey(key))
                 {
                     _cache.Clear();
                 }
 
-                _cache[key] = (DateTime.UtcNow, items);
+                _cache[key] = (_clock.GetTimestamp(), items);
             }
         }
 

@@ -1710,12 +1710,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         if (isFirstLoad)
         {
-            var defaultPresenter = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerPresenterMode, PlayerPresenterMode.Default);
-            if (defaultPresenter == PlayerPresenterMode.FullScreen)
+            var defaultPresenter = SettingsToolkit.ReadPlayerDisplayMode();
+            if (defaultPresenter == PlayerDisplayMode.FullScreen)
             {
                 Window.EnterFullScreen();
             }
-            else if (defaultPresenter == PlayerPresenterMode.CompactOverlay)
+            else if (defaultPresenter == PlayerDisplayMode.CompactOverlay)
             {
                 Window.EnterCompactOverlay();
             }

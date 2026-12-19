@@ -136,7 +136,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         PreferQualityCollection = Enum.GetValues<PreferQualityType>().ToList();
         PreferDecodeCollection = Enum.GetValues<PreferDecodeType>().ToList();
         MTCBehaviorCollection = Enum.GetValues<MTCBehavior>().ToList();
-        DefaultPlayerDisplayMode = SettingsToolkit.ReadLocalSetting(SettingNames.DefaultPlayerDisplayMode, PlayerDisplayMode.Default);
+        DefaultPlayerDisplayMode = SettingsToolkit.ReadPlayerDisplayMode();
         PreferCodec = SettingsToolkit.ReadLocalSetting(SettingNames.PreferCodec, PreferCodecType.H264);
         PreferQuality = SettingsToolkit.ReadLocalSetting(SettingNames.PreferQuality, PreferQualityType.Auto);
         IsPopularNavVisible = this.Get<ISettingsToolkit>().ReadLocalSetting($"Is{typeof(PopularPage).Name}Visible", true);
@@ -370,9 +370,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         DemuxerDonateBuffer = Services.Mpv.MpvCacheDefaults.DonateBuffer;
         DemuxerSeekableCache = Services.Mpv.MpvCacheDefaults.SeekableCache;
         CacheOnDisk = Services.Mpv.MpvCacheDefaults.CacheOnDisk;
-        SettingsToolkit.DeleteLocalSetting(SettingNames.CacheDir);
-        CacheDirDescription = "--demuxer-cache-dir";
-        HasCustomCacheDir = false;
+        ClearCacheFolder();
 
         // 上面每一项的 OnXxxChanged 只在「值真的变了」时才写设置，
         // 所以这里再把默认值直接落一遍，保证界面上看着是默认、存储里也是默认.
@@ -453,6 +451,28 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
         await new CustomPromptDialog("article_evaluation", ResourceToolkit.GetLocalizedString(StringNames.ArticleEvaluation))
         { XamlRoot = this.Get<AppViewModel>().ActivatedWindow.Content.XamlRoot }.ShowAsync();
+    }
+
+    [RelayCommand]
+    private async Task PickCacheFolderAsync()
+    {
+        var folder = await this.Get<IFileToolkit>().PickFolderAsync(this.Get<AppViewModel>().ActivatedWindow);
+        if (folder is null || string.IsNullOrWhiteSpace(folder.Path))
+        {
+            return;
+        }
+
+        SettingsToolkit.WriteLocalSetting(SettingNames.CacheDir, folder.Path);
+        CacheDirDescription = folder.Path;
+        HasCustomCacheDir = true;
+    }
+
+    [RelayCommand]
+    private void ClearCacheFolder()
+    {
+        SettingsToolkit.DeleteLocalSetting(SettingNames.CacheDir);
+        CacheDirDescription = "--demuxer-cache-dir";
+        HasCustomCacheDir = false;
     }
 
     [RelayCommand]
@@ -931,6 +951,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnFilterAISubtitleChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.FilterAISubtitle, value);
+
+    partial void OnEndWithPlaylistChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.EndWithPlaylist, value);
 
     partial void OnPlayNextWithoutTipChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.PlayNextWithoutTip, value);

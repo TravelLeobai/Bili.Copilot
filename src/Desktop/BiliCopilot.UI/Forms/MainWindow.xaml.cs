@@ -66,6 +66,7 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         SelectedItem();
         Services.StartupTrace.Mark("MainWindow:ctor:selected-item:exit");
         Activated += OnActivated;
+        AppWindow.Closing += OnMainWindowClosing;
         Closed += OnClosed;
     }
 
@@ -173,8 +174,19 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
     internal void UnregisterEventHandlers()
     {
         Activated -= OnActivated;
+        AppWindow.Closing -= OnMainWindowClosing;
         Closed -= OnClosed;
         AppWindow.Changed -= OnWindowChanged;
+    }
+
+    private void OnMainWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (!args.Cancel && SettingsToolkit.ReadLocalSetting(SettingNames.HideWhenCloseWindow, false)
+            && App.Current is App app && app.TryPrepareTray())
+        {
+            args.Cancel = true;
+            this.Hide();
+        }
     }
 
     private async void OnClosed(object sender, WindowEventArgs e)

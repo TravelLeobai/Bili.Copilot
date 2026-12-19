@@ -485,11 +485,7 @@ internal static class QualityUnlockService
             + $"mid={mid}";
 
         // 把请求体落一份（cookie 打码）：出问题时要能和命令行成功的请求逐字段比.
-        var maskedBody = body.Replace(cookieForServer, $"(cookie {cookieForServer.Length} 字符)", StringComparison.Ordinal);
-        logger?.LogInformation("画质解锁请求体：{Body}", maskedBody);
-        logger?.LogInformation("画质解锁请求 URL：{Url}", playUrl);
-
-        return await SendToServerAsync("api/bzview2", ui, body, context, logger).ConfigureAwait(false);
+        return await SendToServerAsync("api/bzview2", ui, body, playUrl, context, logger).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -529,7 +525,7 @@ internal static class QualityUnlockService
         var context = $"服务器={Server} ep={epId} season={seasonId} cid={cid} qn={qn}";
 
         logger?.LogInformation("画质解锁（番剧）请求：{Context}", context);
-        return await SendToServerAsync("api/bzview3", ui, body, context, logger).ConfigureAwait(false);
+        return await SendToServerAsync("api/bzview3", ui, body, targetUrl, context, logger).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -720,33 +716,71 @@ internal static class QualityUnlockService
     /// <summary>
     /// 把请求发给解析服务器并解析返回（bzview2 与 bzview3 共用）.
     /// </summary>
+    private const string BackupServer = "https://bilihelper.cv";
+    private static readonly HttpClient BackupClient = new(new SocketsHttpHandler
+    {
+        UseCookies = false,
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+    });
+
+    private static bool IsMediaUrl(string? value, bool backup)
+        => Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttps || (!backup && uri.Scheme == Uri.UriSchemeHttp))
+            && !string.IsNullOrEmpty(uri.Host)
+            && uri.UserInfo.Length == 0
+            && (!backup || uri.IdnHost.EndsWith(".bilivideo.com", StringComparison.OrdinalIgnoreCase)
+                || uri.IdnHost.EndsWith(".bilivideo.cn", StringComparison.OrdinalIgnoreCase));
+
     private static async Task<QualityUnlockResult> SendToServerAsync(
-        string apiPath,
-        string ui,
-        string body,
-        string context,
-        ILogger? logger)
+        string apiPath, string ui, string body, string target, string context, ILogger? logger)
+    {
+        var primary = Server;
+        if (!Uri.TryCreate(primary, UriKind.Absolute, out var endpoint)
+            || !endpoint.IdnHost.Equals("bilihelper.cv", StringComparison.OrdinalIgnoreCase))
+        {
+            var isMxd = endpoint?.IdnHost.Equals("mxd.indevs.in", StringComparison.OrdinalIgnoreCase) == true;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(isMxd ? 14 : 60));
+            var first = await SendOnceAsync(Client, primary, apiPath, ui, body, context, logger, timeout.Token).ConfigureAwait(false);
+            if (first.Success || !isMxd)
+            {
+                return first;
+            }
+
+            logger?.LogInformation("MXD 未返回视频地址，尝试匿名备用服务");
+        }
+
+        // 单独构造匿名请求，禁止复用主站请求体及 Cookie 容器。
+        var anonymousBody = $"{{\"ui\":{{}},\"url\":\"{Escape(target)}\"}}";
+        using var fallbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        return await SendOnceAsync(BackupClient, BackupServer, apiPath, null, anonymousBody,
+            BackupServer, logger, fallbackTimeout.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<QualityUnlockResult> SendOnceAsync(
+        HttpClient client, string server, string apiPath, string? ui, string body,
+        string context, ILogger? logger, CancellationToken token)
     {
         try
         {
             // 注册只在普通视频那条链路上做过，番剧接口不带这一步.
-            if (apiPath.Equals("api/bzview2", StringComparison.Ordinal))
+            if (ui is not null && apiPath.Equals("api/bzview2", StringComparison.Ordinal))
             {
-                await RegisterAsync(ui, logger).ConfigureAwait(false);
+                await RegisterAsync(ui, logger, server, token).ConfigureAwait(false);
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{Server}/{apiPath}")
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{server}/{apiPath}")
             {
                 Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
             };
-            request.Headers.TryAddWithoutValidation("Origin", Server);
+            request.Headers.TryAddWithoutValidation("Origin", server);
 
             // 脚本是在 hd2a 页面上发的请求，Referer 也照抄，免得服务端校验来源时判非法.
-            request.Headers.TryAddWithoutValidation("Referer", $"{Server}/hd2a/");
+            request.Headers.TryAddWithoutValidation("Referer", $"{server}/hd2a/");
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
 
-            using var response = await Client.SendAsync(request).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var response = await client.SendAsync(request, token).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 logger?.LogWarning("画质解锁请求失败：HTTP {Status}", (int)response.StatusCode);
@@ -773,7 +807,7 @@ internal static class QualityUnlockService
             }
 
             var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(root);
-            if (string.IsNullOrEmpty(video) && string.IsNullOrEmpty(audio))
+            if (!IsMediaUrl(video, ui is null) || (!string.IsNullOrEmpty(audio) && !IsMediaUrl(audio, ui is null)))
             {
                 logger?.LogWarning("画质解锁返回里没有 dash 地址");
                 return QualityUnlockResult.Failed(
@@ -859,18 +893,18 @@ internal static class QualityUnlockService
     /// 向解锁服务器登记一次身份（脚本初始化时也会调 /api/bzusta）.
     /// 失败不影响后续请求，服务端会自己去取.
     /// </summary>
-    private static async Task RegisterAsync(string ui, ILogger? logger)
+    private static async Task RegisterAsync(string ui, ILogger? logger, string server, CancellationToken token)
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{Server}/api/bzusta")
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{server}/api/bzusta")
             {
                 Content = new StringContent($"{{\"ui\":{ui}}}", System.Text.Encoding.UTF8, "application/json"),
             };
-            request.Headers.TryAddWithoutValidation("Origin", Server);
+            request.Headers.TryAddWithoutValidation("Origin", server);
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-            using var response = await Client.SendAsync(request).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var response = await Client.SendAsync(request, token).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             logger?.LogInformation("画质解锁服务器登记：HTTP {Status} {Body}", (int)response.StatusCode, text.Length > 200 ? text[..200] : text);
         }
         catch (Exception ex)

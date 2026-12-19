@@ -444,33 +444,41 @@ public partial class App : Application
             () => _ = System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => MarkStartupSucceeded(localFolder)));
     }
 
-    private void InitializeTrayIcon()
+    private bool _exitRequested;
+
+    internal bool TryPrepareTray()
     {
-        if (TrayIcon != null)
+        if (_exitRequested)
         {
-            return;
+            return false;
         }
 
-        var showHideWindowCommand = (XamlUICommand)Resources["ShowHideWindowCommand"];
-        showHideWindowCommand.ExecuteRequested += OnShowHideWindowCommandExecuteRequested;
-
-        var exitApplicationCommand = (XamlUICommand)Resources["QuitCommand"];
-        exitApplicationCommand.ExecuteRequested += OnQuitCommandExecuteRequested;
+        if (TrayIcon is not null)
+        {
+            return true;
+        }
 
         try
         {
-            TrayIcon = (TaskbarIcon)Resources["TrayIcon"];
-            TrayIcon.ForceCreate();
+            var show = (XamlUICommand)Resources["ShowHideWindowCommand"];
+            var quit = (XamlUICommand)Resources["QuitCommand"];
+            var icon = (TaskbarIcon)Resources["TrayIcon"];
+            icon.ForceCreate();
+            show.ExecuteRequested += OnShowHideWindowCommandExecuteRequested;
+            quit.ExecuteRequested += OnQuitCommandExecuteRequested;
+            TrayIcon = icon;
+            return true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            var logger = Log.Logger.ForContext<App>();
-            logger.Error("初始化任务栏图标失败");
+            Log.Logger.ForContext<App>().Warning(ex, "托盘创建失败，按正常关闭流程处理");
+            return false;
         }
     }
 
     private void ExitApp()
     {
+        _exitRequested = true;
         TrayIcon?.Dispose();
         TrayIcon = null;
         _notificationManager?.Unregister();
@@ -557,7 +565,13 @@ public partial class App : Application
         => ExitApp();
 
     private void OnShowHideWindowCommandExecuteRequested(XamlUICommand sender, ExecuteRequestedEventArgs args)
-        => GetMainWindow()?.Activate();
+    {
+        if (GetMainWindow() is { } main)
+        {
+            main.Show();
+            main.Activate();
+        }
+    }
 
     /// <summary>
     /// 启动时回读着色器/超分记忆，便于排查「退出重进后设置丢失」；同时支持一次性预置（诊断用）.
