@@ -74,7 +74,7 @@ internal class MyHeading : IAddChild
             _ => TextAlignment.Left,
         };
 
-        var level = int.Parse(htmlNode.Name.Substring(1));
+        var level = int.Parse(htmlNode.Name.AsSpan(1));
         _paragraph.FontSize = level switch
         {
             1 => _config.Themes.H1FontSize,
