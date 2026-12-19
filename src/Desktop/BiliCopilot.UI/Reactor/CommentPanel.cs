@@ -682,7 +682,7 @@ public sealed class CommentPanel : ReactiveComponentBase
             // （不报错，就是不画），统一升级成 https.
             if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
             {
-                url = "https://" + url.Substring("http://".Length);
+                url = string.Concat("https://".AsSpan(), url.AsSpan("http://".Length));
             }
             var ratio = picture.Width > 0 && picture.Height > 0 ? picture.Width / picture.Height : 4d / 3d;
             // 单图按原始比例给宽度（120~240），多图统一 120 宽等高裁切，
