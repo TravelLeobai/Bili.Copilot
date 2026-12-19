@@ -44,7 +44,7 @@ public sealed class CommentPanel : ReactiveComponentBase
     /// 列表增删另有 CollectionChanged 订阅；这里只列 Render 与 updater 真正读到的标量.
     /// </para>
     /// </summary>
-    private static readonly HashSet<string> MainProperties = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> MainProperties = new HashSet<string>(StringComparer.Ordinal)
     {
         nameof(CommentMainViewModel.SelectedItem),
         nameof(CommentMainViewModel.Sorts),
@@ -57,7 +57,7 @@ public sealed class CommentPanel : ReactiveComponentBase
         nameof(CommentMainViewModel.ReplyTargetVersion),
         nameof(CommentMainViewModel.ShouldFocusInput),
         nameof(CommentMainViewModel.IsReplying),
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>
     /// 楼中楼详情面板读取的 <see cref="CommentDetailViewModel"/> 属性白名单.
