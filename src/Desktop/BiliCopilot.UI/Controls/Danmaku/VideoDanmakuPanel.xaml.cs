@@ -1041,7 +1041,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             StaticDurationMs = 3000,
             // 旧引擎 SetRollingDensity(-1)：不限同屏条数，只受轨道容量（每轨道前一条尾进屏+间距 才放行）约束。
             // 之前的 120 条上限是新加的，高密度段会比旧引擎多丢一批弹幕。
-            RollingDensity = -1,
+            // 同屏密度上限：0 表示沿用旧行为（不限；只受轨道容量约束），>0 时由 Rust 过滤超出的条目.
+        RollingDensity = ViewModel.DanmakuMaxVisibleDensity > 0 ? ViewModel.DanmakuMaxVisibleDensity : -1,
             EnableRolling = ViewModel.IsRollingEnabled ? (byte)1 : (byte)0,
             EnableTop = ViewModel.IsTopEnabled ? (byte)1 : (byte)0,
             EnableBottom = ViewModel.IsBottomEnabled ? (byte)1 : (byte)0,
@@ -1162,17 +1163,66 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 }
             }
 
+            // pakku 风格近文本合并（设置里默认关）：交给 Rust 做 2-gram 余弦 + 时间窗合并，
+            // 只把代表条目送进引擎（source_index 重排成紧凑下标）。带高级弹幕时不合并，避免参数下标错位.
+            var loadItems = items;
+            var loadCount = items.Count;
+            DanmakuNativeInput[]? mergedInputs = null;
+            if (ViewModel is { DanmakuMergeSimilar: true } && items.Count > 1 && advIndices.Count == 0)
+            {
+                var texts = new string[items.Count];
+                for (var i = 0; i < items.Count; i++)
+                {
+                    texts[i] = items[i].Text ?? string.Empty;
+                }
+
+                var mergeBuffer = ArrayPool<DanmakuBatchResult>.Shared.Rent(items.Count);
+                try
+                {
+                    if (NativeDanmakuEngine.TryMergeSimilarAndSort(
+                            inputs.AsSpan(0, items.Count),
+                            texts,
+                            20000u,
+                            (float)Math.Clamp(ViewModel.DanmakuSimilarThreshold, 0.1d, 1d),
+                            mergeBuffer,
+                            out var kept)
+                        && kept > 0 && kept < items.Count)
+                    {
+                        var compactItems = new List<DanmakuItem>(kept);
+                        var compactInputs = new DanmakuNativeInput[kept];
+                        for (var k = 0; k < kept; k++)
+                        {
+                            var src = (int)mergeBuffer[k].SourceIndex;
+                            compactItems.Add(items[src]);
+                            var entry = inputs[src];
+                            entry.SourceIndex = (uint)k;
+                            compactInputs[k] = entry;
+                        }
+
+                        loadItems = compactItems;
+                        loadCount = kept;
+                        mergedInputs = compactInputs;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<DanmakuBatchResult>.Shared.Return(mergeBuffer);
+                }
+            }
+
+            var loadInputSpan = mergedInputs is null ? inputs.AsSpan(0, loadCount) : mergedInputs.AsSpan();
+
             // 写引擎必须在 _nativeGate 里：游戏线程每帧在 OnDanmakuCanvasUpdate 里查可见窗口，
             // 和这里的 LoadBatch/RebuildTracks 并发就是未同步的 FFI 访问（Rust 侧无锁）.
             // 测量（MeasureDanmakuBatch）留在锁外.
             lock (_nativeGate)
             {
-                // 画布条目和引擎批次在同一个锁里一起换：否则旧批次的 source_index 会先对上新列表
+                // 画布条目和引擎批次在同一个锁里一起换：否则旧批次的 source_index 会先对上旧列表
                 // （SetItems 早于 LoadBatch），中间那几帧会画成别人的字.
-                _nativeItems = items as List<DanmakuItem> ?? [.. items];
+                _nativeItems = loadItems as List<DanmakuItem> ?? [.. loadItems];
                 PushNativeItemsToCanvas();
 
-                _ = engine.LoadBatch(inputs.AsSpan(0, items.Count), mergeDuplicates: false);
+                _ = engine.LoadBatch(loadInputSpan, mergeDuplicates: false);
                 if (advIndices.Count > 0)
                 {
                     _ = engine.SetAdvancedParams(

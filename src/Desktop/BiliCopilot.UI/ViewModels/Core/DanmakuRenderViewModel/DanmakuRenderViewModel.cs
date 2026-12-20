@@ -133,6 +133,11 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         IsRollingEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsRollingDanmakuEnabled, true);
         IsTopEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsTopDanmakuEnabled, true);
         IsBottomEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsBottomDanmakuEnabled, true);
+        DanmakuMergeSimilar = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMergeSimilar, false);
+        DanmakuSimilarThreshold = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarThreshold, 0.85d);
+        DanmakuMergeBadge = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMergeBadge, true);
+        DanmakuMaxVisibleDensity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, 0);
+        DanmakuSimilarSameType = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, true);
         IsDanmakuLimit = true;
         ResetStyle();
     }
@@ -199,6 +204,21 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
 
     partial void OnExtraSpeedChanged(double value)
         => ExtraSpeedChanged?.Invoke(this, EventArgs.Empty);
+
+    partial void OnDanmakuMergeSimilarChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMergeSimilar, value);
+
+    partial void OnDanmakuSimilarThresholdChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuSimilarThreshold, value);
+
+    partial void OnDanmakuMergeBadgeChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMergeBadge, value);
+
+    partial void OnDanmakuMaxVisibleDensityChanged(int value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, value);
+
+    partial void OnDanmakuSimilarSameTypeChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, value);
 
     partial void OnOutlineSizeChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuOutlineSize, value);

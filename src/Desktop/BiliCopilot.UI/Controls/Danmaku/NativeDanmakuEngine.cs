@@ -233,6 +233,76 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     }
 
     /// <summary>
+    /// pakku 风格近文本合并（2-gram 余弦 + 时间窗；输入须按 StartMs 升序）。
+    /// <paramref name="texts"/> 与输入等长，返回的 <c>source_index</c> 是输入下标。
+    /// </summary>
+    internal static unsafe bool TryMergeSimilarAndSort(
+        ReadOnlySpan<DanmakuNativeInput> input,
+        IReadOnlyList<string> texts,
+        uint windowMs,
+        float threshold,
+        Span<DanmakuBatchResult> output,
+        out int written)
+    {
+        written = 0;
+        if (!IsAvailable || input.Length == 0 || texts.Count != input.Length || output.Length < input.Length)
+        {
+            return false;
+        }
+
+        var offsets = System.Buffers.ArrayPool<uint>.Shared.Rent(input.Length + 1);
+        var total = 0;
+        for (var i = 0; i < texts.Count; i++)
+        {
+            offsets[i] = (uint)total;
+            total += System.Text.Encoding.UTF8.GetByteCount(texts[i] ?? string.Empty);
+        }
+
+        offsets[texts.Count] = (uint)total;
+        var blob = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(1, total));
+        var pos = 0;
+        for (var i = 0; i < texts.Count; i++)
+        {
+            pos += System.Text.Encoding.UTF8.GetBytes(texts[i] ?? string.Empty, blob.AsSpan(pos));
+        }
+
+        try
+        {
+            fixed (DanmakuNativeInput* pIn = input)
+            fixed (uint* pOff = offsets)
+            fixed (byte* pText = blob)
+            fixed (DanmakuBatchResult* pOut = output)
+            {
+                var result = NativeMergeSimilarSorted(
+                    pIn,
+                    (nuint)input.Length,
+                    pText,
+                    pOff,
+                    windowMs,
+                    threshold,
+                    pOut,
+                    (nuint)output.Length);
+                if (result < 0)
+                {
+                    return false;
+                }
+
+                written = (int)Math.Min(result, output.Length);
+                return true;
+            }
+        }
+        catch (Exception ex) when (IsNativeLoadException(ex))
+        {
+            return false;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<uint>.Shared.Return(offsets);
+            System.Buffers.ArrayPool<byte>.Shared.Return(blob);
+        }
+    }
+
+    /// <summary>
     /// 无状态批量排序 + 20,000ms 滑动窗口去重合并。
     /// </summary>
     internal static unsafe bool TryMergeAndSort(
@@ -679,6 +749,17 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_get_items")]
     private static unsafe partial long NativeGetItems(
         EngineHandle engine,
+        DanmakuBatchResult* output,
+        nuint outputCap);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_merge_similar_sorted")]
+    private static unsafe partial long NativeMergeSimilarSorted(
+        DanmakuNativeInput* items,
+        nuint len,
+        byte* texts,
+        uint* textOffsets,
+        uint windowMs,
+        float threshold,
         DanmakuBatchResult* output,
         nuint outputCap);
 

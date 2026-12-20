@@ -56,6 +56,21 @@ public sealed partial class DanmakuRenderViewModel
     public partial bool IsBottomEnabled { get; set; }
 
     [ObservableProperty]
+    public partial bool DanmakuMergeSimilar { get; set; }
+
+    [ObservableProperty]
+    public partial double DanmakuSimilarThreshold { get; set; }
+
+    [ObservableProperty]
+    public partial bool DanmakuMergeBadge { get; set; }
+
+    [ObservableProperty]
+    public partial int DanmakuMaxVisibleDensity { get; set; }
+
+    [ObservableProperty]
+    public partial bool DanmakuSimilarSameType { get; set; }
+
+    [ObservableProperty]
     public partial string? DanmakuPoolName { get; set; }
 
     [ObservableProperty]
