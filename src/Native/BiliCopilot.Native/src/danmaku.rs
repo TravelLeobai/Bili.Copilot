@@ -833,6 +833,141 @@ thread_local! {
     static SCRATCH_INPUT: RefCell<Vec<DanmakuNativeInput>> = const { RefCell::new(Vec::new()) };
 }
 
+/// pakku 风格的「同文本 / 近文本」合并：按起始时间排好序的一批弹幕，时间窗内文本完全相同，
+/// 或 2-gram 余弦相似度达到阈值的，并到最早的那一条上（`duplicate_count` 累加）。
+///
+/// 文本由调用方以「拼接的 UTF-8 字节 + 每条长度偏移」传入（`text_offsets` 长 `len + 1`）。
+/// 归一化规则：
+/// - 首尾空白去掉；
+/// - 纯重复的「2333…」「666…」「fff…」「hhh…」统一归到 `pakku:2/6/f/h` 同一类；
+/// - 其余按字节 2-gram 词频向量算余弦相似度。
+fn danmaku_text_bigrams(text: &str) -> Vec<(u32, u32)> {
+    let bytes = text.as_bytes();
+    let mut grams: Vec<u32> = Vec::with_capacity(bytes.len().saturating_sub(1));
+    if bytes.len() >= 2 {
+        for w in bytes.windows(2) {
+            grams.push(((w[0] as u32) << 8) | w[1] as u32);
+        }
+    } else if bytes.len() == 1 {
+        grams.push(bytes[0] as u32);
+    }
+    grams.sort_unstable();
+    let mut counts: Vec<(u32, u32)> = Vec::with_capacity(grams.len());
+    for g in grams {
+        if let Some(last) = counts.last_mut() {
+            if last.0 == g {
+                last.1 += 1;
+                continue;
+            }
+        }
+        counts.push((g, 1));
+    }
+    counts
+}
+
+fn danmaku_normalize_text(text: &str) -> String {
+    let trimmed = text.trim();
+    let mut chars = trimmed.chars();
+    if let Some(first) = chars.next() {
+        let lower = first.to_ascii_lowercase();
+        if matches!(lower, '2' | '6' | 'f' | 'h') && chars.clone().all(|c| c == first) && trimmed.len() >= 2 {
+            return format!("pakku:{lower}");
+        }
+    }
+    trimmed.to_string()
+}
+
+fn danmaku_cosine(a: &[(u32, u32)], b: &[(u32, u32)]) -> f32 {
+    let (mut i, mut j) = (0usize, 0usize);
+    let mut dot = 0f64;
+    let mut na = 0f64;
+    let mut nb = 0f64;
+    while i < a.len() && j < b.len() {
+        if a[i].0 == b[j].0 {
+            dot += a[i].1 as f64 * b[j].1 as f64;
+            i += 1;
+            j += 1;
+        } else if a[i].0 < b[j].0 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    for (_, c) in a {
+        na += *c as f64 * *c as f64;
+    }
+    for (_, c) in b {
+        nb += *c as f64 * *c as f64;
+    }
+    if na == 0.0 || nb == 0.0 {
+        return 0.0;
+    }
+    (dot / (na.sqrt() * nb.sqrt())) as f32
+}
+
+/// 合并结果（保留的条目按输入顺序）。返回保留条数；`Err(code)` 为错误码。
+pub unsafe fn merge_similar_sorted_into(
+    items: &[DanmakuNativeInput],
+    texts: &[&str],
+    window_ms: u32,
+    threshold: f32,
+    output: &mut [DanmakuBatchResult],
+) -> Result<usize, i64> {
+    let len = items.len();
+    if texts.len() != len {
+        return Err(ERR_INVALID_ARG);
+    }
+    if len == 0 {
+        return Ok(0);
+    }
+    if output.len() < len {
+        return Err(ERR_CAPACITY);
+    }
+
+    let normalized: Vec<String> = texts.iter().map(|t| danmaku_normalize_text(t)).collect();
+    let grams: Vec<Vec<(u32, u32)>> = normalized.iter().map(|t| danmaku_text_bigrams(t)).collect();
+
+    let mut kept: Vec<usize> = Vec::with_capacity(len);
+    let mut counts: Vec<u32> = Vec::with_capacity(len);
+
+    for i in 0..len {
+        let start = items[i].start_ms;
+        let mut merged = false;
+        // 只在这个时间窗内的代表里找（按开始时间回扫）
+        for k in (0..kept.len()).rev() {
+            let r = kept[k];
+            if start < items[r].start_ms {
+                continue;
+            }
+            if start - items[r].start_ms > window_ms {
+                break;
+            }
+            let same = normalized[i] == normalized[r]
+                || (threshold > 0.0 && danmaku_cosine(&grams[i], &grams[r]) >= threshold);
+            if same {
+                counts[k] = counts[k].saturating_add(1);
+                merged = true;
+                break;
+            }
+        }
+        if !merged {
+            kept.push(i);
+            counts.push(1);
+        }
+    }
+
+    for (out_idx, &r) in kept.iter().enumerate() {
+        output[out_idx] = DanmakuBatchResult {
+            source_index: items[r].source_index,
+            start_ms: items[r].start_ms,
+            duplicate_count: counts[out_idx],
+            mode: items[r].mode,
+            _pad: [0; 3],
+        };
+    }
+    Ok(kept.len())
+}
+
 /// 无状态批量排序 + 20,000ms 滑动窗口去重合并。
 pub fn merge_duplicates_sorted_into(
     items: &[DanmakuNativeInput],
@@ -1275,6 +1410,48 @@ pub unsafe extern "C" fn bili_danmaku_merge_duplicates_sorted(
     guard(|| match merge_duplicates_sorted_into(input, merge_duplicates != 0, out) {
         Ok(n) => n as i64,
         Err(code) => code,
+    })
+}
+
+/// pakku 风格的近文本合并：输入已按 start_ms 排序，texts 是拼接的 UTF-8 字节，
+/// text_offsets 长 len + 1（第 i 条文本是 texts[off[i]..off[i+1]]）。
+/// 输出与 `bili_danmaku_merge_duplicates_sorted` 相同（DanmakuBatchResult 数组），返回保留条数。
+///
+/// # Safety
+/// 指针有效且 lengths 一致；output 容量至少为 len。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_merge_similar_sorted(
+    items: *const DanmakuNativeInput,
+    len: usize,
+    texts: *const u8,
+    text_offsets: *const u32,
+    window_ms: u32,
+    threshold: f32,
+    output: *mut DanmakuBatchResult,
+    output_cap: usize,
+) -> i64 {
+    if items.is_null() || texts.is_null() || text_offsets.is_null() || output.is_null() {
+        return ERR_NULL;
+    }
+    let input = slice::from_raw_parts(items, len);
+    let offsets = slice::from_raw_parts(text_offsets, len + 1);
+    let total = *offsets.get(len).unwrap_or(&0) as usize;
+    let blob = slice::from_raw_parts(texts, total);
+    let out = slice::from_raw_parts_mut(output, output_cap);
+    guard(|| {
+        let mut strings: Vec<&str> = Vec::with_capacity(len);
+        for i in 0..len {
+            let a = offsets[i] as usize;
+            let b = offsets[i + 1] as usize;
+            if a > b || b > blob.len() {
+                return ERR_INVALID_ARG;
+            }
+            strings.push(core::str::from_utf8(&blob[a..b]).unwrap_or(""));
+        }
+        match merge_similar_sorted_into(input, &strings, window_ms, threshold, out) {
+            Ok(n) => n as i64,
+            Err(code) => code,
+        }
     })
 }
 
