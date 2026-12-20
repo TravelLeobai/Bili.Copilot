@@ -65,7 +65,7 @@ public sealed partial class DanmakuRenderViewModel
     public partial bool DanmakuMergeBadge { get; set; }
 
     [ObservableProperty]
-    public partial int DanmakuMaxVisibleDensity { get; set; }
+    public partial double DanmakuMaxVisibleDensity { get; set; }
 
     [ObservableProperty]
     public partial bool DanmakuSimilarSameType { get; set; }

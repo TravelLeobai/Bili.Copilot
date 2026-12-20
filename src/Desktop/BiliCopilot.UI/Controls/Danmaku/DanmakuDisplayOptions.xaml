@@ -109,6 +109,41 @@
             </Grid>
         </StackPanel>
         <ToggleSwitch Header="{ext:Locale Name=DanmakuBold}" IsOn="{x:Bind ViewModel.IsDanmakuBold, Mode=TwoWay}" />
+
+        <StackPanel
+            Padding="12,8"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource ControlCornerRadius}"
+            Spacing="4">
+            <base:TrimTextBlock
+                Margin="0,0,0,4"
+                FontWeight="Bold"
+                MaxLines="2"
+                Text="弹幕合并（pakku 风格）" />
+            <base:TrimTextBlock
+                FontSize="12"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                Text="合并时间窗内内容相同或相似的弹幕，保留最早的那一条" />
+        </StackPanel>
+        <ToggleSwitch Header="合并重复弹幕（相似合并）" IsOn="{x:Bind ViewModel.DanmakuMergeSimilar, Mode=TwoWay}" />
+        <Slider
+            x:Name="SimilarThresholdSlider"
+            Header="相似度阈值"
+            Maximum="1"
+            Minimum="0.3"
+            StepFrequency="0.05"
+            Value="{x:Bind ViewModel.DanmakuSimilarThreshold, Mode=TwoWay}" />
+        <ToggleSwitch Header="合并角标（×N）" IsOn="{x:Bind ViewModel.DanmakuMergeBadge, Mode=TwoWay}" />
+        <Slider
+            x:Name="MaxVisibleDensitySlider"
+            Header="同屏密度上限（0 = 不限）"
+            Maximum="200"
+            Minimum="0"
+            StepFrequency="10"
+            Value="{x:Bind ViewModel.DanmakuMaxVisibleDensity, Mode=TwoWay}" />
+        <ToggleSwitch Header="同类弹幕处理（2333 / 666 / fff / hhh 归并）" IsOn="{x:Bind ViewModel.DanmakuSimilarSameType, Mode=TwoWay}" />
         <StackPanel
             Padding="12,8"
             Background="{ThemeResource LayerFillColorDefaultBrush}"

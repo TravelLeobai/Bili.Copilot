@@ -136,7 +136,7 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuMergeSimilar = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMergeSimilar, false);
         DanmakuSimilarThreshold = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarThreshold, 0.85d);
         DanmakuMergeBadge = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMergeBadge, true);
-        DanmakuMaxVisibleDensity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, 0);
+        DanmakuMaxVisibleDensity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, 0d);
         DanmakuSimilarSameType = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, true);
         IsDanmakuLimit = true;
         ResetStyle();
@@ -214,7 +214,7 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
     partial void OnDanmakuMergeBadgeChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMergeBadge, value);
 
-    partial void OnDanmakuMaxVisibleDensityChanged(int value)
+    partial void OnDanmakuMaxVisibleDensityChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, value);
 
     partial void OnDanmakuSimilarSameTypeChanged(bool value)

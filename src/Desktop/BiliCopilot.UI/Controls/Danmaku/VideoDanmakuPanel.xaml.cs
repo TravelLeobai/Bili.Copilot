@@ -1042,7 +1042,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             // 旧引擎 SetRollingDensity(-1)：不限同屏条数，只受轨道容量（每轨道前一条尾进屏+间距 才放行）约束。
             // 之前的 120 条上限是新加的，高密度段会比旧引擎多丢一批弹幕。
             // 同屏密度上限：0 表示沿用旧行为（不限；只受轨道容量约束），>0 时由 Rust 过滤超出的条目.
-        RollingDensity = ViewModel.DanmakuMaxVisibleDensity > 0 ? ViewModel.DanmakuMaxVisibleDensity : -1,
+        RollingDensity = ViewModel.DanmakuMaxVisibleDensity > 0 ? (int)ViewModel.DanmakuMaxVisibleDensity : -1,
             EnableRolling = ViewModel.IsRollingEnabled ? (byte)1 : (byte)0,
             EnableTop = ViewModel.IsTopEnabled ? (byte)1 : (byte)0,
             EnableBottom = ViewModel.IsBottomEnabled ? (byte)1 : (byte)0,
