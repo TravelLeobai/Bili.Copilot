@@ -20,6 +20,17 @@
 - **设置页**：19 个二级分类，全部是 Reactor 卡片（一项一卡），左侧分类栏 + 顶部面包屑 + 固定搜索框（按名称与描述过滤设置项）。设置项只信「写了设置键、别处又真读了它」的这一条。
 - **登录与凭据**：DPAPI 加密落盘（`LocalState\credentials.*.dat`），不把 Cookie / 令牌明文写 `LocalSettings`。
 
+## 性能现代化进展（2026-12-20）
+
+这一轮按「.NET 11 SIMD 全面挖掘 + Reactor.Advanced 深度应用」的清单在逐项落：
+
+- **SIMD**：`DanmakuDensityCurveToolkit` 分桶最大值扫描用 `Vector<int>` 8 路并行；Rust `media_index.rs` 的 sidx 字节扫描加 AVX2 路径（`is_x86_feature_detected!` + 标量回退）；`live.rs` 的 `adler32` 加 SSSE3 向量路径 + 一致性测试。本机探针：Vector128/256 加速、Vector512 无硬件支持（Ryzen 7 5800H，AVX2/FMA 有，AVX-512/AVX-VNNI 无）。
+- **零分配**：Markdown（`TagToType` / `IsHeading` / `HtmlWriter` / `ToLanguage` / `MyHeading` / `MyBlock`）、`CommentPanel`、`AppToolkit`、`LiveInteractionViewModel`、`ImageUrlToolkit` 等一批 `ToLower()` / `Substring` / `Split` 改成 `ReadOnlySpan` + `FrozenSet` / `FrozenDictionary` / `SearchValues`。
+- **运行时 API**：`MediaBufferProxy` 响应头 `StringBuilder` 池（上限 1024）、`NativeDanmakuPerfMeter.Percentiles` 排序副本 `ArrayPool<double>`、`FirstChanceExceptionDiagnostics` 用 `CollectionsMarshal.GetValueRefOrAddDefault`、`VoteService` 已投缓存改 `(cid, voteId)` 元组键、`NativeDanmakuCanvas` 帧交换锁改 `System.Threading.Lock`、`AppViewModel`/`MainWindow`/`CommandDanmakuService` 接 `LoggerMessage` 源生成与 `TimeProvider`。
+- **Reactor / 无障碍**：设置页 19 个分类全 Reactor 卡片（搜索框过滤、卡片 Toggle/Choice 补 `AutomationName`）；`DanmakuCanvasBody` 已用 `Win2DAnimatedCanvas`（`TargetFps = Max(60, Min(panelHz, 240))`、`UseSharedDevice`）；`LoadingView` 复用 XAML `LoadingWidget`。
+- **仍待做**：WS‑B 的 Channels(已有一处直播有界队列)/Pipelines、WS‑C 的 ObjectPool 更多点与 TimeProvider 注入、WS‑E 的 Reactor Keyed Reconciliation / `UseRef` / `UseResource` / 原生性能追踪、WS‑H 集成验收（Debug + UIA + Release + push）。WS‑F（ReadyToRun）与 WS‑D 的 D3D12 评估已取消。
+- **IPv6 相关**（本机 IPv6 出口不通）：`PlayUrlOptimizer` 探活拒掉有 AAAA 的 CDN 主机；`GlobalDependencies` 反射把 `BiliKernel` 的 `BiliHttpClient` 换成强制 IPv4 的 `HttpClient`；`.NET` 侧走 `IpV4Connector`。
+
 ## 技术栈
 
 - **.NET 11**（`net11.0-windows10.0.22621.0`，`LangVersion=preview`，`runtime-async=on`）
