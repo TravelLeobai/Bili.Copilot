@@ -28,6 +28,7 @@
 - **零分配**：Markdown（`TagToType` / `IsHeading` / `HtmlWriter` / `ToLanguage` / `MyHeading` / `MyBlock`）、`CommentPanel`、`AppToolkit`、`LiveInteractionViewModel`、`ImageUrlToolkit` 等一批 `ToLower()` / `Substring` / `Split` 改成 `ReadOnlySpan` + `FrozenSet` / `FrozenDictionary` / `SearchValues`。
 - **运行时 API**：`MediaBufferProxy` 响应头 `StringBuilder` 池（上限 1024）、`NativeDanmakuPerfMeter.Percentiles` 排序副本 `ArrayPool<double>`、`FirstChanceExceptionDiagnostics` 用 `CollectionsMarshal.GetValueRefOrAddDefault`、`VoteService` 已投缓存改 `(cid, voteId)` 元组键、`NativeDanmakuCanvas` 帧交换锁改 `System.Threading.Lock`、`AppViewModel`/`MainWindow`/`CommandDanmakuService` 接 `LoggerMessage` 源生成与 `TimeProvider`。
 - **Reactor / 无障碍**：设置页 19 个分类全 Reactor 卡片（搜索框过滤、卡片 Toggle/Choice 补 `AutomationName`）；`DanmakuCanvasBody` 已用 `Win2DAnimatedCanvas`（`TargetFps = Max(60, Min(panelHz, 240))`、`UseSharedDevice`）；`LoadingView` 复用 XAML `LoadingWidget`。
+- **弹幕处理（pakku 风格）**：弹幕面板新增「合并重复弹幕（相似合并）」「相似度阈值」「合并角标（×N）」「同屏密度上限」「同类弹幕处理（2333/666/fff/hhh）」。合并核心在 Rust（2-gram 词频余弦 + 20s 时间窗；文本相同则直接合并，同形规则由开关控制），合并角标只在绘制/测量文本里追加 ×N，不改源 Text；密度上限落到引擎 RollingDensity，由 Rust 在 rebuild_tracks 里过滤。
 - **仍待做**：WS‑B 的 Channels(已有一处直播有界队列)/Pipelines、WS‑C 的 ObjectPool 更多点与 TimeProvider 注入、WS‑E 的 Reactor Keyed Reconciliation / `UseRef` / `UseResource` / 原生性能追踪、WS‑H 集成验收（Debug + UIA + Release + push）。WS‑F（ReadyToRun）与 WS‑D 的 D3D12 评估已取消。
 - **IPv6 相关**（本机 IPv6 出口不通）：`PlayUrlOptimizer` 探活拒掉有 AAAA 的 CDN 主机；`GlobalDependencies` 反射把 `BiliKernel` 的 `BiliHttpClient` 换成强制 IPv4 的 `HttpClient`；`.NET` 侧走 `IpV4Connector`。
 
