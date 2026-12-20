@@ -90,14 +90,14 @@ public sealed class DanmakuPanel : ReactiveComponentBase
     /// 弹幕卡片的稳定 key.
     /// <para>
     /// 不带索引：屏蔽一条弹幕会把后面的索引整体前移，用索引做 key 会让整个窗口重挂。
-    /// 用「用户 + 时间点 + 内容哈希」：同一用户在同一秒发的不同弹幕不会被判成同一条，
-    /// 而同一条弹幕在前后两次渲染里 key 不变，屏蔽/插入都不会牵连别人.
+    /// 用条目自带的进程内单调 ID：同一条弹幕在前后两次渲染里 key 不变，屏蔽/插入都不会牵连别人；
+    /// 内容哈希会撞、也挡不住同用户同秒同内容的重复弹幕.
     /// </para>
     /// </summary>
     /// <param name="item">弹幕条目.</param>
     /// <returns>稳定 key.</returns>
     private static string KeyOf(DanmakuListItemViewModel item)
-        => $"danmaku-{item.Uid}-{item.PositionSeconds:0.###}-{item.Content.GetHashCode()}";
+        => $"danmaku-{item.Id}";
 
     private static Element CreateCard(
         VideoPlayerDanmakuSectionDetailViewModel viewModel,

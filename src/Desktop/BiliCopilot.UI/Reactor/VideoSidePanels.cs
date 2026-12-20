@@ -9,6 +9,7 @@ using BiliCopilot.UI.ViewModels.Items;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -280,9 +281,6 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
     /// <summary>上次触发补载时的滚动偏移，用来保证"用户真的又滚了一段"才继续补.</summary>
     private double _lastTriggerOffset = -1d;
 
-    /// <summary>已经挂过事件的那个 ScrollView.</summary>
-    private ScrollView? _scrollView;
-
     /// <summary>
     /// 分组下拉框：程序化设置 SelectedItem 期间置位，用来压住 SelectionChanged。
     /// 不加这层，updater 里赋值会同步触发一次 SelectionChanged，进而在 Render 期间执行命令.
@@ -306,6 +304,9 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
         var viewModel = _viewModel;
         UsePropertySubscription(viewModel, PanelProperties);
         var colorScheme = UseColorScheme();
+
+        // 滚动句柄交给 reconciler 维护：挂载/卸载时自动更新 Current，不再自己缓存 ScrollView 实例.
+        var scrollRef = this.UseElementRef<ScrollView>();
 
         // 只有一个分组（绝大多数合集都只有「正片」）时就不摆下拉框，省得占位还误导.
         var showCombo = viewModel.Seasons.Count > 1;
@@ -441,34 +442,29 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
             cards.Add(card);
         }
 
-        // 底部哨兵：挂到外层 ScrollView 的 ViewChanged 上，只有用户滚到底才补 6 张.
+        // 直接挂到列表自己的 ScrollView 上，只有用户滚到底才补 6 张.
         // 不能用 EffectiveViewportChanged：列表刚渲染、内容还没撑开时它会连触发，
         // 会在打开面板的瞬间把整组合集都补完.
-        cards.Add(new XamlHostElement(
-            () => new Border { Height = 1, Opacity = 0 },
-            element =>
-            {
-                if (_scrollView is not null)
-                {
-                    return;
-                }
-
-                var border = (Border)element;
-                var scroll = FindAncestor<ScrollView>(border);
-                if (scroll is null)
-                {
-                    return;
-                }
-
-                _scrollView = scroll;
-                _lastTriggerOffset = -1d;
-                scroll.ViewChanged += OnSeasonViewChanged;
-            })
-            .WithKey("season-sentinel"));
-
+        // 挂/卸成对增减 ViewChanged（同一个方法组），重挂不会重复订阅、卸载也不会留悬空事件.
         var list = ScrollView(VStack(0, [.. cards]).Padding(12, 0, 12, 12))
             .Padding(0)
-            .VerticalScrollMode(ScrollingScrollMode.Enabled);
+            .VerticalScrollMode(ScrollingScrollMode.Enabled)
+            .Ref(scrollRef)
+            .OnMountAdd(element =>
+            {
+                if (element is ScrollView scroll)
+                {
+                    _lastTriggerOffset = -1d;
+                    scroll.ViewChanged += OnSeasonViewChanged;
+                }
+            })
+            .OnUnmountAdd(element =>
+            {
+                if (element is ScrollView scroll)
+                {
+                    scroll.ViewChanged -= OnSeasonViewChanged;
+                }
+            });
 
         return Grid(
             [GridSize.Star()],
@@ -530,25 +526,6 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
 
         _lastTriggerOffset = sender.VerticalOffset;
         _viewModel.LoadNextBatch();
-    }
-
-    /// <summary>
-    /// 往上找指定类型的祖先元素.
-    /// </summary>
-    private static T? FindAncestor<T>(DependencyObject? element)
-        where T : DependencyObject
-    {
-        while (element is not null)
-        {
-            if (element is T target)
-            {
-                return target;
-            }
-
-            element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
-        }
-
-        return null;
     }
 
     /// <summary>

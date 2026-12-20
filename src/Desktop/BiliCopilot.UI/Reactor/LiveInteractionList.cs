@@ -74,7 +74,7 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
         Element content = items.Count > 0
             ? Border(Microsoft.UI.Reactor.Factories.ItemsRepeater(
                     items,
-                    static item => "live-msg-" + item.GetHashCode(),
+                    static item => "live-msg-" + item.Id,
                     (item, index) => Memo((item, colorScheme), () => LiveSidePanel.BuildInteractionRow(item))))
                 .Padding(12, 0, 12, 8)
             : VStack(0,

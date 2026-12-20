@@ -43,7 +43,6 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     // 弹幕攒批用：间隔 250ms 刷一次，比"每条消息整页重建"省一个数量级.
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _versionTimer;
     private bool _versionBumpPending;
-    private TextBox? _liveInputBox;
 
     // 会真正影响这个面板的属性（其余一律忽略，尤其是播放位置这类高频属性）.
     // 这份白名单是面板唯一的重渲染来源（Render 里已不再整树订阅），所以面板读到的每个
@@ -146,10 +145,12 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
 
         // 主题切换时行的画刷要重解析：UseColorScheme 让组件跟随主题，BuildContent 里的 Memo key 带主题.
         var colorScheme = UseColorScheme();
+        // 输入框句柄同样交给 reconciler 维护，不再用字段缓存 TextBox 实例.
+        var inputRef = this.UseElementRef<TextBox>();
         var header = BuildHeader(vm);
         var tabs = BuildTabs(vm);
         var list = BuildContent(vm, scrollRef, colorScheme);
-        var footer = BuildFooter(vm);
+        var footer = BuildFooter(vm, inputRef);
 
         return Grid(
             new[] { GridSize.Star() },
@@ -338,7 +339,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     {
         LiveRankItemViewModel rank => "live-rank-" + rank.Rank,
         LiveGuardItemViewModel guard => "live-guard-" + guard.UserName,
-        LiveInteractionViewModel interaction => "live-msg-" + interaction.GetHashCode(),
+        LiveInteractionViewModel interaction => "live-msg-" + interaction.Id,
         _ => string.Empty,
     };
 
@@ -455,7 +456,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             () => target.ScrollTo(0, target.ScrollableHeight));
     }
 
-    private Element BuildFooter(PlayerViewModel vm)
+    private Element BuildFooter(PlayerViewModel vm, ElementRef<TextBox> inputRef)
     {
         // 底栏：[礼][表情][输入 *][发送]；弹幕开关和过滤都挪到播放器底栏了，这里不再重复.
         return Grid(
@@ -463,8 +464,8 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             new[] { GridSize.Auto },
             BuildGiftButton(vm).Grid(row: 0, column: 0).Margin(0, 0, 6, 0),
             BuildEmoteButton(vm).Grid(row: 0, column: 1).Margin(0, 0, 6, 0),
-            BuildInputBox(vm).Grid(row: 0, column: 2).Margin(0, 0, 6, 0),
-            BuildSendButton(vm).Grid(row: 0, column: 3))
+            BuildInputBox(vm, inputRef).Grid(row: 0, column: 2).Margin(0, 0, 6, 0),
+            BuildSendButton(vm, inputRef).Grid(row: 0, column: 3))
             .Padding(12, 8, 12, 12);
     }
 
@@ -493,7 +494,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             _ => { })
             .WithKey("live-gift");
 
-    private Element BuildInputBox(PlayerViewModel vm)
+    private Element BuildInputBox(PlayerViewModel vm, ElementRef<TextBox> inputRef)
         => new XamlHostElement(
             () =>
             {
@@ -539,17 +540,15 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                     if (args.Key == Windows.System.VirtualKey.Enter)
                     {
                         args.Handled = true;
-                        SendLiveInput(vm);
+                        SendLiveInput(vm, inputRef);
                     }
                 };
 
-                _liveInputBox = box;
                 return box;
             },
             element =>
             {
                 var box = (TextBox)element;
-                _liveInputBox = box;
 
                 // 只在没聚焦时同步外部值（例如发送成功后清空）.
                 if (box.FocusState == FocusState.Unfocused
@@ -559,11 +558,18 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                 }
             })
             .HAlign(HorizontalAlignment.Stretch)
+            .Ref(inputRef)
             .WithKey("live-input");
 
-    private void SendLiveInput(PlayerViewModel vm)
+    private void SendLiveInput(PlayerViewModel vm, ElementRef<TextBox> inputRef)
     {
-        var text = _liveInputBox?.Text?.Trim();
+        var box = inputRef.Current;
+        if (box is null)
+        {
+            return;
+        }
+
+        var text = box.Text?.Trim();
         if (string.IsNullOrEmpty(text))
         {
             return;
@@ -573,19 +579,16 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         vm.SendLiveDanmakuCommand.Execute(default);
 
         // 发送后本地先清空，不等 ViewModel 回调（重渲染期间光标会乱）.
-        if (_liveInputBox is not null)
-        {
-            _liveInputBox.Text = string.Empty;
-        }
+        box.Text = string.Empty;
     }
 
-    private Element BuildSendButton(PlayerViewModel vm)
+    private Element BuildSendButton(PlayerViewModel vm, ElementRef<TextBox> inputRef)
         => new XamlHostElement(
             () =>
             {
                 var button = new Button { Content = "发送", Padding = new Thickness(12, 4, 12, 4), Height = 32 };
                 // 点按钮时输入框还没回写 ViewModel，这里直接从框里取文本，跟回车走同一条路.
-                button.Click += (_, _) => SendLiveInput(vm);
+                button.Click += (_, _) => SendLiveInput(vm, inputRef);
                 return button;
             },
             _ => { })
@@ -610,7 +613,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                 .Opacity(0.5)
                 .TextWrapping(TextWrapping.Wrap)
                 .Margin(2, 1, 2, 3)
-                .WithKey("live-line-" + item.GetHashCode());
+                .WithKey("live-line-" + item.Id);
         }
 
         var isGift = item.Kind == LiveInteractionKind.Gift;
@@ -670,7 +673,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             .CornerRadius(8)
             .Padding(8, 5, 8, 5)
             .Margin(0, 0, 0, 4)
-            .WithKey("live-msg-" + item.GetHashCode());
+            .WithKey("live-msg-" + item.Id);
     }
 
     /// <summary>

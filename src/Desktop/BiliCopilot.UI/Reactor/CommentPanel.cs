@@ -169,7 +169,7 @@ public sealed class CommentPanel : ReactiveComponentBase
                     }
 
                     var item = replyItems[index];
-                    var key = index == 0 ? "detail-main" : $"reply-{index}-{item.Data.Id}";
+                    var key = index == 0 ? "detail-main" : $"reply-{item.Data.Id}";
 
                     // Memo(key, factory)：VirtualList 容器回收时按 key 命中 LRU 缓存的旧元素，
                     // 跳过整张卡片的重新构建与 diff（REACTOR 文档的 keyed row cache）.
@@ -178,7 +178,7 @@ public sealed class CommentPanel : ReactiveComponentBase
                         .Margin(12, index == 0 ? 14 : 4, 12, 4));
                 },
                 index => index == 0 ? "detail-main"
-                    : index > 0 && index < replyItems.Count ? $"reply-{index}-{replyItems[index].Data.Id}"
+                    : index > 0 && index < replyItems.Count ? $"reply-{replyItems[index].Data.Id}"
                     : $"reply-out-{index}",
                 estimatedItemHeight: 132,
                 spacing: 0,

@@ -13,6 +13,13 @@ namespace BiliCopilot.UI.ViewModels.Items;
 /// </summary>
 public sealed partial class LiveInteractionViewModel : ObservableObject
 {
+    private static long _nextId;
+
+    /// <summary>
+    /// 进程内单调递增的条目 ID，用作列表元素的稳定 key.
+    /// </summary>
+    public long Id { get; } = Interlocked.Increment(ref _nextId);
+
     /// <summary>
     /// Initializes a new instance of the <see cref="LiveInteractionViewModel"/> class.
     /// </summary>
