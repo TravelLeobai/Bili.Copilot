@@ -123,6 +123,9 @@ public sealed partial class SettingsPageViewModel
     public partial string QualityUnlockServer { get; set; } = string.Empty;
 
     [ObservableProperty]
+    public partial bool QualityUnlockShareToBackup { get; set; }
+
+    [ObservableProperty]
     public partial string QualityUnlockHomePage { get; set; } = string.Empty;
 
 

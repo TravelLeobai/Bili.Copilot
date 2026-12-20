@@ -391,6 +391,8 @@ internal static class SettingsCards
                 .IsVisible(vm.QualityUnlockEnabled),
             Card(FluentIcons.Common.Symbol.Globe, "上游主页", "上游主页，assets/home.txt 与用户脚本都从这里取", TextBox(vm.QualityUnlockHomePage, s => vm.QualityUnlockHomePage = s).MinWidth(240).AutomationName("上游主页"))
                 .IsVisible(vm.QualityUnlockEnabled),
+        Toggle(FluentIcons.Common.Symbol.Server, "允许向备用服务器发送个人数据", "MXD 没返回地址时回退 bilihelper.cv；开启后把发给 MXD 的同一份个人数据（ui 与请求体）发给它，关闭则只发匿名请求", vm.QualityUnlockShareToBackup, v => vm.QualityUnlockShareToBackup = v)
+            .IsVisible(vm.QualityUnlockEnabled),
             Card(FluentIcons.Common.Symbol.ArrowSync, "同步状态", vm.QualityUnlockStatusText, Button("同步", () => vm.SyncQualityUnlockCommand.Execute(null))));
     }
 

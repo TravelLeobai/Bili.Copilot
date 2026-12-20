@@ -78,6 +78,7 @@ public enum SettingNames
     QualityUnlockAutoMax,
     UnlockQualityPreference,
     QualityUnlockServer,
+        QualityUnlockShareToBackup,
     QualityUnlockHomePage,
     QualityUnlockScriptUrl,
     QualityUnlockSendCookie,

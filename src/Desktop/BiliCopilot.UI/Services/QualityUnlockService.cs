@@ -741,30 +741,33 @@ internal static class QualityUnlockService
         {
             var isMxd = endpoint?.IdnHost.Equals("mxd.indevs.in", StringComparison.OrdinalIgnoreCase) == true;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(isMxd ? 14 : 60));
-            var first = await SendOnceAsync(Client, primary, apiPath, ui, body, context, logger, timeout.Token).ConfigureAwait(false);
+            var first = await SendOnceAsync(Client, primary, apiPath, ui, body, context, logger, timeout.Token, backup: false).ConfigureAwait(false);
             if (first.Success || !isMxd)
             {
                 return first;
             }
 
-            logger?.LogInformation("MXD 未返回视频地址，尝试匿名备用服务");
+        logger?.LogInformation("MXD 未返回视频地址，尝试备用服务 bilihelper.cv");
         }
 
-        // 单独构造匿名请求，禁止复用主站请求体及 Cookie 容器。
-        var anonymousBody = $"{{\"ui\":{{}},\"url\":\"{Escape(target)}\"}}";
-        using var fallbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        return await SendOnceAsync(BackupClient, BackupServer, apiPath, null, anonymousBody,
-            BackupServer, logger, fallbackTimeout.Token).ConfigureAwait(false);
+        // 默认把发给 MXD 的同一份个人数据（ui 与请求体）发给备用服务（设置可关）；
+        // 关掉后退回匿名请求：ui 为空、请求体只留 url，不复用主站请求体/凭据.
+        var sharePersonal = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockShareToBackup, true);
+        var backupUi = sharePersonal ? ui : null;
+        var backupBody = sharePersonal ? body : $"{{\"ui\":{{}},\"url\":\"{Escape(target)}\"}}";
+        using var fallbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(sharePersonal ? 14 : 3));
+        return await SendOnceAsync(BackupClient, BackupServer, apiPath, backupUi, backupBody,
+            BackupServer, logger, fallbackTimeout.Token, backup: true).ConfigureAwait(false);
     }
 
     private static async Task<QualityUnlockResult> SendOnceAsync(
         HttpClient client, string server, string apiPath, string? ui, string body,
-        string context, ILogger? logger, CancellationToken token)
+        string context, ILogger? logger, CancellationToken token, bool backup = false)
     {
         try
         {
             // 注册只在普通视频那条链路上做过，番剧接口不带这一步.
-            if (ui is not null && apiPath.Equals("api/bzview2", StringComparison.Ordinal))
+            if (!backup && ui is not null && apiPath.Equals("api/bzview2", StringComparison.Ordinal))
             {
                 await RegisterAsync(ui, logger, server, token).ConfigureAwait(false);
             }
@@ -807,7 +810,7 @@ internal static class QualityUnlockService
             }
 
             var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(root);
-            if (!IsMediaUrl(video, ui is null) || (!string.IsNullOrEmpty(audio) && !IsMediaUrl(audio, ui is null)))
+            if (!IsMediaUrl(video, backup) || (!string.IsNullOrEmpty(audio) && !IsMediaUrl(audio, backup)))
             {
                 logger?.LogWarning("画质解锁返回里没有 dash 地址");
                 return QualityUnlockResult.Failed(

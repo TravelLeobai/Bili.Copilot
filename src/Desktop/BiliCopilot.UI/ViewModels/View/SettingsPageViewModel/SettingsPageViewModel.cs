@@ -102,6 +102,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         UnlockQualityPreference = Services.QualityUnlockService.Preference;
         QualityUnlockServer = Services.QualityUnlockService.Server;
         QualityUnlockHomePage = Services.QualityUnlockService.HomePage;
+        QualityUnlockShareToBackup = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockShareToBackup, true);
         QualityUnlockStatusText = Services.QualityUnlockService.LastSync == DateTimeOffset.UnixEpoch
             ? "尚未同步"
             : $"上次同步：{Services.QualityUnlockService.LastSync:MM-dd HH:mm}";
@@ -1127,6 +1128,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnQualityUnlockHomePageChanged(string value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockHomePage, value ?? string.Empty);
+
+    partial void OnQualityUnlockShareToBackupChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockShareToBackup, value);
 
     [RelayCommand]
     private async Task SyncQualityUnlockAsync()
