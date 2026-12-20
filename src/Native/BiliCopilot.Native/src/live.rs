@@ -1141,6 +1141,64 @@ fn unescape_json_into(raw: &[u8], out: &mut ArenaWriter<'_>) -> Result<(), i64> 
     Ok(())
 }
 
+/// 在 JSON 字符串体中找下一个「特殊字节」：结束引号 `"`、转义符 `\`、或控制字符（< 0x20）。
+/// 标量基线：逐字节扫描。返回绝对下标；找不到返回 None。
+fn find_json_str_special_scalar(data: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < data.len() {
+        let b = data[i];
+        if b == b'"' || b == b'\\' || b < 0x20 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// AVX2 特性路径：32 字节一块，同时比较 `"`、`\` 与无符号 < 0x20（饱和减去 0x1f 后为零即命中）；
+/// 命中块后用尾零定位第一个特殊字节，尾部不足 32 字节交回标量基线。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_json_str_special_avx2(data: &[u8], from: usize) -> Option<usize> {
+    use std::arch::x86_64::*;
+    let len = data.len();
+    let mut i = from;
+    if i >= len {
+        return None;
+    }
+    unsafe {
+        let quote = _mm256_set1_epi8(b'"' as i8);
+        let backslash = _mm256_set1_epi8(b'\\' as i8);
+        let ctrl_limit = _mm256_set1_epi8(0x1f);
+        let zero = _mm256_setzero_si256();
+        while i + 32 <= len {
+            let chunk = _mm256_loadu_si256(data.as_ptr().add(i) as *const __m256i);
+            let is_quote = _mm256_cmpeq_epi8(chunk, quote);
+            let is_backslash = _mm256_cmpeq_epi8(chunk, backslash);
+            // 无符号 b <= 0x1f 等价于 b < 0x20：sat_sub(b, 0x1f) == 0。
+            let is_ctrl = _mm256_cmpeq_epi8(_mm256_subs_epu8(chunk, ctrl_limit), zero);
+            let any = _mm256_or_si256(_mm256_or_si256(is_quote, is_backslash), is_ctrl);
+            let mask = _mm256_movemask_epi8(any) as u32;
+            if mask != 0 {
+                return Some(i + mask.trailing_zeros() as usize);
+            }
+            i += 32;
+        }
+    }
+    find_json_str_special_scalar(data, i)
+}
+
+/// 运行时选路：x86_64 且有 AVX2 走向量路径，其余（含非 x86_64）回落标量基线。
+fn find_json_str_special(data: &[u8], from: usize) -> Option<usize> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") {
+            return unsafe { find_json_str_special_avx2(data, from) };
+        }
+    }
+    find_json_str_special_scalar(data, from)
+}
+
 struct JsonCursor<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -1183,27 +1241,33 @@ impl<'a> JsonCursor<'a> {
         self.expect_byte(b'"')?;
         let start = self.pos;
         let mut has_escape = false;
-        while self.pos < self.bytes.len() {
-            let b = self.bytes[self.pos];
-            if b == b'"' {
-                let end = self.pos;
-                self.pos += 1;
-                return Ok(RawJsonStr {
-                    slice: &self.bytes[start..end],
-                    has_escape,
-                });
+        let mut p = start;
+        loop {
+            match find_json_str_special(self.bytes, p) {
+                Some(hit) => match self.bytes[hit] {
+                    b'"' => {
+                        self.pos = hit + 1;
+                        return Ok(RawJsonStr {
+                            slice: &self.bytes[start..hit],
+                            has_escape,
+                        });
+                    }
+                    b'\\' => {
+                        has_escape = true;
+                        p = hit + 2;
+                        if p > self.bytes.len() {
+                            self.pos = p;
+                            return Err(-10);
+                        }
+                    }
+                    _ => return Err(-10),
+                },
+                None => {
+                    self.pos = self.bytes.len();
+                    return Err(-10);
+                }
             }
-            if b == b'\\' {
-                has_escape = true;
-                self.pos += 2;
-                continue;
-            }
-            if b < 0x20 {
-                return Err(-10);
-            }
-            self.pos += 1;
         }
-        Err(-10)
     }
 
     fn try_read_string(&mut self) -> Result<Option<RawJsonStr<'a>>, i64> {
@@ -2339,6 +2403,62 @@ mod tests {
         }
         assert_eq!(adler32(&data), adler32_scalar(&data));
         assert_eq!(adler32(&[]), adler32_scalar(&[]));
+    }
+
+    #[test]
+    fn json_str_scan_simd_matches_scalar() {
+        // 拼一段含长 ASCII、转义、引号、控制字符、全角字节的混合数据，覆盖 32 字节块边界与所有起点。
+        let mut data: Vec<u8> = Vec::new();
+        for i in 0..200u32 {
+            data.push(b'a' + (i % 26) as u8);
+            if i % 17 == 5 {
+                data.push(b'\\');
+                data.push(b'n');
+            }
+            if i == 60 {
+                data.push(b'"');
+            }
+            if i == 80 {
+                data.extend_from_slice("中文".as_bytes());
+            }
+            if i == 90 {
+                data.push(0x00);
+            }
+            if i == 120 {
+                data.push(0x1f);
+            }
+            if i == 150 {
+                data.push(0xff);
+            }
+        }
+        for len in 0..=data.len() {
+            let slice = &data[..len];
+            for from in 0..=len {
+                let expected = find_json_str_special_scalar(slice, from);
+                assert_eq!(
+                    find_json_str_special(slice, from),
+                    expected,
+                    "dispatch len={len} from={from}"
+                );
+                #[cfg(target_arch = "x86_64")]
+                if is_x86_feature_detected!("avx2") {
+                    assert_eq!(
+                        unsafe { find_json_str_special_avx2(slice, from) },
+                        expected,
+                        "avx2 len={len} from={from}"
+                    );
+                }
+            }
+        }
+        // 走完整 read_string：转义引号不应截断字符串，控制字符应报错。
+        let mut cur = JsonCursor::new(br#""abc\"def\ng"tail"#);
+        let s = cur.read_string().unwrap();
+        assert!(s.has_escape);
+        assert_eq!(s.slice, br#"abc\"def\ng"#);
+        let mut bad = JsonCursor::new(b"\"abc\x01def\"");
+        assert!(bad.read_string().is_err());
+        let mut unterminated = JsonCursor::new(b"\"abcdef");
+        assert!(unterminated.read_string().is_err());
     }
 
     fn build_packet(proto_ver: u16, op: i32, body: &[u8]) -> Vec<u8> {
