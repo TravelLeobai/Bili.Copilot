@@ -1622,3 +1622,9 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 检查 git：没有 Codex 新改动（工作区只有旧的未跟踪文件），HEAD 79f1738。
 - MediaBufferProxy 里已有 Pipelines 的 A/B 记录（t142，64MB 回环三次取中位）：手写 64KB ArrayPool 循环 453ms、System.IO.Pipelines（Pipe + 逐段写 socket）1526ms、Stream.CopyToAsync 16.8ms —— BCL 池化复制路径最快，**Pipelines 不采用**（多一次缓冲拷贝）。所以 WS-B 的 Pipelines 这一项按实测结论做「不采用」处理，不再重复引入。
 - 全仓搜 ConcurrentQueue/BlockingCollection 无命中；直播互动消息的 bounded Channel 已在 PlayerViewModel.Live.cs（容量 512、DropOldest、SingleReader/SingleWriter）。MPV 事件走 DispatcherQueue.TryEnqueue，无额外无界队列。
+
+## 2026-12-20 中午：待办（pakku 弹幕处理选项，未开始）
+
+- 目标：学 pakku.js 在设置里加弹幕处理选项——相似弹幕合并（2-gram 余弦/编辑距离 + 时间窗，合并角标）、密度丢弃、合并后保留最早一条的模式/颜色/大小。
+- 现状：Rust danmaku.rs 已有精确文本合并（20s 窗口 DUPLICATE_MERGE_WINDOW_MS、load_batch(merge_duplicates)），但 DanmakuNativeInput 只有 	ext_hash 没有文本，相似度合并得在 C# 侧（DanmakuItem.Text 可用）做或给 Rust 传文本。
+- 计划：新 DanmakuSimilarityMerger（C#）+ 设置键（默认关）+ SettingsCards 卡片 + 在 PlayerViewModel.Danmaku.cs 拿到 danmakus 后 / SyncNativeEngineBatch 前套用。
