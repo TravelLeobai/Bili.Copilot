@@ -1628,3 +1628,9 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 目标：学 pakku.js 在设置里加弹幕处理选项——相似弹幕合并（2-gram 余弦/编辑距离 + 时间窗，合并角标）、密度丢弃、合并后保留最早一条的模式/颜色/大小。
 - 现状：Rust danmaku.rs 已有精确文本合并（20s 窗口 DUPLICATE_MERGE_WINDOW_MS、load_batch(merge_duplicates)），但 DanmakuNativeInput 只有 	ext_hash 没有文本，相似度合并得在 C# 侧（DanmakuItem.Text 可用）做或给 Rust 传文本。
 - 计划：新 DanmakuSimilarityMerger（C#）+ 设置键（默认关）+ SettingsCards 卡片 + 在 PlayerViewModel.Danmaku.cs 拿到 danmakus 后 / SyncNativeEngineBatch 前套用。
+
+## 2026-12-20 12:30–12:40：可交付冲刺
+
+- Rust SIMD 第三处：live.rs JSON 字符串扫描 AVX2（ind_json_str_special_avx2 + 标量基线 + is_x86_feature_detected! 选路，JsonCursor::read_string 改走它；对拍测试），cargo 44 项过，提交 a31d26c。
+- pakku 弹幕处理全部生效（eaf6a5d）：ili_danmaku_merge_similar_sorted 加 same_type: u8（DanmakuSimilarSameType 控制 2333/666/fff/hhh 归一化）；合并角标 ×N 走绘制/测量文本 _nativeDuplicateCounts（不改源 Text）；同屏密度上限 → RollingDensity（Rust rebuild_tracks FILTER_DENSITY，已有测试验证）；设置变化关面板后 Redraw("danmaku-settings")。cargo 47 项过、Debug 0 错。
+- 设置面板 UI：DanmakuDisplayOptions.xaml 已加 5 个 pakku 控件（88a4afc）。
