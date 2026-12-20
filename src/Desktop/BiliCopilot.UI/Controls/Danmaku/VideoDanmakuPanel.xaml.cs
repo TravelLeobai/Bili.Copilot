@@ -53,6 +53,13 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private NativeDanmakuCanvas? _nativeCanvas;
     private List<DanmakuItem> _nativeItems = [];
+    /// <summary>
+    /// 与 <see cref="_nativeItems"/> 等长的合并重复计数（1 = 未合并；null = 本批未合并）.
+    /// 供「合并角标（×N）」绘制使用；不改 <see cref="DanmakuItem.Text"/> —— 它是下一批的输入文本，改了会叠加角标.
+    /// </summary>
+    private uint[]? _nativeDuplicateCounts;
+    /// <summary>上一次应用的 pakku 合并设置快照（是否合并/阈值/同类/角标）；设置面板关闭触发 ResetStyle 时它变了就重建批次.</summary>
+    private (bool Merge, double Threshold, bool SameType, bool Badge)? _lastMergeSettings;
     /// <summary>上一次回传给 Rust 的排轨度量所用样式（字体/缩放/粗体/描边；变了要重新测量整批）.</summary>
     private DanmakuTextStyle? _lastMeasuredStyle;
     private DanmakuRenderCommand[] _nativeVisibleBuffer = new DanmakuRenderCommand[256];
@@ -588,6 +595,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         {
             _nativeCanvas?.Clear();
             _nativeItems.Clear();
+            _nativeDuplicateCounts = null;
             _nativeEngine?.Clear();
             _lastNativeProgressMs = 0;
             _lastNativeVisibleCount = 0;
@@ -810,6 +818,16 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 SyncNativeEngineBatch(_nativeItems, _lastNativeProgressMs);
             }
         }
+
+        // pakku 合并设置（是否合并/阈值/同类/角标）变化：重建整个批次.
+        // 设置面板关闭 → ResetStyle → 这里才检查；拖动滑块不会每一格都全量合批.
+        var mergeSettings = (ViewModel.DanmakuMergeSimilar, ViewModel.DanmakuSimilarThreshold, ViewModel.DanmakuSimilarSameType, ViewModel.DanmakuMergeBadge);
+        if (_lastMergeSettings is { } previousMerge && previousMerge != mergeSettings)
+        {
+            ViewModel.Redraw("danmaku-settings");
+        }
+
+        _lastMergeSettings = mergeSettings;
     }
 
     private void ResetSpeed()
@@ -1104,7 +1122,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         SyncNativeEngineConfig();
 
-        var (measuredWidths, measuredHeights) = MeasureDanmakuBatch(items);
         var inputPool = ArrayPool<DanmakuNativeInput>.Shared;
         var inputs = inputPool.Rent(items.Count);
         var advIndices = new List<uint>();
@@ -1136,9 +1153,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     DurationMs = durationMs,
                     Color = color,
                     FontSize = (float)item.BaseFontSize,
-                    // t117：真实文字度量（C# 侧批量测量后一次回传），不再是 0f.
-                    MeasuredWidth = measuredWidths[i],
-                    MeasuredHeight = measuredHeights[i],
+                    // 真实文字度量在合批/角标确定后统一填入（见下方 MeasureDanmakuBatch）.
+                    MeasuredWidth = 0f,
+                    MeasuredHeight = 0f,
                     Mode = (byte)item.Mode,
                     Flags = flags,
                 };
@@ -1168,6 +1185,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             var loadItems = items;
             var loadCount = items.Count;
             DanmakuNativeInput[]? mergedInputs = null;
+            uint[]? loadCounts = null;
             if (ViewModel is { DanmakuMergeSimilar: true } && items.Count > 1 && advIndices.Count == 0)
             {
                 var texts = new string[items.Count];
@@ -1175,6 +1193,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 {
                     texts[i] = items[i].Text ?? string.Empty;
                 }
+
+                // 重喂「已合并列表」（改样式 / 加实时弹幕）时，旧计数按输入下标对齐保留，
+                // 否则第二次合并看不到已被别的条目吸收的重复，角标会变成 1.
+                var priorCounts = ReferenceEquals(items, _nativeItems) ? _nativeDuplicateCounts : null;
 
                 var mergeBuffer = ArrayPool<DanmakuBatchResult>.Shared.Rent(items.Count);
                 try
@@ -1184,12 +1206,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                             texts,
                             20000u,
                             (float)Math.Clamp(ViewModel.DanmakuSimilarThreshold, 0.1d, 1d),
+                            ViewModel.DanmakuSimilarSameType,
                             mergeBuffer,
                             out var kept)
-                        && kept > 0 && kept < items.Count)
+                        && kept > 0 && kept <= items.Count)
                     {
                         var compactItems = new List<DanmakuItem>(kept);
                         var compactInputs = new DanmakuNativeInput[kept];
+                        var counts = new uint[kept];
                         for (var k = 0; k < kept; k++)
                         {
                             var src = (int)mergeBuffer[k].SourceIndex;
@@ -1197,16 +1221,45 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                             var entry = inputs[src];
                             entry.SourceIndex = (uint)k;
                             compactInputs[k] = entry;
+                            var count = mergeBuffer[k].DuplicateCount;
+                            if (priorCounts is not null && (uint)src < (uint)priorCounts.Length)
+                            {
+                                count = count * priorCounts[src];
+                            }
+
+                            counts[k] = count;
                         }
 
                         loadItems = compactItems;
                         loadCount = kept;
                         mergedInputs = compactInputs;
+                        loadCounts = counts;
                     }
                 }
                 finally
                 {
                     ArrayPool<DanmakuBatchResult>.Shared.Return(mergeBuffer);
+                }
+            }
+
+            // 文字度量：合并后的批次按最终绘制文本量（含「 ×N」角标），
+            // 这样 Rust 排轨用的宽度和画布实际画出来的文字一致.
+            if (mergedInputs is not null)
+            {
+                var (compactWidths, compactHeights) = MeasureDanmakuBatch(loadItems, BuildDrawTexts(loadItems, loadCounts));
+                for (var k = 0; k < loadCount; k++)
+                {
+                    mergedInputs[k].MeasuredWidth = compactWidths[k];
+                    mergedInputs[k].MeasuredHeight = compactHeights[k];
+                }
+            }
+            else
+            {
+                var (measuredWidths, measuredHeights) = MeasureDanmakuBatch(items);
+                for (var i = 0; i < items.Count; i++)
+                {
+                    inputs[i].MeasuredWidth = measuredWidths[i];
+                    inputs[i].MeasuredHeight = measuredHeights[i];
                 }
             }
 
@@ -1220,6 +1273,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 // 画布条目和引擎批次在同一个锁里一起换：否则旧批次的 source_index 会先对上旧列表
                 // （SetItems 早于 LoadBatch），中间那几帧会画成别人的字.
                 _nativeItems = loadItems as List<DanmakuItem> ?? [.. loadItems];
+                _nativeDuplicateCounts = loadCounts;
                 PushNativeItemsToCanvas();
 
                 _ = engine.LoadBatch(loadInputSpan, mergeDuplicates: false);
@@ -1255,12 +1309,13 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         var items = _nativeItems;
+        var counts = _nativeDuplicateCounts;
         var drawItems = new NativeDanmakuDrawItem[items.Count];
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
             drawItems[i] = new NativeDanmakuDrawItem(
-                item.Text ?? string.Empty,
+                GetDrawText(item, counts, i),
                 item.TextColor,
                 item.BaseFontSize,
                 item.IsBold,
@@ -1273,6 +1328,35 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     }
 
     /// <summary>
+    /// 一条弹幕最终画出来的文本：合并代表（重复计数 &gt; 1）且「合并角标（×N）」打开时补「 ×N」.
+    /// 不改 <see cref="DanmakuItem.Text"/> —— 那份文本还会作为下一批的输入，改了角标会越叠越多.
+    /// </summary>
+    private string GetDrawText(DanmakuItem item, IReadOnlyList<uint>? counts, int index)
+    {
+        var text = item.Text ?? string.Empty;
+        if (ViewModel?.DanmakuMergeBadge == true
+            && counts is not null
+            && (uint)index < (uint)counts.Count
+            && counts[index] > 1)
+        {
+            return $"{text} \u00D7{counts[index]}";
+        }
+
+        return text;
+    }
+
+    private string[] BuildDrawTexts(IReadOnlyList<DanmakuItem> items, IReadOnlyList<uint>? counts)
+    {
+        var texts = new string[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            texts[i] = GetDrawText(items[i], counts, i);
+        }
+
+        return texts;
+    }
+
+    /// <summary>
     /// C# 侧批量测量文字宽高（t117）：一次量完整批，再随 <see cref="DanmakuNativeInput"/> 回传给 Rust，
     /// **不在 Rust 计算循环里逐条回调 C#**.
     /// <para>
@@ -1280,8 +1364,11 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// </para>
     /// </summary>
     /// <param name="items">批次条目.</param>
+    /// <param name="textOverrides">与 <paramref name="items"/> 等长的绘制文本覆盖（如带「 ×N」角标）；null 用 <c>item.Text</c>.</param>
     /// <returns>与 <paramref name="items"/> 等长的宽高数组.</returns>
-    private (float[] Widths, float[] Heights) MeasureDanmakuBatch(IReadOnlyList<DanmakuItem> items)
+    private (float[] Widths, float[] Heights) MeasureDanmakuBatch(
+        IReadOnlyList<DanmakuItem> items,
+        IReadOnlyList<string>? textOverrides = null)
     {
         var count = items.Count;
         var widths = new float[count];
@@ -1304,7 +1391,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             for (var i = 0; i < count; i++)
             {
                 var item = items[i];
-                var text = item.Text;
+                var text = textOverrides is not null && i < textOverrides.Count ? textOverrides[i] : item.Text;
                 if (string.IsNullOrEmpty(text))
                 {
                     continue;

@@ -839,7 +839,8 @@ thread_local! {
 /// 文本由调用方以「拼接的 UTF-8 字节 + 每条长度偏移」传入（`text_offsets` 长 `len + 1`）。
 /// 归一化规则：
 /// - 首尾空白去掉；
-/// - 纯重复的「2333…」「666…」「fff…」「hhh…」统一归到 `pakku:2/6/f/h` 同一类；
+/// - `same_type` 打开时，纯重复的「2333…」「666…」「fff…」「hhh…」（含大小写变体）
+///   统一归到 `pakku:2/6/f/h` 同类；
 /// - 其余按字节 2-gram 词频向量算余弦相似度。
 fn danmaku_text_bigrams(text: &str) -> Vec<(u32, u32)> {
     let bytes = text.as_bytes();
@@ -865,13 +866,18 @@ fn danmaku_text_bigrams(text: &str) -> Vec<(u32, u32)> {
     counts
 }
 
-fn danmaku_normalize_text(text: &str) -> String {
+fn danmaku_normalize_text(text: &str, same_type: bool) -> String {
     let trimmed = text.trim();
-    let mut chars = trimmed.chars();
-    if let Some(first) = chars.next() {
-        let lower = first.to_ascii_lowercase();
-        if matches!(lower, '2' | '6' | 'f' | 'h') && chars.clone().all(|c| c == first) && trimmed.len() >= 2 {
-            return format!("pakku:{lower}");
+    if same_type {
+        let mut chars = trimmed.chars();
+        if let Some(first) = chars.next() {
+            let lower = first.to_ascii_lowercase();
+            if matches!(lower, '2' | '6' | 'f' | 'h')
+                && chars.clone().all(|c| c == first)
+                && trimmed.len() >= 2
+            {
+                return format!("pakku:{lower}");
+            }
         }
     }
     trimmed.to_string()
@@ -911,6 +917,7 @@ pub unsafe fn merge_similar_sorted_into(
     texts: &[&str],
     window_ms: u32,
     threshold: f32,
+    same_type: bool,
     output: &mut [DanmakuBatchResult],
 ) -> Result<usize, i64> {
     let len = items.len();
@@ -924,7 +931,10 @@ pub unsafe fn merge_similar_sorted_into(
         return Err(ERR_CAPACITY);
     }
 
-    let normalized: Vec<String> = texts.iter().map(|t| danmaku_normalize_text(t)).collect();
+    let normalized: Vec<String> = texts
+        .iter()
+        .map(|t| danmaku_normalize_text(t, same_type))
+        .collect();
     let grams: Vec<Vec<(u32, u32)>> = normalized.iter().map(|t| danmaku_text_bigrams(t)).collect();
 
     let mut kept: Vec<usize> = Vec::with_capacity(len);
@@ -1415,6 +1425,7 @@ pub unsafe extern "C" fn bili_danmaku_merge_duplicates_sorted(
 
 /// pakku 风格的近文本合并：输入已按 start_ms 排序，texts 是拼接的 UTF-8 字节，
 /// text_offsets 长 len + 1（第 i 条文本是 texts[off[i]..off[i+1]]）。
+/// `same_type != 0` 时启用「2333 / 666 / fff / hhh 纯重复视为同类」归一化。
 /// 输出与 `bili_danmaku_merge_duplicates_sorted` 相同（DanmakuBatchResult 数组），返回保留条数。
 ///
 /// # Safety
@@ -1427,6 +1438,7 @@ pub unsafe extern "C" fn bili_danmaku_merge_similar_sorted(
     text_offsets: *const u32,
     window_ms: u32,
     threshold: f32,
+    same_type: u8,
     output: *mut DanmakuBatchResult,
     output_cap: usize,
 ) -> i64 {
@@ -1448,7 +1460,14 @@ pub unsafe extern "C" fn bili_danmaku_merge_similar_sorted(
             }
             strings.push(core::str::from_utf8(&blob[a..b]).unwrap_or(""));
         }
-        match merge_similar_sorted_into(input, &strings, window_ms, threshold, out) {
+        match merge_similar_sorted_into(
+            input,
+            &strings,
+            window_ms,
+            threshold,
+            same_type != 0,
+            out,
+        ) {
             Ok(n) => n as i64,
             Err(code) => code,
         }
@@ -1910,6 +1929,109 @@ mod tests {
         assert_eq!(vis, 2);
         assert!((cmds[0].x - 1200.0).abs() < 1.0, "w=200 x={}", cmds[0].x);
         assert!((cmds[1].x - 1266.0).abs() < 1.0, "w=60 x={}", cmds[1].x);
+
+        unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    fn call_merge_similar(
+        items: &[DanmakuNativeInput],
+        texts: &[&str],
+        threshold: f32,
+        same_type: u8,
+    ) -> Vec<DanmakuBatchResult> {
+        let mut blob: Vec<u8> = Vec::new();
+        let mut offsets: Vec<u32> = Vec::with_capacity(texts.len() + 1);
+        for t in texts {
+            offsets.push(blob.len() as u32);
+            blob.extend_from_slice(t.as_bytes());
+        }
+        offsets.push(blob.len() as u32);
+        let mut out = vec![DanmakuBatchResult::default(); items.len()];
+        let n = unsafe {
+            bili_danmaku_merge_similar_sorted(
+                items.as_ptr(),
+                items.len(),
+                blob.as_ptr(),
+                offsets.as_ptr(),
+                20_000,
+                threshold,
+                same_type,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert!(n >= 0, "merge_similar failed: {n}");
+        out.truncate(n as usize);
+        out
+    }
+
+    #[test]
+    fn merge_similar_same_type_switch_controls_kind_normalization() {
+        let items = [
+            make_input(0, 1, 1_000, MODE_ROLLING, 1, 100.0),
+            make_input(1, 2, 1_500, MODE_ROLLING, 2, 100.0),
+        ];
+        // 同类处理打开：FFF / fff 归一化为同一类 → 合并
+        let on = call_merge_similar(&items, &["FFF", "fff"], 0.9, 1);
+        assert_eq!(on.len(), 1);
+        assert_eq!(on[0].source_index, 0);
+        assert_eq!(on[0].duplicate_count, 2);
+
+        // 同类处理关闭：大小写不同的 2-gram 余弦为 0 → 不合并
+        let off = call_merge_similar(&items, &["FFF", "fff"], 0.9, 0);
+        assert_eq!(off.len(), 2);
+        assert!(off.iter().all(|r| r.duplicate_count == 1));
+    }
+
+    #[test]
+    fn merge_similar_merges_near_text_within_window_only() {
+        let items = [
+            make_input(0, 1, 1_000, MODE_ROLLING, 1, 100.0),
+            make_input(1, 2, 2_000, MODE_ROLLING, 2, 100.0),
+            make_input(2, 3, 30_000, MODE_ROLLING, 3, 100.0), // 距第一条 > 20s
+        ];
+        let res = call_merge_similar(&items, &["哈哈哈", "哈哈哈哈", "哈哈哈"], 0.9, 0);
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[0].source_index, 0);
+        assert_eq!(res[0].duplicate_count, 2);
+        assert_eq!(res[1].source_index, 2);
+    }
+
+    #[test]
+    fn rolling_density_caps_simultaneous_rolling_danmaku() {
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1000.0,
+            viewport_height: 300.0,
+            rolling_area_ratio: 1.0,
+            rolling_speed: 6.0,
+            lane_height: 30.0,
+            rolling_density: 1,
+            ..Default::default()
+        };
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_set_config(engine, &cfg, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+        }
+        let items = [
+            make_input(0, 1, 1_000, MODE_ROLLING, 1, 100.0),
+            make_input(1, 2, 1_100, MODE_ROLLING, 2, 100.0), // 同屏上限 1 → 被 FILTER_DENSITY 滤掉
+        ];
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 0),
+                2
+            );
+        }
+        let mut cmds = vec![DanmakuRenderCommand::default(); 8];
+        let vis = unsafe {
+            bili_danmaku_engine_query_visible(engine, 1500, cmds.as_mut_ptr(), cmds.len())
+        };
+        assert_eq!(vis, 1);
+        assert_eq!(cmds[0].source_index, 0);
 
         unsafe { bili_danmaku_engine_destroy(engine) };
     }

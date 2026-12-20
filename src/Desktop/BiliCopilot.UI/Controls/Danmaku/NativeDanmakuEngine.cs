@@ -235,12 +235,14 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     /// <summary>
     /// pakku 风格近文本合并（2-gram 余弦 + 时间窗；输入须按 StartMs 升序）。
     /// <paramref name="texts"/> 与输入等长，返回的 <c>source_index</c> 是输入下标。
+    /// <paramref name="sameType"/> 为 true 时启用「2333/666/fff/hhh 纯重复视为同类」归一化。
     /// </summary>
     internal static unsafe bool TryMergeSimilarAndSort(
         ReadOnlySpan<DanmakuNativeInput> input,
         IReadOnlyList<string> texts,
         uint windowMs,
         float threshold,
+        bool sameType,
         Span<DanmakuBatchResult> output,
         out int written)
     {
@@ -280,6 +282,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
                     pOff,
                     windowMs,
                     threshold,
+                    sameType ? (byte)1 : (byte)0,
                     pOut,
                     (nuint)output.Length);
                 if (result < 0)
@@ -760,6 +763,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         uint* textOffsets,
         uint windowMs,
         float threshold,
+        byte sameType,
         DanmakuBatchResult* output,
         nuint outputCap);
 
