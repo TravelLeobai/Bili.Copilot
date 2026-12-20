@@ -5,6 +5,7 @@ using Richasy.BiliKernel.Models.Danmaku;
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace BiliCopilot.UI.Toolkits;
 
@@ -156,18 +157,39 @@ internal static class DanmakuDensityCurveToolkit
     }
 
     /// <summary>
-    /// 托管回退分桶实现（与原生分桶等价，并供差分测试与性能基准对比）。
+    /// 向量化求最大值：分桶计数是 5 秒一桶的直方图，桶数上千时用 <see cref="Vector256{T}"/> 每步比 8 个
+    /// （AVX2 机器）；没有 256 位硬件加速时回退到原来的通用 <c>Vector&lt;int&gt;</c> 路径。
     /// </summary>
-    /// <summary>
-    /// 向量化求最大值：分桶计数是 5 秒一桶的直方图，桶数上千时用 Vector&lt;int&gt; 每步比 8 个.
-    /// </summary>
-    private static int MaxCount(ReadOnlySpan<int> values)
+    /// <remarks>
+    /// 与标量 <c>max(max, values[i])</c> 等价：整数 <c>Max</c> 可交换、可结合，扫描顺序不影响结果；
+    /// 水平归约用 .NET 11 新增的 <see cref="Vector256.Unzip{T}(Vector256{T}, Vector256{T})"/> 把偶/奇 lane
+    /// 拆成两路取大，三轮后所有 lane 都是全局最大值（值本身不改，只是重排）。
+    /// </remarks>
+    internal static int MaxCount(ReadOnlySpan<int> values)
     {
         var max = 0;
         var i = 0;
-        var width = Vector<int>.Count;
-        if (Vector.IsHardwareAccelerated && values.Length >= width)
+        if (Vector256.IsHardwareAccelerated && values.Length >= Vector256<int>.Count)
         {
+            var width = Vector256<int>.Count;
+            var acc = Vector256<int>.Zero;
+            for (; i <= values.Length - width; i += width)
+            {
+                var current = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(values.Slice(i, width)));
+                acc = Vector256.Max(acc, current);
+            }
+
+            for (var round = 0; round < 3; round++)
+            {
+                var (even, odd) = Vector256.Unzip(acc, acc);
+                acc = Vector256.Max(even, odd);
+            }
+
+            max = Vector256.ToScalar(acc);
+        }
+        else if (Vector.IsHardwareAccelerated && values.Length >= Vector<int>.Count)
+        {
+            var width = Vector<int>.Count;
             var acc = Vector<int>.Zero;
             for (; i <= values.Length - width; i += width)
             {
@@ -194,6 +216,9 @@ internal static class DanmakuDensityCurveToolkit
         return max;
     }
 
+    /// <summary>
+    /// 托管回退分桶实现（与原生分桶等价，并供差分测试与性能基准对比）。
+    /// </summary>
     internal static IReadOnlyList<Point> SampleManagedOnly(IList<DanmakuInformation>? danmakus)
     {
         if (danmakus is null || danmakus.Count < MinimumDanmakuCount)

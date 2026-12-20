@@ -2,6 +2,8 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Text;
 
 namespace BiliCopilot.UI.Services.Media;
@@ -26,7 +28,7 @@ public sealed class MediaSegmentIndex : IDisposable
     private readonly NativeMediaIndex.NativeSidxHandle? _nativeHandle;
     private readonly long[]? _sizes;
     private readonly double[]? _cumulativeSeconds;
-    private readonly double[]? _cumulativeBytes;
+    private readonly long[]? _cumulativeBytes;
 
     private MediaSegmentIndex(
         int version,
@@ -48,19 +50,74 @@ public sealed class MediaSegmentIndex : IDisposable
         ReferenceCount = sizes.Length;
 
         _cumulativeSeconds = new double[sizes.Length];
-        _cumulativeBytes = new double[sizes.Length];
+        _cumulativeBytes = new long[sizes.Length];
+
+        // 秒数是浮点前缀和，加法顺序会影响最后几 bit，保留原标量顺序逐项累加。
         double seconds = 0;
-        double bytes = 0;
         for (var i = 0; i < sizes.Length; i++)
         {
             seconds += durations[i] / (double)timescale;
-            bytes += sizes[i];
             _cumulativeSeconds[i] = seconds;
-            _cumulativeBytes[i] = bytes;
         }
 
+        // 字节数是整数前缀和：加法可结合，可以分块向量化；结果与逐项累加逐 bit 相同。
+        BuildCumulativeBytes(sizes, _cumulativeBytes);
+
         TotalDurationSeconds = _cumulativeSeconds.Length == 0 ? 0 : _cumulativeSeconds[^1];
-        TotalMediaBytes = _cumulativeBytes.Length == 0 ? 0 : (long)_cumulativeBytes[^1];
+        TotalMediaBytes = _cumulativeBytes.Length == 0 ? 0 : _cumulativeBytes[^1];
+    }
+
+    /// <summary>
+    /// 构造 <c>sizes</c> 的包含式前缀和（累计字节）。
+    /// <para>
+    /// AVX2 上用 <see cref="Vector256{T}"/> 一次加 4 个 <c>long</c>：先用 .NET 11 新增的
+    /// <see cref="Vector256.ConcatUpperLower{T}(Vector256{T}, Vector256{T})"/> 把向量错开半宽（2 个 lane），
+    /// 得到 <c>[a0, a1, a0+a2, a1+a3]</c>；再用 <c>Shuffle</c> 错开 1 个 lane 补齐间隔，
+    /// 得到块内前缀和。每块加上前一块的进位 <c>carry</c> 后写回，块尾最大 lane 作为下一块进位。
+    /// </para>
+    /// <para>
+    /// 与逐项 <c>sum += sizes[i]</c> 等价：<c>long</c> 加法可结合且无浮点舍入，只要不溢出（媒体分片字节数
+    /// 远小于 <see cref="long.MaxValue"/>），两种顺序结果完全相同。机器不支持 256 位加速时退回标量路径。
+    /// </para>
+    /// </summary>
+    /// <param name="sizes">每个子段的字节数.</param>
+    /// <param name="cumulative">与 <paramref name="sizes"/> 等长的累计字节输出.</param>
+    internal static void BuildCumulativeBytes(ReadOnlySpan<long> sizes, Span<long> cumulative)
+    {
+        if (cumulative.Length < sizes.Length)
+        {
+            throw new ArgumentException("输出区间长度不能小于输入长度.", nameof(cumulative));
+        }
+
+        var i = 0;
+        long carry = 0;
+        if (Vector256.IsHardwareAccelerated && sizes.Length >= Vector256<long>.Count)
+        {
+            var width = Vector256<long>.Count;
+            var zero = Vector256<long>.Zero;
+            var keepFirst = Vector256.Create(0L, -1L, -1L, -1L);
+            for (; i <= sizes.Length - width; i += width)
+            {
+                var values = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(sizes.Slice(i, width)));
+
+                // 错开 2 个 lane：[a0, a1, a2, a3] + [0, 0, a0, a1]
+                var block = values + Vector256.ConcatUpperLower(zero, values);
+
+                // 再错开 1 个 lane：[b0, b1, b2, b3] + [0, b0, b1, b2]
+                var shifted = Vector256.Shuffle(block, Vector256.Create(0L, 0L, 1L, 2L)) & keepFirst;
+                block += shifted;
+
+                block += Vector256.Create(carry);
+                block.CopyTo(cumulative.Slice(i, width));
+                carry = block.GetElement(width - 1);
+            }
+        }
+
+        for (; i < sizes.Length; i++)
+        {
+            carry += sizes[i];
+            cumulative[i] = carry;
+        }
     }
 
     private MediaSegmentIndex(NativeMediaIndex.NativeSidxHandle nativeHandle, NativeMediaIndex.SidxMetadata metadata)
@@ -148,20 +205,20 @@ public sealed class MediaSegmentIndex : IDisposable
 
         if (seconds >= TotalDurationSeconds)
         {
-            return (long)_cumulativeBytes[^1];
+            return _cumulativeBytes[^1];
         }
 
         var index = Array.BinarySearch(_cumulativeSeconds, seconds);
         if (index >= 0)
         {
             // 正好落在段边界上：这一段的字节也算进去（含边界更安全）.
-            return (long)_cumulativeBytes[index];
+            return _cumulativeBytes[index];
         }
 
         var insertion = ~index;
         return insertion >= _cumulativeBytes.Length
-            ? (long)_cumulativeBytes[^1]
-            : (long)_cumulativeBytes[insertion];
+            ? _cumulativeBytes[^1]
+            : _cumulativeBytes[insertion];
     }
 
     /// <summary>
@@ -200,7 +257,7 @@ public sealed class MediaSegmentIndex : IDisposable
         }
 
         index = Math.Clamp(index, 0, _sizes.Length - 1);
-        var offset = index == 0 ? 0 : (long)_cumulativeBytes[index - 1];
+        var offset = index == 0 ? 0 : _cumulativeBytes[index - 1];
         start = mediaDataStart + offset;
         length = _sizes[index];
         return true;
@@ -239,8 +296,8 @@ public sealed class MediaSegmentIndex : IDisposable
         var endIdx = LowerBound(_cumulativeSeconds, endT);
         endIdx = Math.Clamp(endIdx, startIdx, _sizes.Length - 1);
 
-        var byteStart = startIdx == 0 ? 0L : (long)_cumulativeBytes[startIdx - 1];
-        var byteEnd = (long)_cumulativeBytes[endIdx];
+        var byteStart = startIdx == 0 ? 0L : _cumulativeBytes[startIdx - 1];
+        var byteEnd = _cumulativeBytes[endIdx];
         var len = byteEnd - byteStart;
         return len > 0 ? new MediaByteRange(mediaDataStart + byteStart, len) : default;
     }

@@ -214,6 +214,7 @@ public partial class App : Application
                     Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalCacheFolder.Path);
                 ApplyMomentVideoLayoutPreset(SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.MomentVideoLayoutPreset, 0));
                 Services.Media.NativeRangeMathSelfTest.RunIfRequested();
+                VectorApiSelfTest.RunIfRequested();
 
                 // Reactor 渲染计量（t104）：默认只在 DEBUG 或 BILICOPILOT_REACTOR_METER=1 时装配，
                 // Release 未开开关时连 EventListener 都不建（包里那条 IsEnabled 判断短路，零计数成本）.

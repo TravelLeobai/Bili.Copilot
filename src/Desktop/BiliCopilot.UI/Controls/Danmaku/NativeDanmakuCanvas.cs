@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.Intrinsics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
@@ -1341,22 +1342,24 @@ internal sealed class NativeDanmakuPerfMeter
 
         Percentiles(_draw, _drawCount, out var d50, out var d95, out var d99);
         Percentiles(_update, _updateCount, out var u50, out var u95, out var u99);
+        var drawAverage = Mean(_draw, _drawCount);
+        var updateAverage = Mean(_update, _updateCount);
         var seconds = elapsed / 1000d;
         Serilog.Log.Information(
             // 注意：Serilog 的消息模板按**从左到右**把命名属性配给实参，属性名不能重复 ——
             // 之前 {Frames} 出现两次、{UpdateSamples} 没有对应实参（15 占位 / 14 实参），
             // 导致 frames / 分母印成了 update p50 的值、update 三列整体右移、{UpdateSamples} 原样打印。
-            // 现在每个属性名唯一，且占位与实参一一对应（15/15）。
-            "DANMAKU | native-perf window={Window:F1}s frames={Frames} fps={Fps:F1} submit-avg={Avg:F1} submit-max={Max} draw-ms p50={D50:F2} p95={D95:F2} p99={D99:F2} over-4.17ms={DrawOver}/{DrawTotal} update-ms p50={U50:F2} p95={U95:F2} p99={U99:F2} update-over-4.17ms={UpdateOver}/{UpdateTotal} gpu=unavailable",
+            // 现在每个属性名唯一，且占位与实参一一对应（17/17）。
+            "DANMAKU | native-perf window={Window:F1}s frames={Frames} fps={Fps:F1} submit-avg={Avg:F1} submit-max={Max} draw-ms p50={D50:F2} avg={DAvg:F2} p95={D95:F2} p99={D99:F2} over-4.17ms={DrawOver}/{DrawTotal} update-ms p50={U50:F2} avg={UAvg:F2} p95={U95:F2} p99={U99:F2} update-over-4.17ms={UpdateOver}/{UpdateTotal} gpu=unavailable",
             seconds,
             _frames,
             _frames / Math.Max(0.001, seconds),
             _submittedTotal / (double)_frames,
             _submittedMax,
-            d50, d95, d99,
+            d50, drawAverage, d95, d99,
             _drawOverBudget,
             _frames,
-            u50, u95, u99,
+            u50, updateAverage, u95, u99,
             _updateOverBudget,
             _updateCount);
 
@@ -1368,6 +1371,43 @@ internal sealed class NativeDanmakuPerfMeter
         _submittedTotal = 0;
         _submittedMax = 0;
         _windowStart = Stopwatch.GetTimestamp();
+    }
+
+    /// <summary>
+    /// 求样本均值（诊断日志里的 draw/update 平均耗时）。
+    /// <para>
+    /// AVX2 路径用 <see cref="Vector256.Dot{T}(Vector256{T}, Vector256{T})"/> 对全 1 向量做点积：
+    /// 乘 1 不改变数值，点积的水平归约就是各 lane 之和；剩下的不足 4 个样本逐项累加。
+    /// 这只是新增的日志指标，原来的 p50/p95/p99 与超预算计数都保持原算法不动。
+    /// </para>
+    /// </summary>
+    private static double Mean(double[] samples, int count)
+    {
+        if (count <= 0)
+        {
+            return 0d;
+        }
+
+        var sum = 0d;
+        var i = 0;
+        if (Vector256.IsHardwareAccelerated && count >= Vector256<double>.Count)
+        {
+            var width = Vector256<double>.Count;
+            var acc = Vector256<double>.Zero;
+            for (; i <= count - width; i += width)
+            {
+                acc += Vector256.LoadUnsafe(ref samples[i]);
+            }
+
+            sum = Vector256.Dot(acc, Vector256.Create(1d));
+        }
+
+        for (; i < count; i++)
+        {
+            sum += samples[i];
+        }
+
+        return sum / count;
     }
 
     private static void Percentiles(double[] samples, int count, out double p50, out double p95, out double p99)
