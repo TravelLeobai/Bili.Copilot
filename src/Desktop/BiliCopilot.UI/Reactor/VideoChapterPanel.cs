@@ -6,6 +6,7 @@ using BiliCopilot.UI.ViewModels.Components;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -37,33 +38,43 @@ public sealed class VideoChapterPanel : ReactiveComponentBase
         var viewModel = _viewModel;
         UseCollectionSubscription(viewModel.Items);
         var colorScheme = UseColorScheme();
-        var cards = new List<Element>(viewModel.Items.Count);
 
-        foreach (var chapter in viewModel.Items)
-        {
-            var item = chapter;
+        // 章节条目本身不可变（VideoChapter 是 record）：按 Index 做 key + 条目值比较，
+        // 集合增删（追加载入的章节）时已存在的章节卡直接复用上次的 Element，不重建控件与图片.
+        // 等价于原来逐项 Memo((item, colorScheme), ...)，但走 UseMemoCellsByKey 的 keyed-children
+        // 复用路径（重排时按 key 保留底层控件），且不必每项再包一层 Memo.
+        var cards = this.UseMemoCellsByKey(
+            viewModel.Items,
+            static chapter => chapter.Index,
+            BuildChapterCell,
+            colorScheme);
 
-            // 章节条目本身不可变：按条目实例做 key，集合增删（追加载入的章节）时
-            // 已存在的章节卡直接复用元素，不重建控件与图片.
-            cards.Add(Memo((item, colorScheme), () => new XamlHostElement(
-                () => BuildChapterCard(item, () => _viewModel.SeekCommand.Execute(item)),
-
-                // 这里不能再挂 Click：BuildChapterCard 里已经挂过一次（本卡自己的 onClick），
-                // 而 Reactor 每次重渲染都会再跑一遍这个回调，Click 又没有 -=，
-                // 结果点一次卡片会 Seek 好几次（日志里一次点击蹦出多条「章节：跳到 …」）.
-                // 需要一个「元素已存在」钩子的话只做幂等的属性同步，绝不注册事件.
-                _ => { })
-            {
-                TypeKey = "chapter-" + item.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            }
-                .Margin(0, 0, 0, 8)));
-        }
-
-        var list = ScrollView(VStack(0, [.. cards]).Padding(12, 0, 12, 12))
+        var list = ScrollView(VStack(0, cards).Padding(12, 0, 12, 12))
             .Padding(0)
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
         return list;
+    }
+
+    /// <summary>
+    /// UseMemoCellsByKey 的单元格 builder（方法组，闭包只来自实例字段与条目本身）.
+    /// 章节条目不可变，所以条目值相等 + Index 相同 = 元素可直接复用.
+    /// </summary>
+    private Element BuildChapterCell(VideoChapter item, int index)
+    {
+        _ = index;
+        return new XamlHostElement(
+            () => BuildChapterCard(item, () => _viewModel.SeekCommand.Execute(item)),
+
+            // 这里不能再挂 Click：BuildChapterCard 里已经挂过一次（本卡自己的 onClick），
+            // 而 Reactor 每次重渲染都会再跑一遍这个回调，Click 又没有 -=，
+            // 结果点一次卡片会 Seek 好几次（日志里一次点击蹦出多条「章节：跳到 …」）.
+            // 需要一个「元素已存在」钩子的话只做幂等的属性同步，绝不注册事件.
+            _ => { })
+        {
+            TypeKey = "chapter-" + item.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        }
+            .Margin(0, 0, 0, 8);
     }
 
     private static Button BuildChapterCard(VideoChapter chapter, Action onClick)

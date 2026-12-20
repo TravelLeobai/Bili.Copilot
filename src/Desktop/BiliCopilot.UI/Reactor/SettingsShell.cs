@@ -20,6 +20,12 @@ public sealed class SettingsShell : Component
     private readonly List<SettingCategory> _categories;
     private readonly SettingsPageViewModel _viewModel;
 
+    /// <summary>
+    /// 侧栏导航条目（首页 + 各分类）。构造后不再变化，供 UseMemoCellsByKey 按 Key 复用行元素.
+    /// CategoryIndex 为 -1 表示首页.
+    /// </summary>
+    private readonly NavEntry[] _navEntries;
+
     private BreadcrumbBar? _breadcrumb;
     private int _crumbCount;
     private Action<int>? _crumbClicked;
@@ -110,6 +116,12 @@ public sealed class SettingsShell : Component
                     new("settings-about", "关于", "版本与项目信息", () => SettingsCards.AboutPage(_viewModel)),
                 ]),
         ];
+
+        _navEntries =
+        [
+            new NavEntry("home", "首页", FluentIcons.Common.Symbol.Home, -1),
+            .. _categories.Select((category, index) => new NavEntry(category.Key, category.Title, category.Icon, index)),
+        ];
     }
 
     /// <inheritdoc/>
@@ -157,19 +169,23 @@ public sealed class SettingsShell : Component
 
         var breadcrumb = BuildBreadcrumb(crumbs);
 
-        // 左侧分类栏（搜索框 + 首页 + 各分类），搜索框固定在顶部、不随列表滚动.
-        var navItems = new List<Element>
-        {
-            BuildNavItem("首页", FluentIcons.Common.Symbol.Home, sectionIndex < 0, () => Navigate(-1)).WithKey("nav-home"),
-        };
-        for (var i = 0; i < _categories.Count; i++)
-        {
-            var index = i;
-            navItems.Add(BuildNavItem(_categories[i].Title, _categories[i].Icon, sectionIndex == i,
-                () => Navigate(index)).WithKey("nav-" + _categories[i].Key));
-        }
+        // 主题变量进 Memo 依赖：切换应用主题时重建，平常（比如搜索框每敲一个字）复用元素.
+        var colorScheme = UseColorScheme();
 
-        var nav = ScrollView(VStack(8, [.. navItems]).Padding(0, 0, 0, 8))
+        // 左侧分类栏（搜索框 + 首页 + 各分类），搜索框固定在顶部、不随列表滚动.
+        // UseMemoCellsByKey：行元素按业务 key 缓存，行的「选中态」放进条目值里参与等值比较，
+        // 选中变化只重建「旧选中 + 新选中」两行；搜索输入触发的重渲染则一行都不重建.
+        // 点击回调里的 setQuery / setSectionIndex 是 UseState 的稳定 setter，复用旧行不会点到旧状态.
+        var navStates = _navEntries
+            .Select(entry => new NavItemState(
+                entry,
+                sectionIndex == entry.CategoryIndex,
+                setQuery,
+                setSectionIndex))
+            .ToList();
+        var navCells = this.UseMemoCellsByKey(navStates, static state => state.Entry.Key, BuildNavCell, colorScheme);
+
+        var nav = ScrollView(VStack(8, navCells).Padding(0, 0, 0, 8))
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
         var searchBox = TextBox(query, q => setQuery(q ?? string.Empty), placeholderText: "搜索设置")
@@ -185,6 +201,11 @@ public sealed class SettingsShell : Component
             .Margin(8, 0, 8, 0);
 
         var filter = query.Trim();
+        // 首页卡片同样按分类 Key 复用元素（hook 必须无条件调用，保持在 Render 里的固定顺序）.
+        var overviewStates = _categories
+            .Select((category, index) => new OverviewCardState(category, index, setSectionIndex))
+            .ToList();
+        var overviewCards = this.UseMemoCellsByKey(overviewStates, static state => state.Category.Key, BuildOverviewCell, colorScheme);
         Element content;
         if (filter.Length > 0)
         {
@@ -213,7 +234,7 @@ public sealed class SettingsShell : Component
         else
         {
             content = currentCategory is null
-                ? BuildOverview(i => setSectionIndex(i))
+                ? BuildOverview(overviewCards)
                 : BuildCategoryContent(currentCategory);
         }
 
@@ -268,6 +289,21 @@ public sealed class SettingsShell : Component
         }
     }
 
+    // 用静态方法组当 UseMemoCellsByKey 的 builder（而非 lambda）：
+    // 闭包捕获全部经由条目状态传入，REACTOR_HOOKS_007 才能确认依赖齐全.
+    private static Element BuildNavCell(NavItemState state, int _)
+        => BuildNavItem(state.Entry.Title, state.Entry.Icon, state.IsSelected, () =>
+            {
+                state.SetQuery(string.Empty);
+                state.SetSectionIndex(state.Entry.CategoryIndex);
+            })
+            .WithKey("nav-" + state.Entry.Key);
+
+    private static Element BuildOverviewCell(OverviewCardState state, int _)
+        => BuildCard(state.Category.Title, $"{state.Category.Leaves.Length} 组设置", state.Category.Icon,
+                () => state.SetSectionIndex(state.Index))
+            .WithKey(state.Category.Key);
+
     private static Element BuildNavItem(string title, FluentIcons.Common.Symbol icon, bool selected, Action onClick)
     {
         var iconElement = new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { });
@@ -308,20 +344,10 @@ public sealed class SettingsShell : Component
             .CornerRadius(6)
             .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"));
 
-    private Element BuildOverview(Action<int> openCategory)
-    {
-        var cards = new List<Element>();
-        for (var i = 0; i < _categories.Count; i++)
-        {
-            var index = i;
-            var category = _categories[i];
-            cards.Add(BuildCard(category.Title, $"{category.Leaves.Length} 组设置", category.Icon, () => openCategory(index)).WithKey(category.Key));
-        }
-
-        return ScrollView(VStack(8, [.. cards]))
+    private Element BuildOverview(Element[] cards)
+        => ScrollView(VStack(8, cards))
             .Padding(16, 0, 16, 16)
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
-    }
 
     private Element BuildCategoryContent(SettingCategory category)
         => ScrollView(VStack(8, BuildCategoryItems(category)))
@@ -350,4 +376,24 @@ public sealed class SettingsShell : Component
 
     /// <summary>分类：一组子页.</summary>
     private sealed record SettingCategory(string Key, string Title, FluentIcons.Common.Symbol Icon, SettingLeaf[] Leaves);
+
+    /// <summary>侧栏条目（首页 CategoryIndex = -1）.</summary>
+    private sealed record NavEntry(string Key, string Title, FluentIcons.Common.Symbol Icon, int CategoryIndex);
+
+    /// <summary>单次渲染的侧栏行状态：Entry 决定 key，IsSelected 参与值比较，选中变化才重建该行.</summary>
+    /// <param name="Entry">导航条目.</param>
+    /// <param name="IsSelected">是否选中.</param>
+    /// <param name="SetQuery">UseState 的稳定 setter（跨渲染同一实例，不破坏值相等）.</param>
+    /// <param name="SetSectionIndex">UseState 的稳定 setter.</param>
+    private sealed record NavItemState(
+        NavEntry Entry,
+        bool IsSelected,
+        Action<string> SetQuery,
+        Action<int> SetSectionIndex);
+
+    /// <summary>单次渲染的首页卡片状态（SetSectionIndex 是稳定 setter）.</summary>
+    /// <param name="Category">分类.</param>
+    /// <param name="Index">分类索引.</param>
+    /// <param name="SetSectionIndex">打开该分类.</param>
+    private sealed record OverviewCardState(SettingCategory Category, int Index, Action<int> SetSectionIndex);
 }
