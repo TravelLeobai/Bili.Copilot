@@ -24,6 +24,7 @@ internal static partial class NativeLiveParser
     internal const long ErrUnsupportedProto = -5;
 
     internal const int KindAuthReply = -1;
+    internal const int KindHeartbeatReply = -2;
     internal const int KindDanmaku = 0;
     internal const int KindGift = 1;
     internal const int KindSuperChat = 2;
@@ -32,7 +33,12 @@ internal static partial class NativeLiveParser
     internal const int KindSystem = 5;
 
     private const string LibraryName = "bilicopilot_native";
-    private const uint ExpectedAbiVersion = 1;
+    private const uint ExpectedCoreAbiVersion = 1;
+
+    /// <summary>
+    /// 直播引擎 ABI 版本：v2 起 <see cref="LiveParsedMessageNative"/> 末尾多了 <c>Popularity</c>（op=3 心跳回复）。
+    /// </summary>
+    private const uint ExpectedLiveAbiVersion = 2;
     private const string DisableEnvName = "BILICOPILOT_DISABLE_NATIVE_ACCELERATION";
 
     private static readonly bool IsAvailable = Probe();
@@ -49,10 +55,12 @@ internal static partial class NativeLiveParser
         ReadOnlySpan<byte> packetBytes,
         List<LiveInteractionItem> sink,
         out bool sawAuthReply,
+        out int popularity,
         out long errorCode,
         bool includeSystem = false)
     {
         sawAuthReply = false;
+        popularity = 0;
         errorCode = 0;
 
         if (!IsAvailable)
@@ -122,6 +130,12 @@ internal static partial class NativeLiveParser
                     if (m.Op == 8 || m.Kind == KindAuthReply)
                     {
                         sawAuthReply = true;
+                        continue;
+                    }
+
+                    if (m.Op == 3 || m.Kind == KindHeartbeatReply)
+                    {
+                        popularity = m.Popularity;
                         continue;
                     }
 
@@ -327,7 +341,7 @@ internal static partial class NativeLiveParser
 
         try
         {
-            return NativeAbiVersion() == ExpectedAbiVersion && NativeLiveAbiVersion() == ExpectedAbiVersion;
+            return NativeAbiVersion() == ExpectedCoreAbiVersion && NativeLiveAbiVersion() == ExpectedLiveAbiVersion;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
@@ -387,5 +401,6 @@ internal static partial class NativeLiveParser
         public LiveStrSlice CoinType;
         public LiveStrSlice BgColor;
         public LiveStrSlice EmoteUrl;
+        public int Popularity;
     }
 }

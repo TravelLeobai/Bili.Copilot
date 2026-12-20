@@ -1,8 +1,11 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Danmaku;
+using BiliCopilot.UI.Services.Danmaku;
 using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.BiliKernel.Bili.Media;
 using Richasy.BiliKernel.Models.Danmaku;
 using Richasy.BiliKernel.Models.Media;
@@ -161,7 +164,20 @@ public sealed partial class PlayerViewModel
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        var danmaku = await this.Get<IDanmakuService>().GetSegmentDanmakusWithGrpcAsync(aid, cid, index);
+                        // 优先走「原始 DmSegMobileReply → Rust 解码」；原生不可用 / 请求或解码失败
+                        // 返回 null，回退到 BiliKernel 原有的 gRPC 分段接口.
+                        IReadOnlyList<DanmakuInformation>? danmaku = null;
+                        if (NativeDanmakuEngine.IsProtobufDecoderUsable)
+                        {
+                            var cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                            danmaku = await DanmakuSegmentNativeLoader.TryGetAsync(aid, cid, index, cookie, token);
+                        }
+
+                        if (danmaku is null)
+                        {
+                            danmaku = await this.Get<IDanmakuService>().GetSegmentDanmakusWithGrpcAsync(aid, cid, index);
+                        }
+
                         if (danmaku?.Count > 0)
                         {
                             lock (danmakus)

@@ -62,8 +62,17 @@ internal static class CommentLevelEnricher
                 return result;
             }
 
-            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            using var document = JsonDocument.Parse(json);
+            var jsonBytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+
+            // 原生零拷贝路径：一次扫完 data.replies[]，直接从原始 UTF-8 字节取 rpid 与等级，不建 JsonDocument DOM。
+            // 原生不可用或 JSON 非法时返回 false，落到下面的 System.Text.Json 托管实现。
+            if (NativeJsonScanner.TryExtractCommentLevels(jsonBytes, result))
+            {
+                logger?.LogDebug("评论等级：第 {Page} 页拿到 {Count} 条等级（oid={Oid}）", page, result.Count, oid);
+                return result;
+            }
+
+            using var document = JsonDocument.Parse(jsonBytes);
             if (!document.RootElement.TryGetProperty("data", out var data)
                 || !data.TryGetProperty("replies", out var replies)
                 || replies.ValueKind != JsonValueKind.Array)

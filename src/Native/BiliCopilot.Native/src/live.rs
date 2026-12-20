@@ -25,8 +25,11 @@ pub const LIVE_KIND_ENTER: i32 = 4;
 pub const LIVE_KIND_SYSTEM: i32 = 5;
 /// 认证回复包（op=8），供客户端更新连接状态。
 pub const LIVE_KIND_AUTH_REPLY: i32 = -1;
+/// 心跳回复包（op=3），body 为 4 字节大端人气值，写入 `popularity`。
+pub const LIVE_KIND_HEARTBEAT_REPLY: i32 = -2;
 
 const HEADER_LENGTH: usize = 16;
+const OP_HEARTBEAT_REPLY: i32 = 3;
 const OP_MESSAGE: i32 = 5;
 const OP_AUTH_REPLY: i32 = 8;
 
@@ -45,7 +48,7 @@ pub struct LiveStrSlice {
 const _: () = assert!(core::mem::size_of::<LiveStrSlice>() == 8);
 const _: () = assert!(core::mem::align_of::<LiveStrSlice>() == 4);
 
-/// 跨边界直播消息定长结构（104 字节，4 字节对齐）。
+/// 跨边界直播消息定长结构（108 字节，4 字节对齐）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LiveParsedMessage {
@@ -66,9 +69,11 @@ pub struct LiveParsedMessage {
     pub coin_type: LiveStrSlice,
     pub bg_color: LiveStrSlice,
     pub emote_url: LiveStrSlice,
+    /// op=3 心跳回复里的直播间人气值（其它消息为 0）。
+    pub popularity: i32,
 }
 
-const _: () = assert!(core::mem::size_of::<LiveParsedMessage>() == 104);
+const _: () = assert!(core::mem::size_of::<LiveParsedMessage>() == 108);
 const _: () = assert!(core::mem::align_of::<LiveParsedMessage>() == 4);
 
 struct LiveScratch {
@@ -107,10 +112,10 @@ thread_local! {
     static LIVE_SCRATCH: RefCell<LiveScratch> = const { RefCell::new(LiveScratch::new()) };
 }
 
-/// 直播引擎 ABI 版本号。
+/// 直播引擎 ABI 版本号（v2：`LiveParsedMessage` 末尾新增 `popularity`，支持 op=3 心跳回复）。
 #[no_mangle]
 pub extern "C" fn bili_live_abi_version() -> u32 {
-    1
+    2
 }
 
 /// 批量解析 B 站直播原始数据包（帧切分 + Zlib/Deflate 解压 + 零拷贝 JSON 提取）。
@@ -294,6 +299,35 @@ fn parse_batch_into(
                         ..Default::default()
                     };
                     msg_count += 1;
+                    offset = next_offset;
+                    continue;
+                }
+
+                if op == OP_HEARTBEAT_REPLY {
+                    // op=3 的 body 是 4 字节大端无符号人气值（protover 0/1，不压缩）。
+                    // 长度不足视为畸形帧，跳过但不影响后续帧。
+                    if body_end.saturating_sub(body_start) >= 4 {
+                        let p = match range.buf {
+                            FrameBuf::Input => input,
+                            FrameBuf::Decomp => decomp.as_slice(),
+                        };
+                        let popularity = i32::from_be_bytes([
+                            p[body_start],
+                            p[body_start + 1],
+                            p[body_start + 2],
+                            p[body_start + 3],
+                        ]);
+                        if msg_count >= out_msgs.len() {
+                            return Err(ERR_CAPACITY);
+                        }
+                        out_msgs[msg_count] = LiveParsedMessage {
+                            kind: LIVE_KIND_HEARTBEAT_REPLY,
+                            op: OP_HEARTBEAT_REPLY,
+                            popularity,
+                            ..Default::default()
+                        };
+                        msg_count += 1;
+                    }
                     offset = next_offset;
                     continue;
                 }
@@ -2503,8 +2537,8 @@ mod tests {
     }
 
     #[test]
-    fn live_abi_version_is_1() {
-        assert_eq!(bili_live_abi_version(), 1);
+    fn live_abi_version_is_2() {
+        assert_eq!(bili_live_abi_version(), 2);
     }
 
     #[test]
@@ -2783,5 +2817,155 @@ mod tests {
             )
         };
         assert_eq!(rc_br, ERR_UNSUPPORTED_PROTO);
+    }
+
+    fn parse_into(
+        pkt: &[u8],
+        msgs: &mut [LiveParsedMessage],
+        arena: &mut [u8],
+        used: &mut usize,
+    ) -> i64 {
+        unsafe {
+            bili_live_parse_batch(
+                pkt.as_ptr(),
+                pkt.len(),
+                msgs.as_mut_ptr(),
+                msgs.len(),
+                arena.as_mut_ptr(),
+                arena.len(),
+                used,
+            )
+        }
+    }
+
+    fn build_packet_ex(proto_ver: u16, op: i32, body: &[u8], header_len: usize, seq: u32) -> Vec<u8> {
+        assert!(header_len >= 16);
+        let total = header_len + body.len();
+        let mut pkt = Vec::with_capacity(total);
+        pkt.extend_from_slice(&(total as u32).to_be_bytes());
+        pkt.extend_from_slice(&(header_len as u16).to_be_bytes());
+        pkt.extend_from_slice(&proto_ver.to_be_bytes());
+        pkt.extend_from_slice(&op.to_be_bytes());
+        pkt.extend_from_slice(&seq.to_be_bytes());
+        pkt.resize(header_len, 0);
+        pkt.extend_from_slice(body);
+        pkt
+    }
+
+    fn danmaku_json(text: &str, user: &str) -> Vec<u8> {
+        format!(
+            r#"{{"cmd":"DANMU_MSG","info":[[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,{{}}],"{text}",[1,"{user}"],[1,"牌"],[28]]}}"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn heartbeat_reply_op3_is_extracted_with_popularity() {
+        let mut msgs = [LiveParsedMessage::default(); 4];
+        let mut arena = [0u8; 1024];
+        let mut used = 0usize;
+
+        // 单帧 op=3：4 字节大端人气值。
+        let hb = build_packet(0, OP_HEARTBEAT_REPLY, &123456u32.to_be_bytes());
+        let count = parse_into(&hb, &mut msgs, &mut arena, &mut used);
+        assert_eq!(count, 1);
+        assert_eq!(msgs[0].kind, LIVE_KIND_HEARTBEAT_REPLY);
+        assert_eq!(msgs[0].op, OP_HEARTBEAT_REPLY);
+        assert_eq!(msgs[0].popularity, 123456);
+        assert_eq!(used, 0);
+
+        // 同包内混合 op=3 / op=8 / op=5，顺序与字段各自正确。
+        let mut mixed = Vec::new();
+        mixed.extend_from_slice(&build_packet(0, OP_HEARTBEAT_REPLY, &8888u32.to_be_bytes()));
+        mixed.extend_from_slice(&build_packet(0, OP_AUTH_REPLY, br#"{"code":0}"#));
+        mixed.extend_from_slice(&build_packet(0, OP_MESSAGE, br#"{"cmd":"LIVE"}"#));
+        let count = parse_into(&mixed, &mut msgs, &mut arena, &mut used);
+        assert_eq!(count, 3);
+        assert_eq!(msgs[0].kind, LIVE_KIND_HEARTBEAT_REPLY);
+        assert_eq!(msgs[0].popularity, 8888);
+        assert_eq!(msgs[1].kind, LIVE_KIND_AUTH_REPLY);
+        assert_eq!(msgs[2].kind, LIVE_KIND_SYSTEM);
+        assert_eq!(arena_str(&arena, msgs[2].command), "LIVE");
+
+        // body 不足 4 字节：跳过，不产出消息，也不影响后面的帧。
+        let mut short = build_packet(0, OP_HEARTBEAT_REPLY, &[0x01, 0x02]);
+        short.extend_from_slice(&build_packet(0, OP_MESSAGE, br#"{"cmd":"LIVE"}"#));
+        let count = parse_into(&short, &mut msgs, &mut arena, &mut used);
+        assert_eq!(count, 1);
+        assert_eq!(msgs[0].kind, LIVE_KIND_SYSTEM);
+
+        // 只有 op=3 且消息区容量为 0：报容量不足，而不是静默丢掉。
+        let mut none: [LiveParsedMessage; 0] = [];
+        let rc = parse_into(&hb, &mut none, &mut arena, &mut used);
+        assert_eq!(rc, ERR_CAPACITY);
+    }
+
+    #[test]
+    fn nested_zlib_multi_packet_preserves_order_and_supports_extended_header() {
+        let mut msgs = [LiveParsedMessage::default(); 8];
+        let mut arena = [0u8; 4096];
+        let mut used = 0usize;
+
+        // 外层：[A] + [zlib(B + [zlib(C, D)])] + [E]
+        let z_inner = build_zlib_stored_packet(&{
+            let mut v = Vec::new();
+            v.extend_from_slice(&build_packet(0, OP_MESSAGE, &danmaku_json("C", "uC")));
+            v.extend_from_slice(&build_packet(0, OP_MESSAGE, br#"{"cmd":"LIVE"}"#));
+            v
+        });
+        let second = {
+            // 扩展头（headerLen=20，seq=42）的 protover=2 帧，body 前有 4 字节额外头。
+            let inner = build_packet(0, OP_MESSAGE, &danmaku_json("B", "uB"));
+            let mut body = inner;
+            body.extend_from_slice(&build_packet(2, OP_MESSAGE, &z_inner));
+            build_packet_ex(2, OP_MESSAGE, &build_zlib_stored_packet(&body), 20, 42)
+        };
+        let mut outer = Vec::new();
+        outer.extend_from_slice(&build_packet(0, OP_MESSAGE, &danmaku_json("A", "uA")));
+        outer.extend_from_slice(&second);
+        outer.extend_from_slice(&build_packet(0, OP_MESSAGE, br#"{"cmd":"PREPARING"}"#));
+
+        let count = parse_into(&outer, &mut msgs, &mut arena, &mut used);
+        assert_eq!(count, 5, "A/B/C/D/E 全部展开");
+        assert_eq!(arena_str(&arena, msgs[0].text), "A");
+        assert_eq!(arena_str(&arena, msgs[1].text), "B");
+        assert_eq!(arena_str(&arena, msgs[2].text), "C");
+        assert_eq!(arena_str(&arena, msgs[3].command), "LIVE");
+        assert_eq!(arena_str(&arena, msgs[4].command), "PREPARING");
+    }
+
+    #[test]
+    fn malformed_frames_and_unknown_commands_are_skipped_safely() {
+        let mut msgs = [LiveParsedMessage::default(); 4];
+        let mut arena = [0u8; 2048];
+        let mut used = 0usize;
+
+        // 未知命令 / 空 body 的 op=5 不产出消息。
+        let mut ignored = Vec::new();
+        ignored.extend_from_slice(&build_packet(0, OP_MESSAGE, br#"{"cmd":"SOMETHING_ELSE"}"#));
+        ignored.extend_from_slice(&build_packet(0, OP_MESSAGE, b""));
+        assert_eq!(parse_into(&ignored, &mut msgs, &mut arena, &mut used), 0);
+
+        // 合法帧 + 末尾残帧（不足 16 字节头）+ 坏头（headerLen < 16）都不应丢前面的结果。
+        let mut trailing = build_packet(0, OP_MESSAGE, br#"{"cmd":"LIVE"}"#);
+        trailing.extend_from_slice(&[0u8; 4]);
+        let count = parse_into(&trailing, &mut msgs, &mut arena, &mut used);
+        assert_eq!(count, 1);
+
+        let mut bad_header = build_packet(0, OP_MESSAGE, br#"{"cmd":"LIVE"}"#);
+        // 覆盖第二帧的 headerLen 为 8（非法）。
+        let second = {
+            let mut p = build_packet(0, OP_MESSAGE, br#"{"cmd":"LIVE"}"#);
+            p[4] = 0;
+            p[5] = 8;
+            p
+        };
+        bad_header.extend_from_slice(&second);
+        assert_eq!(parse_into(&bad_header, &mut msgs, &mut arena, &mut used), 1);
+
+        // packetLen 声称超过缓冲区：截断，不越界。
+        let mut oversized = build_packet(0, OP_MESSAGE, br#"{"cmd":"LIVE"}"#);
+        oversized.extend_from_slice(&[0, 0, 1, 0, 0, 16, 0, 0, 0, 0, 0, 5, 0, 0, 0, 1, b'{', b'}']);
+        assert_eq!(parse_into(&oversized, &mut msgs, &mut arena, &mut used), 1);
     }
 }

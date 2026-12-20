@@ -439,6 +439,7 @@ public sealed partial class PlayerViewModel
             _liveClient = new LiveDanmakuClient();
             _liveClient.MessageReceived += OnLiveMessageReceived;
             _liveClient.StateChanged += OnLiveStateChanged;
+            _liveClient.PopularityChanged += OnLivePopularityChanged;
             await _liveClient.ConnectAsync(LiveRoomId, GetCookieString(), GetMyUid(), logger);
         }
         catch (Exception ex)
@@ -624,6 +625,9 @@ public sealed partial class PlayerViewModel
 
     private void OnLiveStateChanged(object? sender, string state)
         => queue.TryEnqueue(() => LiveStatusText = state);
+
+    private void OnLivePopularityChanged(object? sender, int popularity)
+        => queue.TryEnqueue(() => LiveOnlineText = FormatCount(popularity));
 
     private void AppendLiveInteraction(LiveInteractionItem item)
     {
@@ -958,6 +962,7 @@ public sealed partial class PlayerViewModel
             {
                 _liveClient.MessageReceived -= OnLiveMessageReceived;
                 _liveClient.StateChanged -= OnLiveStateChanged;
+                _liveClient.PopularityChanged -= OnLivePopularityChanged;
                 _ = _liveClient.DisposeAsync();
             }
 

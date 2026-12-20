@@ -122,6 +122,28 @@ pub struct DanmakuBatchResult {
 const _: () = assert!(core::mem::size_of::<DanmakuBatchResult>() == 16);
 const _: () = assert!(core::mem::align_of::<DanmakuBatchResult>() == 4);
 
+/// 无状态批量预处理（排序 + 去重 + 过滤 + 时长/宽度 + 轨道）输出条目（32 字节，4 字节对齐）。
+///
+/// `filter_flags == 0 && track_index >= 0` 的条目才是最终可显示的；
+/// 其余条目保留在输出里用于诊断（哪一类过滤把它丢掉了）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DanmakuPreprocessResult {
+    pub source_index: u32,
+    pub start_ms: u32,
+    pub duplicate_count: u32,
+    pub effective_duration_ms: u32,
+    pub effective_width: f32,
+    pub effective_height: f32,
+    pub track_index: i32,
+    pub mode: u8,
+    pub filter_flags: u8,
+    pub _pad: [u8; 2],
+}
+
+const _: () = assert!(core::mem::size_of::<DanmakuPreprocessResult>() == 32);
+const _: () = assert!(core::mem::align_of::<DanmakuPreprocessResult>() == 4);
+
 /// 引擎配置参数（48 字节，4 字节对齐）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -426,7 +448,12 @@ impl BiliDanmakuEngine {
         for &c in blocked_colors {
             self.blocked_colors.insert(c & 0x00FF_FFFF);
         }
+        // 配置（模式开关 / 屏蔽词 / 屏蔽颜色 / 密度上限 / 速度与字号）都会改变
+        // 每条弹幕的过滤标记、有效时长与轨道占用；只重算过滤位而把旧轨道分配留着，
+        // 调用方忘了再叫 rebuild_tracks 时会按旧轨道查询可见窗口（过滤与轨道不一致）。
+        // 因此配置更新后在这里一并重建轨道，语义等价于「set_config + rebuild_tracks(last_seek)」。
         self.apply_filters_and_durations();
+        self.rebuild_tracks(self.last_seek_ms);
     }
 
     /// 计算每条弹幕的过滤标记位、有效显示尺寸与生命周期。
@@ -612,13 +639,19 @@ impl BiliDanmakuEngine {
                         continue;
                     }
 
+                    // `INPUT_FLAG_ALLOW_DENSITY` 为 0 的条目（旧引擎里的高级弹幕 / Unlimit 条目）
+                    // 不参与同屏密度上限：它们仍受轨道容量约束，但不会被 rolling_density 丢弃.
+                    let density_controlled =
+                        (self.store.flags[i] & INPUT_FLAG_ALLOW_DENSITY) != 0;
                     if let Some(cap) = density_cap {
-                        active_rolling_ends.retain(|&e| e > start_ms);
-                        if active_rolling_ends.len() >= cap
-                            && (self.store.flags[i] & INPUT_FLAG_IS_REALTIME) == 0
-                        {
-                            self.store.filter_flags[i] |= FILTER_DENSITY;
-                            continue;
+                        if density_controlled {
+                            active_rolling_ends.retain(|&e| e > start_ms);
+                            if active_rolling_ends.len() >= cap
+                                && (self.store.flags[i] & INPUT_FLAG_IS_REALTIME) == 0
+                            {
+                                self.store.filter_flags[i] |= FILTER_DENSITY;
+                                continue;
+                            }
                         }
                     }
 
@@ -652,7 +685,7 @@ impl BiliDanmakuEngine {
                         };
                         self.store.track_index[i] = lane_idx as i32;
                         assigned_count += 1;
-                        if density_cap.is_some() {
+                        if density_cap.is_some() && density_controlled {
                             active_rolling_ends.push(end_ms);
                         }
                     } else {
@@ -822,6 +855,48 @@ impl BiliDanmakuEngine {
 
         Ok(written)
     }
+}
+
+/// 无状态批量预处理：排序 + 可选 20s 去重 + 模式/屏蔽词/屏蔽颜色过滤 +
+/// 同屏密度上限 + 有效时长/宽度 + 轨道分配，一次算完。
+///
+/// 这是 `set_config` + `load_batch` + `rebuild_tracks` 的组合入口，
+/// 供只需要一批预处理结果、不需要持久化引擎句柄的调用方使用。
+/// 输出包含去重后的全部条目（含被过滤的），`filter_flags == 0 && track_index >= 0`
+/// 才是最终可显示的条目。输出条数超过 `output.len()` 时返回 [`ERR_CAPACITY`]。
+pub fn preprocess_batch(
+    items: &[DanmakuNativeInput],
+    config: &DanmakuEngineConfig,
+    keyword_hashes: &[u64],
+    blocked_colors: &[u32],
+    merge_duplicates: bool,
+    seek_ms: u32,
+    output: &mut [DanmakuPreprocessResult],
+) -> Result<usize, i64> {
+    let mut engine = BiliDanmakuEngine::new();
+    engine.set_config(*config, keyword_hashes, blocked_colors);
+    engine.load_batch(items, merge_duplicates);
+    engine.rebuild_tracks(seek_ms);
+
+    let count = engine.store.len();
+    if count > output.len() {
+        return Err(ERR_CAPACITY);
+    }
+    for i in 0..count {
+        output[i] = DanmakuPreprocessResult {
+            source_index: engine.store.source_index[i],
+            start_ms: engine.store.start_ms[i],
+            duplicate_count: engine.store.duplicate_count[i],
+            effective_duration_ms: engine.store.effective_duration_ms[i],
+            effective_width: engine.effective_width(i),
+            effective_height: engine.effective_height(i),
+            track_index: engine.store.track_index[i],
+            mode: engine.store.mode[i],
+            filter_flags: engine.store.filter_flags[i],
+            _pad: [0; 2],
+        };
+    }
+    Ok(count)
 }
 
 #[inline]
@@ -1245,7 +1320,79 @@ pub unsafe extern "C" fn bili_danmaku_engine_load_batch(
     guard(|| (*engine).load_batch(slice, merge_duplicates != 0) as i64)
 }
 
+/// 无状态批量预处理入口（一次调用完成排序、可选 20s 去重、过滤、时长/宽度与轨道分配）。
+///
+/// 等价于「create → set_config → load_batch → rebuild_tracks(seek_ms) → 读结果」，
+/// 但不创建持久句柄。`source_index` 由调用方在输入里给出，结果里原样带回。
+/// 返回写入 `output` 的条目数（去重后的全部条目，含被过滤的；`filter_flags == 0 &&
+/// track_index >= 0` 才是可显示条目）；输出容量不足返回 `-2`，其余负数为错误码。
+///
+/// # Safety
+/// 当 `len > 0` 时 `items` 必须指向至少 `len` 个 [`DanmakuNativeInput`]；
+/// `config` 非空；长度 > 0 时 `keyword_hashes` / `blocked_colors` 必须有效；
+/// `output_cap > 0` 时 `output` 必须指向至少 `output_cap` 个可写 [`DanmakuPreprocessResult`]。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_preprocess_batch(
+    items: *const DanmakuNativeInput,
+    len: usize,
+    config: *const DanmakuEngineConfig,
+    keyword_hashes: *const u64,
+    keyword_len: usize,
+    blocked_colors: *const u32,
+    blocked_color_len: usize,
+    merge_duplicates: u8,
+    seek_ms: u32,
+    output: *mut DanmakuPreprocessResult,
+    output_cap: usize,
+) -> i64 {
+    if (len > 0 && items.is_null())
+        || config.is_null()
+        || (keyword_len > 0 && keyword_hashes.is_null())
+        || (blocked_color_len > 0 && blocked_colors.is_null())
+        || (output_cap > 0 && output.is_null())
+    {
+        return ERR_NULL;
+    }
+    let input = if len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(items, len)
+    };
+    let keywords = if keyword_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(keyword_hashes, keyword_len)
+    };
+    let colors = if blocked_color_len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(blocked_colors, blocked_color_len)
+    };
+    let out = if output_cap == 0 {
+        &mut []
+    } else {
+        slice::from_raw_parts_mut(output, output_cap)
+    };
+    guard(|| {
+        match preprocess_batch(
+            input,
+            &*config,
+            keywords,
+            colors,
+            merge_duplicates != 0,
+            seek_ms,
+            out,
+        ) {
+            Ok(count) => count as i64,
+            Err(code) => code,
+        }
+    })
+}
+
 /// 更新引擎配置（画布尺寸、速度、区域比例、密度、启用模式、屏蔽关键词哈希与屏蔽颜色）。
+///
+/// 配置更新后会立即重算过滤标记、有效时长，并在 `last_seek_ms` 上重建轨道
+/// （等价于调用方再调一次 `bili_danmaku_engine_rebuild_tracks`）。
 ///
 /// # Safety
 /// `engine` 与 `config` 必须非空；当长度 > 0 时对应指针必须有效。
@@ -2034,5 +2181,212 @@ mod tests {
         assert_eq!(cmds[0].source_index, 0);
 
         unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    #[test]
+    fn density_cap_respects_allow_density_flag() {
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1000.0,
+            viewport_height: 300.0,
+            rolling_area_ratio: 1.0,
+            rolling_speed: 6.0,
+            lane_height: 30.0,
+            rolling_density: 1,
+            ..Default::default()
+        };
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_set_config(engine, &cfg, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+        }
+        let mut unlimited = make_input(1, 2, 1_100, MODE_ROLLING, 2, 100.0);
+        unlimited.flags &= !INPUT_FLAG_ALLOW_DENSITY;
+        let items = [make_input(0, 1, 1_000, MODE_ROLLING, 1, 100.0), unlimited];
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 0),
+                2
+            );
+        }
+        let mut cmds = vec![DanmakuRenderCommand::default(); 8];
+        let vis = unsafe {
+            bili_danmaku_engine_query_visible(engine, 1500, cmds.as_mut_ptr(), cmds.len())
+        };
+        // 第二条不参与密度上限（仍受轨道容量约束），两条都应可见。
+        assert_eq!(vis, 2);
+        unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    #[test]
+    fn set_config_rebuilds_tracks_immediately() {
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1000.0,
+            viewport_height: 300.0,
+            lane_height: 30.0,
+            enable_rolling: 1,
+            ..Default::default()
+        };
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_set_config(engine, &cfg, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+        }
+        let items = [
+            make_input(0, 1, 1_000, MODE_ROLLING, 1, 100.0),
+            make_input(1, 2, 1_000, MODE_TOP, 2, 100.0),
+        ];
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 0),
+                2
+            );
+        }
+        let mut cmds = vec![DanmakuRenderCommand::default(); 8];
+        assert_eq!(
+            unsafe { bili_danmaku_engine_query_visible(engine, 1500, cmds.as_mut_ptr(), cmds.len()) },
+            2
+        );
+
+        // 关掉顶部弹幕：只调用 set_config，不再额外调 rebuild_tracks。
+        let cfg2 = DanmakuEngineConfig {
+            enable_top: 0,
+            ..cfg
+        };
+        unsafe {
+            assert_eq!(
+                bili_danmaku_engine_set_config(engine, &cfg2, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+            assert_eq!(
+                bili_danmaku_engine_query_visible(engine, 1500, cmds.as_mut_ptr(), cmds.len()),
+                1
+            );
+        }
+        assert_eq!(cmds[0].source_index, 0);
+        unsafe { bili_danmaku_engine_destroy(engine) };
+    }
+
+    #[test]
+    fn preprocess_batch_filters_preprocesses_and_tracks_in_one_call() {
+        let mut i0 = make_input(0, 1, 1_000, MODE_ROLLING, 111, 100.0);
+        let mut i1 = make_input(1, 2, 1_000, MODE_TOP, 222, 0.0);
+        let mut i2 = make_input(2, 3, 1_000, MODE_ROLLING, 333, 50.0);
+        let mut i3 = make_input(3, 4, 1_200, MODE_ROLLING, 444, 80.0);
+        i0.color = 0x112233;
+        i1.color = 0x445566;
+        i2.color = 0xFF0000; // 被屏蔽颜色
+        i3.flags &= !INPUT_FLAG_ALLOW_DENSITY; // 不参与密度上限
+        let items = [i0, i1, i2, i3];
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1000.0,
+            viewport_height: 300.0,
+            lane_height: 30.0,
+            rolling_density: 1,
+            enable_top: 1,
+            ..Default::default()
+        };
+        let keywords = [222u64];
+        let colors = [0xFF0000u32];
+        let mut out = vec![DanmakuPreprocessResult::default(); items.len()];
+        let n = unsafe {
+            bili_danmaku_preprocess_batch(
+                items.as_ptr(),
+                items.len(),
+                &cfg,
+                keywords.as_ptr(),
+                keywords.len(),
+                colors.as_ptr(),
+                colors.len(),
+                0,
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(n, 4);
+        let res = &out[..4];
+        // 按 start_ms 排序：i0(1000,id1), i1(1000,id2), i2(1000,id3), i3(1200,id4)
+        assert_eq!(res[0].source_index, 0);
+        assert_eq!(res[0].filter_flags, FILTER_NONE);
+        assert_eq!(res[0].track_index, 0);
+        assert!(res[0].effective_duration_ms > 0);
+        assert!(res[0].effective_width > 0.0);
+
+        // 顶部弹幕被关键词屏蔽
+        assert_eq!(res[1].source_index, 1);
+        assert_eq!(res[1].filter_flags & FILTER_KEYWORD, FILTER_KEYWORD);
+
+        // 红色弹幕被屏蔽颜色
+        assert_eq!(res[2].source_index, 2);
+        assert_eq!(res[2].filter_flags & FILTER_COLOR, FILTER_COLOR);
+
+        // 不参与密度上限的条目保留并通过轨道分配
+        assert_eq!(res[3].source_index, 3);
+        assert_eq!(res[3].filter_flags, FILTER_NONE);
+        assert!(res[3].track_index >= 0);
+
+        // 默认宽度估算：measured_width=0 → font_size * 5 = 125
+        assert!((res[1].effective_width - 125.0).abs() < 0.01);
+
+        // 容量不足
+        let mut small = [DanmakuPreprocessResult::default(); 1];
+        let code = unsafe {
+            bili_danmaku_preprocess_batch(
+                items.as_ptr(),
+                items.len(),
+                &cfg,
+                keywords.as_ptr(),
+                keywords.len(),
+                colors.as_ptr(),
+                colors.len(),
+                0,
+                0,
+                small.as_mut_ptr(),
+                small.len(),
+            )
+        };
+        assert_eq!(code, ERR_CAPACITY);
+
+        // 空指针检查
+        unsafe {
+            assert_eq!(
+                bili_danmaku_preprocess_batch(
+                    core::ptr::null(),
+                    0,
+                    &cfg,
+                    core::ptr::null(),
+                    0,
+                    core::ptr::null(),
+                    0,
+                    0,
+                    0,
+                    core::ptr::null_mut(),
+                    0,
+                ),
+                0
+            );
+            assert_eq!(
+                bili_danmaku_preprocess_batch(
+                    items.as_ptr(),
+                    items.len(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    0,
+                    core::ptr::null(),
+                    0,
+                    0,
+                    0,
+                    out.as_mut_ptr(),
+                    out.len(),
+                ),
+                ERR_NULL
+            );
+        }
     }
 }

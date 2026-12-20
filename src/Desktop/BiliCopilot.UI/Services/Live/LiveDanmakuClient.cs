@@ -17,6 +17,7 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
 {
     private const int HeaderLength = 16;
     private const int OperationHeartbeat = 2;
+    private const int OperationHeartbeatReply = 3;
     private const int OperationMessage = 5;
     private const int OperationAuth = 7;
     private const int OperationAuthReply = 8;
@@ -48,6 +49,11 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
     /// 连接状态变化.
     /// </summary>
     public event EventHandler<string>? StateChanged;
+
+    /// <summary>
+    /// 心跳回复里的直播间人气值更新（op=3 的 4 字节大端数值）.
+    /// </summary>
+    public event EventHandler<int>? PopularityChanged;
 
     /// <summary>
     /// 当前是否已连接.
@@ -309,11 +315,16 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
         }
 
         var items = new List<LiveInteractionItem>(16);
-        LiveMessageParser.TryParsePackets(data, items, out var sawAuthReply);
+        LiveMessageParser.TryParsePackets(data, items, out var sawAuthReply, out var popularity);
 
         if (sawAuthReply)
         {
             StateChanged?.Invoke(this, "弹幕认证成功");
+        }
+
+        if (popularity > 0)
+        {
+            PopularityChanged?.Invoke(this, popularity);
         }
 
         if (_loggedPackets < 12 && items.Count > 0)
@@ -336,6 +347,7 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
         var stack = new Stack<(byte[]? OwnedBuffer, ReadOnlyMemory<byte> Buffer, int Offset, int Depth)>(4);
         stack.Push((null, data, 0, 0));
         var batchSink = BatchParsed is not null ? new List<LiveInteractionItem>(8) : null;
+        var popularity = 0;
 
         try
         {
@@ -371,6 +383,17 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
                         if (operation == OperationAuthReply)
                         {
                             StateChanged?.Invoke(this, "弹幕认证成功");
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        if (operation == OperationHeartbeatReply)
+                        {
+                            if (bodyLength >= 4)
+                            {
+                                popularity = ReadInt32(body, 0);
+                            }
+
                             offset = nextOffset;
                             continue;
                         }
@@ -466,6 +489,11 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
                         ArrayPool<byte>.Shared.Return(ownedBuffer);
                     }
                 }
+            }
+
+            if (popularity > 0)
+            {
+                PopularityChanged?.Invoke(this, popularity);
             }
 
             if (batchSink is { Count: > 0 })

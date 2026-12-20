@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services.Live;
+using BiliCopilot.UI.Services.Media;
 using BiliCopilot.UI.Toolkits;
 using Microsoft.Extensions.Logging;
 
@@ -809,7 +810,7 @@ internal static class QualityUnlockService
                     $"{context} · 卡在=服务端替我们取 playurl · code={code} · 服务器返回={Shorten(text, 120)}");
             }
 
-            var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(root);
+            var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(text, root);
             if (!IsMediaUrl(video, backup) || (!string.IsNullOrEmpty(audio) && !IsMediaUrl(audio, backup)))
             {
                 logger?.LogWarning("画质解锁返回里没有 dash 地址");
@@ -914,6 +915,61 @@ internal static class QualityUnlockService
         {
             logger?.LogDebug(ex, "画质解锁服务器登记失败，继续尝试直接解锁");
         }
+    }
+
+    /// <summary>
+    /// 解析画质解锁返回的 playurl JSON：优先走原生（Rust）解析器，失败透明退回托管实现.
+    /// </summary>
+    private static (string? Video, string? Audio, int Quality, int Width, int Height, long Bandwidth, string? Codecs) ParseDash(string jsonText, JsonElement root)
+    {
+        if (NativeDashParser.TryParse(jsonText, out var representations))
+        {
+            return SelectDash(representations);
+        }
+
+        return ParseDash(root);
+    }
+
+    /// <summary>
+    /// 从原生解析结果里按原 ParseDash 的规则选轨：
+    /// 视频按 id 降序取第一条有地址的（quality 取视频 id 最大值），音频按 bandwidth 降序取第一条有地址的.
+    /// </summary>
+    private static (string? Video, string? Audio, int Quality, int Width, int Height, long Bandwidth, string? Codecs) SelectDash(IReadOnlyList<DashRepresentation> representations)
+    {
+        var videos = representations.Where(static p => p.Kind == 0).ToList();
+        var quality = 0;
+        if (videos.Count > 0)
+        {
+            quality = (int)Math.Clamp(videos.Max(static p => p.Id), int.MinValue, int.MaxValue);
+        }
+
+        string? video = null;
+        var width = 0;
+        var height = 0;
+        var bandwidth = 0L;
+        string? codecs = null;
+        foreach (var item in videos.OrderByDescending(static p => p.Id))
+        {
+            if (string.IsNullOrEmpty(item.BaseUrl))
+            {
+                continue;
+            }
+
+            video = item.BaseUrl;
+            width = item.Width;
+            height = item.Height;
+            bandwidth = item.Bandwidth;
+            codecs = string.IsNullOrEmpty(item.Codecs) ? null : item.Codecs;
+            break;
+        }
+
+        string? audio = representations
+            .Where(static p => p.Kind == 1)
+            .OrderByDescending(static p => p.Bandwidth)
+            .Select(static p => p.BaseUrl)
+            .FirstOrDefault(static p => !string.IsNullOrEmpty(p));
+
+        return (video, audio, quality, width, height, bandwidth, codecs);
     }
 
     private static (string? Video, string? Audio, int Quality, int Width, int Height, long Bandwidth, string? Codecs) ParseDash(JsonElement root)

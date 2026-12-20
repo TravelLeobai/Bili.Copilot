@@ -96,6 +96,7 @@ public static class LiveMessageParser
     private static readonly int[] EmoteIndexProbe = [12, 13, 11, 14];
 
     private const int PacketHeaderLength = 16;
+    private const int OperationHeartbeatReply = 3;
     private const int OperationMessage = 5;
     private const int OperationAuthReply = 8;
     private const int MaxPacketNestDepth = 8;
@@ -108,8 +109,19 @@ public static class LiveMessageParser
         ReadOnlySpan<byte> packetBytes,
         List<LiveInteractionItem> sink,
         out bool sawAuthReply)
+        => TryParsePackets(packetBytes, sink, out sawAuthReply, out _);
+
+    /// <summary>
+    /// 批量解析原始直播数据包，并带回 op=3 心跳回复里的最新直播间人气值（没有则为 0）.
+    /// </summary>
+    public static bool TryParsePackets(
+        ReadOnlySpan<byte> packetBytes,
+        List<LiveInteractionItem> sink,
+        out bool sawAuthReply,
+        out int popularity)
     {
         sawAuthReply = false;
+        popularity = 0;
         if (packetBytes.IsEmpty)
         {
             return true;
@@ -140,12 +152,16 @@ public static class LiveMessageParser
                 {
                     try
                     {
-                        if (TryParsePackets(rented.AsSpan(0, written), sink, out var innerAuth))
+                        if (TryParsePackets(rented.AsSpan(0, written), sink, out var innerAuth, out var innerPopularity))
                         {
                             usedNative = true;
                         }
 
                         sawAuthReply |= innerAuth;
+                        if (innerPopularity > 0)
+                        {
+                            popularity = innerPopularity;
+                        }
                     }
                     finally
                     {
@@ -160,28 +176,46 @@ public static class LiveMessageParser
             var remaining = packetBytes[offset..];
             if (!ContainsTopLevelBrotli(remaining))
             {
-                if (NativeLiveParser.TryParseBatch(remaining, sink, out var batchAuth, out _))
+                if (NativeLiveParser.TryParseBatch(remaining, sink, out var batchAuth, out var batchPopularity, out _))
                 {
                     sawAuthReply |= batchAuth;
+                    if (batchPopularity > 0)
+                    {
+                        popularity = batchPopularity;
+                    }
+
                     return true;
                 }
 
-                ParsePacketsManaged(remaining, sink, out var managedAuth);
+                ParsePacketsManaged(remaining, sink, out var managedAuth, out var managedPopularity);
                 sawAuthReply |= managedAuth;
+                if (managedPopularity > 0)
+                {
+                    popularity = managedPopularity;
+                }
+
                 return usedNative;
             }
 
             // 当前帧非 Brotli 但后面还有 Brotli：只把当前单帧送进原生层，再继续迭代。
             var singleFrame = packetBytes.Slice(offset, packetLength);
-            if (NativeLiveParser.TryParseBatch(singleFrame, sink, out var frameAuth, out _))
+            if (NativeLiveParser.TryParseBatch(singleFrame, sink, out var frameAuth, out var framePopularity, out _))
             {
                 usedNative = true;
                 sawAuthReply |= frameAuth;
+                if (framePopularity > 0)
+                {
+                    popularity = framePopularity;
+                }
             }
             else
             {
-                ParsePacketsManaged(singleFrame, sink, out var managedAuth);
-                sawAuthReply |= managedAuth;
+                ParsePacketsManaged(singleFrame, sink, out var managedFrameAuth, out var managedFramePopularity);
+                sawAuthReply |= managedFrameAuth;
+                if (managedFramePopularity > 0)
+                {
+                    popularity = managedFramePopularity;
+                }
             }
 
             offset += packetLength;
@@ -210,8 +244,16 @@ public static class LiveMessageParser
         ReadOnlySpan<byte> packetBytes,
         List<LiveInteractionItem> sink,
         out bool sawAuthReply)
+        => ParsePacketsManaged(packetBytes, sink, out sawAuthReply, out _);
+
+    internal static void ParsePacketsManaged(
+        ReadOnlySpan<byte> packetBytes,
+        List<LiveInteractionItem> sink,
+        out bool sawAuthReply,
+        out int popularity)
     {
         sawAuthReply = false;
+        popularity = 0;
         if (packetBytes.IsEmpty)
         {
             return;
@@ -250,6 +292,17 @@ public static class LiveMessageParser
                         if (operation == OperationAuthReply)
                         {
                             sawAuthReply = true;
+                            offset = nextOffset;
+                            continue;
+                        }
+
+                        if (operation == OperationHeartbeatReply)
+                        {
+                            if (body.Length >= 4)
+                            {
+                                popularity = ReadInt32BigEndian(body, 0);
+                            }
+
                             offset = nextOffset;
                             continue;
                         }
