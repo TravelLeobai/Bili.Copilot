@@ -1634,3 +1634,13 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - Rust SIMD 第三处：live.rs JSON 字符串扫描 AVX2（ind_json_str_special_avx2 + 标量基线 + is_x86_feature_detected! 选路，JsonCursor::read_string 改走它；对拍测试），cargo 44 项过，提交 a31d26c。
 - pakku 弹幕处理全部生效（eaf6a5d）：ili_danmaku_merge_similar_sorted 加 same_type: u8（DanmakuSimilarSameType 控制 2333/666/fff/hhh 归一化）；合并角标 ×N 走绘制/测量文本 _nativeDuplicateCounts（不改源 Text）；同屏密度上限 → RollingDensity（Rust rebuild_tracks FILTER_DENSITY，已有测试验证）；设置变化关面板后 Redraw("danmaku-settings")。cargo 47 项过、Debug 0 错。
 - 设置面板 UI：DanmakuDisplayOptions.xaml 已加 5 个 pakku 控件（88a4afc）。
+
+
+## 2026-12-20 12:40–12:50：WS-E P1–P4 落地（8575864）
+
+- P1 VideoSidePanels.cs：删 _scrollView 字段与底部哨兵，改 UseElementRef<ScrollView> + OnMountAdd/OnUnmountAdd 成对挂拆 ViewChanged（同实例方法组）；补 using Microsoft.UI.Reactor.Hooks;。
+- P2 LiveSidePanel.cs：删 _liveInputBox 字段，改 UseElementRef<TextBox> + 发送时判空。
+- P3 CommentPanel.cs：回复 key reply-{index}-{id} → reply-{id}（keySelector 同步）。
+- P4 DanmakuListItemViewModel / LiveInteractionViewModel 加 Interlocked.Increment 的 Id，DanmakuPanel/LiveSidePanel/LiveInteractionList 的 key 全改 .Id（danmaku-/live-msg-/live-line-）。
+- 调研结论：Reactor 原生性能追踪（ReactorRenderMeter 订阅 Reactor EventSource event 40/2）已在位，NativeDanmakuPerfMeter 测的是 Win2D 帧循环不能替换；DanmakuCanvasBody 当前 Win2DAnimatedCanvas 写法正确，不建议改 UseDrawState/UseCanvasResources（暂停卸载会 Dispose owner、图集热缓存丢失）；UseDrawCommand 只适用 manual canvas。P5（SettingsShell Memo）先测后改。
+- 构建：Debug 全解 0 错（23 既有警告）。
