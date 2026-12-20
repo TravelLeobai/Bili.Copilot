@@ -6,3 +6,4 @@
 - 2026-12-13 现象：给 AppX 设环境变量开关不生效｜解法：`Start-Process shell:AppsFolder\…` **不继承调用方环境变量**，必须用**用户级** `[Environment]::SetEnvironmentVariable(...,'User')`；进程级无效。已验证两次（`SETTINGS_FULL`、`REACTOR_METER`、`NATIVE_SELFTEST`）。
 - [2026-12-17] 部署：robocopy /MIR 报 ERROR 1224 只卡 resources.pri（被某进程用户映射占着，Copy-Item 也失败）｜解法：Move-Item 把旧 resources.pri 改名（改名能成），再 Copy-Item 新的进去（否则 XBF 还是旧的）
 - [2026-12-17] 崩溃取证：WinAppSDK 0xc000027b @CoreMessagingXP = UI 线程未处理托管异常（stowed）；dotnet-dump analyze -c "clrstack -all" 扫全部线程找正在跑的可疑库代码，再解析 minidump exception stream 拿崩溃线程号；关窗后碰 XAML 树（Children.Remove）在 AppWindow.Destroying 之后就是原生 coreclr 0xc0000005
+- [2026-12-20] 构建：共享工作区多个子代理同时跑同一个 `dotnet build src\Bili.Copilot.sln` → obj 下 App.xaml 被清掉报 WMC0601、复制输出 DLL 被运行中的 BiliCopilot.UI 锁住报 MSB3027；另有一次 C# 编译错（CS0213）导致 XAML 连锁 WMC0001「Unknown type XxxConverter」。解法：构建前确认无其它 dotnet build 进程，构建全程用后台看门狗每 250ms 杀 `BiliCopilot*` 再跑同一命令；WMC0001 先看有没有 CS 错。
