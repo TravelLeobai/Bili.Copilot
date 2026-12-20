@@ -1644,3 +1644,11 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - P4 DanmakuListItemViewModel / LiveInteractionViewModel 加 Interlocked.Increment 的 Id，DanmakuPanel/LiveSidePanel/LiveInteractionList 的 key 全改 .Id（danmaku-/live-msg-/live-line-）。
 - 调研结论：Reactor 原生性能追踪（ReactorRenderMeter 订阅 Reactor EventSource event 40/2）已在位，NativeDanmakuPerfMeter 测的是 Win2D 帧循环不能替换；DanmakuCanvasBody 当前 Win2DAnimatedCanvas 写法正确，不建议改 UseDrawState/UseCanvasResources（暂停卸载会 Dispose owner、图集热缓存丢失）；UseDrawCommand 只适用 manual canvas。P5（SettingsShell Memo）先测后改。
 - 构建：Debug 全解 0 错（23 既有警告）。
+
+
+## 2026-12-20 16:00–16:47：Rust 原生能力 + .NET 11 新向量 API + Reactor（2c27ed3 / 42f59e6 / bba5ade）
+
+- 2c27ed3 Rust：新增 danmaku_pb.rs（弹幕 protobuf 批量解码 DmSegMobileReply/DanmakuElem，零依赖）、live.rs op=3 心跳回复解析（LiveParsedMessage.popularity、ABI 1→2）、json_fast.rs（零拷贝 tokenizer + 评论楼层级提取 bili_json_extract_comment_levels）、dash.rs（bili_dash_parse 解析 DASH/playurl）；C# 接线 NativeDanmakuEngine.Protobuf/Preprocess、NativeLiveParser/LiveMessageParser/LiveDanmakuClient.PopularityChanged、NativeJsonScanner/CommentLevelEnricher、NativeDashParser/QualityUnlockService.ParseDash 回退链。
+- 42f59e6 .NET 11 新向量 API 生产落点：DanmakuDensityCurveToolkit.MaxCount 用 Vector256.Unzip；MediaSegmentIndex.BuildCumulativeBytes 用 Vector256.ConcatUpperLower（long 前缀和）；NativeDanmakuPerfMeter.Mean 用 Vector256.Dot<double>；新增 VectorApiSelfTest（BILICOPILOT_VECTOR_SELFTEST=1）。
+- bba5ade Reactor：SettingsShell 侧栏/首页卡片与 VideoChapterPanel 列表改 UseMemoCellsByKey；docs/reactor-win2d-capability-audit.md 记录 UseDrawState/UseDrawCommand/Win2DVirtualCanvas 无落点结论与复评条件。
+- 验证：cargo test --release 78 passed；cargo build --release 后同步 bilicopilot_native.dll；Debug x64 全解 0 错误；已推送到 github master（4f76a02..bba5ade）。
