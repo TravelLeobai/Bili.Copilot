@@ -106,6 +106,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private readonly DanmakuPlaybackClock _clock = new();
     private AppWindow? _observedAppWindow;
     private XamlRoot? _observedRoot;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _viewportSyncTimer;
 
     /// <summary>
     /// 弹幕帧率上限：只作为安全帽（防异常读数），实际帧率 = 显示器刷新率，上限 240.
@@ -372,6 +373,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             _observedRoot.Changed += OnXamlRootChanged;
         }
 
+        // 窗口大小变化（放大/缩小/全屏）时弹幕视口也要跟着变：Rust 引擎按视口宽高排轨，
+        // 原来只在改设置时下发一次，放大窗口后新弹幕还按旧宽度布局、看着像「停在原来的刷新位置」。
+        RootGrid.SizeChanged += OnRootGridSizeChanged;
+
         TryObserveAppWindow();
     }
 
@@ -407,6 +412,13 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void DetachHostObservers()
     {
+        RootGrid.SizeChanged -= OnRootGridSizeChanged;
+        if (_viewportSyncTimer is not null)
+        {
+            _viewportSyncTimer.Stop();
+            _viewportSyncTimer = null;
+        }
+
         if (_observedRoot is not null)
         {
             _observedRoot.Changed -= OnXamlRootChanged;
@@ -422,6 +434,24 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
         => SyncDanmakuFrameRate();
+
+    /// <summary>
+    /// 面板尺寸变化：120ms 合并一次后再把新视口宽高下发给 Rust 引擎（拖拽时高频触发，
+    /// 每次 SetConfig 都会 apply_filters_and_durations + RebuildTracks，不能每帧算）.
+    /// </summary>
+    private void OnRootGridSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_viewportSyncTimer is null)
+        {
+            _viewportSyncTimer = DispatcherQueue.CreateTimer();
+            _viewportSyncTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _viewportSyncTimer.IsRepeating = false;
+            _viewportSyncTimer.Tick += (_, _) => SyncNativeEngineConfig();
+        }
+
+        _viewportSyncTimer.Stop();
+        _viewportSyncTimer.Start();
+    }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
@@ -583,11 +613,19 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 和游戏线程的 Update 回调同一把锁：时钟 / Rust 引擎 / 可见缓冲都不是线程安全的（见 _nativeGate）.
         lock (_nativeGate)
         {
+            var paused = ViewModel?.IsPaused ?? false;
             var jumped = _clock.Anchor(e * 1000d, ViewModel?.ExtraSpeed ?? 1d);
             if (jumped)
             {
                 // Seek / 换集：让 native 窗口走 Seek 分支，别按旧窗口插值.
                 _lastNativeProgressMs = 0;
+            }
+
+            if (paused && !jumped)
+            {
+                // 视频暂停期间 mpv 仍可能补发位置事件：只记锚点，不推进渲染窗口，
+                // 否则会继续把更靠后时间点的弹幕查出来刷到画面上（暂停时弹幕应定格）.
+                return;
             }
 
             UpdateDanmakuTimeLocked(e);
