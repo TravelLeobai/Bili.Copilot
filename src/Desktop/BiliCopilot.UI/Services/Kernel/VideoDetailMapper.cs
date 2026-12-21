@@ -38,19 +38,7 @@ internal static class VideoDetailMapper
             ownerMid.ToString(CultureInfo.InvariantCulture),
             relation: ownerFollowing ? UserRelationStatus.Following : UserRelationStatus.Unfollow);
 
-        List<VideoPart>? parts = null;
-        if (viewEl.TryGetProperty("pages", out var pagesEl) && pagesEl.ValueKind == JsonValueKind.Array)
-        {
-            parts = [];
-            foreach (var p in pagesEl.EnumerateArray())
-            {
-                var pageCid = GetLong(p, "cid", 0);
-                var partTitle = GetStr(p, "part");
-                var pageIndex = (int)GetLong(p, "page", 0);
-                var pageDuration = (int)GetLong(p, "duration", 0);
-                parts.Add(new VideoPart(new MediaIdentifier(pageCid.ToString(CultureInfo.InvariantCulture), partTitle, null), pageIndex, pageDuration));
-            }
-        }
+        var parts = MapParts(viewEl);
 
         List<VideoSeason>? seasons = null;
         if (viewEl.TryGetProperty("ugc_season", out var seasonEl) && seasonEl.ValueKind == JsonValueKind.Object && seasonEl.TryGetProperty("sections", out var sectionsEl) && sectionsEl.ValueKind == JsonValueKind.Array)
@@ -139,6 +127,25 @@ internal static class VideoDetailMapper
             operationInfo,
             aspectRatio,
             isSteinGate);
+    }
+
+    public static List<VideoPart>? MapParts(JsonElement viewEl)
+    {
+        List<VideoPart>? parts = null;
+        if (viewEl.TryGetProperty("pages", out var pagesEl) && pagesEl.ValueKind == JsonValueKind.Array)
+        {
+            parts = [];
+            foreach (var p in pagesEl.EnumerateArray())
+            {
+                var pageCid = GetLong(p, "cid", 0);
+                var partTitle = GetStr(p, "part");
+                var pageIndex = (int)GetLong(p, "page", 0);
+                var pageDuration = (int)GetLong(p, "duration", 0);
+                parts.Add(new VideoPart(new MediaIdentifier(pageCid.ToString(CultureInfo.InvariantCulture), partTitle, null), pageIndex, pageDuration));
+            }
+        }
+
+        return parts;
     }
 
     private static VideoInformation MapVideoInformation(JsonElement el, long cid, bool includeDetailExtensions, bool isRelated = false)

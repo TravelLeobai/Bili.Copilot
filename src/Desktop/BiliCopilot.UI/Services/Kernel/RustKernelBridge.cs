@@ -72,6 +72,40 @@ internal static partial class RustKernelBridge
         }
     }
 
+    /// <summary>视频分 P 列表（预取路径轻量版：只调 view/detail，不查进度/操作）；失败返回 false.</summary>
+    public static bool TryGetVideoParts(
+        string cookie,
+        long aid,
+        out List<Richasy.BiliKernel.Models.Media.VideoPart> parts,
+        out string error)
+    {
+        var list = new List<Richasy.BiliKernel.Models.Media.VideoPart>();
+        error = string.Empty;
+        var ok = TryCallJson(
+            cookie,
+            string.Empty,
+            aid,
+            0,
+            (c, t, a1, a2) => VideoDetailCompositeNative(c, a1),
+            doc =>
+            {
+                var data = doc.RootElement.GetProperty("data");
+                if (data.TryGetProperty("view", out var viewEl))
+                {
+                    var mapped = BiliCopilot.UI.Services.Kernel.VideoDetailMapper.MapParts(viewEl);
+                    if (mapped is not null)
+                    {
+                        list.AddRange(mapped);
+                    }
+                }
+
+                return true;
+            },
+            out error);
+        parts = list;
+        return ok;
+    }
+
     /// <summary>
     /// 视频详情（view/detail + archive/relation + player/wbi/v2），映射成与原版等价的 <c>VideoPlayerView</c>.
     /// detail 失败返回 false，调用方回退原版；operation / progress 失败时按原版行为保持 null.

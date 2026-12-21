@@ -200,13 +200,40 @@ internal sealed class MediaPreResolver
         }
 
         var identifier = new MediaIdentifier(videoId, title ?? string.Empty, default);
-        var view = await _playerService.GetVideoPageDetailAsync(identifier, cancellationToken).ConfigureAwait(false);
+        // 统一三层路由：预取只需要分 P(cid) 列表，优先走 Rust view/detail（不查进度/操作），失败回退原版.
+        IList<VideoPart>? parts = null;
+        var usedRust = false;
+        if (long.TryParse(videoId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var preAid) && preAid > 0)
+        {
+            var preCookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+            var rustParts = await Task.Run(() =>
+            {
+                var ok = BiliCopilot.UI.Services.Kernel.RustKernelBridge.TryGetVideoParts(preCookie, preAid, out var items, out var err);
+                return (ok, items, err);
+            }).ConfigureAwait(false);
+            if (rustParts.ok && rustParts.items.Count > 0)
+            {
+                parts = rustParts.items;
+                usedRust = true;
+                _logger.LogInformation("Kernel 路由：video_detail(prefetch) → rust（aid={Aid}，{Count} P）", preAid, parts.Count);
+            }
+            else
+            {
+                _logger.LogWarning("Kernel 路由：video_detail(prefetch) → legacy（rust 不可用：{Reason}）", rustParts.err);
+            }
+        }
+
+        if (!usedRust)
+        {
+            var view = await _playerService.GetVideoPageDetailAsync(identifier, cancellationToken).ConfigureAwait(false);
+            parts = view?.Parts;
+        }
 
         // 卡片带了 cid 就按它取流；否则按第一个分 P（与「点开默认播第一个分 P」保持一致）.
         var part = string.IsNullOrEmpty(preferCid)
-            ? view?.Parts?.FirstOrDefault()
-            : view?.Parts?.FirstOrDefault(p => string.Equals(p.Identifier.Id, preferCid, StringComparison.Ordinal))
-              ?? view?.Parts?.FirstOrDefault();
+            ? parts?.FirstOrDefault()
+            : parts?.FirstOrDefault(p => string.Equals(p.Identifier.Id, preferCid, StringComparison.Ordinal))
+              ?? parts?.FirstOrDefault();
         if (part is null || !long.TryParse(part.Identifier.Id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cidValue))
         {
             _logger.LogDebug("预解析：{VideoId} 没有可用分P，跳过", videoId);
