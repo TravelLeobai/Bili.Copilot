@@ -36,6 +36,16 @@ fn main() {
         &search.chars().take(400).collect::<String>()
     );
 
+    // 翻页 & 排序真机抽检：page=2 sort=1(播放)、page=1 sort=3(最新)
+    let kw2 = CString::new("原神").unwrap();
+    for (page, sort, label) in [(2, 0, "search_video(page2)"), (1, 1, "search_video(sort=play)"), (1, 3, "search_video(sort=newest)")] {
+        let ptr = bilicopilot_kernel_search_video(cookie.as_ptr(), kw2.as_ptr(), page, sort);
+        let txt = unsafe { take(ptr) };
+        let ok = txt.contains("\"ok\":true");
+        let first = txt.chars().take(160).collect::<String>();
+        println!("{label}: ok={ok} sample={first}");
+    }
+
     let bvid = CString::new("BV1pAyczKEz7").unwrap();
     let p = bilicopilot_kernel_video_info(cookie.as_ptr(), bvid.as_ptr());
     let info = unsafe { take(p) };
