@@ -155,10 +155,11 @@ internal static class DanmakuTextMeasurer
     /// 建 <see cref="CanvasTextFormat"/>（指定字重，供 pakku 合并弹幕微调字重使用）.
     /// </summary>
     public static CanvasTextFormat CreateTextFormat(DanmakuTextStyle style, float fontSize, Windows.UI.Text.FontWeight fontWeight)
-        => new()
+    {
+        var format = new CanvasTextFormat
         {
-            // 光学尺寸按字号选面：小字用 Small、大字用 Display；非 Segoe UI Variable 字族原样返回.
-            FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveFamily(style.FontFamily, fontSize),
+            // 默认拉丁字族先归一成带 opsz 轴的基名（Segoe UI Variable），其它字族原样.
+            FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveBaseFamily(style.FontFamily),
             FontSize = fontSize,
             FontWeight = fontWeight,
             WordWrapping = CanvasWordWrapping.NoWrap,
@@ -166,6 +167,16 @@ internal static class DanmakuTextMeasurer
             VerticalAlignment = CanvasVerticalAlignment.Top,
             Options = CanvasDrawTextOptions.NoPixelSnap,
         };
+
+        // 用 IDWriteTextFormat3::SetFontAxisValues 按当前字号写 opsz 轴（任何带 opsz 轴的字族都走这条）.
+        if (!BiliCopilot.UI.Toolkits.DirectWriteOpsz.TrySetOpticalSize(format, style.FontFamily, fontSize))
+        {
+            // 没有 opsz 轴 / 写轴失败：退回命名实例选面（Segoe UI Variable Small/Text/Display），其它字族原样.
+            format.FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveFamily(style.FontFamily, fontSize);
+        }
+
+        return format;
+    }
 
     /// <summary>
     /// 按 LayoutBounds 与 DrawBounds 的并集计算位图框，再在四周各留

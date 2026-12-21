@@ -44,6 +44,12 @@ internal static class OpticalSizeFont
     /// <summary>vivo Sans SC VF 的 opsz 轴上限（Display 档，≥22sp）.</summary>
     public const double VivoOpticalDisplay = 22d;
 
+    /// <summary>未知字族的 opsz 兜底下限（按 OpenType 常见范围 8–36）.</summary>
+    public const double GenericMinOpsz = 8d;
+
+    /// <summary>未知字族的 opsz 兜底上限.</summary>
+    public const double GenericMaxOpsz = 36d;
+
     private const double SegoeOpticalMinPt = 8d;
     private const double SegoeOpticalMaxPt = 36d;
 
@@ -134,6 +140,10 @@ internal static class OpticalSizeFont
             : fontSize >= DisplayMinSize ? DisplayFamily
             : TextFamily;
     }
+
+    /// <summary>把默认拉丁字族/空值归一成可以带 opsz 轴的基名（"Segoe UI Variable"），其它字族原样返回.</summary>
+    public static string ResolveBaseFamily(string? family)
+        => IsDefaultLatin(family) ? DefaultLatinFamily : family!.Trim();
 
     /// <summary>字体链（如 "Segoe UI Variable, vivo Sans SC VF"）逐段按字号选面，空段丢弃.</summary>
     public static string ResolveFamilyChain(string? familyList, double fontSize)
