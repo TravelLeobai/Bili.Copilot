@@ -20,9 +20,11 @@ internal static class DirectWriteOpsz
 {
     private const uint OpticalSizeTag = (uint)DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE;
 
+    private const uint WeightAxisTag = (uint)DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WEIGHT;
+
     private static readonly Lazy<IDWriteFactory?> Factory = new(CreateFactory);
 
-    private static readonly ConcurrentDictionary<string, OpticalAxisRange?> OpticalAxisCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<(string Family, uint Tag), OpticalAxisRange?> AxisRangeCache = new();
 
     private static readonly ConcurrentDictionary<(string Family, int Weight), int> WeightCache = new();
 
@@ -34,16 +36,24 @@ internal static class DirectWriteOpsz
     /// 不写死字族名单：任何装了带 opsz 轴可变字体的字体都能自适应（中文/拉丁一样）.
     /// </summary>
     public static OpticalAxisRange? GetOpticalAxisRange(string? family)
+        => GetAxisRange(family, OpticalSizeTag);
+
+    /// <summary>查字族某个轴（如 wght / opsz）的 min/default/max；没有这个轴或轴不可变返回 null.</summary>
+    public static OpticalAxisRange? GetAxisRange(string? family, uint axisTag)
     {
         if (string.IsNullOrWhiteSpace(family))
         {
             return null;
         }
 
-        return OpticalAxisCache.GetOrAdd(family.Trim(), static name => QueryOpticalAxisRange(name));
+        return AxisRangeCache.GetOrAdd((family.Trim(), axisTag), static key => QueryAxisRange(key.Family, key.Tag));
     }
 
-    private static unsafe OpticalAxisRange? QueryOpticalAxisRange(string family)
+    /// <summary>字族是否带可变的 wght 轴（可变字体）.</summary>
+    public static bool HasWeightAxis(string? family)
+        => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WeightAxisTag).HasValue;
+
+    private static unsafe OpticalAxisRange? QueryAxisRange(string family, uint axisTag)
     {
         try
         {
@@ -84,7 +94,7 @@ internal static class DirectWriteOpsz
                 resource.GetDefaultFontAxisValues(defaults, count);
                 for (uint a = 0; a < count; a++)
                 {
-                    if ((uint)defaults[a].axisTag == OpticalSizeTag)
+                    if ((uint)defaults[a].axisTag == axisTag)
                     {
                         var min = ranges[a].minValue;
                         var max = ranges[a].maxValue;
@@ -150,6 +160,66 @@ internal static class DirectWriteOpsz
     }
 
     /// <summary>
+    /// 给 Win2D 文本格式同时写 wght 与 opsz 轴（可变字体优先走 wght 轴而不是只靠 FontWeight 挑静态名）：
+    /// wght 取当前字重值 clamp 到该字族 wght 轴范围；opsz 按字号换算 clamp 到 opsz 轴范围.
+    /// 两个轴都没有 / 取不到底层对象 / 写入失败时返回 false，调用方回退到固定字重与命名实例.
+    /// </summary>
+    public static unsafe bool TryApplyFontAxes(CanvasTextFormat format, string family, float fontSizeDip, int weight)
+    {
+        try
+        {
+            var baseFamily = OpticalSizeFont.ResolveBaseFamily(family);
+            var values = stackalloc DWRITE_FONT_AXIS_VALUE[2];
+            var count = 0u;
+
+            var wghtRange = GetAxisRange(baseFamily, WeightAxisTag);
+            if (wghtRange.HasValue)
+            {
+                var wght = Math.Clamp((float)weight, wghtRange.Value.Min, wghtRange.Value.Max);
+                values[count++] = new DWRITE_FONT_AXIS_VALUE
+                {
+                    axisTag = DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WEIGHT,
+                    value = wght,
+                };
+            }
+
+            var opsz = OpticalSizeFont.ResolveOpsz(family, fontSizeDip);
+            if (opsz.HasValue)
+            {
+                values[count++] = new DWRITE_FONT_AXIS_VALUE
+                {
+                    axisTag = DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE,
+                    value = (float)opsz.Value,
+                };
+            }
+
+            if (count == 0)
+            {
+                return false;
+            }
+
+            if (!TryGetTextFormat3(format, out var textFormat3))
+            {
+                return false;
+            }
+
+            textFormat3!.SetFontAxisValues(values, count);
+            Serilog.Log.Debug(
+                "字体轴：{Family} 字号={Size} 字重={Weight}（{Axes}）",
+                family,
+                fontSizeDip,
+                weight,
+                wghtRange.HasValue ? "wght" + (opsz.HasValue ? "+opsz" : string.Empty) : "opsz");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "字体轴写入失败（{Family}），回退固定字重", family);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 在指定字族实际安装的字重里，挑出「不小于 desiredWeight 的最轻一档」；
     /// 字族没有更重的就用它最重的；查不到就原样返回.
     /// </summary>
@@ -167,6 +237,13 @@ internal static class DirectWriteOpsz
     {
         try
         {
+            // 可变字体有 wght 轴时任意字重都能插值出来：直接 clamp 到轴范围，不要被枚举出的静态字重限制.
+            var wghtRange = GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WeightAxisTag);
+            if (wghtRange.HasValue)
+            {
+                return (int)MathF.Round(Math.Clamp((float)desiredWeight, wghtRange.Value.Min, wghtRange.Value.Max));
+            }
+
             var factory = Factory.Value;
             if (factory is null)
             {

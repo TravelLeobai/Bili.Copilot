@@ -190,10 +190,17 @@ internal static class DanmakuTextMeasurer
             Options = CanvasDrawTextOptions.NoPixelSnap,
         };
 
-        // 用 IDWriteTextFormat3::SetFontAxisValues 按当前字号写 opsz 轴（任何带 opsz 轴的字族都走这条）.
-        if (!BiliCopilot.UI.Toolkits.DirectWriteOpsz.TrySetOpticalSize(format, style.FontFamily, fontSize))
+        // 优先用 IDWriteTextFormat3::SetFontAxisValues 写 wght + opsz 轴（可变字体直接按轴调字重与光学尺寸）.
+        var axesApplied = BiliCopilot.UI.Toolkits.DirectWriteOpsz.TryApplyFontAxes(
+            format,
+            style.FontFamily,
+            fontSize,
+            fontWeight.Weight);
+
+        // 没有任何可写轴（静态字体）或写轴失败：退回命名实例选面（Segoe UI Variable Small/Text/Display），
+        // 字重由 FontWeight 属性在静态字重里挑最近的一档.
+        if (!axesApplied)
         {
-            // 没有 opsz 轴 / 写轴失败：退回命名实例选面（Segoe UI Variable Small/Text/Display），其它字族原样.
             format.FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveFamily(style.FontFamily, fontSize);
         }
 
