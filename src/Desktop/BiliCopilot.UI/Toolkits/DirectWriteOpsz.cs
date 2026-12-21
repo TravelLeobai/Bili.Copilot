@@ -22,13 +22,96 @@ internal static class DirectWriteOpsz
 
     private static readonly Lazy<IDWriteFactory?> Factory = new(CreateFactory);
 
-    private static readonly ConcurrentDictionary<string, bool> AxisPresenceCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, OpticalAxisRange?> OpticalAxisCache = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly ConcurrentDictionary<(string Family, int Weight), int> WeightCache = new();
 
+    /// <summary>字族 opsz 轴的实测范围（min/default/max，来自 IDWriteFontResource），单位按 OpenType 为 pt.</summary>
+    public readonly record struct OpticalAxisRange(float Min, float Default, float Max);
+
     /// <summary>
-    /// 给 Win2D 文本格式写 opsz：字号按 DIP→pt（×0.75）换成 opsz，clamp 到该字族的轴范围；
-    /// 已知字体用实测范围（Segoe UI Variable 8–36、vivo Sans SC VF 10–22），其它字体先问 DirectWrite 有没有 opsz 轴.
+    /// 用 DirectWrite 查字族的 opsz 轴范围（不存在返回 null）；枚举系统字体集按族名匹配，结果缓存.
+    /// 不写死字族名单：任何装了带 opsz 轴可变字体的字体都能自适应（中文/拉丁一样）.
+    /// </summary>
+    public static OpticalAxisRange? GetOpticalAxisRange(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family))
+        {
+            return null;
+        }
+
+        return OpticalAxisCache.GetOrAdd(family.Trim(), static name => QueryOpticalAxisRange(name));
+    }
+
+    private static unsafe OpticalAxisRange? QueryOpticalAxisRange(string family)
+    {
+        try
+        {
+            var factory = Factory.Value;
+            if (factory is null)
+            {
+                return null;
+            }
+
+            factory.GetSystemFontCollection(out var collection, false);
+            var familyCount = collection.GetFontFamilyCount();
+            for (uint i = 0; i < familyCount; i++)
+            {
+                collection.GetFontFamily(i, out var fontFamily);
+                fontFamily.GetFamilyNames(out var names);
+                if (!MatchesFamily(names, family))
+                {
+                    continue;
+                }
+
+                fontFamily.GetFont(0, out var font);
+                font.CreateFontFace(out var face);
+                if (face is not IDWriteFontFace5 face5)
+                {
+                    return null;
+                }
+
+                var count = face5.GetFontAxisValueCount();
+                if (count == 0 || count > 32)
+                {
+                    return null;
+                }
+
+                face5.GetFontResource(out var resource);
+                var ranges = stackalloc DWRITE_FONT_AXIS_RANGE[(int)count];
+                resource.GetFontAxisRanges(ranges, count);
+                var defaults = stackalloc DWRITE_FONT_AXIS_VALUE[(int)count];
+                resource.GetDefaultFontAxisValues(defaults, count);
+                for (uint a = 0; a < count; a++)
+                {
+                    if ((uint)defaults[a].axisTag == OpticalSizeTag)
+                    {
+                        var min = ranges[a].minValue;
+                        var max = ranges[a].maxValue;
+                        if (max <= min)
+                        {
+                            // 有 opsz 标签但轴不可变（静态字体）：按没有作.
+                            return null;
+                        }
+
+                        return new OpticalAxisRange(min, defaults[a].value, max);
+                    }
+                }
+
+                return null;
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "opsz：查询字族轴范围失败（{Family}）", family);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 给 Win2D 文本格式写 opsz：字号按 DIP→pt（×0.75）换成 opsz，clamp 到该字族 DirectWrite 报的轴范围；
+    /// 没有 opsz 轴的字体直接返回 false.
     /// </summary>
     public static bool TrySetOpticalSize(CanvasTextFormat format, string family, float fontSizeDip)
     {
@@ -37,15 +120,7 @@ internal static class DirectWriteOpsz
             var opsz = OpticalSizeFont.ResolveOpsz(family, fontSizeDip);
             if (!opsz.HasValue)
             {
-                if (!HasOpticalAxis(family))
-                {
-                    return false;
-                }
-
-                opsz = Math.Clamp(
-                    fontSizeDip * 0.75d,
-                    OpticalSizeFont.GenericMinOpsz,
-                    OpticalSizeFont.GenericMaxOpsz);
+                return false;
             }
 
             if (!TryGetTextFormat3(format, out var textFormat3))
@@ -136,81 +211,6 @@ internal static class DirectWriteOpsz
         }
 
         return desiredWeight;
-    }
-
-    /// <summary>
-    /// 用 DirectWrite 查字体族是否带 opsz 轴（枚举系统字体集，按字族名匹配，结果缓存）.
-    /// 用来把 opsz 泛化到任意装了可变字体的字族，而不是只认写死的几个名字.
-    /// </summary>
-    public static bool HasOpticalAxis(string family)
-    {
-        if (string.IsNullOrWhiteSpace(family))
-        {
-            return false;
-        }
-
-        var name = family.Trim();
-        return AxisPresenceCache.GetOrAdd(name, QueryHasOpticalAxis);
-    }
-
-    private static bool QueryHasOpticalAxis(string family)
-    {
-        try
-        {
-            var factory = Factory.Value;
-            if (factory is null)
-            {
-                return false;
-            }
-
-            factory.GetSystemFontCollection(out var collection, false);
-            var familyCount = collection.GetFontFamilyCount();
-            for (uint i = 0; i < familyCount; i++)
-            {
-                collection.GetFontFamily(i, out var fontFamily);
-                fontFamily.GetFamilyNames(out var names);
-                if (!MatchesFamily(names, family))
-                {
-                    continue;
-                }
-
-                fontFamily.GetFont(0, out var font);
-                font.CreateFontFace(out var face);
-                return FaceHasOpticalAxis(face);
-            }
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Debug(ex, "opsz：查询字体轴失败（{Family}）", family);
-        }
-
-        return false;
-    }
-
-    private static unsafe bool FaceHasOpticalAxis(IDWriteFontFace face)
-    {
-        if (face is not IDWriteFontFace5 face5)
-        {
-            return false;
-        }
-
-        var count = face5.GetFontAxisValueCount();
-        if (count == 0 || count > 32)
-        {
-            return false;
-        }
-
-        var values = stackalloc DWRITE_FONT_AXIS_VALUE[(int)count];
-        face5.GetFontAxisValues(values, count);
-        for (uint i = 0; i < count; i++)
-        {
-            if ((uint)values[i].axisTag == OpticalSizeTag)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static unsafe bool MatchesFamily(IDWriteLocalizedStrings names, string family)

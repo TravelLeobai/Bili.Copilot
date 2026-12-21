@@ -9,10 +9,8 @@ namespace BiliCopilot.UI.Toolkits;
 /// 按字号挑最合适的那个即可（小字用 Small、大字用 Display）.
 /// </para>
 /// <para>
-/// 其余带 opsz 轴的字体（如本机实测的 vivo Sans SC VF：wght 100–850（默认 400）、opsz 10–22（默认 16）；
-/// 官方档位 Micro ≤10sp / Text 16sp / Display ≥22sp，中间连续插值）没有光学尺寸命名实例，
-/// 直接保留原始族名，由 DirectWrite 的自动光学尺寸按字号写 opsz 轴；
-/// 没有 opsz 轴的字体（Microsoft YaHei UI 等）同样原样返回，不依赖轴值也不会失败.
+/// 其它带 opsz 轴的字体不写死名单：每次经 DirectWrite 查字族的 opsz 轴范围（IDWriteFontFace5 → IDWriteFontResource），
+/// 按字号换算成轴值交给 DirectWriteOpsz 写入；没有 opsz 轴的字体原样返回，不依赖轴值也不会失败.
 /// </para>
 /// </summary>
 internal static class OpticalSizeFont
@@ -35,30 +33,6 @@ internal static class OpticalSizeFont
     /// <summary>高于此字号（DIP）用 Display 面.</summary>
     public const double DisplayMinSize = 28d;
 
-    /// <summary>vivo Sans SC VF 的 opsz 轴下限（Micro 档，≤10sp）.</summary>
-    public const double VivoOpticalMicro = 10d;
-
-    /// <summary>vivo Sans SC VF 的 opsz 轴默认值（Text 档，16sp）.</summary>
-    public const double VivoOpticalText = 16d;
-
-    /// <summary>vivo Sans SC VF 的 opsz 轴上限（Display 档，≥22sp）.</summary>
-    public const double VivoOpticalDisplay = 22d;
-
-    /// <summary>未知字族的 opsz 兜底下限（按 OpenType 常见范围 8–36）.</summary>
-    public const double GenericMinOpsz = 8d;
-
-    /// <summary>未知字族的 opsz 兜底上限.</summary>
-    public const double GenericMaxOpsz = 36d;
-
-    private const double SegoeOpticalMinPt = 8d;
-    private const double SegoeOpticalMaxPt = 36d;
-
-    private static readonly string[] ChineseOpticalFamilies =
-    [
-        "vivo Sans SC VF",
-        "vivo Sans EN VF0423",
-    ];
-
     /// <summary>是否属于默认拉丁字族（空 / Segoe UI / Segoe UI Variable）.</summary>
     public static bool IsDefaultLatin(string? family)
         => string.IsNullOrWhiteSpace(family)
@@ -66,35 +40,13 @@ internal static class OpticalSizeFont
             || family.Equals("Segoe UI Variable", StringComparison.OrdinalIgnoreCase)
             || family.Equals(DefaultLatinFamily, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>是否已知带 opsz 轴的字族.</summary>
+    /// <summary>字族是否带可变 opsz 轴（每次都用 DirectWrite 实测，不写死名单）. </summary>
     public static bool HasOpticalAxis(string? family)
-    {
-        if (string.IsNullOrWhiteSpace(family))
-        {
-            return false;
-        }
-
-        var name = family.Trim();
-        if (IsDefaultLatin(name))
-        {
-            return true;
-        }
-
-        foreach (var item in ChineseOpticalFamilies)
-        {
-            if (name.Equals(item, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+        => DirectWriteOpsz.GetOpticalAxisRange(ResolveBaseFamily(family)).HasValue;
 
     /// <summary>
-    /// 按字号算应该给 opsz 轴的值；没有 opsz 轴的字体返回 null（调用方应原样用族名）.
-    /// <para>Segoe UI Variable：opsz 按 pt 解释（1 DIP = 0.75pt），范围 8–36.</para>
-    /// <para>vivo Sans SC VF：opsz = clamp(字号DIP, 10, 22)，即 ≤10 Micro / 16 Text / ≥22 Display，中间线性.</para>
+    /// 按字号算应该给 opsz 轴的值：字号 DIP→pt（×0.75），再 clamp 到该字族 DirectWrite 报的 opsz 轴范围；
+    /// 没有 opsz 轴的字体返回 null（调用方应原样用族名）.
     /// </summary>
     public static double? ResolveOpsz(string? family, double fontSize)
     {
@@ -103,21 +55,13 @@ internal static class OpticalSizeFont
             return null;
         }
 
-        var name = family?.Trim();
-        if (string.IsNullOrEmpty(name) || IsDefaultLatin(name))
+        var range = DirectWriteOpsz.GetOpticalAxisRange(ResolveBaseFamily(family));
+        if (!range.HasValue)
         {
-            return Math.Clamp(fontSize * 0.75d, SegoeOpticalMinPt, SegoeOpticalMaxPt);
+            return null;
         }
 
-        foreach (var item in ChineseOpticalFamilies)
-        {
-            if (name.Equals(item, StringComparison.OrdinalIgnoreCase))
-            {
-                return Math.Clamp(fontSize, VivoOpticalMicro, VivoOpticalDisplay);
-            }
-        }
-
-        return null;
+        return Math.Clamp(fontSize * 0.75d, range.Value.Min, range.Value.Max);
     }
 
     /// <summary>
