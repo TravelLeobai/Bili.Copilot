@@ -8,6 +8,8 @@ using Microsoft.UI.Dispatching;
 using Richasy.BiliKernel.Bili.Search;
 using Richasy.BiliKernel.Models;
 using Richasy.BiliKernel.Models.Media;
+using BiliCopilot.UI.Services.Kernel;
+using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.BiliKernel.Models.Search;
 using Richasy.WinUIKernel.Share.ViewModels;
 
@@ -22,12 +24,16 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
     /// Initializes a new instance of the <see cref="VideoSearchSectionDetailViewModel"/> class.
     /// </summary>
     public VideoSearchSectionDetailViewModel(
-        ISearchService service)
+        ISearchService service,
+        IBiliCookiesResolver cookiesResolver)
     {
         _service = service;
+        _cookiesResolver = cookiesResolver;
         _logger = this.Get<ILogger<VideoSearchSectionDetailViewModel>>();
         Sorts = [.. Enum.GetValues<ComprehensiveSearchSortType>()];
     }
+
+    private readonly IBiliCookiesResolver _cookiesResolver;
 
     /// <inheritdoc/>
     public void Initialize(string keyword, SearchPartition partition)
@@ -94,7 +100,34 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         try
         {
             IsLoading = true;
-            var (videos, nextOffset) = await _service.GetComprehensiveSearchResultAsync(_keyword, _currentPage, Sort);
+            // 统一三层路由：翻页/排序的视频搜索也优先走 Rust BiliKernel，失败回退原版.
+        IReadOnlyList<VideoInformation> videos;
+        int? nextOffset;
+        var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+        var rustSort = Sort switch
+        {
+            ComprehensiveSearchSortType.Play => 1,
+            ComprehensiveSearchSortType.Danmaku => 2,
+            ComprehensiveSearchSortType.Newest => 3,
+            _ => 0,
+        };
+        var rustPage = _currentPage ?? 1;
+        var rustHandled = await Task.Run(() =>
+        {
+            var ok = RustKernelBridge.TrySearchVideo(cookie, _keyword, rustPage, rustSort, out var rustVideos, out var rustNext, out var rustError);
+            return (ok, rustVideos, rustNext, rustError);
+        });
+        if (rustHandled.ok)
+        {
+            videos = rustHandled.rustVideos;
+            nextOffset = rustHandled.rustNext;
+            _logger.LogInformation("Kernel 路由：search_video(page={Page},sort={Sort}) → rust（{Count} 条，next={Next}）", rustPage, rustSort, videos.Count, nextOffset);
+        }
+        else
+        {
+            _logger.LogWarning("Kernel 路由：search_video(page={Page}) → legacy（rust 不可用：{Reason}）", rustPage, rustHandled.rustError);
+            (videos, nextOffset) = await _service.GetComprehensiveSearchResultAsync(_keyword, _currentPage, Sort);
+        }
 
             // 期间用户点了刷新 / 切了排序：这份响应已经过时，整段丢掉.
             if (token != _loadToken)

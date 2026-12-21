@@ -23,6 +23,9 @@ internal static partial class RustKernelBridge
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_hot_search")]
     private static partial IntPtr HotSearchNative(IntPtr cookieUtf8, int limit);
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_video")]
+    private static partial IntPtr SearchVideoNative(IntPtr cookieUtf8, IntPtr keywordUtf8, int page, int sort);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_free")]
     private static partial void FreeNative(IntPtr ptr);
 
@@ -40,6 +43,170 @@ internal static partial class RustKernelBridge
                 return false;
             }
         }
+    }
+
+    /// <summary>
+    /// 视频综合搜索（Rust 内核，WBI 签名）；失败返回 false 并给出 error.
+    /// sort：0=综合 1=播放 2=弹幕 3=最新（与 Rust FFI 约定的顺序一致，不是 C# 枚举顺序）.
+    /// </summary>
+    public static bool TrySearchVideo(
+        string cookie,
+        string keyword,
+        int page,
+        int sort,
+        out List<Richasy.BiliKernel.Models.Media.VideoInformation> videos,
+        out int? nextPage,
+        out string error)
+    {
+        videos = [];
+        nextPage = null;
+        error = string.Empty;
+        IntPtr result = IntPtr.Zero;
+        IntPtr cookiePtr = IntPtr.Zero;
+        IntPtr keywordPtr = IntPtr.Zero;
+        try
+        {
+            cookiePtr = Marshal.StringToCoTaskMemUTF8(cookie ?? string.Empty);
+            keywordPtr = Marshal.StringToCoTaskMemUTF8(keyword ?? string.Empty);
+            result = SearchVideoNative(cookiePtr, keywordPtr, page, sort);
+            if (result == IntPtr.Zero)
+            {
+                error = "rust returned null";
+                return false;
+            }
+
+            var json = Marshal.PtrToStringUTF8(result) ?? string.Empty;
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+            {
+                error = doc.RootElement.TryGetProperty("error", out var e) ? e.GetString() ?? "rust kernel error" : "rust kernel error";
+                return false;
+            }
+
+            var data = doc.RootElement.GetProperty("data");
+            if (data.TryGetProperty("next_page", out var np) && np.ValueKind == JsonValueKind.Number)
+            {
+                nextPage = np.GetInt32();
+            }
+
+            foreach (var el in data.GetProperty("items").EnumerateArray())
+            {
+                videos.Add(ConvertSearchItem(el));
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name + ": " + ex.Message;
+            return false;
+        }
+        finally
+        {
+            if (result != IntPtr.Zero)
+            {
+                FreeNative(result);
+            }
+
+            if (keywordPtr != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(keywordPtr);
+            }
+
+            if (cookiePtr != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(cookiePtr);
+            }
+        }
+    }
+
+    private static Richasy.BiliKernel.Models.Media.VideoInformation ConvertSearchItem(JsonElement el)
+    {
+        var aid = el.TryGetProperty("aid", out var aidEl) && aidEl.ValueKind == JsonValueKind.Number ? aidEl.GetInt64().ToString() : string.Empty;
+        var bvid = GetStr(el, "bvid");
+        if (aid.Length == 0)
+        {
+            aid = bvid;
+        }
+
+        var title = StripHighlight(GetStr(el, "title"));
+        var pic = GetStr(el, "pic");
+        Richasy.BiliKernel.Models.Appearance.BiliImage? cover = null;
+        if (pic.Length > 0)
+        {
+            if (pic.StartsWith("//", StringComparison.Ordinal))
+            {
+                pic = "https:" + pic;
+            }
+
+            if (Uri.TryCreate(pic, UriKind.Absolute, out var picUri))
+            {
+                cover = new Richasy.BiliKernel.Models.Appearance.BiliImage(picUri);
+            }
+        }
+
+        var author = GetStr(el, "author");
+        var mid = el.TryGetProperty("mid", out var midEl) && midEl.ValueKind == JsonValueKind.Number ? midEl.GetInt64().ToString() : string.Empty;
+        var publisher = new Richasy.BiliKernel.Models.User.PublisherProfile
+        {
+            User = new Richasy.BiliKernel.Models.User.UserProfile(mid, author, null),
+            Role = "Publisher",
+        };
+
+        long? duration = ParseDuration(GetStr(el, "duration"));
+        DateTimeOffset? publishTime = el.TryGetProperty("pubdate", out var pd) && pd.ValueKind == JsonValueKind.Number && pd.GetInt64() > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(pd.GetInt64())
+            : null;
+
+        var community = new Richasy.BiliKernel.Models.Media.VideoCommunityInformation(
+            aid,
+            GetNum(el, "play"),
+            GetNum(el, "danmaku"),
+            GetNum(el, "like"),
+            GetNum(el, "favorites"),
+            null,
+            GetNum(el, "review"),
+            null,
+            null);
+
+        return new Richasy.BiliKernel.Models.Media.VideoInformation(
+            new Richasy.BiliKernel.Models.Media.MediaIdentifier(aid, title, cover),
+            publisher,
+            duration,
+            bvid,
+            publishTime,
+            null,
+            community);
+    }
+
+    private static string GetStr(JsonElement el, string name)
+        => el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? string.Empty : string.Empty;
+
+    private static double? GetNum(JsonElement el, string name)
+        => el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+
+    private static string StripHighlight(string title)
+        => System.Text.RegularExpressions.Regex.Replace(title ?? string.Empty, "<[^<>]+>", string.Empty);
+
+    private static long? ParseDuration(string duration)
+    {
+        if (string.IsNullOrWhiteSpace(duration))
+        {
+            return null;
+        }
+
+        long total = 0;
+        foreach (var part in duration.Split(':'))
+        {
+            if (!long.TryParse(part, out var n))
+            {
+                return null;
+            }
+
+            total = (total * 60) + n;
+        }
+
+        return total;
     }
 
     /// <summary>热搜榜（Rust 内核）；失败返回 false 并给出 error.</summary>

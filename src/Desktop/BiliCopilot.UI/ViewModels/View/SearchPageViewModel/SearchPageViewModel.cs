@@ -10,6 +10,8 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Search;
 using Richasy.BiliKernel.Models.Media;
+using BiliCopilot.UI.Services.Kernel;
+using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.BiliKernel.Models.Search;
 using System.Diagnostics;
 
@@ -25,11 +27,15 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
     /// </summary>
     public SearchPageViewModel(
         ISearchService service,
+        IBiliCookiesResolver cookiesResolver,
         ILogger<SearchPageViewModel> logger)
     {
         _service = service;
+        _cookiesResolver = cookiesResolver;
         _logger = logger;
     }
+
+    private readonly IBiliCookiesResolver _cookiesResolver;
 
     /// <inheritdoc/>
     protected override string GetPageKey()
@@ -97,7 +103,26 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
         try
         {
             IsSearching = true;
-            var (videos, nextVideoOffset) = await _service.GetComprehensiveSearchResultAsync(keyword);
+            // 统一三层路由：视频综合搜索优先走 Rust BiliKernel（WBI）；失败才回退原版 BiliKernel.
+            IReadOnlyList<VideoInformation> videos;
+            int? nextVideoOffset;
+            var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+            var rustHandled = await Task.Run(() =>
+            {
+                var ok = RustKernelBridge.TrySearchVideo(cookie, keyword, 1, 0, out var rustVideos, out var rustNext, out var rustError);
+                return (ok, rustVideos, rustNext, rustError);
+            });
+            if (rustHandled.ok)
+            {
+                videos = rustHandled.rustVideos;
+                nextVideoOffset = rustHandled.rustNext;
+                _logger.LogInformation("Kernel 路由：search_video(first) → rust（{Count} 条，next={Next}）", videos.Count, nextVideoOffset);
+            }
+            else
+            {
+                _logger.LogWarning("Kernel 路由：search_video(first) → legacy（rust 不可用：{Reason}）", rustHandled.rustError);
+                (videos, nextVideoOffset) = await _service.GetComprehensiveSearchResultAsync(keyword);
+            }
 
             // 期间又发起了新的搜索：这次的结果已经过时，整段丢弃.
             if (token != _searchToken)
@@ -160,7 +185,7 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
 
     private VideoSearchSectionDetailViewModel CreateVideoSection(IReadOnlyList<VideoInformation> videos, int? page)
     {
-        var newSection = new VideoSearchSectionDetailViewModel(_service);
+        var newSection = new VideoSearchSectionDetailViewModel(_service, _cookiesResolver);
         newSection.Initialize(Keyword, new SearchPartition(0, ResourceToolkit.GetLocalizedString(StringNames.Video)));
         newSection.SetFirstPageData(videos, page);
         return newSection;
