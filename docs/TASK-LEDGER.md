@@ -1768,3 +1768,9 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 真机（2.3.16.0，`BILICOPILOT_OPEN_BV=BV1pAyczKEz7`）：日志 `Kernel 路由：video_detail → rust（aid=117772113747358）` → `播放器就绪（gen=1）` → `首帧就绪 elapsed=12419ms`；唯一报错 `加载字幕列表失败` 与修复前 4 次会话（02:53/05:26/06:18/06:38）同样存在，属既有问题，与本次无关。
 - 未切换：`MediaPreResolver.cs` 的预取仍走原版 `GetVideoPageDetailAsync`（仅取 Parts），可后续复用同一路由。
 - 发布：`dist\fd47ea0f284f\msix\layout`，版本 2.3.16.0（提交 fd47ea0）。
+
+
+### 视频详情预取路径接入 Rust（2026-12-22 07:13，2.3.17.0）
+
+- `MediaPreResolver` 预取改为 Rust 优先：`RustKernelBridge.TryGetVideoParts`（只调 `view/detail` 取分 P，不查进度/操作；`VideoDetailMapper.MapParts` 复用映射），失败回退原版 `GetVideoPageDetailAsync`；日志 `Kernel 路由：video_detail(prefetch) → rust|legacy`。
+- 发布 2.3.17.0（`dist\eb4de20b81f4\msix\layout`，提交 eb4de20）：`BILICOPILOT_OPEN_BV=BV1pAyczKEz7` 启动 → `Kernel 路由：video_detail → rust（aid=117772113747358）` → `播放器就绪（gen=1）` → `首帧就绪 elapsed=11802ms`。预取路由在 CLI 直进播放器场景未触发（需卡片 hover/点击预取），仅完成编译与回退保护，未做真机触发验证。
