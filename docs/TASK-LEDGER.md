@@ -1716,3 +1716,11 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 问题：`SearchService` 每次新建都会先请求 nav 取 `wbi_img`（额外一次网络 RTT），搜索 P50 871.7ms。
 - 改动：`SearchService` 增加进程级 WBI key 缓存（按 Cookie 键、TTL 30 分钟；签名失效 `-403/-352` 时仍强制刷新并更新缓存），`BiliHttpClient` 增加 `cookie_key()`。`Wbi cache：搜索 P50 872ms → 604ms`，Rust 单测 47 passed。
 - 基准复测（同环境，7 次）：hot_search p50=95.1ms / p95=439.2ms；search_video p50=603.5ms / p95=1875.5ms；video_info p50=295.5ms / p95=299.7ms。
+
+
+### 发布记录 2.3.13.0（2026-12-22 05:21，HEAD b5eaed5）
+
+- 构建：`build-release.ps1 -NativeArtifact`（修正主检出 native-build.json 指纹）→ `dist\b5eaed5e92e4`（payload 683 个文件 / 657.2 MB，比 2.3.12 少 2 个文件：`Richasy.BiliKernel.Resolvers.WinUICookies.dll` / `WinUIToken.dll` 不再进包，证实阶段 D 移除生效）→ `make-msix.ps1 -NewVersion 2.3.13.0` → `Add-AppxPackage -Register ... -ForceApplicationShutdown`。
+- 验证：`Get-AppxPackage Richasy.BiliCopilot.Dev` Version=2.3.13.0，InstallLocation=`dist\b5eaed5e92e4\msix\layout`；启动后进程 PID 57024 路径指向新布局；日志 `Kernel 路由：my_profile → rust（mid=177800289）`。
+- 运行期指标（启动 25s 后首屏）：WorkingSet 404.4 MB / Private 485.3 MB / Threads 113 / Handles 4806（含 WinUI + Win2D + mpv 预载等，未与旧版对比）。
+- 包内容抽检：payload 中 BiliKernel Resolvers 仅剩 `WinUIQRCode.dll`。
