@@ -451,6 +451,9 @@ public sealed partial class PlayerViewModel
             SubtitleFontSize = fontSize;
             SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.SubtitleFontSize, fontSize);
             await TryInvokeClientAsync(c => c.SetSubtitleFontSizeAsync(Convert.ToInt32(fontSize)), nameof(MpvClient.SetSubtitleFontSizeAsync));
+
+            // 光学尺寸跟字号走：字号变了要按新字号重选字幕字体的光学面（小字 micro / 大字 display）.
+            await ApplySubtitleFontFamilyAsync(SubtitleFontFamily, fontSize);
         }
     }
 
@@ -461,8 +464,25 @@ public sealed partial class PlayerViewModel
         {
             SubtitleFontFamily = font;
             SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.SubtitleFontFamily, font);
-            await TryInvokeClientAsync(c => c.SetSubtitleFontFamilyAsync(font), nameof(MpvClient.SetSubtitleFontFamilyAsync));
+            await ApplySubtitleFontFamilyAsync(font, SubtitleFontSize);
         }
+    }
+
+    /// <summary>
+    /// 按字幕字号把字幕字体选成对应光学尺寸的族名再交给播放器（如 Segoe UI Variable Display）；
+    /// 没有 opsz 轴的字体/命名实例不存在时原样传族名，由 mpv 的字体回退兜底.
+    /// </summary>
+    private async Task ApplySubtitleFontFamilyAsync(string font, double fontSize)
+    {
+        var optical = OpticalSizeFont.ResolveFamilyChain(font, fontSize);
+        var opsz = OpticalSizeFont.ResolveOpsz(font, fontSize);
+        logger.LogInformation(
+            "字幕字体：设置={Font} 字号={Size} → 传给播放器={Optical} opsz={Opsz}",
+            font,
+            fontSize,
+            optical,
+            opsz.HasValue ? opsz.Value.ToString("0.##") : "无(原样)");
+        await TryInvokeClientAsync(c => c.SetSubtitleFontFamilyAsync(optical), nameof(MpvClient.SetSubtitleFontFamilyAsync));
     }
 
     [RelayCommand]
