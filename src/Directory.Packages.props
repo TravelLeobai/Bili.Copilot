@@ -55,11 +55,9 @@
     <PackageVersion Include="Richasy.AgentKernel.Connectors.XAI" Version="0.0.8-preview5" />
     <PackageVersion Include="Richasy.AgentKernel.Connectors.Youdao" Version="0.0.8-preview5" />
     <PackageVersion Include="Richasy.AgentKernel.Connectors.ZhiPu" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.BiliKernel.Abstractions" Version="0.0.2-preview1" />
+    <PackageVersion Include="Richasy.BiliKernel.Abstractions" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.BiliKernel.Authorizers.TV" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Resolvers.WinUICookies" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.BiliKernel.Resolvers.WinUIQRCode" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Resolvers.WinUIToken" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.BiliKernel.Services.Article" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.BiliKernel.Services.Comment" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.BiliKernel.Services.Media" Version="0.0.2-preview2" />
