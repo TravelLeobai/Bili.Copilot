@@ -93,7 +93,7 @@ internal static partial class RustKernelBridge
             (c, t, a1, a2) => VideoDetailCompositeNative(c, a1),
             doc =>
             {
-                compositeJson = doc.RootElement.GetRawText();
+                compositeJson = doc.RootElement.GetProperty("data").GetRawText();
                 return true;
             },
             out error) || compositeJson is null)
@@ -117,7 +117,7 @@ internal static partial class RustKernelBridge
                 (c, t, a1, a2) => VideoOperationNative(c, a1),
                 doc =>
                 {
-                    operationJson = doc.RootElement.GetRawText();
+                    operationJson = doc.RootElement.GetProperty("data").GetRawText();
                     return true;
                 },
                 out _))
@@ -134,7 +134,7 @@ internal static partial class RustKernelBridge
                 (c, t, a1, a2) => VideoProgressNative(c, a1, a2),
                 doc =>
                 {
-                    progressJson = doc.RootElement.GetRawText();
+                    progressJson = doc.RootElement.GetProperty("data").GetRawText();
                     return true;
                 },
                 out _))
