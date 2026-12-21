@@ -33,8 +33,8 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     private int _lastLoggedRowCount = -1;
     private int _contextMenuOpenCount;
 
-    // 粉丝团勋章用小号字 + Segoe UI Variable Small，和 B 站直播间观感一致.
-    private const string MedalFontFamily = "Segoe UI Variable Small";
+    // 粉丝团勋章用小号字 + 界面自定义字体链（跟随全局字体设置）.
+    private static string MedalFontFamily => BiliCopilot.UI.Services.UiFontService.CurrentFamilyString;
     private readonly PlayerViewModel _viewModel;
     private int _version;
     private SelectorBar? _tabBar;

@@ -51,11 +51,12 @@ public sealed partial class ArticleReader : LayoutUserControlBase
     /// <returns><see cref="Task"/>.</returns>
     public async Task LoadContentAsync(
         ArticleDetail article,
-        string fontFamily = "Segoe UI",
+        string? fontFamily = null,
         double fontSize = 16,
         double lineHeight = 1.5)
     {
         // 选了光学命名实例也归一到基础字族：WebView2/CSS 的 font-optical-sizing:auto 才能按字号自动匹配 opsz.
+        fontFamily ??= BiliCopilot.UI.Services.UiFontService.CurrentFamilyString;
         fontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveBaseFamilyChain(fontFamily);
         var path = Path.Combine(Package.Current.InstalledPath, "Assets/Reader");
         var theme = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.AppTheme, ElementTheme.Default).ToString();

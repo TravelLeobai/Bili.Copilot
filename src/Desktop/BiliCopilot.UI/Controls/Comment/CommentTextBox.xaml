@@ -64,6 +64,7 @@
             </Grid.ColumnDefinitions>
             <!--  RichEditBox 才能把表情图塞进正文；正文里仍留着 [名字] 占位符.  -->
             <RichEditBox
+                FontFamily="{ThemeResource ContentControlThemeFontFamily}"
                 x:Name="ReplyEditor"
                 Grid.Column="0"
                 Padding="40,8,8,8"

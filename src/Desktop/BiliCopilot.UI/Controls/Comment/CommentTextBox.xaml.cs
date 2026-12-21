@@ -344,7 +344,7 @@ public sealed partial class CommentTextBox : LayoutUserControlBase
         var caret = Math.Clamp(ReplyEditor.Document.Selection.StartPosition, 0, raw.Length);
         var goal = side * 15;
         var pict = $@"{{\pict\pngblip\picw{side}\pich{side}\picwgoal{goal}\pichgoal{goal} {Convert.ToHexString(imageBytes)}}}";
-        var rtf = $@"{{\rtf1\ansi\ansicpg936\uc1\deff0{{\fonttbl{{\f0\fnil\fcharset134 Microsoft YaHei;}}}}\f0\fs28 {EscapeRtf(raw[..caret])}{pict}{EscapeRtf(raw[caret..])}}}";
+        var rtf = $@"{{\rtf1\ansi\ansicpg936\uc1\deff0{{\fonttbl{{\f0\fnil\fcharset134 {EscapeRtf(ResolveRtfFont(raw))};}}}}\f0\fs28 {EscapeRtf(raw[..caret])}{pict}{EscapeRtf(raw[caret..])}}}";
 
         ReplyEditor.Document.SetText(TextSetOptions.FormatRtf, rtf);
         ReplyEditor.Document.Selection.SetRange(caret + 1, caret + 1);
@@ -391,4 +391,23 @@ public sealed partial class CommentTextBox : LayoutUserControlBase
 
         return builder.ToString();
     }
+    /// <summary>
+    /// RTF 重建时用的字族：中文内容用界面中文字体、纯拉丁用界面拉丁字体（跟随自定义字体设置）.
+    /// </summary>
+    private static string ResolveRtfFont(string text)
+    {
+        try
+        {
+            var hasCjk = text.Any(ch => ch >= 0x2E80);
+            var family = hasCjk
+                ? BiliCopilot.UI.Services.UiFontService.ChineseFamily
+                : BiliCopilot.UI.Services.UiFontService.LatinFamily;
+            return string.IsNullOrWhiteSpace(family) ? "Microsoft YaHei" : family.Trim();
+        }
+        catch
+        {
+            return "Microsoft YaHei";
+        }
+    }
+
 }
