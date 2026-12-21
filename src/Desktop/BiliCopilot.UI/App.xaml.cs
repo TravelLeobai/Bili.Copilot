@@ -195,6 +195,9 @@ public partial class App : Application
                 Services.StartupTrace.Mark("OnLaunched:image-diag-ready");
                 GlobalDependencies.Initialize();
                 Services.StartupTrace.Mark("OnLaunched:dependencies-ready");
+
+                // 界面字体：拉丁/中文分别取用户设置（默认 Segoe UI Variable + 系统 YaHei UI）.
+                Services.UiFontService.ApplyFromSettings();
                 ProbeEnhancementSettings();
                 Services.StartupTrace.Mark("OnLaunched:enhancement-settings-read");
                 _ = SyncQualityUnlockIfNeededAsync();

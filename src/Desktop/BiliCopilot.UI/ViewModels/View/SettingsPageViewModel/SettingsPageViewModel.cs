@@ -232,6 +232,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             VulkanDeviceName = GpuDevices.FirstOrDefault(item => string.Equals(item, localVulkanName, StringComparison.OrdinalIgnoreCase)) ?? "Auto";
         }
 
+        await InitializeUiFontsAsync();
         _isInitialized = true;
         RefreshPrefetchStatus();
     }
@@ -510,6 +511,69 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     {
         this.Get<ISettingsToolkit>().WriteLocalSetting($"Is{pageType.Name}Visible", isVisible);
         this.Get<NavigationViewModel>().SetNavItemVisibility(pageType, isVisible);
+    }
+
+    private async Task InitializeUiFontsAsync()
+    {
+        try
+        {
+            var fonts = await this.Get<IFontToolkit>().GetFontsAsync();
+            var names = fonts
+                .Select(static p => p.LocalName)
+                .Where(static p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var latin = UiFontService.LatinFamily;
+            var chinese = UiFontService.ChineseFamily;
+            if (!names.Contains(latin, StringComparer.OrdinalIgnoreCase))
+            {
+                names.Insert(0, latin);
+            }
+
+            if (!names.Contains(chinese, StringComparer.OrdinalIgnoreCase))
+            {
+                names.Insert(0, chinese);
+            }
+
+            UiFontFamilyOptions = [.. names];
+            UiLatinFontIndex = Math.Max(0, names.FindIndex(p => p.Equals(latin, StringComparison.OrdinalIgnoreCase)));
+            UiChineseFontIndex = Math.Max(0, names.FindIndex(p => p.Equals(chinese, StringComparison.OrdinalIgnoreCase)));
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "加载系统字体列表失败，界面字体设置使用默认项");
+            UiFontFamilyOptions = [UiFontService.DefaultLatinFamily, UiFontService.DefaultChineseFamily];
+            UiLatinFontIndex = 0;
+            UiChineseFontIndex = 1;
+        }
+    }
+
+    /// <summary>选一个系统已安装字体作为界面拉丁字族.</summary>
+    public void SetUiLatinFont(int index)
+    {
+        if (UiFontFamilyOptions is null || index < 0 || index >= UiFontFamilyOptions.Length)
+        {
+            return;
+        }
+
+        var name = UiFontFamilyOptions[index];
+        SettingsToolkit.WriteLocalSetting(SettingNames.UiLatinFontFamily, name);
+        UiLatinFontIndex = index;
+        UiFontService.ApplyFromSettings();
+    }
+
+    /// <summary>选一个系统已安装字体作为界面中文字体.</summary>
+    public void SetUiChineseFont(int index)
+    {
+        if (UiFontFamilyOptions is null || index < 0 || index >= UiFontFamilyOptions.Length)
+        {
+            return;
+        }
+
+        var name = UiFontFamilyOptions[index];
+        SettingsToolkit.WriteLocalSetting(SettingNames.UiChineseFontFamily, name);
+        UiChineseFontIndex = index;
+        UiFontService.ApplyFromSettings();
     }
 
     partial void OnAppThemeChanged(ElementTheme value)

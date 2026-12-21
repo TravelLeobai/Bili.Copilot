@@ -43,6 +43,10 @@ public sealed class SettingsShell : Component
                 [
                     new("settings-theme", "主题与背景", "应用主题与亚克力背景", () => SettingsCards.ThemePage(_viewModel)),
                 ]),
+            new("font", "字体", FluentIcons.Common.Symbol.TextFont,
+                [
+                    new("settings-font", "字体", "界面拉丁字族与中文字体", () => SettingsCards.FontPage(_viewModel)),
+                ]),
             new("layout", "动态卡片布局", FluentIcons.Common.Symbol.Grid,
                 [
                     new("settings-layout", "动态卡片布局", "动态视频卡片密度与已看标记", () => SettingsCards.LayoutPage(_viewModel)),

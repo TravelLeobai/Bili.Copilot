@@ -207,6 +207,12 @@ public enum SettingNames
     ScreenshotAction,
     CustomScreenshotFolderPath,
     SubtitleFontFamily,
+
+    /// <summary>界面拉丁字族（从系统已安装字体里选，默认 Segoe UI Variable）.</summary>
+    UiLatinFontFamily,
+
+    /// <summary>界面中文字体（从系统已安装字体里选，默认 Microsoft YaHei UI）.</summary>
+    UiChineseFontFamily,
     TempPlaybackRate,
     StepBackwardSecond,
     StepForwardSecond,

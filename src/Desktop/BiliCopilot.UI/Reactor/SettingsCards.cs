@@ -105,6 +105,22 @@ internal static class SettingsCards
                 v => vm.IsAcrylicBackdropEnabled = v));
     }
 
+    public static Element FontPage(SettingsPageViewModel vm)
+    {
+        var options = vm.UiFontFamilyOptions ?? [];
+        return CardStack(
+            Card(
+                FluentIcons.Common.Symbol.TextFont,
+                "拉丁字体",
+                "界面拉丁字母与数字使用的系统已安装字体（默认 Segoe UI Variable，光学尺寸随字号自动选择；该字体不可用时由系统回退）",
+                ComboBox(options, vm.UiLatinFontIndex, vm.SetUiLatinFont).MinWidth(220).AutomationName("拉丁字体")),
+            Card(
+                FluentIcons.Common.Symbol.TextFont,
+                "中文字体",
+                "界面中文字符使用的系统已安装字体（默认 Microsoft YaHei UI，系统自带）",
+                ComboBox(options, vm.UiChineseFontIndex, vm.SetUiChineseFont).MinWidth(220).AutomationName("中文字体")));
+    }
+
     public static Element LayoutPage(SettingsPageViewModel vm)
     {
         var styles = vm.MomentVideoOpenedMarkStyleCollection;

@@ -22,6 +22,16 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial ElementTheme AppTheme { get; set; }
 
+    /// <summary>系统已安装字体名列表（设置在「字体」页）.</summary>
+    [ObservableProperty]
+    public partial string[] UiFontFamilyOptions { get; set; }
+
+    [ObservableProperty]
+    public partial int UiLatinFontIndex { get; set; }
+
+    [ObservableProperty]
+    public partial int UiChineseFontIndex { get; set; }
+
     [ObservableProperty]
     public partial string AppThemeText { get; set; }
 
