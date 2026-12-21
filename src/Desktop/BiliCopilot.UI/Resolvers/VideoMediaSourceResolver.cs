@@ -21,7 +21,12 @@ namespace BiliCopilot.UI.Resolvers;
 
 internal sealed partial class VideoMediaSourceResolver(IPlayerService playerService, IBiliCookiesResolver cookiesResolver, ILogger<VideoMediaSourceResolver> logger) : MediaSourceResolverBase
 {
-    private const int UnlockBudgetSeconds = 8;
+    // 解锁允许尝试时间：要覆盖 资料/nav 读取 + 登记 + 主站请求(14s 超时) + 备用回退(14s 超时) + 多档 ladder.
+    // 原来是 8s，经常在 mxd 第一次超时之后就到期、把拿到的解锁结果整个丢掉；放宽到 30s 不阻塞失败路径以外的画面.
+    private const int UnlockBudgetSeconds = 30;
+
+    /// <summary>节点优选 + 地址验活（拿到解锁结果之后）单独一份预算，不和请求阶段共用.</summary>
+    private const int UnlockProbeBudgetSeconds = 15;
 
     private MediaSnapshot _snapshot;
     private string? _stagedVideoUrl;
@@ -703,7 +708,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     // 探测/验活单独一份预算：解锁结果已经拿到，不能再被上一步用剩的预算连带丢掉
                     // （mxd 请求+登记花掉 7 秒、输在节点探测那 1 秒时，解锁成功却整份被丢弃）.
                     using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mediaToken);
-                    probeCts.CancelAfter(TimeSpan.FromSeconds(UnlockBudgetSeconds));
+                    probeCts.CancelAfter(TimeSpan.FromSeconds(UnlockProbeBudgetSeconds));
                     var probeToken = probeCts.Token;
                     logger.LogInformation("AOT-TRACE unlock-continuation resumed tid={Tid}", Environment.CurrentManagedThreadId);
 
@@ -807,7 +812,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
                 {
-                    // 节点探测超出 8 秒预算：丢掉解锁结果，重置已写入的状态，继续普通源.
+                    // 节点探测超出探测预算：丢掉解锁结果，重置已写入的状态，继续普通源.
                     unlockBudgetExpired = true;
                     _unlockedQuality = 0;
                     _unlockedWidth = 0;
@@ -817,7 +822,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     LastUnlockedQuality = 0;
                     LastUnlockSummary = "否（解锁节点探测超时，已改用常规地址）";
                     LastUnlockDiagnostic = "budget-expired-probe";
-                    logger.LogWarning("画质解锁：节点探测超出 {Budget}s 预算，改用普通播放地址", UnlockBudgetSeconds);
+                    logger.LogWarning("画质解锁：节点探测超出 {Budget}s 预算，改用普通播放地址", UnlockProbeBudgetSeconds);
                 }
             }
 

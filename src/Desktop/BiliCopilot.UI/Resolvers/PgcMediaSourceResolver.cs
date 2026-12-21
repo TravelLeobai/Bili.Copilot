@@ -20,7 +20,8 @@ namespace BiliCopilot.UI.Resolvers;
 
 internal sealed partial class PgcMediaSourceResolver(IPlayerService playerService, IBiliCookiesResolver cookiesResolver, ILogger<PgcMediaSourceResolver> logger) : MediaSourceResolverBase
 {
-    private const int UnlockBudgetSeconds = 8;
+    // 与点播一致：放宽到 30s，覆盖 mxd 14s 超时 + 备用回退 + 多档尝试，避免解锁结果被预算截断丢弃.
+    private const int UnlockBudgetSeconds = 30;
 
     private MediaSnapshot _snapshot;
     private string? _stagedVideoUrl;
