@@ -1731,3 +1731,14 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - `bili-kernel-rs/src/core/http.rs` 共享 reqwest Client 增加 `.local_address(0.0.0.0)`，强制 IPv4 出站（本机 B 站域名 IPv6 不稳定；与 curl -4 验证一致）。Rust 单测 47 passed。
 - 基准复测（网络抖动大，仅作参考）：hot_search p50=266.7ms/p95=1178.2ms（前次 95.1/439.2，明显受时段网络波动影响）；search_video p50=572.0ms/p95=1627.7ms；video_info p50=274.3ms/p95=276.3ms（P95 较前次 299.7ms 更平稳）。
 - 待验证：IPv6-only 网络环境不适用（当前默认强制 IPv4）；如需要可后续做成配置项。
+
+
+### 真机验收记录（2026-12-22 05:24，安装版 2.3.13.0）
+
+- UIA 操作搜索页输入“原神”并切换排序下拉（默认排序 → 下一项“播放最多”），应用日志依次出现：
+  - `Kernel 路由：search_suggest → rust（10 条）`
+  - `Kernel 路由：search_video(first) → rust（20 条，next=2）`
+  - `Kernel 路由：search_video(page=1,sort=1) → rust（20 条，next=2）`
+  验证了 `SearchBoxViewModel` 联想词、`SearchPageViewModel` 首屏、`VideoSearchSectionDetailViewModel` 排序/翻页三条生产调用链都已由 Rust 内核承担，且 C# 排序枚举到 Rust sort 的映射（Play→1）生效。
+- 此前同机验证：`Kernel 路由：my_profile → rust（mid=177800289）`。
+- 未在真机触发的：翻页 `page>=2`（需滚动加载，仅 Rust probe 直接验证过 page=2）、视频详情（尚未接入）。
