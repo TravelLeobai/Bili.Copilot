@@ -1744,3 +1744,18 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 未在真机触发的：翻页 `page>=2`（需滚动加载，仅 Rust probe 直接验证过 page=2）、视频详情（尚未接入）。
 
 - 播放回归（2026-12-22 05:25，2.3.13.0）：BILICOPILOT_OPEN_BV=BV1pAyczKEz7 启动直进播放器，日志 播放器就绪（gen=1）→ 首帧就绪（elapsed=13766ms），播放链路未被内核改动影响；测试后已清理用户环境变量。
+
+
+### 视频详情等价性调查（2026-12-22 05:50，决定暂不切 Rust 默认）
+
+反编译原版 `Richasy.BiliKernel.Services.Media.Core.PlayerClient` 确认 REST 路径 `GetVideoPageDetailWithRestAsync`：
+1. `GET /x/web-interface/view/detail?aid=` 一次取回 View / Card / Tags / Related，再 `ToVideoPlayerView(progress, operation)`；
+2. `GET /x/player/wbi/v2?aid=&cid=`（需要 WBI 签名 + Cookie + RID）取 `PlayerProgress`；
+3. `GET /x/web-interface/archive/relation?aid=`（Cookie）取 `VideoOperationInformation`（点赞/投币/收藏/关注）。
+另外 `View` 里的 `rights` 字段用于 `InteractiveVideoSnapshot` 等，extension data 里写 `Description` 等。
+
+Rust fork 当前已有等价数据源但不是同一个复合接口：
+- 已有：view（含 pages/ugc_season/dimension）、tags、related、card、video relation（like/coin/fav/follow）、search 等；
+- 缺：`view/detail` 复合端点、`x/player/wbi/v2` 观看进度、`archive/relation` 点赞/投币/收藏状态（`get_video_relation` 使用 has/like + coins + favoured + relation 四个请求，语义等价但字段来源不同）、`rights.is_stein_gate` / InteractiveVideoSnapshot、`VideoEpisode → VideoInformation` 的完整映射。
+
+风险：若用现有 Rust 分散接口拼 `VideoPlayerView`，需要 5~6 个 HTTP 请求（可并发），相比原版 1 个 view/detail + 1 个 progress（+1 个 relation）有明显请求数与延迟增加，且 `InteractiveVideoSnapshot` / extension data 未完全等价；为防止功能/性能倒退，`GetVideoPageDetailAsync` 继续走原版 BiliKernel，待 Rust 补 `view/detail` 等价复合接口或等价字段完全对齐后再切换。
