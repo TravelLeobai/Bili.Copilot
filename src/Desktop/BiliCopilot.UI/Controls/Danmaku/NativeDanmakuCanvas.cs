@@ -197,6 +197,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private float _outlineSize = 1.5f;
     private double _variationWeight;
     private double _variationWidth;
+    private int _staticWeight;
     private Color _borderColor = Colors.Gray;
     private bool _paused;
 
@@ -522,6 +523,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             _isBold = style.IsBold;
             _borderColor = borderColor;
+        }
+    }
+
+    /// <summary>静态字体选定的字重（0 = 自动）；变化时已栅格化的文字纹理作废.</summary>
+    public void SetStaticWeight(int weight)
+    {
+        lock (_gate)
+        {
+            if (_staticWeight != weight)
+            {
+                ReleaseSpritesLocked();
+                _staticWeight = weight;
+            }
         }
     }
 
@@ -1151,6 +1165,10 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 _fontFamily,
                 DanmakuTextMeasurer.ResolveMergeFontWeight(bold, liveCount))
             : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
+        if (_staticWeight > 0)
+        {
+            fontWeight = new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp(_staticWeight, 1, 999) };
+        }
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
         var drawText = item.ShowMergeBadge && item.MergeTotalCount > 1
             ? $"{item.Text} \u00D7{liveCount}"

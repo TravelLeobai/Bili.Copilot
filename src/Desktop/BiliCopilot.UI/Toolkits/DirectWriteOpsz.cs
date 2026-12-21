@@ -55,6 +55,59 @@ internal static class DirectWriteOpsz
     public static bool HasWeightAxis(string? family)
         => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WeightAxisTag).HasValue;
 
+    private static readonly ConcurrentDictionary<string, int[]> AvailableWeightCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>字族实际安装的静态字重（升序去重）；查不到返回空数组.</summary>
+    public static int[] GetAvailableWeights(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family))
+        {
+            return [];
+        }
+
+        return AvailableWeightCache.GetOrAdd(family.Trim(), static name => QueryAvailableWeights(name));
+    }
+
+    private static int[] QueryAvailableWeights(string family)
+    {
+        try
+        {
+            var factory = Factory.Value;
+            if (factory is null)
+            {
+                return [];
+            }
+
+            factory.GetSystemFontCollection(out var collection, false);
+            var familyCount = collection.GetFontFamilyCount();
+            for (uint i = 0; i < familyCount; i++)
+            {
+                collection.GetFontFamily(i, out var fontFamily);
+                fontFamily.GetFamilyNames(out var names);
+                if (!MatchesFamily(names, family))
+                {
+                    continue;
+                }
+
+                var set = new SortedSet<int>();
+                var count = fontFamily.GetFontCount();
+                for (uint j = 0; j < count; j++)
+                {
+                    fontFamily.GetFont(j, out var font);
+                    set.Add((int)font.GetWeight());
+                }
+
+                return [.. set];
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "字重：枚举字族可用静态字重失败（{Family}）", family);
+        }
+
+        return [];
+    }
+
     /// <summary>wght 轴范围；没有返回 null.</summary>
     public static OpticalAxisRange? GetWeightAxisRange(string? family)
         => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WeightAxisTag);

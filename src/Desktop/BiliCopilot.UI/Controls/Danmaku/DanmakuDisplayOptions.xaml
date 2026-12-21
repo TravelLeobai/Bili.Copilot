@@ -84,6 +84,13 @@
                 StepFrequency="1"
                 Value="{x:Bind ViewModel.DanmakuVariationWidth, Mode=TwoWay}" />
         </StackPanel>
+        <ComboBox
+            x:Name="DanmakuStaticWeightComboBox"
+            HorizontalAlignment="Stretch"
+            Header="静态字重（字体内含字重）"
+            ItemsSource="{x:Bind ViewModel.DanmakuStaticWeightOptions, Mode=OneWay}"
+            SelectionChanged="OnDanmakuStaticWeightChanged"
+            Visibility="{x:Bind ViewModel.DanmakuHasStaticWeightVariants, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
         <StackPanel Spacing="8">
             <TextBlock HorizontalAlignment="Left" Text="{ext:Locale Name=EnabledDanmakuMode}" />
             <Grid

@@ -98,6 +98,22 @@ public sealed partial class DanmakuRenderViewModel
     [ObservableProperty]
     public partial double DanmakuWidthAxisMax { get; set; }
 
+    /// <summary>当前弹幕字体是静态字体且有多档字重（决定是否显示静态字重下拉）.</summary>
+    [ObservableProperty]
+    public partial bool DanmakuHasStaticWeightVariants { get; set; }
+
+    /// <summary>静态字重下拉项文本（如 "400 · Regular"）.</summary>
+    [ObservableProperty]
+    public partial List<string> DanmakuStaticWeightOptions { get; set; } = [];
+
+    /// <summary>静态字重下拉当前选中项下标.</summary>
+    [ObservableProperty]
+    public partial int DanmakuStaticWeightIndex { get; set; }
+
+    /// <summary>弹幕静态字体选中的字重值（0=自动）.</summary>
+    [ObservableProperty]
+    public partial int DanmakuStaticWeight { get; set; }
+
     [ObservableProperty]
     public partial string? DanmakuPoolName { get; set; }
 

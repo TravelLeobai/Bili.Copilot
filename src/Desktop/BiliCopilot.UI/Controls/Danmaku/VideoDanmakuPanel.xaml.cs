@@ -793,6 +793,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             ViewModel.OutlineSize,
             Colors.Gray);
         _nativeCanvas?.SetVariation(ViewModel.DanmakuVariationWeight, ViewModel.DanmakuVariationWidth);
+        _nativeCanvas?.SetStaticWeight(ViewModel.DanmakuStaticWeight);
 
         if (_danmakuRenderer != null)
         {
@@ -1544,6 +1545,11 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                         style.FontFamily,
                         DanmakuTextMeasurer.ResolveMergeFontWeight(bold, mergeCount))
                     : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
+                var staticWeight = ViewModel.DanmakuStaticWeight;
+                if (staticWeight > 0)
+                {
+                    fontWeight = new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp(staticWeight, 1, 999) };
+                }
                 var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
                 var key = (fontSize, fontWeight.Weight);
                 if (!formats.TryGetValue(key, out var format))

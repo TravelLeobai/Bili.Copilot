@@ -20,7 +20,7 @@
         </Grid.RowDefinitions>
         <RichTextBlock
             x:Name="RichBlock"
-            FontFamily="{x:Bind FontFamily, Mode=OneWay}"
+            FontFamily="{ThemeResource ContentControlThemeFontFamily}"
             FontSize="{x:Bind FontSize, Mode=OneWay}"
             FontWeight="{x:Bind FontWeight, Mode=OneWay}"
             Foreground="{x:Bind Foreground, Mode=OneWay}"

@@ -35,6 +35,14 @@ public sealed partial class DanmakuDisplayOptions : DanmakuControlBase
         }
     }
 
+    private void OnDanmakuStaticWeightChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ViewModel is not null && DanmakuStaticWeightComboBox.SelectedIndex >= 0)
+        {
+            ViewModel.DanmakuStaticWeightIndex = DanmakuStaticWeightComboBox.SelectedIndex;
+        }
+    }
+
     private void OnDanmakuFontChanged(object sender, SelectionChangedEventArgs e)
     {
         var item = DanmakuFontComboBox.SelectedItem as SystemFont;

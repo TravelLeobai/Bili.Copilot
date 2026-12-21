@@ -70,6 +70,9 @@ public enum SettingNames
 
     /// <summary>弹幕可变字宽（wdth 轴值，0=不使用）.</summary>
     DanmakuVariationWidth,
+
+    /// <summary>弹幕静态字体的字重选择（字重值；0=自动）.</summary>
+    DanmakuStaticWeight,
     DanmakuColor,
     AutoPlayNextRecommendVideo,
     AutoPlayNext,

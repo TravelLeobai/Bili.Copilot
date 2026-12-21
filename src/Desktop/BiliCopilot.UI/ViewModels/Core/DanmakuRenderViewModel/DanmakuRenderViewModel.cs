@@ -140,6 +140,7 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuSimilarSameType = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, true);
         DanmakuVariationWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWeight, 0d);
         DanmakuVariationWidth = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWidth, 0d);
+        DanmakuStaticWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuStaticWeight, 0);
         RefreshVariationAxes();
         IsDanmakuLimit = true;
         ResetStyle();
@@ -223,6 +224,8 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
     partial void OnDanmakuMaxVisibleDensityChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, value);
 
+    private int[] _staticWeights = [];
+
     private void RefreshVariationAxes()
     {
         var weightRange = BiliCopilot.UI.Toolkits.DirectWriteOpsz.GetWeightAxisRange(DanmakuFontFamily);
@@ -246,10 +249,67 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         {
             DanmakuVariationWidth = 0d;
         }
+
+        // 静态字体（没有 wght 轴）且内含多档字重：允许用户在可选字重里挑一个.
+        var weights = BiliCopilot.UI.Toolkits.DirectWriteOpsz.GetAvailableWeights(DanmakuFontFamily);
+        _staticWeights = weights;
+        DanmakuHasStaticWeightVariants = !weightRange.HasValue && weights.Length > 1;
+        DanmakuStaticWeightOptions = [.. weights.Select(WeightLabel)];
+        if (DanmakuHasStaticWeightVariants)
+        {
+            var index = Array.IndexOf(weights, DanmakuStaticWeight);
+            if (index < 0)
+            {
+                index = Array.IndexOf(weights, 400);
+            }
+
+            if (index < 0)
+            {
+                index = 0;
+            }
+
+            DanmakuStaticWeightIndex = index;
+            DanmakuStaticWeight = weights[index];
+            SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuStaticWeight, DanmakuStaticWeight);
+        }
+        else
+        {
+            DanmakuStaticWeightIndex = -1;
+            DanmakuStaticWeight = 0;
+            SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuStaticWeight, 0);
+        }
+    }
+
+    private static string WeightLabel(int weight)
+    {
+        var name = weight switch
+        {
+            100 => "Thin",
+            200 => "ExtraLight",
+            300 => "Light",
+            350 => "SemiLight",
+            400 => "Regular",
+            500 => "Medium",
+            600 => "SemiBold",
+            700 => "Bold",
+            800 => "ExtraBold",
+            900 => "Black",
+            _ => "Weight",
+        };
+        return $"{weight} · {name}";
     }
 
     partial void OnDanmakuVariationWeightChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuVariationWeight, value);
+
+    partial void OnDanmakuStaticWeightIndexChanged(int value)
+    {
+        if (value >= 0 && value < _staticWeights.Length)
+        {
+            DanmakuStaticWeight = _staticWeights[value];
+            SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuStaticWeight, DanmakuStaticWeight);
+        }
+    }
 
     partial void OnDanmakuVariationWidthChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuVariationWidth, value);
