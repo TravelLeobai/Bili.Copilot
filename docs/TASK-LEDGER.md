@@ -1694,3 +1694,18 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 发布记录：2.3.10.0（1acc9e4）、2.3.11.0（5d02af9）、2.3.12.0（b7cb612）；后续增量提交待最终 08:00 build 重新打包。
 - build-release.ps1 修复：payload 收集 6d 前删旧 dll，避免 sync-worktree-assets 带进 bin 的旧 bilicopilot_native.dll 被 6a 抢先；worktree 与主检出路径长度导致 DLL 体积差异时，用 `-NativeArtifact` + 更新主检出 native-build.json 指纹通过校验。
 - 仍待办：视频详情等价字段（tags/点赞投币收藏状态/关注关系/进度/seasons/互动弹幕）与 `GetVideoPageDetailAsync` 接线；评论/动态/收藏/历史/稍后再看/关系/番剧/直播/消息仍原版（阶段 C）；代理/IPv4、CancellationToken 传递与 FFI 生命周期细节（阶段 B 余项）；`bili-kernel-rs` 真实搜索翻页/排序抽检；其余依赖清理；最终压测与性能数据（P50/P95/FFI 次数/内存）。
+
+
+### Rust 内核 FFI 真实网络基准（2026-12-22 05:05，未登录 Cookie，7 次采样，wall time 含网络 + 解析 + JSON 拷贝）
+
+`cargo run --release --example kernel_bench`（`src/Native/BiliCopilot.Native/examples/kernel_bench.rs`）：
+
+| 接口 | n | P50 | P95 | min | max | 平均返回 JSON |
+|---|---|---|---|---|---|---|
+| hot_search(limit=10) | 7 | 92.4 ms | 252.5 ms | 83.6 ms | 252.5 ms | 978 B |
+| search_video(page1..3, 综合) | 7 | 871.7 ms | 1823.2 ms | 799.7 ms | 1823.2 ms | 10.5 KB |
+| video_info(BV1pAyczKEz7) | 7 | 283.2 ms | 291.1 ms | 280.5 ms | 291.1 ms | 998 B |
+
+- 口径说明：以上是真实网络 wall time（网络延迟占绝大部分，未单独拆分 DNS/TLS/服务端耗时与本地反序列化耗时）；FFI 侧只多一次 UTF-8 指针拷贝（JSON 约 1~10 KB）与 CString 释放，开销相对网络可忽略；C# 侧另有一次 JsonDocument 解析。
+- 环境：本机未登录 Cookie、IPv4 直连（curl -4 可用）、同一进程持久 Tokio Runtime（2 worker）、共享 reqwest Client 连接池。
+- 未测项：P50/P95 的登录态耗时可复测；托管内存分配、FFI 调用次数计数、CPU/线程/私有内存、冷启动与包体影响待最终发布时用 dotnet-counters/dotnet-trace 补测。
