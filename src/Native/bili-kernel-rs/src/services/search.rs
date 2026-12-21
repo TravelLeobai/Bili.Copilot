@@ -14,6 +14,17 @@ use crate::models::common::BiliDataResponse;
 use crate::models::search::{HotSearchData, SearchPartitionData, SearchSortType, SearchVideo};
 use crate::models::user::NavData;
 
+/// 进程级 WBI key 缓存（按 Cookie 区分）：避免每次搜索都先请求 nav 拉 wbi_img。
+static WBI_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String, String)>>> =
+    std::sync::OnceLock::new();
+
+fn wbi_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, String, String)>> {
+    WBI_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// WBI key 缓存有效期（B 站 mixin key 定期轮换，30 分钟后重新拉取；签名失败时也会强制刷新）。
+const WBI_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 /// 搜索服务。
 #[derive(Clone)]
 pub struct SearchService {
@@ -151,15 +162,24 @@ impl SearchService {
         Ok(out)
     }
 
-    /// 确保 mixin key 已初始化（首次调用时从 nav 接口获取）。
+    /// 确保 mixin key 已初始化（优先命中进程级缓存，未命中或过期才请求 nav）。
     async fn ensure_wbi(&mut self) -> KernelResult<()> {
         if self.authenticator.mixin_key().is_some() {
             return Ok(());
         }
+        let cache_key = self.client.cookie_key();
+        if let Ok(guard) = wbi_cache().lock() {
+            if let Some((at, img, sub)) = guard.get(&cache_key) {
+                if at.elapsed() < WBI_CACHE_TTL {
+                    self.authenticator.init_wbi_from_urls(img, sub);
+                    return Ok(());
+                }
+            }
+        }
         self.refresh_wbi().await
     }
 
-    /// 强制从 nav 接口重新拉取 wbi_img 并刷新 mixin key。
+    /// 强制从 nav 接口重新拉取 wbi_img 并刷新 mixin key（同时更新进程级缓存）。
     async fn refresh_wbi(&mut self) -> KernelResult<()> {
         let resp: BiliDataResponse<NavData> =
             self.client.get_json_raw(apis::passport::WEB_NAV).await?;
@@ -171,6 +191,12 @@ impl SearchService {
         }
         self.authenticator
             .init_wbi_from_urls(&wbi.img_url, &wbi.sub_url);
+        if let Ok(mut guard) = wbi_cache().lock() {
+            guard.insert(
+                self.client.cookie_key(),
+                (std::time::Instant::now(), wbi.img_url, wbi.sub_url),
+            );
+        }
         Ok(())
     }
 }

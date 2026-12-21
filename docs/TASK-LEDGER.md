@@ -1709,3 +1709,10 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 口径说明：以上是真实网络 wall time（网络延迟占绝大部分，未单独拆分 DNS/TLS/服务端耗时与本地反序列化耗时）；FFI 侧只多一次 UTF-8 指针拷贝（JSON 约 1~10 KB）与 CString 释放，开销相对网络可忽略；C# 侧另有一次 JsonDocument 解析。
 - 环境：本机未登录 Cookie、IPv4 直连（curl -4 可用）、同一进程持久 Tokio Runtime（2 worker）、共享 reqwest Client 连接池。
 - 未测项：P50/P95 的登录态耗时可复测；托管内存分配、FFI 调用次数计数、CPU/线程/私有内存、冷启动与包体影响待最终发布时用 dotnet-counters/dotnet-trace 补测。
+
+
+### 搜索性能优化：进程级 WBI key 缓存（2026-12-22 05:10）
+
+- 问题：`SearchService` 每次新建都会先请求 nav 取 `wbi_img`（额外一次网络 RTT），搜索 P50 871.7ms。
+- 改动：`SearchService` 增加进程级 WBI key 缓存（按 Cookie 键、TTL 30 分钟；签名失效 `-403/-352` 时仍强制刷新并更新缓存），`BiliHttpClient` 增加 `cookie_key()`。`Wbi cache：搜索 P50 872ms → 604ms`，Rust 单测 47 passed。
+- 基准复测（同环境，7 次）：hot_search p50=95.1ms / p95=439.2ms；search_video p50=603.5ms / p95=1875.5ms；video_info p50=295.5ms / p95=299.7ms。

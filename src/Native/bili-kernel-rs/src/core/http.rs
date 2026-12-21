@@ -72,6 +72,14 @@ impl BiliHttpClient {
         }
     }
 
+    /// 返回当前 Cookie 值的副本，用作进程级缓存（如 WBI keys）的键。
+    pub fn cookie_key(&self) -> String {
+        match &self.cookie {
+            Some(v) => v.to_str().unwrap_or_default().to_string(),
+            None => String::new(),
+        }
+    }
+
     /// 使用自定义 Cookie 字符串创建客户端。
     ///
     /// Cookie 不是固定在 reqwest Client 的默认头里，而是在本实例每次请求时
