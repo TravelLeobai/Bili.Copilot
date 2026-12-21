@@ -1724,3 +1724,10 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 验证：`Get-AppxPackage Richasy.BiliCopilot.Dev` Version=2.3.13.0，InstallLocation=`dist\b5eaed5e92e4\msix\layout`；启动后进程 PID 57024 路径指向新布局；日志 `Kernel 路由：my_profile → rust（mid=177800289）`。
 - 运行期指标（启动 25s 后首屏）：WorkingSet 404.4 MB / Private 485.3 MB / Threads 113 / Handles 4806（含 WinUI + Win2D + mpv 预载等，未与旧版对比）。
 - 包内容抽检：payload 中 BiliKernel Resolvers 仅剩 `WinUIQRCode.dll`。
+
+
+### 阶段 B：Rust HTTP 强制 IPv4（2026-12-22 05:30）
+
+- `bili-kernel-rs/src/core/http.rs` 共享 reqwest Client 增加 `.local_address(0.0.0.0)`，强制 IPv4 出站（本机 B 站域名 IPv6 不稳定；与 curl -4 验证一致）。Rust 单测 47 passed。
+- 基准复测（网络抖动大，仅作参考）：hot_search p50=266.7ms/p95=1178.2ms（前次 95.1/439.2，明显受时段网络波动影响）；search_video p50=572.0ms/p95=1627.7ms；video_info p50=274.3ms/p95=276.3ms（P95 较前次 299.7ms 更平稳）。
+- 待验证：IPv6-only 网络环境不适用（当前默认强制 IPv4）；如需要可后续做成配置项。
