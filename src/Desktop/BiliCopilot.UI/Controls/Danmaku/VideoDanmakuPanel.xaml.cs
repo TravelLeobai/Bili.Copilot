@@ -792,6 +792,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             ViewModel.IsDanmakuBold,
             ViewModel.OutlineSize,
             Colors.Gray);
+        _nativeCanvas?.SetVariation(ViewModel.DanmakuVariationWeight, ViewModel.DanmakuVariationWidth);
 
         if (_danmakuRenderer != null)
         {
@@ -1547,7 +1548,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 var key = (fontSize, fontWeight.Weight);
                 if (!formats.TryGetValue(key, out var format))
                 {
-                    format = DanmakuTextMeasurer.CreateTextFormat(style, fontSize, fontWeight);
+                    format = DanmakuTextMeasurer.CreateTextFormat(
+                        style,
+                        fontSize,
+                        fontWeight,
+                        ViewModel.DanmakuVariationWeight,
+                        ViewModel.DanmakuVariationWidth);
                     formats[key] = format;
                 }
 

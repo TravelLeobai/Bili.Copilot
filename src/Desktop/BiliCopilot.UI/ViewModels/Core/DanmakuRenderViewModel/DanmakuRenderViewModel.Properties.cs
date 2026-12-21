@@ -70,6 +70,34 @@ public sealed partial class DanmakuRenderViewModel
     [ObservableProperty]
     public partial bool DanmakuSimilarSameType { get; set; }
 
+    /// <summary>弹幕可变字重（wght 轴值，0=自动）.</summary>
+    [ObservableProperty]
+    public partial double DanmakuVariationWeight { get; set; }
+
+    /// <summary>弹幕可变字宽（wdth 轴值，0=不使用）.</summary>
+    [ObservableProperty]
+    public partial double DanmakuVariationWidth { get; set; }
+
+    /// <summary>当前弹幕字体是否带可变 wght 轴.</summary>
+    [ObservableProperty]
+    public partial bool DanmakuHasWeightAxis { get; set; }
+
+    /// <summary>当前弹幕字体是否带可变 wdth 轴.</summary>
+    [ObservableProperty]
+    public partial bool DanmakuHasWidthAxis { get; set; }
+
+    [ObservableProperty]
+    public partial double DanmakuWeightAxisMin { get; set; }
+
+    [ObservableProperty]
+    public partial double DanmakuWeightAxisMax { get; set; }
+
+    [ObservableProperty]
+    public partial double DanmakuWidthAxisMin { get; set; }
+
+    [ObservableProperty]
+    public partial double DanmakuWidthAxisMax { get; set; }
+
     [ObservableProperty]
     public partial string? DanmakuPoolName { get; set; }
 

@@ -176,7 +176,12 @@ internal static class DanmakuTextMeasurer
     /// <summary>
     /// 建 <see cref="CanvasTextFormat"/>（指定字重，供 pakku 合并弹幕微调字重使用）.
     /// </summary>
-    public static CanvasTextFormat CreateTextFormat(DanmakuTextStyle style, float fontSize, Windows.UI.Text.FontWeight fontWeight)
+    public static CanvasTextFormat CreateTextFormat(
+        DanmakuTextStyle style,
+        float fontSize,
+        Windows.UI.Text.FontWeight fontWeight,
+        double variationWeight = 0d,
+        double variationWidth = 0d)
     {
         var format = new CanvasTextFormat
         {
@@ -191,11 +196,18 @@ internal static class DanmakuTextMeasurer
         };
 
         // 优先用 IDWriteTextFormat3::SetFontAxisValues 写 wght + opsz 轴（可变字体直接按轴调字重与光学尺寸）.
+        var effectiveWeight = variationWeight > 0d && double.IsFinite(variationWeight)
+            ? (int)Math.Round(variationWeight)
+            : fontWeight.Weight;
+        var widthValue = variationWidth > 0d && double.IsFinite(variationWidth)
+            ? (float)variationWidth
+            : 0f;
         var axesApplied = BiliCopilot.UI.Toolkits.DirectWriteOpsz.TryApplyFontAxes(
             format,
             style.FontFamily,
             fontSize,
-            fontWeight.Weight);
+            effectiveWeight,
+            widthValue);
 
         // 没有任何可写轴（静态字体）或写轴失败：退回命名实例选面（Segoe UI Variable Small/Text/Display），
         // 字重由 FontWeight 属性在静态字重里挑最近的一档.

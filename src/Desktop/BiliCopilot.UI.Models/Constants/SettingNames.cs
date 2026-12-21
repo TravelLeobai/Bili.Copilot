@@ -64,6 +64,12 @@ public enum SettingNames
         DanmakuMergeBadge,
         DanmakuMaxVisibleDensity,
         DanmakuSimilarSameType,
+
+    /// <summary>弹幕可变字重（wght 轴值，0=跟随默认字重/合并档位）.</summary>
+    DanmakuVariationWeight,
+
+    /// <summary>弹幕可变字宽（wdth 轴值，0=不使用）.</summary>
+    DanmakuVariationWidth,
     DanmakuColor,
     AutoPlayNextRecommendVideo,
     AutoPlayNext,

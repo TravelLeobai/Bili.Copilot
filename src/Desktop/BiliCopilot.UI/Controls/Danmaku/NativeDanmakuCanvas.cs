@@ -195,6 +195,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private string _fontFamily = "Microsoft YaHei UI";
     private bool _isBold;
     private float _outlineSize = 1.5f;
+    private double _variationWeight;
+    private double _variationWidth;
     private Color _borderColor = Colors.Gray;
     private bool _paused;
 
@@ -520,6 +522,22 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             _isBold = style.IsBold;
             _borderColor = borderColor;
+        }
+    }
+
+    /// <summary>
+    /// 可变字体的 wght / wdth 连续轴值（0 = 不覆盖默认）；变化时已栅格化的文字纹理作废.
+    /// </summary>
+    public void SetVariation(double weight, double width)
+    {
+        lock (_gate)
+        {
+            if (Math.Abs(_variationWeight - weight) > 1e-4 || Math.Abs(_variationWidth - width) > 1e-4)
+            {
+                ReleaseSpritesLocked();
+                _variationWeight = weight;
+                _variationWidth = width;
+            }
         }
     }
 
@@ -1186,7 +1204,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             if (!_rasterCache.TryGetValue(key, out var raster))
             {
                 // t208：文本样式化/测量只做一次 —— 结果缓存成小位图；超容量档页被回收后重建 sprite 只 blit.
-                format = DanmakuTextMeasurer.CreateTextFormat(style, size, fontWeight);
+                format = DanmakuTextMeasurer.CreateTextFormat(style, size, fontWeight, _variationWeight, _variationWidth);
 
                 // requestedWidth/Height 用 0（NoWrap + requestedWidth 0 是 Win2D 官方口径的测量写法）：
                 // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。

@@ -22,6 +22,8 @@ internal static class DirectWriteOpsz
 
     private const uint WeightAxisTag = (uint)DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WEIGHT;
 
+    private const uint WidthAxisTag = (uint)DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WIDTH;
+
     private static readonly Lazy<IDWriteFactory?> Factory = new(CreateFactory);
 
     private static readonly ConcurrentDictionary<(string Family, uint Tag), OpticalAxisRange?> AxisRangeCache = new();
@@ -52,6 +54,14 @@ internal static class DirectWriteOpsz
     /// <summary>字族是否带可变的 wght 轴（可变字体）.</summary>
     public static bool HasWeightAxis(string? family)
         => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WeightAxisTag).HasValue;
+
+    /// <summary>wght 轴范围；没有返回 null.</summary>
+    public static OpticalAxisRange? GetWeightAxisRange(string? family)
+        => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WeightAxisTag);
+
+    /// <summary>wdth 轴范围；没有返回 null.</summary>
+    public static OpticalAxisRange? GetWidthAxisRange(string? family)
+        => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WidthAxisTag);
 
     private static unsafe OpticalAxisRange? QueryAxisRange(string family, uint axisTag)
     {
@@ -164,12 +174,12 @@ internal static class DirectWriteOpsz
     /// wght 取当前字重值 clamp 到该字族 wght 轴范围；opsz 按字号换算 clamp 到 opsz 轴范围.
     /// 两个轴都没有 / 取不到底层对象 / 写入失败时返回 false，调用方回退到固定字重与命名实例.
     /// </summary>
-    public static unsafe bool TryApplyFontAxes(CanvasTextFormat format, string family, float fontSizeDip, int weight)
+    public static unsafe bool TryApplyFontAxes(CanvasTextFormat format, string family, float fontSizeDip, int weight, float widthValue = 0f)
     {
         try
         {
             var baseFamily = OpticalSizeFont.ResolveBaseFamily(family);
-            var values = stackalloc DWRITE_FONT_AXIS_VALUE[2];
+            var values = stackalloc DWRITE_FONT_AXIS_VALUE[3];
             var count = 0u;
 
             var wghtRange = GetAxisRange(baseFamily, WeightAxisTag);
@@ -180,6 +190,16 @@ internal static class DirectWriteOpsz
                 {
                     axisTag = DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WEIGHT,
                     value = wght,
+                };
+            }
+
+            var wdthRange = widthValue > 0f ? GetAxisRange(baseFamily, WidthAxisTag) : null;
+            if (wdthRange.HasValue)
+            {
+                values[count++] = new DWRITE_FONT_AXIS_VALUE
+                {
+                    axisTag = DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WIDTH,
+                    value = Math.Clamp(widthValue, wdthRange.Value.Min, wdthRange.Value.Max),
                 };
             }
 

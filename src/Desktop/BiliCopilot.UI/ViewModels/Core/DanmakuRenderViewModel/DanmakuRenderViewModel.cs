@@ -138,6 +138,9 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuMergeBadge = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMergeBadge, true);
         DanmakuMaxVisibleDensity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, 0d);
         DanmakuSimilarSameType = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, true);
+        DanmakuVariationWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWeight, 0d);
+        DanmakuVariationWidth = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWidth, 0d);
+        RefreshVariationAxes();
         IsDanmakuLimit = true;
         ResetStyle();
     }
@@ -191,7 +194,10 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuSpeed, value);
 
     partial void OnDanmakuFontFamilyChanged(string value)
-        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuFontFamily, value);
+    {
+        SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuFontFamily, value);
+        RefreshVariationAxes();
+    }
 
     partial void OnIsTopEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.IsTopDanmakuEnabled, value);
@@ -216,6 +222,37 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
 
     partial void OnDanmakuMaxVisibleDensityChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, value);
+
+    private void RefreshVariationAxes()
+    {
+        var weightRange = BiliCopilot.UI.Toolkits.DirectWriteOpsz.GetWeightAxisRange(DanmakuFontFamily);
+        DanmakuHasWeightAxis = weightRange.HasValue;
+        DanmakuWeightAxisMin = weightRange?.Min ?? 100d;
+        DanmakuWeightAxisMax = weightRange?.Max ?? 900d;
+        if (weightRange.HasValue && (DanmakuVariationWeight <= 0d || DanmakuVariationWeight < weightRange.Value.Min || DanmakuVariationWeight > weightRange.Value.Max))
+        {
+            DanmakuVariationWeight = Math.Clamp(weightRange.Value.Default, weightRange.Value.Min, weightRange.Value.Max);
+        }
+
+        var widthRange = BiliCopilot.UI.Toolkits.DirectWriteOpsz.GetWidthAxisRange(DanmakuFontFamily);
+        DanmakuHasWidthAxis = widthRange.HasValue;
+        DanmakuWidthAxisMin = widthRange?.Min ?? 50d;
+        DanmakuWidthAxisMax = widthRange?.Max ?? 200d;
+        if (widthRange.HasValue && (DanmakuVariationWidth <= 0d || DanmakuVariationWidth < widthRange.Value.Min || DanmakuVariationWidth > widthRange.Value.Max))
+        {
+            DanmakuVariationWidth = Math.Clamp(widthRange.Value.Default, widthRange.Value.Min, widthRange.Value.Max);
+        }
+        else if (!widthRange.HasValue)
+        {
+            DanmakuVariationWidth = 0d;
+        }
+    }
+
+    partial void OnDanmakuVariationWeightChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuVariationWeight, value);
+
+    partial void OnDanmakuVariationWidthChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuVariationWidth, value);
 
     partial void OnDanmakuSimilarSameTypeChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, value);
