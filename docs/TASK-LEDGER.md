@@ -1774,3 +1774,11 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 
 - `MediaPreResolver` 预取改为 Rust 优先：`RustKernelBridge.TryGetVideoParts`（只调 `view/detail` 取分 P，不查进度/操作；`VideoDetailMapper.MapParts` 复用映射），失败回退原版 `GetVideoPageDetailAsync`；日志 `Kernel 路由：video_detail(prefetch) → rust|legacy`。
 - 发布 2.3.17.0（`dist\eb4de20b81f4\msix\layout`，提交 eb4de20）：`BILICOPILOT_OPEN_BV=BV1pAyczKEz7` 启动 → `Kernel 路由：video_detail → rust（aid=117772113747358）` → `播放器就绪（gen=1）` → `首帧就绪 elapsed=11802ms`。预取路由在 CLI 直进播放器场景未触发（需卡片 hover/点击预取），仅完成编译与回退保护，未做真机触发验证。
+
+
+### 最终收尾发布 2.3.18.0（2026-12-22 07:27，HEAD 3b98bf0）
+
+- `build-release.ps1 -NativeArtifact` → `dist\3b98bf052dbe`（payload 683 文件 / 657.5 MB，0 警告）→ `make-msix.ps1 -NewVersion 2.3.18.0` → `Add-AppxPackage -Register ... -ForceApplicationShutdown`。
+- 验证：`Get-AppxPackage Richasy.BiliCopilot.Dev` Version=2.3.18.0，InstallLocation=`dist\3b98bf052dbe\msix\layout`；启动进程 PID 53664 路径指向新布局；`BILICOPILOT_OPEN_BV=BV1pAyczKEz7` 日志：`Kernel 路由：my_profile → rust（mid=177800289）`、`Kernel 路由：video_detail → rust（aid=117772113747358）`、`播放器就绪（gen=1）`、`首帧就绪 elapsed=12931ms`；测试后已清理用户环境变量。
+- 本轮三层内核迁移最终覆盖：热搜、搜索联想词、视频搜索（首屏/翻页/排序）、当前用户资料、视频详情（主路径 + 预取路径）均 Rust 优先、失败回退原版；阶段 D 移除 WinUICookies/WinUIToken 两个包；HTTP/WBI/IPv4/连接池/错误分类基础设施修复；视频详情 tags/relation/related/user_card/ugc_season/progress 数据源齐备；Rust 单测 57 passed；Console 测试 Danmaku（5 PASS）/CommentPoll（85）/MpvCacheOptions（15）/Moment/Notify/CredentialStore/LiveParser/Diagnostics exit=0。
+- 剩余未完成：阶段 C 其它域（评论/动态/收藏/历史/稍后再看/关系/番剧/直播/消息/文章）仍走原版 Richasy.BiliKernel；阶段 D 其余包（Authorizers.TV、Resolvers.WinUIQRCode、Services.*）仍被引用；预取路径日志未做真机触发（CLI 直进播放器不触发）；搜索 page>=2 仅 Rust probe 验证。
