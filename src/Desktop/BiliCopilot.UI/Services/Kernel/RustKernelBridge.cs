@@ -32,6 +32,12 @@ internal static partial class RustKernelBridge
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_suggest")]
     private static partial IntPtr SearchSuggestNative(IntPtr cookieUtf8, IntPtr termUtf8);
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_tags")]
+    private static partial IntPtr VideoTagsNative(IntPtr cookieUtf8, IntPtr bvidUtf8);
+
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_relation")]
+    private static partial IntPtr VideoRelationNative(IntPtr cookieUtf8, IntPtr bvidUtf8, long aid, long ownerMid);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_free")]
     private static partial void FreeNative(IntPtr ptr);
 
@@ -47,6 +53,115 @@ internal static partial class RustKernelBridge
             catch
             {
                 return false;
+            }
+        }
+    }
+
+    /// <summary>视频标签（Rust 内核，只读公开接口）；失败返回 false，调用方回退原版.</summary>
+    public static bool TryGetVideoTags(string cookie, string bvid, out List<string> tags, out string error)
+    {
+        var list = new List<string>();
+        error = string.Empty;
+        var ok = TryCallJson(cookie, bvid, 0, 0, (c, t, a1, a2) => VideoTagsNative(c, t), doc =>
+        {
+            foreach (var el in doc.RootElement.GetProperty("data").EnumerateArray())
+            {
+                if (el.ValueKind == JsonValueKind.String)
+                {
+                    var tag = el.GetString();
+                    if (!string.IsNullOrWhiteSpace(tag))
+                    {
+                        list.Add(tag);
+                    }
+                }
+            }
+
+            return true;
+        }, out error);
+        tags = list;
+        return ok;
+    }
+
+    /// <summary>当前用户对视频的点赞/投币/收藏/关注状态（Rust 内核）；未登录/失败返回 false，调用方回退原版.</summary>
+    public static bool TryGetVideoRelation(
+        string cookie,
+        string bvid,
+        long aid,
+        long ownerMid,
+        out (bool Liked, bool Coined, bool Favorited, bool Followed) relation,
+        out string error)
+    {
+        relation = default;
+        error = string.Empty;
+        (bool, bool, bool, bool) result = default;
+        var ok = TryCallJson(cookie, bvid, aid, ownerMid, VideoRelationNative, doc =>
+        {
+            var data = doc.RootElement.GetProperty("data");
+            result = (
+                data.TryGetProperty("liked", out var l) && l.GetBoolean(),
+                data.TryGetProperty("coined", out var c) && c.GetBoolean(),
+                data.TryGetProperty("favorited", out var f) && f.GetBoolean(),
+                data.TryGetProperty("followed", out var fo) && fo.GetBoolean());
+            return true;
+        }, out error);
+        relation = result;
+        return ok;
+    }
+
+    private static bool TryCallJson(
+        string cookie,
+        string text,
+        long arg1,
+        long arg2,
+        Func<IntPtr, IntPtr, long, long, IntPtr> call,
+        Func<JsonDocument, bool> consume,
+        out string error)
+    {
+        error = string.Empty;
+        IntPtr result = IntPtr.Zero;
+        IntPtr cookiePtr = IntPtr.Zero;
+        IntPtr textPtr = IntPtr.Zero;
+        try
+        {
+            cookiePtr = Marshal.StringToCoTaskMemUTF8(cookie ?? string.Empty);
+            textPtr = Marshal.StringToCoTaskMemUTF8(text ?? string.Empty);
+            result = call(cookiePtr, textPtr, arg1, arg2);
+            if (result == IntPtr.Zero)
+            {
+                error = "rust returned null";
+                return false;
+            }
+
+            var json = Marshal.PtrToStringUTF8(result) ?? string.Empty;
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+            {
+                error = doc.RootElement.TryGetProperty("error", out var e) ? e.GetString() ?? "rust kernel error" : "rust kernel error";
+                return false;
+            }
+
+            return consume(doc);
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name + ": " + ex.Message;
+            return false;
+        }
+        finally
+        {
+            if (result != IntPtr.Zero)
+            {
+                FreeNative(result);
+            }
+
+            if (textPtr != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(textPtr);
+            }
+
+            if (cookiePtr != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(cookiePtr);
             }
         }
     }

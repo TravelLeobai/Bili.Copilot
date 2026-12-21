@@ -239,6 +239,60 @@ fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
     })
 }
 
+/// 视频标签列表（只读，公开接口）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_tags(cookie: *const c_char, bvid: *const c_char) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let bvid = unsafe { cstr(bvid) }.to_string();
+        if bvid.trim().is_empty() {
+            return err_json("empty bvid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_tags(&bvid)).await
+        });
+        match outcome {
+            Ok(Ok(tags)) => ok_json(json!(tags)),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 当前用户对视频的点赞/投币/收藏/关注状态（只读；未登录返回错误，不伪造 false）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_relation(
+    cookie: *const c_char,
+    bvid: *const c_char,
+    aid: i64,
+    owner_mid: i64,
+) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let bvid = unsafe { cstr(bvid) }.to_string();
+        if bvid.trim().is_empty() && aid <= 0 {
+            return err_json("empty bvid and aid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_relation(&bvid, aid, owner_mid)).await
+        });
+        match outcome {
+            Ok(Ok(rel)) => ok_json(json!({
+                "liked": rel.liked,
+                "coined": rel.coined,
+                "favorited": rel.favorited,
+                "followed": rel.followed,
+            })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
 /// 当前登录用户资料（myinfo：mid/name/face/sign/vip/level/hardcore）.
 #[no_mangle]
 pub extern "C" fn bilicopilot_kernel_my_profile(cookie: *const c_char) -> *mut c_char {
