@@ -516,3 +516,42 @@ Task<UserDetailProfile> GetMyProfileAsync(CancellationToken ct = default);
 - **原版实现细节**（如标题去标签、`level_info` 解析、gRPC 搜索端点、MyInfo 端点）来自对应 NuGet DLL 内的字符串与 SourceGeneration 类型名，未反编译 IL；如要与原版逐字节对齐，建议后续用 ILSpy 复核 `SearchService` / `MyProfileService` 两个类。
 - **未做**：未 build、未运行应用、未做真实网络请求验证（Rust 内核的字段行为以 `RS/models/*.rs` 源码与单元测试为准）；未修改任何源码/依赖/配置。文档本身是唯一写入文件。
 - **行号**：对应扫描时 HEAD `5d02af9`；后续有人改动相关 ViewModel 时需重新定位（方法名/签名不变）。
+
+
+---
+
+## 迁移现状更新（2026-12-22 05:40）
+
+> 本文档前面部分是 04:00 阶段扫描时的原始映射；以下记录之后已实际落地的接线与仍阻塞项。
+
+### 已接入三层路由（Rust 优先 → 失败回退原版，均有诊断日志）
+| 业务 | 接线点 | C ABI / Rust | 真机验证 |
+|---|---|---|---|
+| 热搜榜 | `SearchBoxViewModel.LoadHotSearchAsync` | `bilicopilot_kernel_hot_search` / `services::search::get_hot_search` | probe + 构建 |
+| 视频搜索首屏 | `SearchPageViewModel.SearchAsync` | `bilicopilot_kernel_search_video`（C# `TrySearchVideo` 映射 title 去 em、pic https、时长解析、社区数） | 真机日志 `search_video(first) → rust（20 条，next=2）` |
+| 视频搜索翻页/排序 | `VideoSearchSectionDetailViewModel.LoadItemsAsync` | 同上；sort 映射 Default=0/Play=1/Danmaku=2/Newest=3 | 真机日志 `search_video(page=1,sort=1) → rust`；probe 验证 page=2 与 sort=2/3 |
+| 搜索联想词 | `SearchBoxViewModel.ReloadSuggestionsAsync` | `bilicopilot_kernel_search_suggest` / `SearchService::get_suggest`（s.search.bilibili.com，去 em） | 真机日志 `search_suggest → rust（10 条）` |
+| 当前用户资料 | `AccountViewModel.InitializeAsync` | `bilicopilot_kernel_my_profile` / `UserService::get_nav`（myinfo 纯 Cookie -400 已弃用；补 NavData.level_info） | 真机日志 `my_profile → rust（mid=177800289）` |
+
+### Rust 侧已具备但尚未接业务调用链
+- `bilicopilot_kernel_video_info` / `bilicopilot_kernel_video_info_by_aid`：已含 `pages[]`（cid/page/part/duration）与 `dimension`。
+- `bilicopilot_kernel_video_tags` / `bilicopilot_kernel_video_relation`：tags 公开接口；点赞/投币/收藏/关注状态（未登录 -101 返回 Err，不伪造 false）。C# 桥 `TryGetVideoTags` / `TryGetVideoRelation` 已备好。
+- 基础设施：共享 reqwest Client（连接池、Cookie 按请求、强制 IPv4）、进程级 WBI key 缓存（按 Cookie、TTL 30min、-403/-352 强制刷新）、WBI 原始参数签名、错误分类。
+
+### 视频详情（`GetVideoPageDetailAsync`）仍阻塞的原因（维持原版，未切换）
+`VideoPlayerView` 需要的字段比现有 Rust view 多：
+- `OwnerCommunity`（含 UserRelationStatus、粉丝/关注数等，需要额外用户资料/关系接口）
+- `Operation`（点赞/投币/收藏/关注状态，Rust `get_video_relation` 已能取，但需映射验证）
+- `Progress`（观看进度，来自历史/进度接口而非 view）
+- `Seasons`（ugc_season 解析 + 集映射）
+- `Recommends`（相关推荐接口）
+- `Tags`（已具备）、`AspectRatio`（可由 dimension 提供）
+- 以及 `VideoExtensionDataId.Description` 等 extension data、`IsInteractiveVideo` / `InteractiveVideoSnapshot`
+调用点 `VideoConnectorViewModel.LoadItemDetailAsync` 与 `MediaPreResolver.cs` 依赖这些字段做侧栏区块、进度、AI 注入与预取；字段不全会造成功能倒退，故未接。
+
+### 阶段 D 已做 / 未做
+- 已移除：`Richasy.BiliKernel.Resolvers.WinUICookies`、`WinUIToken`（含中央 PackageVersion），Abstractions 统一 `0.0.2-preview2`；payload 已不含对应 dll。
+- 未移除：`Authorizers.TV`、`Resolvers.WinUIQRCode`、`Services.{Article,Comment,Media,Moment,Search,User}`（仍有调用点）。
+
+### 阶段 C 状态
+评论、动态、收藏、历史、稍后再看、关注/粉丝、番剧/影视、直播、消息、文章等仍走原版 Richasy.BiliKernel，等待 Rust fork 补对应 service（当前 fork 覆盖 auth/search/user/video/download，及新增 video tags/relation/suggest）。
