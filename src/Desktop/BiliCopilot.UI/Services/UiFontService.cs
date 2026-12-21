@@ -34,6 +34,11 @@ internal static class UiFontService
     {
         latin = Normalize(latin, DefaultLatinFamily);
         chinese = Normalize(chinese, DefaultChineseFamily);
+
+        // 用户选了某字族的一档光学命名实例（Text/Display/Micro/Small）也归一到基础字族，
+        // 让 XAML/DirectWrite 按各处字号自动匹配 opsz.
+        latin = OpticalSizeFont.ResolveBaseFamily(latin);
+        chinese = OpticalSizeFont.ResolveBaseFamily(chinese);
         return string.Equals(latin, chinese, StringComparison.OrdinalIgnoreCase)
             ? latin
             : $"{latin}, {chinese}";

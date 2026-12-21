@@ -70,9 +70,12 @@ internal static class OpticalSizeFont
     /// </summary>
     public static string ResolveFamily(string? family, double fontSize)
     {
-        if (!IsDefaultLatin(family))
+        var baseFamily = ResolveBaseFamily(family);
+        if (!string.Equals(baseFamily, DefaultLatinFamily, StringComparison.OrdinalIgnoreCase))
         {
-            return string.IsNullOrWhiteSpace(family) ? DefaultLatinFamily : family!;
+            // 其它字族（含带 opsz 轴的中文字族）返回基名：由 DirectWrite 轴写入或系统自动光学尺寸按字号适配，
+            // 不再把用户选中的某一档光学命名实例（Text/Display/Micro/Small）在所有字号上锁死.
+            return baseFamily;
         }
 
         if (!double.IsFinite(fontSize) || fontSize <= 0)
@@ -85,9 +88,57 @@ internal static class OpticalSizeFont
             : TextFamily;
     }
 
-    /// <summary>把默认拉丁字族/空值归一成可以带 opsz 轴的基名（"Segoe UI Variable"），其它字族原样返回.</summary>
+    /// <summary>光学标注后缀（字族名末尾的命名实例档位词）.</summary>
+    private static readonly string[] OpticalInstanceSuffixes = ["Display", "Text", "Micro", "Small"];
+
+    /// <summary>
+    /// 把默认拉丁字族/空值归一成可以带 opsz 轴的基名（"Segoe UI Variable"）；
+    /// 如果用户选的是某字族的一档光学命名实例（如 "Segoe UI Variable Display"、"xxx Text"、
+    /// "xxx Micro"、"xxx Small"），且去掉后缀后的基础字族实测带 opsz 轴，则返回基础字族，
+    /// 让各场景按字号重新适配光学尺寸；其余字族原样返回.
+    /// </summary>
     public static string ResolveBaseFamily(string? family)
-        => IsDefaultLatin(family) ? DefaultLatinFamily : family!.Trim();
+    {
+        if (IsDefaultLatin(family))
+        {
+            return DefaultLatinFamily;
+        }
+
+        var name = family!.Trim();
+        foreach (var suffix in OpticalInstanceSuffixes)
+        {
+            if (name.Length <= suffix.Length + 1 || !name.EndsWith(" " + suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var candidate = name[..^(suffix.Length + 1)].Trim();
+            if (candidate.Length > 0
+                && DirectWriteOpsz.GetOpticalAxisRange(candidate).HasValue)
+            {
+                return candidate;
+            }
+        }
+
+        return name;
+    }
+
+    /// <summary>字体链（"Segoe UI Variable, Microsoft YaHei UI"）逐段把光学命名实例归一成基础字族，空段丢弃.</summary>
+    public static string ResolveBaseFamilyChain(string? familyList)
+    {
+        if (string.IsNullOrWhiteSpace(familyList))
+        {
+            return ResolveBaseFamily(familyList);
+        }
+
+        var parts = familyList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0)
+        {
+            return ResolveBaseFamily(familyList);
+        }
+
+        return string.Join(", ", parts.Select(ResolveBaseFamily));
+    }
 
     /// <summary>字体链（如 "Segoe UI Variable, vivo Sans SC VF"）逐段按字号选面，空段丢弃.</summary>
     public static string ResolveFamilyChain(string? familyList, double fontSize)
