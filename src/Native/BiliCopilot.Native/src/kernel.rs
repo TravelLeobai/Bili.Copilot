@@ -233,6 +233,7 @@ fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
         "title": season.title,
         "cover": season.cover,
         "sections": season.sections.iter().map(|sec| json!({
+            "id": sec.id,
             "title": sec.title,
             "episodes": sec.episodes.iter().map(|ep| json!({
                 "aid": ep.aid, "bvid": ep.bvid, "cid": ep.cid,
@@ -317,6 +318,93 @@ pub extern "C" fn bilicopilot_kernel_user_card(cookie: *const c_char, mid: i64) 
                 "fans": card.fans,
                 "attention": card.attention,
             })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 视频详情聚合（view/detail：View/Card/Tags/Related/rights）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_detail_composite(cookie: *const c_char, aid: i64) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        if aid <= 0 {
+            return err_json("invalid aid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_detail_composite(aid)).await
+        });
+        match outcome {
+            Ok(Ok(c)) => ok_json(json!({
+                "view": video_info_json(&c.view),
+                "cid": c.cid,
+                "owner_mid": c.owner_mid,
+                "owner_following": c.owner_following,
+                "tags": c.tags.iter().map(|t| json!({"tag_id": t.tag_id, "tag_name": t.tag_name})).collect::<Vec<_>>(),
+                "related": c.related.iter().map(video_info_json).collect::<Vec<_>>(),
+                "is_stein_gate": c.is_stein_gate,
+            })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 当前用户对视频的操作状态（archive/relation）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_operation(cookie: *const c_char, aid: i64) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        if aid <= 0 {
+            return err_json("invalid aid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_operation(aid)).await
+        });
+        match outcome {
+            Ok(Ok(rel)) => ok_json(json!({
+                "liked": rel.liked,
+                "coined": rel.coined,
+                "favorited": rel.favorited,
+                "followed": rel.followed,
+            })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 视频观看进度（player/wbi/v2，WBI 签名）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_progress(cookie: *const c_char, aid: i64, cid: i64) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        if aid <= 0 || cid <= 0 {
+            return err_json("invalid aid/cid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_progress(aid, cid)).await
+        });
+        match outcome {
+            Ok(Ok(p)) => {
+                let status = match p.status {
+                    bili_kernel::models::video::VideoProgressStatus::NotStarted => "not_started",
+                    bili_kernel::models::video::VideoProgressStatus::Finished => "finished",
+                    bili_kernel::models::video::VideoProgressStatus::InProgress => "in_progress",
+                };
+                ok_json(json!({
+                    "progress_ms": p.progress_ms,
+                    "cid": p.cid,
+                    "status": status,
+                }))
+            }
             Ok(Err(e)) => err_json(e.to_string()),
             Err(_) => err_json("timeout"),
         }

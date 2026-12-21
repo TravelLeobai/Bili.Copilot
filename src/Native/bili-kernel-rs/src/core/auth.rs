@@ -7,7 +7,28 @@
 //!
 //! 以及 CSRF token 提取。
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use crate::apis;
+use crate::core::http::BiliHttpClient;
 use crate::error::{KernelError, KernelResult};
+use crate::models::common::BiliDataResponse;
+use crate::models::user::NavData;
+
+/// 进程级 WBI key 缓存（按 Cookie 区分）：避免每次 WBI 请求都先拉 nav。
+///
+/// 值是 `(写入时间, img_url, sub_url)`；缓存的是原始 url 而不是 mixin key，
+/// 命中时重新走 [`BiliAuthenticator::init_wbi_from_urls`] 得到同样的 mixin key。
+static WBI_KEY_CACHE: OnceLock<Mutex<HashMap<String, (Instant, String, String)>>> = OnceLock::new();
+
+/// WBI key 缓存有效期（mix key 会轮换，30 分钟后重新拉取）。
+const WBI_KEY_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+
+fn wbi_key_cache() -> &'static Mutex<HashMap<String, (Instant, String, String)>> {
+    WBI_KEY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// App 端 AppKey（iOS）。
 pub const APP_KEY: &str = "27eb53fc9058f8c3";
@@ -89,6 +110,46 @@ impl BiliAuthenticator {
         }
         self.init_wbi_from_urls(img_url, sub_url);
         Ok(())
+    }
+
+    /// 为某个 [`BiliHttpClient`] 获取可用的 WBI 认证器。
+    ///
+    /// 优先命中按 Cookie 区分的进程级缓存（30 分钟有效），未命中或过期时请求
+    /// `nav` 接口拉取 `wbi_img` 并写入缓存。与 `SearchService` 使用同一套
+    /// 「nav → wbi_img → mixin key」思路，但缓存独立（搜索服务不在此次改动范围）。
+    pub async fn for_client(client: &BiliHttpClient) -> KernelResult<Self> {
+        let cache_key = client.cookie_key();
+        if let Ok(guard) = wbi_key_cache().lock() {
+            if let Some((at, img, sub)) = guard.get(&cache_key) {
+                if at.elapsed() < WBI_KEY_CACHE_TTL {
+                    let mut auth = BiliAuthenticator::new();
+                    auth.init_wbi_from_urls(img, sub);
+                    return Ok(auth);
+                }
+            }
+        }
+        Self::refresh_for_client(client).await
+    }
+
+    /// 强制请求 `nav` 重新拉取 `wbi_img`，刷新当前客户端的 mixin key 并更新缓存。
+    pub async fn refresh_for_client(client: &BiliHttpClient) -> KernelResult<Self> {
+        let resp: BiliDataResponse<NavData> =
+            client.get_json_raw(apis::passport::WEB_NAV).await?;
+        let wbi = resp.data.wbi_img;
+        if wbi.img_url.is_empty() || wbi.sub_url.is_empty() {
+            return Err(KernelError::Unknown(
+                "nav 响应中缺少 wbi_img 数据，无法初始化 WBI 签名".to_string(),
+            ));
+        }
+        let mut auth = BiliAuthenticator::new();
+        auth.init_wbi_from_urls(&wbi.img_url, &wbi.sub_url);
+        if let Ok(mut guard) = wbi_key_cache().lock() {
+            guard.insert(
+                client.cookie_key(),
+                (Instant::now(), wbi.img_url, wbi.sub_url),
+            );
+        }
+        Ok(auth)
     }
 
     /// 计算 APP 签名（md5(sort(params) + secret)）。

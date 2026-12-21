@@ -4,6 +4,7 @@
 use std::ffi::{CStr, CString};
 
 use bilicopilot_native::kernel::{
+    bilicopilot_kernel_video_detail_composite, bilicopilot_kernel_video_operation, bilicopilot_kernel_video_progress,
     bilicopilot_kernel_user_card, bilicopilot_kernel_video_related,
     bilicopilot_kernel_search_suggest,
     bilicopilot_kernel_free, bilicopilot_kernel_hot_search, bilicopilot_kernel_ping,
@@ -58,6 +59,18 @@ fn main() {
     let p = bilicopilot_kernel_video_related(cookie.as_ptr(), bvid2.as_ptr());
     let pr = unsafe { take(p) };
     println!("video_related: {}", pr.chars().take(260).collect::<String>());
+    // 视频详情聚合 / 操作 / 进度
+    let aid = 117772113747358i64;
+    let p = bilicopilot_kernel_video_detail_composite(cookie.as_ptr(), aid);
+    let pd = unsafe { take(p) };
+    println!("video_detail_composite: {}", pd.chars().take(220).collect::<String>());
+    let p = bilicopilot_kernel_video_operation(cookie.as_ptr(), aid);
+    let po = unsafe { take(p) };
+    println!("video_operation: {}", po.chars().take(160).collect::<String>());
+    let p = bilicopilot_kernel_video_progress(cookie.as_ptr(), aid, 279786);
+    let pp = unsafe { take(p) };
+    println!("video_progress: {}", pp.chars().take(160).collect::<String>());
+
     let mid = 2i64;
     let p = bilicopilot_kernel_user_card(cookie.as_ptr(), mid);
     let pc = unsafe { take(p) };

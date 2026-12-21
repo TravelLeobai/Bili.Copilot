@@ -98,11 +98,14 @@ pub struct VideoInfo {
 
 /// bilibili `/x/web-interface/view` 接口的原始响应结构。
 /// 只声明我们需要的字段，其余忽略。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct VideoViewData {
     /// aid。
     #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub aid: i64,
+    /// 默认选中分 P 的 cid（view 接口顶层 `cid`，原版 `VideoPageVideo.cid`）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub cid: i64,
     /// bvid。
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bvid: String,
@@ -142,6 +145,20 @@ pub struct VideoViewData {
     /// UGC 合集（非合集视频为 null/缺失）。
     #[serde(default)]
     pub ugc_season: Option<UgcSeason>,
+    /// 版权/权限标记（原版 `VideoPageVideo.Rights`；缺失或为 null 时按默认值处理）。
+    #[serde(default)]
+    pub rights: Option<VideoRights>,
+}
+
+/// 视频权限标记（view 接口的 `data.rights`）。
+///
+/// 原版（`VideoPageVideo.Rights`）只用到 `is_stein_gate`（互动视频/互动节点标记），
+/// 取值 `0`/`1`，这里宽松接受数字、布尔与字符串。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoRights {
+    /// 是否为互动视频/互动关卡（1 表示是）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub is_stein_gate: i64,
 }
 
 /// 视频统计信息。
@@ -197,6 +214,9 @@ pub struct UgcSeason {
 /// 合集分组（`ugc_season.sections[]`）。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct UgcSection {
+    /// 分组 id（实测为数字；对照原版 `VideoSeason` 的 Id）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub id: i64,
     /// 分组标题（如“正片”）。
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub title: String,
@@ -459,15 +479,237 @@ pub struct VideoStatusResponse<T> {
     pub data: Option<T>,
 }
 
-/// 视频标签（`/x/tag/archive/tags` 的数组元素，只取用到的字段）。
+/// 视频标签（`/x/tag/archive/tags` 与 `/x/web-interface/view/detail` 的 `Tags[]` 元素）。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct VideoTag {
     /// 标签 id。
     #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub tag_id: i64,
     /// 标签名称。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub tag_name: String,
+}
+
+/// 视频详情聚合接口的 UP 主卡片（`data.Card`，原版 `VideoPageAuthor`）。
+///
+/// 实测结构：`{ card: { mid: "122541", name, face, fans, attention, ... },
+/// following: false, archive_count, article_count, follower, like_num }`。
+/// `card.mid` 在实测响应里是**字符串**，由 [`UserCard`] 的 `deserialize_i64ish` 兼容。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoPageAuthor {
+    /// 当前登录用户是否关注了该 UP 主（未登录时为 false）。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub following: bool,
+    /// UP 主用户卡片（含 `mid`，可能缺失/为 null）。
+    #[serde(default)]
+    pub card: Option<UserCard>,
+    /// UP 主粉丝数（与 `card.fans` 同值）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub follower: i64,
+    /// UP 主投稿数。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub archive_count: i64,
+    /// UP 主获赞数。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub like_num: i64,
+}
+
+/// `/x/web-interface/view/detail` 的 `data`（原版 `VideoPageResponse`）。
+///
+/// 实测顶层键为 PascalCase：`View` / `Card` / `Tags` / `Related`；其余字段忽略。
+/// 所有字段都允许缺失、为 null 或类型变化，按默认值处理。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoDetailData {
+    /// 视频本体（原版 `VideoPageVideo`）。
+    #[serde(default, rename = "View")]
+    pub view: VideoViewData,
+    /// UP 主卡片与关注状态（原版 `VideoPageAuthor`）。
+    #[serde(default, rename = "Card")]
+    pub card: Option<VideoPageAuthor>,
+    /// 标签列表（原版 `IList<VideoPageTag>`）。
+    #[serde(
+        default,
+        rename = "Tags",
+        deserialize_with = "deserialize_null_default"
+    )]
+    pub tags: Vec<VideoTag>,
+    /// 相关推荐（原版 `IList<VideoPageRelated>`，与 `archive/related` 条目同构）。
+    #[serde(
+        default,
+        rename = "Related",
+        deserialize_with = "deserialize_null_default"
+    )]
+    pub related: Vec<RelatedVideoData>,
+}
+
+/// 视频详情聚合结果（`get_video_detail_composite` 的返回值）。
+///
+/// 字段来源：
+/// - `view`：`data.View` → [`VideoInfo`]（含 `pages` / `ugc_season` / `dimension` / `tname`）
+/// - `cid`：`data.View.cid`（默认选中分 P 的 cid）
+/// - `owner_mid`：`data.Card.card.mid`（缺失时回退 `data.View.owner.mid`）
+/// - `owner_following`：`data.Card.following`
+/// - `tags`：`data.Tags[]`（保留顺序与 `tag_id == 0` 的 BGM 标签，与接口一致）
+/// - `related`：`data.Related[]` → [`VideoInfo`]（与 `get_video_related` 同一映射）
+/// - `is_stein_gate`：`data.View.rights.is_stein_gate == 1`
+#[derive(Debug, Clone, Default)]
+pub struct VideoDetailComposite {
+    /// 视频本体信息。
+    pub view: VideoInfo,
+    /// 默认选中分 P 的 cid（`data.View.cid`）。
+    pub cid: i64,
+    /// UP 主 mid（`data.Card.card.mid`，缺失时回退 `view.publisher_mid`）。
+    pub owner_mid: i64,
+    /// 当前登录用户是否关注该 UP 主（`data.Card.following`）。
+    pub owner_following: bool,
+    /// 标签列表（`data.Tags[]`）。
+    pub tags: Vec<VideoTag>,
+    /// 相关推荐（`data.Related[]`）。
+    pub related: Vec<VideoInfo>,
+    /// 是否为互动视频/互动关卡（`data.View.rights.is_stein_gate == 1`）。
+    pub is_stein_gate: bool,
+}
+
+impl From<VideoDetailData> for VideoDetailComposite {
+    fn from(data: VideoDetailData) -> Self {
+        let is_stein_gate = data
+            .view
+            .rights
+            .as_ref()
+            .map(|r| r.is_stein_gate == 1)
+            .unwrap_or(false);
+        let cid = data.view.cid;
+        let card = data.card.unwrap_or_default();
+        let card_mid = card.card.as_ref().map(|c| c.mid).unwrap_or(0);
+        let view = VideoInfo::from(data.view);
+        let owner_mid = if card_mid > 0 {
+            card_mid
+        } else {
+            view.publisher_mid
+        };
+        VideoDetailComposite {
+            view,
+            cid,
+            owner_mid,
+            owner_following: card.following,
+            tags: data.tags,
+            related: data.related.into_iter().map(VideoInfo::from).collect(),
+            is_stein_gate,
+        }
+    }
+}
+
+/// 当前用户对视频的操作状态（`/x/web-interface/archive/relation` 的 `data`）。
+///
+/// 原版（`ArchiveRelationResponse`）字段名：`attention`（关注 UP 主）、
+/// `favorite`（收藏）、`season_fav`（收藏合集/番剧）、`like`（点赞）、
+/// `dislike`（点踩）、`coin`（投币数）。实测未登录返回 `code=-101`。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ArchiveRelationData {
+    /// 是否关注了 UP 主。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub attention: bool,
+    /// 是否已收藏。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub favorite: bool,
+    /// 是否收藏了合集/番剧（本内核暂未使用）。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub season_fav: bool,
+    /// 是否已点赞。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub like: bool,
+    /// 是否已点踩（本内核暂未使用）。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub dislike: bool,
+    /// 已投币数（0–2）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub coin: i64,
+}
+
+impl ArchiveRelationData {
+    /// 映射为统一的 [`VideoRelation`] 快照。
+    pub fn to_relation(&self) -> VideoRelation {
+        VideoRelation {
+            liked: self.like,
+            coined: self.coin > 0,
+            favorited: self.favorite,
+            followed: self.attention,
+        }
+    }
+}
+
+/// 播放器信息（`/x/player/wbi/v2` 的 `data`，原版 `PlayerWbiResponse`）。
+///
+/// 实测顶层字段：`aid` / `bvid` / `cid` / `is_owner` / `last_play_time` /
+/// `last_play_cid` / `online_count` 等。`last_play_time` 为毫秒数，
+/// `0` 表示未开始观看，`-1` 表示已看完；未登录时两者均为 `0`。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PlayerWbiData {
+    /// 视频 aid。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub aid: i64,
+    /// 视频 bvid。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub bvid: String,
+    /// 当前分 P 的 cid。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub cid: i64,
+    /// 当前用户是否为 UP 主本人。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub is_owner: bool,
+    /// 上次观看位置（毫秒；0 未开始，-1 已看完）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub last_play_time: i64,
+    /// 上次观看的分 P cid。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub last_play_cid: i64,
+    /// 同时在线人数（本内核暂未使用）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub online_count: i64,
+}
+
+/// 观看进度状态（对标原版 `PlayerProgressStatus`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VideoProgressStatus {
+    /// 未开始观看（`last_play_time == 0`）。
+    #[default]
+    NotStarted,
+    /// 已看完（`last_play_time == -1`）。
+    Finished,
+    /// 观看中（其他取值）。
+    InProgress,
+}
+
+/// 视频观看进度（对标原版 `PlayerProgress`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VideoProgress {
+    /// 观看位置（毫秒）。仅在 [`VideoProgressStatus::InProgress`] 时为
+    /// `last_play_time`，未开始/已看完统一为 `0`（与原版映射一致）。
+    pub progress_ms: i64,
+    /// 上次观看的分 P cid（`last_play_cid`）。
+    pub cid: i64,
+    /// 进度状态。
+    pub status: VideoProgressStatus,
+}
+
+impl From<PlayerWbiData> for VideoProgress {
+    fn from(data: PlayerWbiData) -> Self {
+        let status = match data.last_play_time {
+            0 => VideoProgressStatus::NotStarted,
+            -1 => VideoProgressStatus::Finished,
+            _ => VideoProgressStatus::InProgress,
+        };
+        let progress_ms = if status == VideoProgressStatus::InProgress {
+            data.last_play_time
+        } else {
+            0
+        };
+        VideoProgress {
+            progress_ms,
+            cid: data.last_play_cid,
+            status,
+        }
+    }
 }
 
 /// 点赞状态（`/x/web-interface/archive/has/like` 的 `data`）。
@@ -1030,4 +1272,263 @@ mod tests {
         assert_eq!(card.attention, 0);
     }
 
+    #[test]
+    fn test_video_detail_composite_deserialize() {
+        // 真实 view/detail 响应形状（字段有删减，Tags/Related 取自实测）
+        let json = r#"{
+            "code": 0,
+            "message": "OK",
+            "data": {
+                "View": {
+                    "aid": 170001,
+                    "bvid": "BV17x411w7KC",
+                    "cid": 279786,
+                    "title": "测试视频",
+                    "pic": "http://i0.hdslb.com/bfs/archive/test.jpg",
+                    "desc": "简介",
+                    "duration": 120,
+                    "pubdate": 1320850533,
+                    "videos": 10,
+                    "tname": "MV",
+                    "stat": {"view": 1000, "like": 100, "coin": 50, "favorite": 30, "danmaku": 20, "reply": 10, "share": 5},
+                    "owner": {"mid": 122541, "name": "UP", "face": "https://i0.hdslb.com/face.jpg"},
+                    "pages": [{"cid": 279786, "page": 1, "part": "P1", "duration": 120}],
+                    "dimension": {"width": 1920, "height": 1080, "rotate": 0},
+                    "ugc_season": null,
+                    "rights": {"bp": 0, "is_stein_gate": 1}
+                },
+                "Card": {
+                    "card": {"mid": "122541", "name": "UP", "face": "https://i0.hdslb.com/face.jpg", "fans": 10, "attention": 2},
+                    "following": true,
+                    "follower": 10,
+                    "archive_count": 5,
+                    "like_num": 3
+                },
+                "Tags": [
+                    {"tag_id": 0, "tag_name": "发现《Hop》", "music_id": "MA1", "tag_type": "bgm"},
+                    {"tag_id": 117552, "tag_name": "保加利亚妖王"}
+                ],
+                "Related": [{
+                    "aid": 377772958,
+                    "bvid": "BV15f4y1A7Hi",
+                    "title": "相关视频",
+                    "pic": "http://i0.hdslb.com/bfs/archive/rel.jpg",
+                    "desc": "rel desc",
+                    "duration": 220,
+                    "pubdate": 1630694500,
+                    "videos": 1,
+                    "tname": "MV",
+                    "stat": {"view": 8765541, "like": 111242},
+                    "owner": {"mid": 2, "name": "REL UP", "face": "f"},
+                    "dimension": {"width": 1920, "height": 1080, "rotate": 0}
+                }]
+            }
+        }"#;
+        let resp: VideoStatusResponse<VideoDetailData> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.code, 0);
+        let c = Comp::from(resp.data.unwrap());
+        assert_eq!(c.view.identifier.aid, 170001);
+        assert_eq!(c.view.identifier.bvid, "BV17x411w7KC");
+        assert_eq!(c.view.title, "测试视频");
+        assert_eq!(c.view.publisher_mid, 122541);
+        assert_eq!(c.view.publisher_name, "UP");
+        assert_eq!(c.view.tname, "MV");
+        assert_eq!(c.view.community.play, 1000);
+        assert_eq!(c.view.parts, 10);
+        assert_eq!(c.view.pages.len(), 1);
+        assert_eq!(c.view.pages[0].cid, 279786);
+        assert_eq!(c.view.dimension.as_ref().unwrap().width, 1920);
+        assert_eq!(c.cid, 279786);
+        // card.mid 是字符串，应转成 122541；following 来自 Card 顶层
+        assert_eq!(c.owner_mid, 122541);
+        assert!(c.owner_following);
+        assert_eq!(c.tags.len(), 2);
+        assert_eq!(c.tags[0].tag_id, 0);
+        assert_eq!(c.tags[0].tag_name, "发现《Hop》");
+        assert_eq!(c.tags[1].tag_id, 117552);
+        assert_eq!(c.related.len(), 1);
+        assert_eq!(c.related[0].identifier.aid, 377772958);
+        assert_eq!(c.related[0].identifier.bvid, "BV15f4y1A7Hi");
+        assert_eq!(c.related[0].publisher_name, "REL UP");
+        assert_eq!(c.related[0].community.play, 8765541);
+        assert!(c.is_stein_gate);
+    }
+
+    type Comp = VideoDetailComposite;
+
+    #[test]
+    fn test_video_detail_composite_missing_null_and_type_changes() {
+        // 缺失 / null / 类型变化都不应该崩
+        let json = r#"{
+            "code": 0,
+            "message": "0",
+            "data": {
+                "View": {
+                    "aid": "170001",
+                    "cid": "279786",
+                    "title": null,
+                    "pic": null,
+                    "rights": {"is_stein_gate": "1"},
+                    "owner": null,
+                    "stat": null,
+                    "pages": null
+                },
+                "Card": {"card": null, "following": 1},
+                "Tags": null,
+                "Related": null
+            }
+        }"#;
+        let resp: VideoStatusResponse<VideoDetailData> = serde_json::from_str(json).unwrap();
+        let c = Comp::from(resp.data.unwrap());
+        assert_eq!(c.view.identifier.aid, 170001);
+        assert_eq!(c.cid, 279786);
+        assert_eq!(c.view.title, "");
+        assert_eq!(c.view.cover, "");
+        assert!(c.view.pages.is_empty());
+        assert_eq!(c.owner_mid, 0); // card 缺失，view.owner 也缺失 → 0
+        assert!(c.owner_following); // 1 → true
+        assert!(c.tags.is_empty());
+        assert!(c.related.is_empty());
+        assert!(c.is_stein_gate); // "1" → 1 → true
+
+        // 整体为 null / 关键字段缺失：默认值
+        let json = r#"{"code":0,"message":"0","data":null}"#;
+        let resp: VideoStatusResponse<VideoDetailData> = serde_json::from_str(json).unwrap();
+        let c = Comp::from(resp.data.unwrap_or_default());
+        assert_eq!(c.view.identifier.aid, 0);
+        assert_eq!(c.cid, 0);
+        assert!(!c.owner_following);
+        assert!(!c.is_stein_gate);
+        assert!(c.tags.is_empty());
+        assert!(c.related.is_empty());
+
+        // rights 为 null / following 为字符串 / card.mid 缺失时回退 view.owner.mid
+        let json = r#"{
+            "code": 0,
+            "data": {
+                "View": {"aid": 5, "cid": 6, "rights": null, "owner": {"mid": 77, "name": "up", "face": "f"}},
+                "Card": {"card": {"mid": null, "fans": "3"}, "following": "true"}
+            }
+        }"#;
+        let resp: VideoStatusResponse<VideoDetailData> = serde_json::from_str(json).unwrap();
+        let c = Comp::from(resp.data.unwrap());
+        assert_eq!(c.owner_mid, 77);
+        assert!(c.owner_following);
+        assert!(!c.is_stein_gate);
+    }
+
+    #[test]
+    fn test_archive_relation_deserialize_and_mapping() {
+        // 真实响应字段（原版 ArchiveRelationResponse）
+        let json = r#"{"code":0,"message":"0","ttl":1,"data":{
+            "attention": true, "favorite": false, "season_fav": false,
+            "like": true, "dislike": false, "coin": 2
+        }}"#;
+        let resp: VideoStatusResponse<ArchiveRelationData> = serde_json::from_str(json).unwrap();
+        let rel = resp.data.unwrap().to_relation();
+        assert_eq!(
+            rel,
+            VideoRelation {
+                liked: true,
+                coined: true,
+                favorited: false,
+                followed: true,
+            }
+        );
+
+        // 类型变化：0/1、字符串、"true"、null、缺失
+        let json = r#"{"code":0,"message":"0","data":{
+            "attention": 1, "favorite": "true", "like": "0",
+            "dislike": null, "coin": "1", "season_fav": null
+        }}"#;
+        let resp: VideoStatusResponse<ArchiveRelationData> = serde_json::from_str(json).unwrap();
+        let rel = resp.data.unwrap().to_relation();
+        assert!(!rel.liked);
+        assert!(rel.coined);
+        assert!(rel.favorited);
+        assert!(rel.followed);
+
+        // data 缺失 / null → 默认全 false；coin=true 视为 1
+        let resp: VideoStatusResponse<ArchiveRelationData> =
+            serde_json::from_str(r#"{"code":0,"message":"0"}"#).unwrap();
+        assert_eq!(resp.data.unwrap_or_default().to_relation(), VideoRelation::default());
+
+        let resp: VideoStatusResponse<ArchiveRelationData> =
+            serde_json::from_str(r#"{"code":0,"message":"0","data":null}"#).unwrap();
+        let data = resp.data.unwrap_or_default();
+        assert_eq!(data.to_relation(), VideoRelation::default());
+
+        let resp: VideoStatusResponse<ArchiveRelationData> =
+            serde_json::from_str(r#"{"code":0,"message":"0","data":{"coin":true,"like":1}}"#)
+                .unwrap();
+        let rel = resp.data.unwrap().to_relation();
+        assert!(rel.coined);
+        assert!(rel.liked);
+    }
+
+    #[test]
+    fn test_player_wbi_data_and_progress() {
+        // 真实响应字段（未登录时 last_play_time / last_play_cid 均为 0）
+        let json = r#"{"code":0,"message":"OK","ttl":1,"data":{
+            "aid": 170001, "bvid": "BV17x411w7KC", "cid": 279786,
+            "is_owner": false, "last_play_time": 0, "last_play_cid": 0,
+            "online_count": 1, "login_mid": 0
+        }}"#;
+        let resp: VideoStatusResponse<PlayerWbiData> = serde_json::from_str(json).unwrap();
+        let p = VideoProgress::from(resp.data.unwrap());
+        assert_eq!(
+            p,
+            VideoProgress {
+                progress_ms: 0,
+                cid: 0,
+                status: VideoProgressStatus::NotStarted,
+            }
+        );
+
+        // 观看中：毫秒进度 + last_play_cid
+        let json = r#"{"code":0,"message":"0","data":{
+            "aid": "170001", "bvid": null, "cid": "279786",
+            "is_owner": 1, "last_play_time": "12345", "last_play_cid": "456789"
+        }}"#;
+        let resp: VideoStatusResponse<PlayerWbiData> = serde_json::from_str(json).unwrap();
+        let p = VideoProgress::from(resp.data.unwrap());
+        assert_eq!(
+            p,
+            VideoProgress {
+                progress_ms: 12345,
+                cid: 456789,
+                status: VideoProgressStatus::InProgress,
+            }
+        );
+
+        // 已看完：last_play_time = -1，progress_ms 归 0，cid 保留 last_play_cid
+        let json = r#"{"code":0,"message":"0","data":{
+            "aid": 1, "cid": 2, "last_play_time": -1, "last_play_cid": 999
+        }}"#;
+        let resp: VideoStatusResponse<PlayerWbiData> = serde_json::from_str(json).unwrap();
+        let p = VideoProgress::from(resp.data.unwrap());
+        assert_eq!(
+            p,
+            VideoProgress {
+                progress_ms: 0,
+                cid: 999,
+                status: VideoProgressStatus::Finished,
+            }
+        );
+
+        // 字段缺失 / null 不崩
+        let resp: VideoStatusResponse<PlayerWbiData> =
+            serde_json::from_str(r#"{"code":0,"message":"0","data":{"last_play_time":null}}"#)
+                .unwrap();
+        let p = VideoProgress::from(resp.data.unwrap());
+        assert_eq!(p.progress_ms, 0);
+        assert_eq!(p.status, VideoProgressStatus::NotStarted);
+
+        let resp: VideoStatusResponse<PlayerWbiData> =
+            serde_json::from_str(r#"{"code":0,"message":"0","data":null}"#).unwrap();
+        assert_eq!(
+            VideoProgress::from(resp.data.unwrap_or_default()),
+            VideoProgress::default()
+        );
+    }
 }

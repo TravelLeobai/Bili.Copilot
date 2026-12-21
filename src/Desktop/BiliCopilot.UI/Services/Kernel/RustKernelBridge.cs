@@ -44,6 +44,15 @@ internal static partial class RustKernelBridge
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_user_card")]
     private static partial IntPtr UserCardNative(IntPtr cookieUtf8, long mid);
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_detail_composite")]
+    private static partial IntPtr VideoDetailCompositeNative(IntPtr cookieUtf8, long aid);
+
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_operation")]
+    private static partial IntPtr VideoOperationNative(IntPtr cookieUtf8, long aid);
+
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_progress")]
+    private static partial IntPtr VideoProgressNative(IntPtr cookieUtf8, long aid, long cid);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_free")]
     private static partial void FreeNative(IntPtr ptr);
 
@@ -60,6 +69,92 @@ internal static partial class RustKernelBridge
             {
                 return false;
             }
+        }
+    }
+
+    /// <summary>
+    /// 视频详情（view/detail + archive/relation + player/wbi/v2），映射成与原版等价的 <c>VideoPlayerView</c>.
+    /// detail 失败返回 false，调用方回退原版；operation / progress 失败时按原版行为保持 null.
+    /// </summary>
+    public static bool TryGetVideoDetail(
+        string cookie,
+        long aid,
+        out Richasy.BiliKernel.Models.Media.VideoPlayerView? view,
+        out string error)
+    {
+        view = null;
+        error = string.Empty;
+        string? compositeJson = null;
+        if (!TryCallJson(
+            cookie,
+            string.Empty,
+            aid,
+            0,
+            (c, t, a1, a2) => VideoDetailCompositeNative(c, a1),
+            doc =>
+            {
+                compositeJson = doc.RootElement.GetRawText();
+                return true;
+            },
+            out error) || compositeJson is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var compositeDoc = JsonDocument.Parse(compositeJson);
+            long cid = compositeDoc.RootElement.TryGetProperty("cid", out var cidEl) && cidEl.ValueKind == JsonValueKind.Number
+                ? cidEl.GetInt64()
+                : 0;
+
+            string? operationJson = null;
+            if (TryCallJson(
+                cookie,
+                string.Empty,
+                aid,
+                0,
+                (c, t, a1, a2) => VideoOperationNative(c, a1),
+                doc =>
+                {
+                    operationJson = doc.RootElement.GetRawText();
+                    return true;
+                },
+                out _))
+            {
+                // ok
+            }
+
+            string? progressJson = null;
+            if (cid > 0 && TryCallJson(
+                cookie,
+                string.Empty,
+                aid,
+                cid,
+                (c, t, a1, a2) => VideoProgressNative(c, a1, a2),
+                doc =>
+                {
+                    progressJson = doc.RootElement.GetRawText();
+                    return true;
+                },
+                out _))
+            {
+                // ok
+            }
+
+            using var operationDoc = operationJson is null ? null : JsonDocument.Parse(operationJson);
+            using var progressDoc = progressJson is null ? null : JsonDocument.Parse(progressJson);
+            view = BiliCopilot.UI.Services.Kernel.VideoDetailMapper.Map(
+                compositeDoc.RootElement,
+                progressDoc?.RootElement,
+                operationDoc?.RootElement);
+            return view is not null;
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name + ": " + ex.Message;
+            view = null;
+            return false;
         }
     }
 

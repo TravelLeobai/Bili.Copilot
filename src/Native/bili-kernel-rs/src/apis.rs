@@ -141,6 +141,17 @@ pub mod media {
     /// 与 [`super::account::RELATION`] 是同一接口，此处单独列出供视频详情聚合使用。
     /// 响应 `data.attribute`：0 未关注 / 2 已关注 / 6 互粉 / 128 拉黑。
     pub const USER_RELATION: &str = "https://api.bilibili.com/x/relation";
+    /// 视频详情聚合接口（GET `aid=`；公开接口，携带 Cookie 时 `data.Card.following`
+    /// 反映当前用户是否关注 UP 主）。响应 `data` 含 `View` / `Card` / `Tags` / `Related`。
+    pub const VIDEO_VIEW_DETAIL: &str = "https://api.bilibili.com/x/web-interface/view/detail";
+    /// 播放器信息 v2（GET `aid=` + `cid=`；WBI 签名，需 Cookie 才返回当前用户的
+    /// `last_play_time` / `last_play_cid`）。响应 `data.last_play_time` 为毫秒数，
+    /// 0 表示未开始、-1 表示已看完。
+    pub const PLAYER_WBI_V2: &str = "https://api.bilibili.com/x/player/wbi/v2";
+    /// 当前用户对视频的操作状态（GET `aid=`；需登录，未登录 `code=-101`）。
+    /// 响应 `data`：`{ attention, favorite, season_fav, like, dislike, coin }`。
+    pub const ARCHIVE_RELATION: &str =
+        "https://api.bilibili.com/x/web-interface/archive/relation";
 }
 
 /// 搜索相关接口。
@@ -213,6 +224,18 @@ mod tests {
         assert_eq!(
             account::MY_INFO,
             "https://app.bilibili.com/x/v2/account/myinfo"
+        );
+        assert_eq!(
+            media::VIDEO_VIEW_DETAIL,
+            "https://api.bilibili.com/x/web-interface/view/detail"
+        );
+        assert_eq!(
+            media::PLAYER_WBI_V2,
+            "https://api.bilibili.com/x/player/wbi/v2"
+        );
+        assert_eq!(
+            media::ARCHIVE_RELATION,
+            "https://api.bilibili.com/x/web-interface/archive/relation"
         );
     }
 }

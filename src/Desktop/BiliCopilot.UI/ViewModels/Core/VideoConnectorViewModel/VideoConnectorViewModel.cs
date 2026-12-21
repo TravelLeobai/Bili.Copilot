@@ -7,6 +7,8 @@ using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using BiliCopilot.UI.Services.Kernel;
+using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.BiliKernel.Bili.Media;
 using Richasy.BiliKernel.Models.Media;
 using Richasy.MpvKernel.Player;
@@ -163,7 +165,33 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
             try
             {
                 // 只把这一次 await 算进网络耗时，后面的填充/切区块不算.
+                // 统一三层路由：视频详情优先走 Rust（view/detail + archive/relation + player/wbi/v2），失败回退原版.
+            var usedRust = false;
+            var videoId = _snapshot.Video.Identifier.Id;
+            if (long.TryParse(videoId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var aid) && aid > 0)
+            {
+                var cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                var rustResult = await Task.Run(() =>
+                {
+                    var ok = RustKernelBridge.TryGetVideoDetail(cookie, aid, out var rv, out var err);
+                    return (ok, rv, err);
+                });
+                if (rustResult.ok && rustResult.rv is not null)
+                {
+                    _view = rustResult.rv;
+                    usedRust = true;
+                    this.Get<ILogger<VideoConnectorViewModel>>().LogInformation("Kernel 路由：video_detail → rust（aid={Aid}）", aid);
+                }
+                else
+                {
+                    this.Get<ILogger<VideoConnectorViewModel>>().LogWarning("Kernel 路由：video_detail → legacy（rust 不可用：{Reason}）", rustResult.err);
+                }
+            }
+
+            if (!usedRust)
+            {
                 _view = await service.GetVideoPageDetailAsync(_snapshot.Video.Identifier);
+            }
             }
             finally
             {
