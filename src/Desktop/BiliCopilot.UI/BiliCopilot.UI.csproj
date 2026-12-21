@@ -386,9 +386,7 @@
 	<PackageReference Include="Richasy.AgentKernel.Connectors.Youdao" />
 	<PackageReference Include="Richasy.AgentKernel.Connectors.ZhiPu" />
     <PackageReference Include="Richasy.BiliKernel.Authorizers.TV" />
-    <PackageReference Include="Richasy.BiliKernel.Resolvers.WinUICookies" />
     <PackageReference Include="Richasy.BiliKernel.Resolvers.WinUIQRCode" />
-    <PackageReference Include="Richasy.BiliKernel.Resolvers.WinUIToken" />
     <PackageReference Include="Richasy.BiliKernel.Services.Article" />
     <PackageReference Include="Richasy.BiliKernel.Services.Comment" />
     <PackageReference Include="Richasy.BiliKernel.Services.Media" />
