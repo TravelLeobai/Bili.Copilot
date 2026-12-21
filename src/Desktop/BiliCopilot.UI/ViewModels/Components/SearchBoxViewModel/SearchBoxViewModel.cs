@@ -6,6 +6,8 @@ using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Search;
+using Richasy.BiliKernel.Bili.Authorization;
+using BiliCopilot.UI.Services.Kernel;
 using Richasy.WinUIKernel.Share.ViewModels;
 
 namespace BiliCopilot.UI.ViewModels.Components;
@@ -15,14 +17,17 @@ namespace BiliCopilot.UI.ViewModels.Components;
 /// </summary>
 public sealed partial class SearchBoxViewModel : ViewModelBase
 {
+    private readonly IBiliCookiesResolver _cookiesResolver;
     /// <summary>
     /// Initializes a new instance of the <see cref="SearchBoxViewModel"/> class.
     /// </summary>
     public SearchBoxViewModel(
         ISearchService searchService,
+        IBiliCookiesResolver cookiesResolver,
         ILogger<SearchBoxViewModel> logger)
     {
         _searchService = searchService;
+        _cookiesResolver = cookiesResolver;
         _logger = logger;
     }
 
@@ -168,12 +173,32 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
         IsHotSearchLoading = true;
         try
         {
-            var hotSearches = await _searchService.GetTotalHotSearchAsync(30);
-            if (hotSearches is not null)
+            // 统一三层路由：Rust BiliKernel 已验收实现（热搜）为默认后端；失败才回退原版 BiliKernel.
+            var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+            var rustResult = await Task.Run(() =>
             {
-                foreach (var item in hotSearches)
+                var ok = RustKernelBridge.TryGetHotSearch(cookie, 30, out var rustItems, out var rustError);
+                return (ok, rustItems, rustError);
+            });
+            if (rustResult.ok && rustResult.rustItems.Count > 0)
+            {
+                foreach (var item in rustResult.rustItems)
                 {
                     HotSearchItems.Add(item);
+                }
+
+                _logger.LogInformation("Kernel 路由：hot_search → rust（{Count} 条）", rustResult.rustItems.Count);
+            }
+            else
+            {
+                _logger.LogWarning("Kernel 路由：hot_search → legacy（rust 不可用：{Reason}）", rustResult.rustError);
+                var hotSearches = await _searchService.GetTotalHotSearchAsync(30);
+                if (hotSearches is not null)
+                {
+                    foreach (var item in hotSearches)
+                    {
+                        HotSearchItems.Add(item);
+                    }
                 }
             }
         }

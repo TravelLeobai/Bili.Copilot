@@ -1,0 +1,110 @@
+//! 搜索服务，对标原项目的 `Services.Search`（`ISearchService`）。
+//!
+//! 实现综合搜索（WBI 签名实战）和热搜榜。
+//!
+//! WBI 签名流程（对标 `SearchClient.GetComprehensiveSearchResultAsync`）：
+//! 1. 从 nav 接口获取 `wbi_img`，生成 mixin key
+//! 2. 构造搜索参数，用 mixin key 计算 `w_rid`
+//! 3. 请求 `/x/web-interface/wbi/search/type`
+
+use crate::apis;
+use crate::core::{BiliAuthenticator, BiliHttpClient};
+use crate::error::KernelResult;
+use crate::models::common::BiliDataResponse;
+use crate::models::search::{HotSearchData, SearchPartitionData, SearchSortType, SearchVideo};
+use crate::models::user::NavData;
+
+/// 搜索服务。
+#[derive(Clone)]
+pub struct SearchService {
+    client: BiliHttpClient,
+    authenticator: BiliAuthenticator,
+}
+
+impl SearchService {
+    /// 创建搜索服务。
+    pub fn new(client: BiliHttpClient, authenticator: BiliAuthenticator) -> Self {
+        SearchService {
+            client,
+            authenticator,
+        }
+    }
+
+    /// 综合搜索视频。
+    ///
+    /// # 参数
+    /// * `keyword` - 搜索关键词
+    /// * `page` - 页码（从 1 开始）
+    /// * `sort` - 排序方式
+    ///
+    /// # 返回
+    /// `(视频列表, 下一页页码)`，无下一页时返回 `(列表, None)`
+    pub async fn search_video(
+        &mut self,
+        keyword: &str,
+        page: i64,
+        sort: SearchSortType,
+    ) -> KernelResult<(Vec<SearchVideo>, Option<i64>)> {
+        // 1. 确保 mixin key 已初始化
+        self.ensure_wbi().await?;
+
+        // 2. 构造参数
+        let params = vec![
+            ("keyword", urlencoding::encode(keyword).to_string()),
+            ("search_type", "video".to_string()),
+            ("order", sort.as_order_str().to_string()),
+            ("page", page.to_string()),
+        ];
+
+        // 3. 生成 WBI 签名查询串
+        let query = self.authenticator.build_wbi_query(&params)?;
+        let url = format!("{}?{}", apis::search::TYPE, query);
+
+        // 4. 请求
+        let resp: BiliDataResponse<SearchPartitionData> = self.client.get_json(&url).await?;
+        let data = resp.data;
+
+        // 5. 转换结果
+        let videos: Vec<SearchVideo> = data.result.into_iter().map(SearchVideo::from).collect();
+        let next_page = if data.num_pages > page {
+            Some(page + 1)
+        } else {
+            None
+        };
+
+        Ok((videos, next_page))
+    }
+
+    /// 获取热搜榜单。
+    ///
+    /// # 参数
+    /// * `limit` - 获取条数
+    pub async fn get_hot_search(
+        &self,
+        limit: i64,
+    ) -> KernelResult<Vec<crate::models::search::HotSearchItem>> {
+        let url = format!("{}?limit={}", apis::search::HOT, limit);
+        let resp: BiliDataResponse<HotSearchData> = self.client.get_json(&url).await?;
+        Ok(resp.data.list)
+    }
+
+    /// 确保 mixin key 已初始化（首次调用时从 nav 接口获取）。
+    async fn ensure_wbi(&mut self) -> KernelResult<()> {
+        if self.authenticator.mixin_key().is_some() {
+            return Ok(());
+        }
+
+        // 从 nav 接口获取 wbi_img
+        let resp: BiliDataResponse<NavData> =
+            self.client.get_json_raw(apis::passport::WEB_NAV).await?;
+        let wbi = resp.data.wbi_img;
+        if wbi.img_url.is_empty() || wbi.sub_url.is_empty() {
+            return Err(crate::error::KernelError::Unknown(
+                "nav 响应中缺少 wbi_img 数据，无法初始化 WBI 签名".to_string(),
+            ));
+        }
+        self.authenticator
+            .init_wbi_from_urls(&wbi.img_url, &wbi.sub_url);
+        Ok(())
+    }
+}

@@ -1,0 +1,203 @@
+//! Rust BiliKernel（bili-kernel-rs fork）的 C ABI 桥：阶段 A 低风险业务接管.
+//!
+//! 暴露业务：
+//! - 热搜榜 `bilicopilot_kernel_hot_search`
+//! - 视频搜索 `bilicopilot_kernel_search_video`
+//! - 视频基础信息 `bilicopilot_kernel_video_info`
+//!
+//! 约束：
+//! - 持久化 Tokio Runtime（`OnceLock`，首次调用建一次，不按请求新建）；
+//! - 所有导出函数 `catch_unwind` 兜底，panic 不跨 FFI；
+//! - 返回 Rust 分配的 `char*` JSON（`{"ok":true,"data":...}` / `{"ok":false,"error":"..."}`），
+//!   调用方用 `bilicopilot_kernel_free` 释放；
+//! - 凭据（Cookie）由调用方每次传入，内核不落盘。
+
+use std::ffi::{c_char, CStr, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use bili_kernel::core::{BiliAuthenticator, BiliHttpClient};
+use bili_kernel::models::search::SearchSortType;
+use bili_kernel::services::search::SearchService;
+use bili_kernel::services::video::VideoService;
+use serde_json::{json, Value};
+
+static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+fn runtime() -> &'static tokio::runtime::Runtime {
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(2)
+            .thread_name("bili-kernel-rs")
+            .build()
+            .expect("bili-kernel-rs runtime")
+    })
+}
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+unsafe fn cstr<'a>(ptr: *const c_char) -> &'a str {
+    if ptr.is_null() {
+        return "";
+    }
+    CStr::from_ptr(ptr).to_str().unwrap_or("")
+}
+
+fn make_cstr(s: String) -> *mut c_char {
+    CString::new(s)
+        .unwrap_or_else(|_| CString::new("{\"ok\":false,\"error\":\"nul in json\"}").unwrap())
+        .into_raw()
+}
+
+fn ok_json(data: Value) -> *mut c_char {
+    make_cstr(json!({ "ok": true, "data": data }).to_string())
+}
+
+fn err_json(msg: impl Into<String>) -> *mut c_char {
+    make_cstr(json!({ "ok": false, "error": msg.into() }).to_string())
+}
+
+fn guard<F: FnOnce() -> *mut c_char>(f: F) -> *mut c_char {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(p) => p,
+        Err(_) => err_json("rust panic caught at FFI boundary"),
+    }
+}
+
+/// 释放内核返回的 JSON 字符串（必须是本模块分配的指针）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_free(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        unsafe {
+            drop(CString::from_raw(ptr));
+        }
+    }
+}
+
+/// 内核健康检查：返回 1 表示桥已链接可用.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_ping() -> i32 {
+    1
+}
+
+/// 热搜榜.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_hot_search(cookie: *const c_char, limit: i32) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let limit = limit.clamp(1, 50) as i64;
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = SearchService::new(client, BiliAuthenticator::new());
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_hot_search(limit)).await
+        });
+        match outcome {
+            Ok(Ok(items)) => ok_json(Value::Array(
+                items
+                    .into_iter()
+                    .map(|it| json!({ "keyword": it.keyword, "show_name": it.show_name }))
+                    .collect(),
+            )),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 视频综合搜索（WBI 签名）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_search_video(
+    cookie: *const c_char,
+    keyword: *const c_char,
+    page: i32,
+    sort: i32,
+) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let keyword = unsafe { cstr(keyword) }.to_string();
+        if keyword.trim().is_empty() {
+            return err_json("empty keyword");
+        }
+        let page = page.max(1) as i64;
+        let sort = match sort {
+            1 => SearchSortType::Play,
+            2 => SearchSortType::Danmaku,
+            3 => SearchSortType::Newest,
+            _ => SearchSortType::Default,
+        };
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let mut service = SearchService::new(client, BiliAuthenticator::new());
+            tokio::time::timeout(REQUEST_TIMEOUT, service.search_video(&keyword, page, sort)).await
+        });
+        match outcome {
+            Ok(Ok((videos, next_page))) => ok_json(json!({
+                "items": videos.into_iter().map(|v| json!({
+                    "aid": v.aid,
+                    "bvid": v.bvid,
+                    "title": v.title,
+                    "description": v.description,
+                    "pic": v.pic,
+                    "play": v.play,
+                    "danmaku": v.danmaku,
+                    "favorites": v.favorites,
+                    "review": v.review,
+                    "like": v.like,
+                    "duration": v.duration,
+                    "pubdate": v.pubdate,
+                    "mid": v.mid,
+                    "author": v.author,
+                    "typename": v.typename,
+                })).collect::<Vec<_>>(),
+                "next_page": next_page,
+            })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 视频基础信息（view 接口）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_info(cookie: *const c_char, bvid: *const c_char) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let bvid = unsafe { cstr(bvid) }.to_string();
+        if bvid.trim().is_empty() {
+            return err_json("empty bvid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_info(&bvid)).await
+        });
+        match outcome {
+            Ok(Ok(info)) => ok_json(json!({
+                "aid": info.identifier.aid,
+                "bvid": info.identifier.bvid,
+                "title": info.title,
+                "cover": info.cover,
+                "description": info.description,
+                "duration": info.duration,
+                "publish_time": info.publish_time,
+                "publisher_mid": info.publisher_mid,
+                "publisher_name": info.publisher_name,
+                "publisher_avatar": info.publisher_avatar,
+                "parts": info.parts,
+                "community": {
+                    "play": info.community.play,
+                    "like": info.community.like,
+                    "coin": info.community.coin,
+                    "favorite": info.community.favorite,
+                    "danmaku": info.community.danmaku,
+                    "reply": info.community.reply,
+                    "share": info.community.share,
+                },
+            })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}

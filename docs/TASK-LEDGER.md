@@ -1666,3 +1666,14 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 29e2694：弹幕防重叠三招（Rust danmaku.rs）：① 轨道高按实测最高字高抬升（active_lane_height，rebuild/query 共用，防竖向串行）；② 滚动区（rolling_area_ratio）放不下时竖向扩展到 75% 屏高轨道再找空轨；③ 仍无空轨则「调整存在时间」：对前一条尾部已进屏的轨道把本弹幕放慢（≤1.6× 且 ≤16s），使头部在前一条离场后才到对岸；end_ms / max_duration 同步更新；仍不行才 FILTER_DENSITY。
 - 2523da5：重复弹幕字重分档：2–3 SemiBold(600) / 4–7 Bold(700) / 8–15 ExtraBold(800) / 16+ Black(900)；粗体设置整体上移一档（≤3 Bold / ≤7 ExtraBold / 8+ Black）；`DirectWriteOpsz.ResolveAvailableWeight` 用 DirectWrite 枚举字族实际安装字重，取 ≥目标的最轻一档（没有就取最重），测量 MeasureDanmakuBatch 与栅格 GetOrCreateSpriteLocked 同口径。
 - 残留盘点（12-22 凌晨）：pakku 5 个设置控件 x:Bind + VM 读写 + 设置键复读全部在位（静态核对）；`VectorApiSelfTest` 仅独立算法对拍通过，GUI 环境变量实测未做（用户正在用 app，单实例会重定向）；逐卡 UIA 翻转校验仍受 UIA 深度限制未做（UIA ≤7 层、禁 FindAll 规则见上）；Win2DVirtualCanvas / UseDrawState / UseDrawCommand 仍无落点（见 docs/reactor-win2d-capability-audit.md）。
+
+
+## 2026-12-22 凌晨：Rust BiliKernel 渐进式接管（阶段 A 第一批）
+
+- 依赖来源：vendor 用户 fork `TravelLeobai/bili-kernel-rs` 固定提交 `ec1d6a2` 到 `src/Native/bili-kernel-rs/`（原样拷贝源码 + Cargo.lock + LICENSE + VENDORED.md；GPL-3.0-only，不自动跟随上游）。`BiliCopilot.Native` 以 path 依赖 `bili-kernel-rs`，`Cargo.toml` 许可证改为 GPL-3.0-only（含 GPL 依赖的组合产物）。
+- FFI（`src/Native/BiliCopilot.Native/src/kernel.rs`）：C ABI `bilicopilot_kernel_ping / hot_search / search_video / video_info / free`；持久化 Tokio Runtime（OnceLock，2 worker）；每次请求 20s 超时；`catch_unwind` 兜底 panic；返回 Rust 分配的 JSON `{ok,data|error}`，由 `bilicopilot_kernel_free` 回收；Cookie 每次由 C# 传入（来源 `IBiliCookiesResolver.GetCookieString()`，不落盘）。
+- 托管桥（`Services/Kernel/RustKernelBridge.cs`）：`LibraryImport` + `StringToCoTaskMemUTF8` 传参，热搜 JSON → `Richasy.BiliKernel.Models.Search.HotSearchItem`。
+- 生产调用链替换（第一项）：`SearchBoxViewModel.LoadHotSearchAsync` 先走 Rust 内核热搜，失败/为空再回退原版 `ISearchService.GetTotalHotSearchAsync(30)`；日志 `Kernel 路由：hot_search → rust|legacy` 标明实际后端。UI/搜索页 Reactor 实现与交互未改。
+- 已直接实现但暂未接调用方的 Rust FFI：`bilicopilot_kernel_search_video`（WBI 视频搜索）、`bilicopilot_kernel_video_info`（view 基础信息）；C# 桥只接了热搜，后续按阶段 A 接入搜索/视频页并做字段等价对齐。
+- 实测：`cargo test --release` 79 passed；`cargo run --release --example kernel_probe` 真实网络（未登录 Cookie）返回 hot_search ok（5 条）、search_video ok（items + next_page）、video_info ok（BV1pAyczKEz7 字段齐全）；Debug x64 全解构建 0 错误。
+- 已知风险/未做：Rust 内核 HTTP 每请求新建 reqwest Client（未共享连接池，违反长期复用要求，待阶段 B 在 fork 中改）；未接代理/IPv4 策略；搜索/视频/用户信息尚未接入业务调用链与原版等价字段对照；评论/动态/收藏/历史/直播等仍用原版 BiliKernel；原版 NuGet 依赖未动。

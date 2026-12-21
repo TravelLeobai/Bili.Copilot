@@ -23,6 +23,7 @@ pub mod danmaku_pb;
 pub mod dash;
 pub mod json_fast;
 pub mod jump_time;
+pub mod kernel;
 pub mod live;
 pub mod media_index;
 
@@ -556,3 +557,4 @@ mod tests {
         assert_eq!(bili_native_abi_version(), 1);
     }
 }
+
