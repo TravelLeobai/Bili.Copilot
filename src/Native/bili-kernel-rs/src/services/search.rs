@@ -48,23 +48,27 @@ impl SearchService {
         // 1. 确保 mixin key 已初始化
         self.ensure_wbi().await?;
 
-        // 2. 构造参数
+        // 2. 构造参数（**原始**关键词，编码由 build_wbi_query 按 WBI 规则统一处理，
+        //    这里不要预先 urlencoding::encode，否则会重复编码且 !'()* 过滤失效）
         let params = vec![
-            ("keyword", urlencoding::encode(keyword).to_string()),
+            ("keyword", keyword.to_string()),
             ("search_type", "video".to_string()),
             ("order", sort.as_order_str().to_string()),
             ("page", page.to_string()),
         ];
 
-        // 3. 生成 WBI 签名查询串
-        let query = self.authenticator.build_wbi_query(&params)?;
-        let url = format!("{}?{}", apis::search::TYPE, query);
+        // 3. 生成 WBI 签名查询串并请求；若命中签名失效（mixin key 轮换），
+        //    重新从 nav 拉一次 key 后重签重试一次。
+        let data = match self.request_search(&params).await {
+            Ok(data) => data,
+            Err(err) if is_wbi_failure(&err) => {
+                self.refresh_wbi().await?;
+                self.request_search(&params).await?
+            }
+            Err(err) => return Err(err),
+        };
 
-        // 4. 请求
-        let resp: BiliDataResponse<SearchPartitionData> = self.client.get_json(&url).await?;
-        let data = resp.data;
-
-        // 5. 转换结果
+        // 4. 转换结果
         let videos: Vec<SearchVideo> = data.result.into_iter().map(SearchVideo::from).collect();
         let next_page = if data.num_pages > page {
             Some(page + 1)
@@ -73,6 +77,17 @@ impl SearchService {
         };
 
         Ok((videos, next_page))
+    }
+
+    /// 用当前 mixin key 签名并请求一次搜索接口。
+    async fn request_search(
+        &self,
+        params: &[(&str, String)],
+    ) -> KernelResult<SearchPartitionData> {
+        let query = self.authenticator.build_wbi_query(params)?;
+        let url = format!("{}?{}", apis::search::TYPE, query);
+        let resp: BiliDataResponse<SearchPartitionData> = self.client.get_json(&url).await?;
+        Ok(resp.data)
     }
 
     /// 获取热搜榜单。
@@ -93,8 +108,11 @@ impl SearchService {
         if self.authenticator.mixin_key().is_some() {
             return Ok(());
         }
+        self.refresh_wbi().await
+    }
 
-        // 从 nav 接口获取 wbi_img
+    /// 强制从 nav 接口重新拉取 wbi_img 并刷新 mixin key。
+    async fn refresh_wbi(&mut self) -> KernelResult<()> {
         let resp: BiliDataResponse<NavData> =
             self.client.get_json_raw(apis::passport::WEB_NAV).await?;
         let wbi = resp.data.wbi_img;
@@ -106,5 +124,44 @@ impl SearchService {
         self.authenticator
             .init_wbi_from_urls(&wbi.img_url, &wbi.sub_url);
         Ok(())
+    }
+}
+
+/// 判断错误是否可能是 WBI mixin key 过期/签名失效导致的。
+///
+/// B 站对 WBI 签名问题的返回通常是 `-403`（访问权限不足）或 `-352`
+/// （风控校验失败，常见于 `w_rid` 过期/错误）；`-412` 是请求被拦截，
+/// 刷新 key 也没用，不在此列。
+fn is_wbi_failure(err: &crate::error::KernelError) -> bool {
+    matches!(
+        err,
+        crate::error::KernelError::Bili { code, .. } if *code == -403 || *code == -352
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::KernelError;
+
+    #[test]
+    fn test_is_wbi_failure() {
+        assert!(is_wbi_failure(&KernelError::Bili {
+            code: -403,
+            message: "访问权限不足".to_string(),
+        }));
+        assert!(is_wbi_failure(&KernelError::Bili {
+            code: -352,
+            message: "风控校验失败".to_string(),
+        }));
+        assert!(!is_wbi_failure(&KernelError::Bili {
+            code: -404,
+            message: "啥都木有".to_string(),
+        }));
+        assert!(!is_wbi_failure(&KernelError::EmptyResponse));
+        assert!(!is_wbi_failure(&KernelError::HttpStatus {
+            status: 403,
+            url: "https://x".to_string(),
+        }));
     }
 }

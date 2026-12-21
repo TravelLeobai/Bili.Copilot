@@ -11,6 +11,7 @@ pub struct BiliResponse {
     /// 响应代码，0 表示成功。
     pub code: i64,
     /// 响应消息。
+    #[serde(default)]
     pub message: String,
     /// TTL。
     #[serde(default)]

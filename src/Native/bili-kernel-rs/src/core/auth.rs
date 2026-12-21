@@ -124,31 +124,47 @@ impl BiliAuthenticator {
 
     /// 构造完整的 WBI 签名查询字符串（含 `w_rid` 参数）。
     ///
-    /// 对标原项目 `AuthorizeRestRequest` 中 `NeedRID=true` 的流程：
-    /// 1. 在参数中加入 `wts`（秒级时间戳）
-    /// 2. 按 key 排序拼接
-    /// 3. 计算 `md5(sorted_params + mixin_key)` 得到 `w_rid`
-    /// 4. 把 `w_rid` 追加到查询字符串末尾
+    /// 对标 B 站 Web 端 `encWbi` 流程：
+    /// 1. 在参数中加入 `wts`（秒级时间戳），函数内部会去掉调用方传入的 `wts`/`w_rid`
+    /// 2. 过滤参数值中的 `!'()*` 字符
+    /// 3. 按 key 升序排序
+    /// 4. 按 `encodeURIComponent` 规则（十六进制大写、空格为 `%20` 而非 `+`）编码
+    /// 5. 计算 `md5(sorted_query + mixin_key)` 得到 `w_rid`
+    /// 6. 把 `w_rid` 追加到查询字符串末尾
     ///
     /// # 参数
-    /// * `params` - 除 `wts`/`w_rid` 外的原始参数（已编码的值）
+    /// * `params` - 除 `wts`/`w_rid` 外的原始参数（**未编码**的文本，
+    ///   本方法内部会做 WBI 规定的过滤与编码，调用方不要重复编码）
     ///
     /// # 返回
-    /// 完整的查询字符串，例如 `keyword=xx&page=1&wts=1700000000&w_rid=abc...`
+    /// 完整的查询字符串，例如 `keyword=%E6%B5%8B%E8%AF%95&page=1&wts=1700000000&w_rid=abc...`
     pub fn build_wbi_query(&self, params: &[(&str, String)]) -> KernelResult<String> {
-        let wts = current_timestamp_seconds().to_string();
-        // 合并 wts
+        self.build_wbi_query_at(params, current_timestamp_seconds())
+    }
+
+    /// 与 [`build_wbi_query`](Self::build_wbi_query) 相同，但使用指定的 `wts`（便于单测）。
+    fn build_wbi_query_at(&self, params: &[(&str, String)], wts: u64) -> KernelResult<String> {
+        // 合并参数：去掉调用方可能误传的 wts / w_rid，并过滤值中的 !'()*
         let mut all: Vec<(String, String)> = params
             .iter()
-            .map(|(k, v)| (k.to_string(), v.clone()))
+            .filter(|(k, _)| *k != "wts" && *k != "w_rid")
+            .map(|(k, v)| (k.to_string(), sanitize_wbi_value(v)))
             .collect();
-        all.push(("wts".to_string(), wts));
+        all.push(("wts".to_string(), wts.to_string()));
 
-        // 排序
+        // 按 key 升序排序（B 站前端 Object.keys(params).sort()）
         all.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // 按 encodeURIComponent 规则编码后拼接
         let sorted_query = all
             .iter()
-            .map(|(k, v)| format!("{k}={v}"))
+            .map(|(k, v)| {
+                format!(
+                    "{}={}",
+                    encode_uri_component(k),
+                    encode_uri_component(v)
+                )
+            })
             .collect::<Vec<_>>()
             .join("&");
 
@@ -204,6 +220,51 @@ pub fn current_timestamp_seconds() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// WBI 签名需要从参数值中剔除的字符（B 站前端 `chr_filter = /[!'()*]/g`）。
+const WBI_FILTER_CHARS: [char; 5] = ['!', '\'', '(', ')', '*'];
+
+/// 过滤 WBI 参数值中的 `!'()*`。
+fn sanitize_wbi_value(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !WBI_FILTER_CHARS.contains(c))
+        .collect()
+}
+
+/// 按 JavaScript `encodeURIComponent` 规则做百分号编码。
+///
+/// - 保留 `A-Z a-z 0-9 - _ . ! ~ * ' ( )`
+/// - 其余字符按 UTF-8 字节编码，十六进制字母**大写**
+/// - 空格编码为 `%20`（不是 `+`）
+///
+/// 与 B 站 WBI 规则一致（见 bilibili-API-collect 的 wbi 文档）。
+fn encode_uri_component(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &byte in input.as_bytes() {
+        match byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
+            _ => {
+                out.push('%');
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 0x0f) as usize] as char);
+            }
+        }
+    }
+    out
 }
 
 /// 提取 URL 中文件名的 stem（去掉目录和扩展名）。
@@ -309,13 +370,14 @@ mod tests {
         );
     }
 
+    /// 与 bilibili-API-collect 文档示例一致的 mixin key。
+    fn known_auth() -> BiliAuthenticator {
+        BiliAuthenticator::with_mixin_key("ea1db124af3c7062474693fa704f4ff8")
+    }
+
     #[test]
     fn test_build_wbi_query() {
-        let mut auth = BiliAuthenticator::new();
-        auth.init_wbi_from_urls(
-            "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
-            "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png",
-        );
+        let auth = known_auth();
         let params = vec![
             ("keyword", "测试".to_string()),
             ("search_type", "video".to_string()),
@@ -330,5 +392,114 @@ mod tests {
         // w_rid 应该是 32 位 md5
         let w_rid = query.split("w_rid=").nth(1).unwrap();
         assert_eq!(w_rid.len(), 32);
+    }
+
+    #[test]
+    fn test_encode_uri_component() {
+        // encodeURIComponent 不编码的字符
+        assert_eq!(
+            encode_uri_component("AZaz09-_.!~*'()"),
+            "AZaz09-_.!~*'()"
+        );
+        // 空格 → %20，不是 +
+        assert_eq!(encode_uri_component("a b"), "a%20b");
+        // 十六进制大写
+        assert_eq!(encode_uri_component("中文"), "%E4%B8%AD%E6%96%87");
+        assert_eq!(encode_uri_component("a/b?c+d&e=f"), "a%2Fb%3Fc%2Bd%26e%3Df");
+    }
+
+    #[test]
+    fn test_sanitize_wbi_value() {
+        assert_eq!(sanitize_wbi_value("a!b'c(d)e*f"), "abcdef");
+        // 其他字符不移除
+        assert_eq!(sanitize_wbi_value("测试 空格+加号"), "测试 空格+加号");
+    }
+
+    #[test]
+    fn test_build_wbi_query_matches_reference_vector() {
+        // 来自 bilibili-API-collect 的示例参数，手工计算：
+        // sorted = bar=514&foo=114&wts=1702204169&zab=1919810
+        // w_rid = md5(sorted + "ea1db124af3c7062474693fa704f4ff8")
+        let auth = known_auth();
+        let params = vec![
+            ("foo", "114".to_string()),
+            ("bar", "514".to_string()),
+            ("zab", "1919810".to_string()),
+        ];
+        let query = auth.build_wbi_query_at(&params, 1_702_204_169).unwrap();
+        assert_eq!(
+            query,
+            "bar=514&foo=114&wts=1702204169&zab=1919810&w_rid=8f6f2b5b3d485fe1886cec6a0be8c5d4"
+        );
+    }
+
+    #[test]
+    fn test_build_wbi_query_chinese_and_space() {
+        // 中文 + 空格：UTF-8 大写百分号编码，空格为 %20
+        let auth = known_auth();
+        let params = vec![
+            ("keyword", "测试 中文".to_string()),
+            ("search_type", "video".to_string()),
+        ];
+        let query = auth.build_wbi_query_at(&params, 1_700_000_000).unwrap();
+
+        let expected_sorted = "keyword=%E6%B5%8B%E8%AF%95%20%E4%B8%AD%E6%96%87&search_type=video&wts=1700000000";
+        let expected_sign = md5_hex(&format!(
+            "{expected_sorted}{}",
+            "ea1db124af3c7062474693fa704f4ff8"
+        ));
+        assert_eq!(query, format!("{expected_sorted}&w_rid={expected_sign}"));
+        assert!(!query.contains('+'), "空格不应编码为 +: {query}");
+        assert!(!query.contains("测试"), "参数值应是编码后的: {query}");
+    }
+
+    #[test]
+    fn test_build_wbi_query_special_chars() {
+        // !'()* 被剔除，+ & = / ? 按 encodeURIComponent 编码
+        let auth = known_auth();
+        let params = vec![(
+            "keyword",
+            "a!b'c(d)e*f g+h&i=j/k?l".to_string(),
+        )];
+        let query = auth.build_wbi_query_at(&params, 1_700_000_000).unwrap();
+
+        // 过滤后：abcdef g+h&i=j/k?l
+        let expected_sorted =
+            "keyword=abcdef%20g%2Bh%26i%3Dj%2Fk%3Fl&wts=1700000000";
+        let expected_sign = md5_hex(&format!(
+            "{expected_sorted}{}",
+            "ea1db124af3c7062474693fa704f4ff8"
+        ));
+        assert_eq!(query, format!("{expected_sorted}&w_rid={expected_sign}"));
+    }
+
+    #[test]
+    fn test_build_wbi_query_sorts_and_dedups_wts() {
+        let auth = known_auth();
+        // 乱序 + 调用方误传 wts/w_rid → 使用传入的 wts，w_rid 只出现一次且在末尾
+        let params = vec![
+            ("page", "1".to_string()),
+            ("keyword", "rust".to_string()),
+            ("wts", "1".to_string()),
+            ("w_rid", "bogus".to_string()),
+        ];
+        let query = auth.build_wbi_query_at(&params, 1_700_000_000).unwrap();
+        assert!(query.starts_with("keyword=rust&page=1&wts=1700000000&w_rid="));
+        assert_eq!(query.matches("wts=").count(), 1);
+        assert_eq!(query.matches("w_rid=").count(), 1);
+
+        // 带 mixin key 时，用同一次计算校验 w_rid
+        let sorted = "keyword=rust&page=1&wts=1700000000";
+        let expected = md5_hex(&format!("{sorted}ea1db124af3c7062474693fa704f4ff8"));
+        assert!(query.ends_with(&format!("&w_rid={expected}")));
+    }
+
+    #[test]
+    fn test_build_wbi_query_requires_mixin_key() {
+        let auth = BiliAuthenticator::new();
+        let err = auth
+            .build_wbi_query(&[("keyword", "x".to_string())])
+            .unwrap_err();
+        assert!(err.to_string().contains("mixin key"));
     }
 }

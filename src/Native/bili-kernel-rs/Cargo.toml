@@ -35,7 +35,3 @@ thiserror = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
-
-[[example]]
-name = "demo"
-path = "examples/demo.rs"

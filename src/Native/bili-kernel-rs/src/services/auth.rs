@@ -138,16 +138,9 @@ impl AuthService {
         // 注意：这里不能用 post_form_json 的自动业务码校验，
         // 因为 poll 接口在"未扫码"时返回 code=86090 等非 0 状态码，
         // 需要用 raw 方式拿到原始响应，自行判断状态码。
+        // 用 post_form_text_raw 而不是 inner()，以保留 Cookie 头与 HTTP 层校验。
         let url = apis::passport::QR_CODE_CHECK;
-        let resp = self
-            .client
-            .inner()
-            .post(url)
-            .form(&form_refs)
-            .send()
-            .await?;
-
-        let text = resp.text().await?;
+        let text = self.client.post_form_text_raw(url, &form_refs).await?;
         let value: serde_json::Value = serde_json::from_str(&text)?;
 
         let code = value["code"].as_i64().unwrap_or(0);
