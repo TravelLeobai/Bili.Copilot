@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Release 发布流水线（t64）：快照构建 + dotnet publish + 原生依赖收集 -> dist/<sha12>/。
 
@@ -121,10 +121,7 @@ $requiredFiles = @(
     @{ path = 'Assets/libmpv/x64/DirectML.dll'; group = 'player'; note = 'RIFE DirectML EP' }
     @{ path = 'Assets/libmpv/x64/models/rife.onnx'; group = 'player'; note = 'RIFE 模型（csproj glob 不递归子目录，脚本补收）' }
     @{ path = 'Assets/libmpv/x64/models/rife_lite.onnx'; group = 'player'; note = 'RIFE 轻量模型' }
-    # 帧插值（VapourSynth / core.rife）真正加载的那份模型：只保留 plugins\models 这一份，
-    # 与 vapoursynth\models 逐字节相同但插件只认插件目录（实测见 §6f 排除理由）。
-    @{ path = 'vapoursynth/Lib/site-packages/vapoursynth/plugins/models/rife-v4.25-lite_ensembleFalse/flownet.bin'; group = 'player'; note = 'core.rife v4.25-lite 权重（plugins\models 是插件实际读取的位置）' }
-    @{ path = 'vapoursynth/Lib/site-packages/vapoursynth/plugins/models/rife-v4.4_ensembleFalse_fastTrue/flownet.bin'; group = 'player'; note = 'core.rife v4.4-fast 权重' }
+    @{ path = 'Assets/libmpv/x64/models/rife_lite_fp16_flow.onnx'; group = 'player'; note = 'RIFE 混合管线 5 通道 Flow+Mask 模型' }
     @{ path = 'Assets/libmpv/x64/libwhisper.dll'; group = 'player'; note = '字幕/语音模型后端' }
     @{ path = 'onnxruntime.dll'; group = 'ai'; note = 'Richasy.WinUIKernel.AI contentFiles 资产' }
     @{ path = 'DirectML.dll'; group = 'ai'; note = 'AI 推理 DirectML EP' }
@@ -142,7 +139,6 @@ $requiredDirs = @(
     @{ dir = 'Assets/Ravu'; pattern = '*.hook'; min = 6; note = 'RAVU 着色器 hook' }
     @{ dir = 'Assets/Logo'; pattern = '*.png'; min = 45; note = '清单视觉资产（build/publish 都不输出）' }
     @{ dir = 'Assets/WebPlayer'; pattern = '*'; min = 2; note = 'Web 播放页 + shaka' }
-    @{ dir = 'vapoursynth'; pattern = '*'; min = 1; optional = $true; note = '帧插值便携运行时（tools/fetch-vapoursynth.ps1 可选资产，存在才复制）' }
 )
 
 function Invoke-Logged {
@@ -305,16 +301,7 @@ try {
 
     # 6f. 体积排除（t83 安全裁剪）。每条都必须有「实测依据 + 保留了什么」，并在 manifest.json 留痕。
     #     只删运行期用不到的东西；删过的路径由 make-msix 的 forbidden 前缀反向兜住，防止规则被改坏后悄悄回流。
-    $payloadExcludes = @(
-        @{
-            glob   = 'vapoursynth\wheel\*.whl'
-            reason = 'VapourSynth 便携包的 pip 安装轮子，运行期用的是已解包的 Lib\site-packages\vapoursynth。实测 2026-12-13：把 wheel\ 改名后 python.exe 里 import vapoursynth + core.rife.RIFE 仍 OK（frames=10）。代价：包内无法离线重装 VapourSynth（只有 tools/fetch-vapoursynth.ps1 用这个 whl，运行不用）。'
-        }
-        @{
-            glob   = 'vapoursynth\Lib\site-packages\vapoursynth\models\**\*'
-            reason = '与 vapoursynth\Lib\site-packages\vapoursynth\plugins\models\** 逐文件 SHA256 相同（flownet.bin 11276252 B、flownet.param 两份一致）。实测：只留 plugins\models → RIFE OK；只留 vapoursynth\models → RIFE FAIL「failed to load model」。因此**保留 plugins\models**（vs-rife 按插件所在目录找 models），删掉这份重复的。'
-        }
-    )
+    $payloadExcludes = @()
     $sizeExcluded = [System.Collections.Generic.List[object]]::new()
     foreach ($rule in $payloadExcludes) {
         $absGlob = Join-Path $payload $rule.glob

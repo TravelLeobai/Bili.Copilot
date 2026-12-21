@@ -430,11 +430,9 @@ public sealed partial class PlayerViewModel
                 $"P50 {pct.Value.P50:F1} / P95 {pct.Value.P95:F1} / P99 {pct.Value.P99:F1} ms（{pct.Value.Count} 样本）")));
         }
 
-        // 运行库情况：有没有内置那套、核心插件在不在.
-        var bundled = Services.FrameInterpolationService.BundledRuntimePath;
-        var runtime = bundled is null
-            ? (Services.FrameInterpolationService.IsVapourSynthAvailable(out var why) ? "外部 VapourSynth" : $"不可用（{why}）")
-            : "内置便携版（vapoursynth\\）";
+        var runtime = Services.NativeRifeSupport.IsAvailable
+            ? "原生 vf_rife（ONNX/DirectML）"
+            : "不可用（缺少原生 vf_rife 滤镜）";
         lines.Add(new("补帧运行库", runtime));
 
         var events = Services.FrameInterpolationService.RecentEvents;

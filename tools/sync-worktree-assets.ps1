@@ -1,9 +1,9 @@
-<#
+﻿<#
 .SYNOPSIS
     把不在 git 里的原生资产同步进隔离 worktree（t64/t83 发布管线 bootstrap）。
 
 .DESCRIPTION
-    Assets/libmpv、Assets/ffmpeg、Assets/vapoursynth 三组都在 .gitignore 里，
+    Assets/libmpv、Assets/ffmpeg 两组都在 .gitignore 里，
     新 git worktree 检出后没有它们，直接构建会 MSB3030/EnsureLibMpvExists 缺文件。
     本脚本从主工作区把三组 robocopy 到 worktree 对应 Assets 目录，幂等可重复跑。
     libmpv 的历史备份 dll（*.bak-* / *.rife-*）不同步（它们也不该进发布包）。
@@ -19,13 +19,13 @@
     资产来源主工作区（默认本脚本所在仓库）。
 
 .PARAMETER Groups
-    要同步的资产组（默认 libmpv,ffmpeg,vapoursynth）。
+    要同步的资产组（默认 libmpv,ffmpeg）。
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$WorktreePath,
     [string]$SourceRepo = '',
-    [string[]]$Groups = @('libmpv', 'ffmpeg', 'vapoursynth')
+    [string[]]$Groups = @('libmpv', 'ffmpeg')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,7 +37,7 @@ if (-not (Test-Path $wtAssets)) { throw "$WorktreePath 不是本仓库的 worktr
 
 foreach ($dir in $Groups) {
     $s = Join-Path $srcAssets $dir
-    if (-not (Test-Path $s)) { throw "主工作区缺少资产目录 $s（libmpv 先跑 tools/deploy-libmpv-assets.ps1；vapoursynth 先跑 tools/fetch-vapoursynth.ps1）" }
+    if (-not (Test-Path $s)) { throw "主工作区缺少资产目录 $s（libmpv 先跑 tools/deploy-libmpv-assets.ps1）" }
     $d = Join-Path $wtAssets $dir
     $rcArgs = @($s, $d, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
     if ($dir -eq 'libmpv') { $rcArgs += @('/XF', 'libmpv-2.dll.bak-*', 'libmpv-2.dll.rife-*') }

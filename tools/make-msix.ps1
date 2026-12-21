@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     从 build-release.ps1 的 payload 打 MSIX 候选包（t64）：结构化清单编辑 + MakeAppx + SignTool。
 
@@ -246,9 +246,7 @@ $requiredEntriesBase = @(
     'Assets/Logo/Square44x44Logo.scale-100.png'
 )
 # 前缀/目录类硬底线；manifest 里的目录项会并进来（见下）。
-$requiredPrefixesBase = @(
-    @{ prefix = 'vapoursynth/'; note = '帧插值便携运行时（VapourSynth + core.rife 插件 + 模型）'; optional = $true }
-)
+$requiredPrefixesBase = @()
 
 # 清单来源 = 硬底线 ∪ build-release.ps1 写进 manifest.json 的 requiredInventory。
 # 为什么并集而不是各写一份：两边各维护一份清单，改了一边忘了另一边，就会出现
@@ -334,8 +332,7 @@ try {
     # 反向断言（t83 瘦身）：这两条路径必须不在包里。
     # 只加「必须有」不加「必须没有」的话，排除规则哪天被改回去/被绕过，包会悄悄胖回 43 MB 而断言全绿。
     $forbiddenPrefixes = @(
-        @{ prefix = 'vapoursynth/wheel/'; note = 'pip 安装轮子，运行期不用（已排除）' }
-        @{ prefix = 'vapoursynth/Lib/site-packages/vapoursynth/models/'; note = '与 plugins/models 逐字节相同的重复副本（已排除，保留 plugins/models）' }
+        @{ prefix = 'vapoursynth/'; note = '已移除 VapourSynth 方案，改用原生 vf_rife（ONNX/DirectML）' }
     )
     $forbiddenHits = [System.Collections.Generic.List[object]]::new()
     foreach ($f in $forbiddenPrefixes) {

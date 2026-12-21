@@ -22,7 +22,7 @@ namespace BiliCopilot.UI.Services;
 /// <list type="bullet">
 /// <item><see cref="FrameInterpolationMode.Off"/>：关掉插值并摘掉 RIFE 滤镜.</item>
 /// <item><see cref="FrameInterpolationMode.Mpv"/>：mpv 内置补帧（display-resample + tscale），零依赖.</item>
-/// <item><see cref="FrameInterpolationMode.Rife"/>：VapourSynth 的 core.rife（vs-rife-ncnn-vulkan）推理补帧.</item>
+/// <item><see cref="FrameInterpolationMode.Rife"/>：原生 <c>vf_rife</c>（ONNX / DirectML + 混合原生着色器）推理补帧.</item>
 /// </list>
 /// </para>
 /// </summary>
@@ -53,47 +53,21 @@ internal static class FrameInterpolationService
         }
     }
     /// <summary>
-    /// 生成的 vpy 脚本文件名（放在脚本目录下）.
-    /// </summary>
-    private const string RifeScriptName = "bili-rife.vpy";
-
-    /// <summary>
-    /// 脚本目录里保留的文件上限（lua + vpy 一共），超出的按修改时间从旧到新删.
+    /// 脚本目录里保留的 lua 文件上限，超出的按修改时间从旧到新删.
     /// </summary>
     private const int KeptScriptFiles = 12;
 
     /// <summary>
-    /// RIFE 模型编号，取值见 styler00dollar/VapourSynth-RIFE-ncnn-Vulkan 的 plugin.cpp：
-    /// 70 = v4.25-lite（显存占用小、实时性最好），19 = v4.4-fast，68 = v4.24-ensemble（质量最高、最慢）.
+    /// RIFE 模型档位编号（70 = Lite、19 = Fast、68 = Quality），用于日志与属性面板显示.
     /// </summary>
     private const int RifeModelLite = 70;
 
-    /// <summary>
-    /// 模型档位到 vs-rife 模型编号的映射（编号定义见 styler00dollar 的 plugin.cpp）：
-    /// 19 = v4.4-fast，70 = v4.25-lite，68 = v4.24-ensemble.
-    /// </summary>
     private static readonly FrozenDictionary<FrameInterpolationModel, int> RifeModelIds = new Dictionary<FrameInterpolationModel, int>
     {
         [FrameInterpolationModel.Lite] = 70,
         [FrameInterpolationModel.Fast] = 19,
         [FrameInterpolationModel.Quality] = 68,
     }.ToFrozenDictionary();
-
-    /// <summary>
-    /// 内置运行库目录名（跟随程序输出目录）.
-    /// <para>
-    /// 目录结构（由 <c>tools/fetch-vapoursynth.ps1</c> 生成）：
-    /// <code>
-    /// vapoursynth\
-    ///   python.exe / python3xx.dll / VapourSynth.dll   ← VapourSynth 便携版 + 嵌入式 Python
-    ///   vs-plugins\librife_windows_x86-64.dll          ← core.rife 插件
-    ///   models\rife-v4.25-lite\*                        ← 模型
-    /// </code>
-    /// </para>
-    /// </summary>
-    private const string BundledRuntimeFolder = "vapoursynth";
-
-    private static bool _bundledWired;
 
     /// <summary>
     /// 最近几条补帧相关事件（给「属性」面板显示用，最多留 6 条）.
@@ -131,7 +105,7 @@ internal static class FrameInterpolationService
     public static int LastPreScaleHeight { get; private set; }
 
     /// <summary>
-    /// 最近一次补帧实际走的引擎（原生 vf_rife / VapourSynth），给「属性」面板显示.
+    /// 最近一次补帧实际走的引擎（原生 vf_rife / mpv 内置），给「属性」面板显示.
     /// </summary>
     public static string LastEngine { get; private set; } = "未启用";
     /// <summary>
@@ -195,25 +169,11 @@ internal static class FrameInterpolationService
             return;
         }
 
-        if (message.Contains("Creating filter 'vapoursynth' failed", StringComparison.OrdinalIgnoreCase))
+        if (message.Contains("Creating filter 'rife' failed", StringComparison.OrdinalIgnoreCase))
         {
-            RuntimeState = "VapourSynth 滤镜创建失败（运行库没被 mpv 找到）";
-            Note("vapoursynth 滤镜创建失败");
+            RuntimeState = "原生 vf_rife 滤镜创建失败";
+            Note("原生 vf_rife 滤镜创建失败");
             return;
-        }
-
-        if (message.Contains("Failed to load VapourSynth", StringComparison.OrdinalIgnoreCase))
-        {
-            RuntimeState = "加载 VSScript 失败（VSSCRIPT_PATH/PATH 未生效）";
-            Note("加载 VapourSynth VSScript 失败");
-            return;
-        }
-
-        if (message.Contains("vapoursynth.Error", StringComparison.OrdinalIgnoreCase)
-            || message.Contains("Python exception", StringComparison.OrdinalIgnoreCase))
-        {
-            RuntimeState = "脚本报错（看补帧日志里的 Python 异常）";
-            Note(message.Length > 110 ? message[..110] : message);
         }
     }
 
@@ -224,18 +184,6 @@ internal static class FrameInterpolationService
             var dir = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "scripts");
             Directory.CreateDirectory(dir);
             return dir;
-        }
-    }
-
-    /// <summary>
-    /// 内置运行库目录（不存在则为 null）.
-    /// </summary>
-    public static string? BundledRuntimePath
-    {
-        get
-        {
-            var dir = Path.Combine(AppContext.BaseDirectory, BundledRuntimeFolder);
-            return Directory.Exists(dir) ? dir : null;
         }
     }
 
@@ -268,13 +216,24 @@ internal static class FrameInterpolationService
             $"rife-status-{generation}.json"));
         CurrentStatusPath = statusPath;
 
-        // 原生 vf_rife 在时不依赖 VapourSynth —— 之前这里无条件要求 VS 可用，会在新 dll 上把
-        // 「RIFE」静默降级成内置补帧，用户看到勾上了其实没补（假开关之一）.
-        if (mode == FrameInterpolationMode.Rife && !NativeRifeSupport.IsAvailable && !IsVapourSynthAvailable(out var reason))
+        if (mode == FrameInterpolationMode.Rife)
         {
-            logger?.LogWarning("帧插值：VapourSynth 不可用（{Reason}），本次改用 mpv 内置补帧", reason);
-            Note("VapourSynth 不可用，已降级内置补帧：" + reason);
-            mode = FrameInterpolationMode.Mpv;
+            if (!NativeRifeSupport.IsAvailable)
+            {
+                logger?.LogWarning("帧插值：当前 libmpv 未包含原生 vf_rife，本次改用 mpv 内置补帧");
+                Note("原生 vf_rife 不可用，已降级内置补帧");
+                mode = FrameInterpolationMode.Mpv;
+            }
+            else
+            {
+                var onnx = ResolveModelPath(model, preScaleHeight);
+                if (string.IsNullOrWhiteSpace(onnx) || !File.Exists(onnx))
+                {
+                    logger?.LogWarning("帧插值：未找到 .onnx 模型，本次改用 mpv 内置补帧");
+                    Note("缺少 .onnx 模型，已降级内置补帧");
+                    mode = FrameInterpolationMode.Mpv;
+                }
+            }
         }
 
         // 状态先落定，回执校验之后只做「补充」，不再整段覆盖 —— 否则刚读到的推理数据会被
@@ -506,130 +465,6 @@ internal static class FrameInterpolationService
         return $"只处理 {pairs:F1}/{sourceFps:F1} 对每秒，推理 {ms:F1} ms 超预算 {budget:F0} ms，建议把补帧预处理调到 {suggestion}";
     }
 
-    /// <summary>
-    /// 在程序启动时就要做的事：把内置 VapourSynth 的路径写进进程环境变量.
-    /// <para>
-    /// 时机很关键——mpv 用 CRT 的 <c>getenv("VSSCRIPT_PATH")</c> 找 vsscript.dll，
-    /// 而 CRT 的环境副本在启动时就固定了；等用户点「RIFE」时才设置，mpv 读不到，
-    /// 表现是 <c>Failed to load VapourSynth VSScript library: 0x7e</c>（找不到模块），
-    /// 哪怕同一个 dll 手动 LoadLibrary 是成功的.
-    /// </para>
-    /// </summary>
-    public static void PrepareBundledRuntime()
-    {
-        if (BundledRuntimePath is { } bundled)
-        {
-            IsVapourSynthAvailableCore(bundled, out _);
-        }
-    }
-
-    /// <summary>
-    /// 本机是否具备跑 RIFE 的条件（VapourSynth 运行库 + Python + core.rife 插件）.
-    /// </summary>
-    /// <param name="reason">不可用的原因（可用时为空）.</param>
-    /// <returns>是否可用.</returns>
-    public static bool IsVapourSynthAvailable(out string reason)
-    {
-        var candidates = new List<string>();
-
-        if (BundledRuntimePath is { } bundled)
-        {
-            candidates.Add(bundled);
-        }
-
-        var envPath = Environment.GetEnvironmentVariable("VAPOURSYNTH_PATH");
-        if (!string.IsNullOrWhiteSpace(envPath))
-        {
-            candidates.Add(envPath);
-        }
-
-        candidates.Add(AppContext.BaseDirectory);
-
-        foreach (var dir in candidates.Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p)))
-        {
-            if (IsVapourSynthAvailableCore(dir, out reason))
-            {
-                return true;
-            }
-        }
-
-        reason = "找不到 VapourSynth（vsscript.dll / python3x.dll）；可跑 tools/fetch-vapoursynth.ps1 或设 VAPOURSYNTH_PATH";
-        return false;
-    }
-
-    /// <summary>
-    /// 在指定目录里检查一套 VapourSynth，并在命中时把它接进环境变量.
-    /// </summary>
-    /// <param name="dir">候选根目录.</param>
-    /// <param name="reason">不可用原因.</param>
-    /// <returns>是否可用.</returns>
-    private static bool IsVapourSynthAvailableCore(string dir, out string reason)
-    {
-        // 实际布局（VapourSynth R82 便携包 + wheel 安装后）：
-        //   <root>\python.exe, python3xx.dll
-        //   <root>\Lib\site-packages\vapoursynth\{libvapoursynth.dll, vsscript.dll, plugins\}
-        // mpv 的 vapoursynth 滤镜认的是 vsscript.dll，所以判定以它为准.
-        var vsDir = Path.Combine(dir, "Lib", "site-packages", "vapoursynth");
-        if (!File.Exists(Path.Combine(vsDir, "vsscript.dll")))
-        {
-            reason = "缺少 vsscript.dll";
-            return false;
-        }
-
-        if (!Directory.EnumerateFiles(dir, "python3*.dll", SearchOption.TopDirectoryOnly).Any())
-        {
-            reason = "缺少 python3x.dll";
-            return false;
-        }
-
-        WireEnvironment(dir, vsDir);
-
-        var plugin = Path.Combine(vsDir, "plugins", "librife_windows_x86-64.dll");
-        if (!File.Exists(plugin))
-        {
-            reason = "缺少 core.rife 插件（Lib\\site-packages\\vapoursynth\\plugins\\librife_windows_x86-64.dll）";
-            return false;
-        }
-
-        reason = string.Empty;
-        return true;
-    }
-
-    /// <summary>
-    /// 把运行库目录写进进程环境变量，供 libmpv 在同进程里查找.
-    /// <para>
-    /// mpv 的 vapoursynth 滤镜在 Windows 上按 <c>VSSCRIPT_PATH</c> 找入口 dll，
-    /// 找不到就直接判定滤镜不可用（日志里是一句 "VapourSynth not found"）.
-    /// 所以这里除了 PATH，还要显式给出 vsscript.dll 的完整路径.
-    /// </para>
-    /// </summary>
-    /// <param name="root">运行库根目录.</param>
-    /// <param name="vsDir">vapoursynth 包目录.</param>
-    private static void WireEnvironment(string root, string vsDir)
-    {
-        if (_bundledWired)
-        {
-            return;
-        }
-
-        _bundledWired = true;
-
-        Environment.SetEnvironmentVariable("VAPOURSYNTH_PATH", root);
-        Environment.SetEnvironmentVariable("VSSCRIPT_PATH", Path.Combine(vsDir, "vsscript.dll"));
-        Environment.SetEnvironmentVariable("PYTHONHOME", root);
-
-        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var p in new[] { vsDir, root })
-        {
-            if (!path.Contains(p, StringComparison.OrdinalIgnoreCase))
-            {
-                path = p + Path.PathSeparator + path;
-            }
-        }
-
-        Environment.SetEnvironmentVariable("PATH", path);
-    }
-
     private static int ToModelId(FrameInterpolationModel model)
         => RifeModelIds.TryGetValue(model, out var id) ? id : RifeModelLite;
 
@@ -641,35 +476,8 @@ internal static class FrameInterpolationService
         _ => 2,
     };
 
-    private static (int Num, int Den) ToRatio(FrameInterpolationFactor factor) => factor switch
-    {
-        FrameInterpolationFactor.X1_5 => (3, 2),
-        FrameInterpolationFactor.X3 => (3, 1),
-        FrameInterpolationFactor.X4 => (4, 1),
-        _ => (2, 1),
-    };
-
-    private static string EnsureRifeScript(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId, int preScaleHeight, ILogger? logger)
-    {
-        // 每次挂载用独立的 vpy 文件名：多个播放窗口共用一个 bili-rife.vpy 时，
-        // 后写的那个会把前一个窗口正在用的脚本改掉（VS 是启动时读一次，改到一半可能读到半截文件）。
-        var name = string.Create(
-            CultureInfo.InvariantCulture,
-            $"bili-rife-{DateTime.UtcNow.Ticks}.vpy");
-        var path = Path.Combine(ScriptDirectory, name);
-        File.WriteAllText(path, BuildRifeVpy(factor, model, gpuId, preScaleHeight), Encoding.UTF8);
-        CleanupOldScripts();
-        logger?.LogInformation(
-            "帧插值：RIFE 脚本已写入 {Path}（倍数 {Factor}，模型 {Model}/{Id}）",
-            path,
-            ToMultiplier(factor),
-            model,
-            ToModelId(model));
-        return path.Replace("\\", "/", StringComparison.Ordinal);
-    }
-
     /// <summary>
-    /// 清掉历史脚本：每切一次参数就留一个 lua + 一个 vpy，跑一天能攒出上百个文件。
+    /// 清掉历史脚本：每切一次参数就留一个 lua，跑一天能攒出上百个文件。
     /// 只保留最近 <see cref="KeptScriptFiles"/> 个，正在使用的那个在被 mpv 读进内存后就不再需要了。
     /// </summary>
     private static void CleanupOldScripts()
@@ -711,36 +519,26 @@ internal static class FrameInterpolationService
         LastUsedNative = false;
         var multiplier = ToMultiplier(factor);
 
-        // 原生优先：libmpv 里带 vf_rife（Richasy fork）且配好 .onnx 模型时，不再起 VapourSynth/Python ——
-        // 解码帧直接留在 D3D11 里，省掉 hwdownload → RGBS → Vulkan → hwupload 这一整圈.
-        // 注意：随包 libmpv 未编入 VapourSynth；当选择 1.5× 时，原生 vf_rife 以 multiplier=3 配合
-        // lavfi=[framestep=2] 抽掉一半中间帧实现真实 1.5×。
+        // 原生路径：libmpv 内置 vf_rife（ONNX/DirectML + 混合原生着色器）。
+        // 当选择 1.5× 时，原生 vf_rife 以 multiplier=3 配合 lavfi=[framestep=2] 抽掉一半中间帧实现真实 1.5×。
         var onnx = ResolveModelPath(model, preScaleHeight);
-        if (NativeRifeSupport.IsAvailable)
+        if (NativeRifeSupport.IsAvailable && !string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
         {
-            if (!string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
-            {
-                LastUsedNative = true;
-                var isOnePointFive = factor == FrameInterpolationFactor.X1_5;
-                var nativeMult = isOnePointFive ? 3 : (int)multiplier;
-                LastEngine = isOnePointFive
-                    ? "原生 vf_rife（ONNX/DirectML + 1.5× 抽帧）"
-                    : "原生 vf_rife（ONNX/DirectML）";
-                logger?.LogInformation("帧插值：走原生 vf_rife 路径（{Mode}，D3D11 帧直通）", isOnePointFive ? "×3+framestep=2=×1.5" : $"×{nativeMult}");
-                Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier:0.##}");
-                return BuildNativeRifeScript(onnx, nativeMult, isOnePointFive, gpuId, preScaleHeight, generation, statusPath, logger);
-            }
-
-            LastEngine = "原生可用但缺模型（回退 VapourSynth）";
-            Note("libmpv 带 vf_rife，但没配 .onnx 模型，本次仍走 VapourSynth");
-            logger?.LogWarning("帧插值：检测到原生 rife 滤镜，但没找到 .onnx 模型（设置里没指、随包 models/rife.onnx 也没有），本次没有补帧");
-        }
-        else
-        {
-            LastEngine = "VapourSynth + vs-rife";
+            LastUsedNative = true;
+            var isOnePointFive = factor == FrameInterpolationFactor.X1_5;
+            var nativeMult = isOnePointFive ? 3 : (int)multiplier;
+            LastEngine = isOnePointFive
+                ? "原生 vf_rife（ONNX/DirectML + 1.5× 抽帧）"
+                : "原生 vf_rife（ONNX/DirectML）";
+            logger?.LogInformation("帧插值：走原生 vf_rife 路径（{Mode}，D3D11 帧直通）", isOnePointFive ? "×3+framestep=2=×1.5" : $"×{nativeMult}");
+            Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier:0.##}");
+            return BuildNativeRifeScript(onnx, nativeMult, isOnePointFive, gpuId, preScaleHeight, generation, statusPath, logger);
         }
 
-        return BuildRifeScript(EnsureRifeScript(factor, model, gpuId, preScaleHeight, logger), multiplier);
+        LastEngine = "mpv 内置补帧（RIFE 不可用）";
+        Note("原生 vf_rife 或 .onnx 模型不可用，已回退 mpv 内置补帧");
+        logger?.LogWarning("帧插值：原生 vf_rife 或 .onnx 模型不可用，回退 mpv 内置补帧");
+        return BuildMpvInterpolationScript(generation);
     }
 
     /// <summary>
@@ -1186,101 +984,6 @@ internal static class FrameInterpolationService
 
         """;
 
-    private static string BuildRifeScript(string vpyPath, double multiplier) => string.Create(
-        CultureInfo.InvariantCulture,
-        $$"""
-        -- Bili.Copilot 帧插值：RIFE（VapourSynth / core.rife）
-        -- vs-rife 会在 GPU 上推理中间帧；这里用 vf 标签 @bili-rife，方便关闭时精确摘掉.
-        local mp = require 'mp'
-        pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
-        pcall(function() mp.set_property('video-sync', 'display-resample') end)
-        -- RIFE 已经负责造中间帧，mpv 自己再来一次插值等于重复劳动：
-        -- 两套插值同时开着时 GPU 会先被 mpv 的 tscale 吃掉一截，然后 RIFE 追不上 → 掉帧。
-        -- HyperMPV 的 [vsync_auto] profile 也是这个思路（fps > 32 就关掉 mpv 插值）.
-        pcall(function() mp.set_property('interpolation', 'no') end)
-        local ok, err = pcall(function()
-            mp.commandv('vf', 'add', '@bili-rife:vapoursynth=file={{vpyPath}}')
-        end)
-        if ok then
-            mp.osd_message('帧插值：RIFE ×{{multiplier:0.##}}', 2)
-        else
-            mp.osd_message('帧插值：RIFE 挂载失败，已回退内置补帧', 3)
-            pcall(function() mp.set_property('interpolation', 'yes') end)
-            pcall(function() mp.set_property('tscale', 'oversample') end)
-            mp.log('error', tostring(err))
-        end
-
-        """);
-
-    /// <summary>
-    /// RIFE 的 VapourSynth 脚本：按用户选的倍数插帧.
-    /// </summary>
-    private static string BuildRifeVpy(FrameInterpolationFactor factor, FrameInterpolationModel model, int gpuId, int preScaleHeight) => string.Create(
-        CultureInfo.InvariantCulture,
-        $$"""
-        # Bili.Copilot RIFE 补帧脚本（VapourSynth + vs-rife-ncnn-vulkan）
-        # 依赖：VapourSynth R55+、core.rife（styler00dollar/VapourSynth-RIFE-ncnn-Vulkan）及其模型目录
-        import vapoursynth as vs
-
-        core = vs.core
-
-        clip = video_in
-
-        # mpv 喂进来的 video_in 没有帧率（VapourSynth 滤镜是流式源），
-        # 直接给 RIFE 传 fps_num/fps_den 会报
-        #   RIFE: clip does not have a valid frame rate and hence fps_num and fps_den cannot be used
-        # 所以先用 mpv 提供的 container_fps 打上帧率（社区脚本一律这么写），拿不到再按 29.97 兜底.
-        fps = container_fps if container_fps and container_fps > 0.1 else 30000.0 / 1001.0
-        num = int(fps * 1e8)
-        den = int(1e8)
-        clip = core.std.AssumeFPS(clip, fpsnum=num, fpsden=den)
-
-        # 倍数在界面上选：1.5× (3/2)、2×、3×.
-        factor_num, factor_den = {{ToRatio(factor).Num}}, {{ToRatio(factor).Den}}
-
-        # 预处理高度：RIFE 的成本按像素数走 —— 1080p 降到 720p 只剩约 45% 的工作量
-        # （HyperMPV 里这个开关叫 H_Pre，卡了就往下调）。0 表示保持原始分辨率.
-        orig_w, orig_h = clip.width, clip.height
-        pre = {{preScaleHeight}}
-        if pre > 0 and clip.height > pre:
-            # 只降「推理分辨率」，不降输出：补完再缩回原始尺寸，画质不偷偷变差.
-            new_w = int(clip.width * pre / clip.height / 2) * 2
-            clip = core.resize.Bicubic(clip, width=new_w, height=pre)
-
-        # RIFE 只吃「32 位浮点 RGB」：直接喂 YUV 会报
-        #   vapoursynth.Error: RIFE: only constant RGB format 32 bit float input supported
-        # 所以先转到 RGBS，补完再转回源格式.
-        #
-        # 矩阵不要写死 709：HDR 是 BT.2020（_Matrix=9），SD 常见 BT.601（5/6），
-        # 硬按 709 转过去再转回来，颜色会偏（尤其是 HDR 转 RGB 那一步会把 BT.2020 当 709）.
-        # mpv 会把源色彩信息作为帧属性传给 VapourSynth，这里读第一帧的 _Matrix 再映射成 VS 的矩阵名.
-        src_format = clip.format.id
-        matrix = '709'
-        try:
-            _m = int(clip.get_frame(0).props.get('_Matrix', 1))
-            matrix = {1: '709', 5: '470bg', 6: '170m', 9: '2020ncl', 10: '2020cl'}.get(_m, '709')
-        except Exception:
-            pass
-        clip = core.resize.Bicubic(clip, format=vs.RGBS, matrix_in_s=matrix)
-
-        # model={{ToModelId(model)}}：19 = v4.4-fast，70 = v4.25-lite，68 = v4.24-ensemble；
-        # 换模型走「右键 → 帧插值 → 补帧模型」，不用改这里.
-        clip = core.rife.RIFE(
-            clip,
-            model={{ToModelId(model)}},
-            fps_num=num * factor_num,
-            fps_den=den * factor_den,
-            sc=True,
-            gpu_id={{gpuId}},
-            gpu_thread=2)
-
-        clip = core.resize.Bicubic(clip, format=src_format, matrix_s=matrix)
-        # 推理时缩过就先转回源格式，再缩回原始尺寸（画质归位，补帧只省算力不改分辨率）.
-        if pre > 0 and (orig_w != clip.width or orig_h != clip.height):
-            clip = core.resize.Bicubic(clip, width=orig_w, height=orig_h, matrix_s=matrix)
-        clip.set_output()
-
-        """);
     // ----- 性能采样：属性面板每秒读一次回执，攒出 P50/P95/P99 -----
     private static readonly Queue<double> InferSamples = new();
     private static readonly Lock SampleGate = new();
