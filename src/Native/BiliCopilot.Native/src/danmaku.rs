@@ -356,6 +356,9 @@ pub struct BiliDanmakuEngine {
     /// 全模式共用的轨道占用表（按「自顶向下」的轨道序号索引）。
     /// 滚动 / 逆向滚动 / 顶部 / 底部弹幕都落在这里，同一 y 位置的轨道不会被两种模式同时占着.
     lanes: Vec<RollingLaneState>,
+    /// 实际生效的轨道高（≥ lane_height，取所有弹幕实测高度里的最大值，
+    /// 避免高字号/描边/粗体的字符串到下一行产生竖向重叠）；rebuild 与 query 共用同一值.
+    active_lane_height: f32,
 }
 
 impl Default for BiliDanmakuEngine {
@@ -374,6 +377,7 @@ impl BiliDanmakuEngine {
             max_duration_ms: 0,
             last_seek_ms: 0,
             lanes: Vec::new(),
+            active_lane_height: 0.0,
         }
     }
 
@@ -382,6 +386,7 @@ impl BiliDanmakuEngine {
         self.max_duration_ms = 0;
         self.last_seek_ms = 0;
         self.lanes.clear();
+        self.active_lane_height = 0.0;
     }
 
     /// 装载批量弹幕：按 `(start_ms, id, source_index)` 排序并在 20,000ms 滑动窗口内 O(n) 合并重复弹幕。
@@ -534,6 +539,25 @@ impl BiliDanmakuEngine {
             }
         }
         self.max_duration_ms = max_dur;
+
+        // 轨道高按实测字高抬到至少容得下最高的一条弹幕：否则高字号/描边/粗体会串到下一行.
+        let mut lane_h = self.lane_height();
+        for i in 0..n {
+            let h = self.store.measured_height[i];
+            if h.is_finite() && h > lane_h {
+                lane_h = h;
+            }
+        }
+        self.active_lane_height = lane_h;
+    }
+
+    #[inline]
+    fn effective_lane_height(&self) -> f32 {
+        if self.active_lane_height > 0.0 && self.active_lane_height.is_finite() {
+            self.active_lane_height
+        } else {
+            self.lane_height()
+        }
     }
 
     #[inline]
@@ -582,7 +606,7 @@ impl BiliDanmakuEngine {
 
         let viewport_w = self.config.viewport_width.max(1.0);
         let viewport_h = self.config.viewport_height.max(1.0);
-        let lane_h = self.lane_height();
+        let lane_h = self.effective_lane_height();
         let total_lanes = ((viewport_h / lane_h).floor() as usize).max(1);
 
         let ratio = self.config.rolling_area_ratio.clamp(0.0, 1.0);
@@ -598,6 +622,10 @@ impl BiliDanmakuEngine {
         // 原来顶部/底部跟滚动共用 ratio 份轨道（area=100% 时铺满全屏），与旧引擎不一致。
         let top_lane_count = ((total_lanes as f32 * ratio.min(0.75)).ceil() as usize).clamp(1, total_lanes);
         let bottom_lane_count = ((total_lanes as f32 * 0.5).ceil() as usize).clamp(1, total_lanes);
+        // 允许一定程度上的竖向排版：滚动弹幕在默认滚动区域放不下时，可以向下占用到整屏 75% 的轨道，
+        // 避免要么重叠、要么直接丢弹幕（底部 25% 留给底部弹幕）.
+        let expand_lane_count = ((total_lanes as f32 * 0.75).ceil() as usize)
+            .clamp(rolling_lane_count, total_lanes);
 
         // 全模式共用一张轨道占用表（长度 = 全屏可用轨道数）：
         // 滚动/逆向只用 [0, rolling_lane_count)，顶部用 [0, top_lane_count)，
@@ -678,6 +706,50 @@ impl BiliDanmakuEngine {
                         }
                     }
 
+                    // 第二轮：默认滚动区域满了，做一定程度的竖向排版——允许用到下面剩的轨道（到 75% 屏高），
+                    // 用同样的两条避让条件去挑空轨道.
+                    if chosen.is_none() && expand_lane_count > rolling_lane_count {
+                        for lane_idx in rolling_lane_count..expand_lane_count {
+                            let lane = self.lanes[lane_idx];
+                            if start_ms >= lane.tail_entered_ms
+                                && start_ms.saturating_add(transit_only_ms) >= lane.exit_ms
+                            {
+                                chosen = Some(lane_idx);
+                                break;
+                            }
+                        }
+                    }
+
+                    // 第三轮：还找不到就直接不放了；但先尝试「调整存在时间」——
+                    // 挑一条前一条尾部已进屏的轨道，把本弹幕放慢（延长寿命），让它的头部在
+                    // 前一条尾部完全离场之后才到达对岸，这样两条会同向追尾的弹幕就不会叠在一起.
+                    let mut stretched: Option<(usize, u32)> = None;
+                    if chosen.is_none() {
+                        const MAX_STRETCH_PERCENT: u32 = 160;
+                        const MAX_STRETCH_DURATION_MS: u32 = 16_000;
+                        for lane_idx in 0..expand_lane_count.min(self.lanes.len()) {
+                            let lane = self.lanes[lane_idx];
+                            if start_ms < lane.tail_entered_ms {
+                                continue;
+                            }
+
+                            if lane.exit_ms <= start_ms {
+                                chosen = Some(lane_idx);
+                                break;
+                            }
+
+                            let need_transit = (lane.exit_ms - start_ms) as f64 + 1.0;
+                            let vw = viewport_w as f64;
+                            let need_dur = ((need_transit * (vw + w as f64) / vw).ceil()) as u32;
+                            if need_dur <= dur_ms.saturating_mul(MAX_STRETCH_PERCENT) / 100
+                                && need_dur <= MAX_STRETCH_DURATION_MS
+                            {
+                                stretched = Some((lane_idx, need_dur));
+                                break;
+                            }
+                        }
+                    }
+
                     if let Some(lane_idx) = chosen {
                         self.lanes[lane_idx] = RollingLaneState {
                             tail_entered_ms: start_ms.saturating_add(tail_enter_offset_ms),
@@ -687,6 +759,27 @@ impl BiliDanmakuEngine {
                         assigned_count += 1;
                         if density_cap.is_some() && density_controlled {
                             active_rolling_ends.push(end_ms);
+                        }
+                    } else if let Some((lane_idx, new_dur)) = stretched {
+                        // 生效新的时长（放慢），后续 query_visible 按它渲染；end_ms / max_duration 同步更新.
+                        let new_end = start_ms.saturating_add(new_dur);
+                        let new_tail_offset = ((new_dur as f64) * (w_with_gap as f64)
+                            / ((viewport_w + w) as f64))
+                            .round() as u32;
+                        self.store.effective_duration_ms[i] = new_dur;
+                        self.store.end_ms[i] = new_end;
+                        if new_dur > self.max_duration_ms {
+                            self.max_duration_ms = new_dur;
+                        }
+
+                        self.lanes[lane_idx] = RollingLaneState {
+                            tail_entered_ms: start_ms.saturating_add(new_tail_offset),
+                            exit_ms: new_end,
+                        };
+                        self.store.track_index[i] = lane_idx as i32;
+                        assigned_count += 1;
+                        if density_cap.is_some() && density_controlled {
+                            active_rolling_ends.push(new_end);
                         }
                     } else {
                         self.store.filter_flags[i] |= FILTER_DENSITY;
@@ -764,7 +857,7 @@ impl BiliDanmakuEngine {
 
         let viewport_w = self.config.viewport_width.max(1.0);
         let viewport_h = self.config.viewport_height.max(1.0);
-        let lane_h = self.lane_height();
+        let lane_h = self.effective_lane_height();
         let opacity = self.config.text_opacity.clamp(0.0, 1.0);
 
         let mut written = 0usize;
