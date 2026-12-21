@@ -30,6 +30,37 @@ pub struct VideoCommunityInfo {
     pub share: i64,
 }
 
+/// 分 P 信息（view 接口的 `pages[]`）.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoPage {
+    /// 分 P 的 cid（弹幕/播放地址查询用）.
+    #[serde(default)]
+    pub cid: i64,
+    /// 分 P 序号（从 1 开始）.
+    #[serde(default)]
+    pub page: i64,
+    /// 分 P 标题.
+    #[serde(default)]
+    pub part: String,
+    /// 分 P 时长（秒）.
+    #[serde(default)]
+    pub duration: i64,
+}
+
+/// 视频画面尺寸.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoDimension {
+    /// 宽.
+    #[serde(default)]
+    pub width: i64,
+    /// 高.
+    #[serde(default)]
+    pub height: i64,
+    /// 旋转角度（0/90/180/270）.
+    #[serde(default)]
+    pub rotate: i64,
+}
+
 /// 视频信息（对标 `VideoInformation`）。
 #[derive(Debug, Clone, Default)]
 pub struct VideoInfo {
@@ -55,6 +86,10 @@ pub struct VideoInfo {
     pub community: VideoCommunityInfo,
     /// 分 P 数。
     pub parts: i64,
+    /// 分 P 列表（含 cid）.
+    pub pages: Vec<VideoPage>,
+    /// 画面尺寸（可能缺失）.
+    pub dimension: Option<VideoDimension>,
 }
 
 /// bilibili `/x/web-interface/view` 接口的原始响应结构。
@@ -87,6 +122,12 @@ pub struct VideoViewData {
     /// 发布者信息（失效视频可能为 null）。
     #[serde(default)]
     pub owner: Option<VideoOwner>,
+    /// 分 P 列表（含 cid）。
+    #[serde(default)]
+    pub pages: Vec<VideoPage>,
+    /// 画面尺寸。
+    #[serde(default)]
+    pub dimension: Option<VideoDimension>,
 }
 
 /// 视频统计信息。
@@ -146,6 +187,8 @@ impl From<VideoViewData> for VideoInfo {
                 share: stat.share,
             },
             parts: v.videos,
+            pages: v.pages,
+            dimension: v.dimension,
         }
     }
 }

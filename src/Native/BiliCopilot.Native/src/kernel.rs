@@ -160,6 +160,58 @@ pub extern "C" fn bilicopilot_kernel_search_video(
     })
 }
 
+/// 视频基础信息（按 aid，view 接口）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_info_by_aid(cookie: *const c_char, aid: i64) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        if aid <= 0 {
+            return err_json("invalid aid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_info_by_aid(aid)).await
+        });
+        match outcome {
+            Ok(Ok(info)) => ok_json(video_info_json(&info)),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
+    json!({
+        "aid": info.identifier.aid,
+        "bvid": info.identifier.bvid,
+        "title": info.title,
+        "cover": info.cover,
+        "description": info.description,
+        "duration": info.duration,
+        "publish_time": info.publish_time,
+        "publisher_mid": info.publisher_mid,
+        "publisher_name": info.publisher_name,
+        "publisher_avatar": info.publisher_avatar,
+        "parts": info.parts,
+        "pages": info.pages.iter().map(|pg| json!({
+            "cid": pg.cid, "page": pg.page, "part": pg.part, "duration": pg.duration,
+        })).collect::<Vec<_>>(),
+        "dimension": info.dimension.as_ref().map(|d| json!({
+            "width": d.width, "height": d.height, "rotate": d.rotate,
+        })),
+        "community": {
+            "play": info.community.play,
+            "like": info.community.like,
+            "coin": info.community.coin,
+            "favorite": info.community.favorite,
+            "danmaku": info.community.danmaku,
+            "reply": info.community.reply,
+            "share": info.community.share,
+        },
+    })
+}
+
 /// 当前登录用户资料（myinfo：mid/name/face/sign/vip/level/hardcore）.
 #[no_mangle]
 pub extern "C" fn bilicopilot_kernel_my_profile(cookie: *const c_char) -> *mut c_char {
@@ -218,6 +270,17 @@ pub extern "C" fn bilicopilot_kernel_video_info(cookie: *const c_char, bvid: *co
                 "publisher_name": info.publisher_name,
                 "publisher_avatar": info.publisher_avatar,
                 "parts": info.parts,
+                "pages": info.pages.iter().map(|pg| json!({
+                    "cid": pg.cid,
+                    "page": pg.page,
+                    "part": pg.part,
+                    "duration": pg.duration,
+                })).collect::<Vec<_>>(),
+                "dimension": info.dimension.as_ref().map(|d| json!({
+                    "width": d.width,
+                    "height": d.height,
+                    "rotate": d.rotate,
+                })),
                 "community": {
                     "play": info.community.play,
                     "like": info.community.like,
