@@ -555,3 +555,14 @@ Task<UserDetailProfile> GetMyProfileAsync(CancellationToken ct = default);
 
 ### 阶段 C 状态
 评论、动态、收藏、历史、稍后再看、关注/粉丝、番剧/影视、直播、消息、文章等仍走原版 Richasy.BiliKernel，等待 Rust fork 补对应 service（当前 fork 覆盖 auth/search/user/video/download，及新增 video tags/relation/suggest）。
+
+
+## 补充更新（2026-12-22 07:20）
+
+- 视频详情 `GetVideoPageDetailAsync` 已不再阻塞：
+  - Rust 新增 `get_video_detail_composite`（`/x/web-interface/view/detail`）、`get_video_operation`（`/x/web-interface/archive/relation`）、`get_video_progress`（`/x/player/wbi/v2` + WBI）；C ABI `bilicopilot_kernel_video_detail_composite` / `_video_operation` / `_video_progress`。
+  - C# 新增 `VideoDetailMapper`（对照原版 `VideoPageResponse.ToVideoPlayerView` 逐项映射）与 `RustKernelBridge.TryGetVideoDetail`；`VideoConnectorViewModel.LoadItemDetailAsync` Rust 优先（aid/BV 均可）、失败回退原版。
+  - `MediaPreResolver` 预取改走 Rust 轻量版 `TryGetVideoParts`（只取分 P）。
+  - 真机验证（2.3.16.0 / 2.3.17.0）：`Kernel 路由：video_detail → rust（aid=117772113747358）` + 播放器就绪 + 首帧就绪（~11.8–12.4s）；唯一 `加载字幕列表失败` 与更早会话一致，属既有问题。
+- 阶段 A/B/D 现状不变；阶段 C（评论/动态/收藏/历史/稍后再看/关系/番剧/直播/消息/文章）仍走原版，Rust fork 目前覆盖 auth/search/user/video（含 tags/relation/detail/related/progress/suggest）/download。
+- 尚未真机触发验证：预取路径 `video_detail(prefetch)` 日志（CLI 直进播放器不经过卡片预取）、搜索真机翻页 page>=2（Rust probe 已验证）。
