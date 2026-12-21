@@ -21,7 +21,7 @@ internal readonly record struct DanmakuTextStyle(
     float OutlineSize)
 {
     /// <summary>默认字体族.</summary>
-    public const string DefaultFontFamily = "Microsoft YaHei UI";
+    public const string DefaultFontFamily = "Segoe UI Variable";
 
     /// <summary>
     /// 从设置值规范化出样式（限幅与 <see cref="NativeDanmakuCanvas.SetStyle"/> 完全一致）.
@@ -157,7 +157,8 @@ internal static class DanmakuTextMeasurer
     public static CanvasTextFormat CreateTextFormat(DanmakuTextStyle style, float fontSize, Windows.UI.Text.FontWeight fontWeight)
         => new()
         {
-            FontFamily = style.FontFamily,
+            // 光学尺寸按字号选面：小字用 Small、大字用 Display；非 Segoe UI Variable 字族原样返回.
+            FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveFamily(style.FontFamily, fontSize),
             FontSize = fontSize,
             FontWeight = fontWeight,
             WordWrapping = CanvasWordWrapping.NoWrap,

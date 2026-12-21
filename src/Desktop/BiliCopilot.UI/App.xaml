@@ -47,7 +47,11 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
-            <x:Double x:Key="WindowNarrowMinWidth">850</x:Double>
+            <!-- 默认界面拉丁字族切到 Segoe UI Variable（WinUI 的 XAML 会按字号自动套光学尺寸）；
+         中文等其它字符由系统字体回退兜底（找不到该字族时同样回落到默认字体，不影响其它字体）. -->
+    <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable, Microsoft YaHei UI</FontFamily>
+
+    <x:Double x:Key="WindowNarrowMinWidth">850</x:Double>
             <x:Double x:Key="MaxPageWidth">1920</x:Double>
 
             <Style TargetType="Page">
