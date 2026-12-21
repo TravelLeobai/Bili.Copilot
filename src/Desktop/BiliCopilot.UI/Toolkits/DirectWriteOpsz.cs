@@ -108,6 +108,93 @@ internal static class DirectWriteOpsz
         return [];
     }
 
+    private static readonly Lazy<string[]> OpticalFamilyCache = new(QueryOpticalFamilies);
+
+    /// <summary>系统里所有带可变 opsz 轴的字族名（含各本地化名，缓存；用于识别“同族任意一档光学实例”）.</summary>
+    public static string[] GetOpticalFamilies() => OpticalFamilyCache.Value;
+
+    private static unsafe string[] QueryOpticalFamilies()
+    {
+        var list = new List<string>();
+        try
+        {
+            var factory = Factory.Value;
+            if (factory is null)
+            {
+                return [];
+            }
+
+            factory.GetSystemFontCollection(out var collection, false);
+            var count = collection.GetFontFamilyCount();
+            var values = stackalloc DWRITE_FONT_AXIS_VALUE[32];
+            var ranges = stackalloc DWRITE_FONT_AXIS_RANGE[32];
+            var buffer = stackalloc char[256];
+            for (uint i = 0; i < count; i++)
+            {
+                collection.GetFontFamily(i, out var fontFamily);
+                fontFamily.GetFont(0, out var font);
+                font.CreateFontFace(out var face);
+                if (face is not IDWriteFontFace5 face5)
+                {
+                    continue;
+                }
+
+                var axisCount = face5.GetFontAxisValueCount();
+                if (axisCount == 0 || axisCount > 32)
+                {
+                    continue;
+                }
+
+                face5.GetFontAxisValues(values, axisCount);
+                var opszIndex = uint.MaxValue;
+                for (uint a = 0; a < axisCount; a++)
+                {
+                    if ((uint)values[a].axisTag == OpticalSizeTag)
+                    {
+                        opszIndex = a;
+                        break;
+                    }
+                }
+
+                if (opszIndex == uint.MaxValue)
+                {
+                    continue;
+                }
+
+                face5.GetFontResource(out var resource);
+                resource.GetFontAxisRanges(ranges, axisCount);
+                if (ranges[opszIndex].maxValue <= ranges[opszIndex].minValue)
+                {
+                    continue;
+                }
+
+                fontFamily.GetFamilyNames(out var names);
+                var nameCount = names.GetCount();
+                for (uint n = 0; n < nameCount; n++)
+                {
+                    names.GetStringLength(n, out var length);
+                    if (length == 0 || length > 255)
+                    {
+                        continue;
+                    }
+
+                    names.GetString(n, new PWSTR(buffer), length + 1);
+                    var name = new string(buffer, 0, (int)length);
+                    if (!string.IsNullOrWhiteSpace(name) && !list.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        list.Add(name);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "opsz：枚举系统可变 opsz 字族失败");
+        }
+
+        return [.. list];
+    }
+
     /// <summary>wght 轴范围；没有返回 null.</summary>
     public static OpticalAxisRange? GetWeightAxisRange(string? family)
         => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WeightAxisTag);

@@ -1,5 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Concurrent;
+
 namespace BiliCopilot.UI.Toolkits;
 
 /// <summary>
@@ -88,6 +90,8 @@ internal static class OpticalSizeFont
             : TextFamily;
     }
 
+    private static readonly ConcurrentDictionary<string, string> OpticalBaseCache = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>光学标注后缀（字族名末尾的命名实例档位词）.</summary>
     private static readonly string[] OpticalInstanceSuffixes = ["Display", "Text", "Micro", "Small"];
 
@@ -105,6 +109,21 @@ internal static class OpticalSizeFont
         }
 
         var name = family!.Trim();
+        return OpticalBaseCache.GetOrAdd(name, ResolveOpticalBaseUncached);
+    }
+
+    /// <summary>
+    /// 识别“同一字族里任意一款（任意光学档位 / 命名实例）”：先看自身是否带 opsz 轴；
+    /// 再看是否「基础可变字族名 + 任意后缀」（不限于固定档位词，如 Sitka Banner / Segoe UI Variable Display 等）；
+    /// 最后退回旧的档位词后缀识别。命中则归一到基础字族，让各场景按字号重新匹配 opsz.
+    /// </summary>
+    private static string ResolveOpticalBaseUncached(string name)
+    {
+        if (DirectWriteOpsz.GetOpticalAxisRange(name).HasValue)
+        {
+            return name;
+        }
+
         foreach (var suffix in OpticalInstanceSuffixes)
         {
             if (name.Length <= suffix.Length + 1 || !name.EndsWith(" " + suffix, StringComparison.OrdinalIgnoreCase))
@@ -113,14 +132,29 @@ internal static class OpticalSizeFont
             }
 
             var candidate = name[..^(suffix.Length + 1)].Trim();
-            if (candidate.Length > 0
-                && DirectWriteOpsz.GetOpticalAxisRange(candidate).HasValue)
+            if (candidate.Length > 0 && DirectWriteOpsz.GetOpticalAxisRange(candidate).HasValue)
             {
                 return candidate;
             }
         }
 
-        return name;
+        // 运行时枚举所有带可变 opsz 轴的字族：只要选中名以某个这样的字族名开头（空格分隔），就归一到它.
+        var opticalFamilies = DirectWriteOpsz.GetOpticalFamilies();
+        var best = string.Empty;
+        foreach (var baseName in opticalFamilies)
+        {
+            if (baseName.Length <= best.Length || name.Length <= baseName.Length + 1)
+            {
+                continue;
+            }
+
+            if (name.StartsWith(baseName + " ", StringComparison.OrdinalIgnoreCase))
+            {
+                best = baseName;
+            }
+        }
+
+        return best.Length > 0 ? best : name;
     }
 
     /// <summary>字体链（"Segoe UI Variable, Microsoft YaHei UI"）逐段把光学命名实例归一成基础字族，空段丢弃.</summary>

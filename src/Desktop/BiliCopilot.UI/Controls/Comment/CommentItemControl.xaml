@@ -82,6 +82,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock
                     x:Name="UserNameBlock"
+                    FontFamily="{ThemeResource ContentDisplayFontFamily}"
                     FontWeight="Bold"
                     Style="{StaticResource BodyTextBlockStyle}"
                     Text="{x:Bind ViewModel.UserName, Mode=OneWay}" />

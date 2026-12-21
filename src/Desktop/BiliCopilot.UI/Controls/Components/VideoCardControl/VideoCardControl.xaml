@@ -78,7 +78,8 @@
                                     FontSize="12"
                                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                     MaxLines="1"
-                                    Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}" />
+                                    Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}" 
+                                            FontFamily="{ThemeResource ContentDisplayFontFamily}"/>
                                 <base:TrimTextBlock
                                     Grid.Row="1"
                                     HorizontalAlignment="Left"
@@ -198,7 +199,8 @@
                                         FontSize="12"
                                         Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                         MaxLines="1"
-                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}" />
+                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}" 
+                                            FontFamily="{ThemeResource ContentDisplayFontFamily}"/>
                                     <TextBlock
                                         Grid.Column="1"
                                         HorizontalAlignment="Left"
@@ -431,7 +433,8 @@
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}"
                                     TextTrimming="CharacterEllipsis"
-                                    TextWrapping="NoWrap" />
+                                    TextWrapping="NoWrap" 
+                                            FontFamily="{ThemeResource ContentDisplayFontFamily}"/>
 
                                 <base:TrimTextBlock
                                     Grid.Row="1"
@@ -589,7 +592,8 @@
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}"
                                     TextTrimming="CharacterEllipsis"
-                                    TextWrapping="NoWrap" />
+                                    TextWrapping="NoWrap" 
+                                            FontFamily="{ThemeResource ContentDisplayFontFamily}"/>
 
                                 <base:TrimTextBlock
                                     Grid.Row="1"
@@ -825,7 +829,8 @@
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}"
                                         TextTrimming="CharacterEllipsis"
-                                        TextWrapping="NoWrap" />
+                                        TextWrapping="NoWrap" 
+                                            FontFamily="{ThemeResource ContentDisplayFontFamily}"/>
 
                                     <base:TrimTextBlock
                                         Grid.Row="1"
@@ -1044,7 +1049,8 @@
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}"
                                     TextTrimming="CharacterEllipsis"
                                     TextWrapping="NoWrap"
-                                    Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author, Converter={StaticResource ObjectToVisibilityConverter}}" />
+                                    Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author, Converter={StaticResource ObjectToVisibilityConverter}}" 
+                                            FontFamily="{ThemeResource ContentDisplayFontFamily}"/>
 
                                 <base:TrimTextBlock
                                     Grid.Row="1"
@@ -1267,7 +1273,8 @@
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Author}"
                                     TextTrimming="CharacterEllipsis"
-                                    TextWrapping="NoWrap" />
+                                    TextWrapping="NoWrap" 
+                                            FontFamily="{ThemeResource ContentDisplayFontFamily}"/>
 
                                 <base:TrimTextBlock
                                     Grid.Row="1"
