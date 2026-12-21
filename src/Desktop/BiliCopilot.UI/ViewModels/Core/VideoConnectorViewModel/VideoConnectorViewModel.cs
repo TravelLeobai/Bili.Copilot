@@ -168,7 +168,19 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
                 // 统一三层路由：视频详情优先走 Rust（view/detail + archive/relation + player/wbi/v2），失败回退原版.
             var usedRust = false;
             var videoId = _snapshot.Video.Identifier.Id;
-            if (long.TryParse(videoId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var aid) && aid > 0)
+            if (!long.TryParse(videoId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var aid) && videoId.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    aid = IdToolkit.Bv2Av(videoId);
+                }
+                catch (Exception)
+                {
+                    aid = 0;
+                }
+            }
+
+            if (aid > 0)
             {
                 var cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
                 var rustResult = await Task.Run(() =>
