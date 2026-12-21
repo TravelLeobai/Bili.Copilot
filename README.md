@@ -14,22 +14,21 @@
 - **直播数据**（`live.rs`）：WebSocket 二进制帧切分、内建 zlib 解压、JSON 零拷贝扫描。
 - **媒体索引**（`media_index.rs`）：字节区间合并 / 求差、MP4 Box 扫描、SIDX 解析、增量缓存区间索引。
 - **媒体缓存代理与 CDN 恢复**：64 KiB 块缓存 + `ArrayPool`；代理按 `OwnerKey` 区分窗口；按发起播放时的画质快照续期，音轨 / 视频轨独立恢复，**不做自动画质 / ABR，不静默降档**。
-- **帧插值**：DirectML RIFE（FP16 / FP32）与 NVIDIA VSR，按显存与硬件能力选模型。
+- **帧插值**：原生 `vf_rife`（ONNX / DirectML）+ 720p 光流推理与原生全分辨率 D3D12 Warp 混合着色器（`rife_lite_fp16_flow.onnx`），支持 1.5×（`×3 + framestep=2`）/ 2× / 3×、60fps+ 自动旁路恢复、真实 GPU 名称识别，以及 NVIDIA VSR。已彻底移除 VapourSynth 运行库与回退路径。
 - **空降助手**：SponsorBlock / Bilijump 云端库 / AI 识别（文本、音频）多来源，手动与自动跳转；还可驱动 B 站自带的弹幕时间戳跳转。
 - **失效收藏恢复**：失效视频标记保留，App hints / BiliPlus / Jijidown 恢复管线。
 - **设置页**：19 个二级分类，全部是 Reactor 卡片（一项一卡），左侧分类栏 + 顶部面包屑 + 固定搜索框（按名称与描述过滤设置项）。设置项只信「写了设置键、别处又真读了它」的这一条。
 - **登录与凭据**：DPAPI 加密落盘（`LocalState\credentials.*.dat`），不把 Cookie / 令牌明文写 `LocalSettings`。
 
-## 性能现代化进展（2026-12-20）
+## 性能与功能现代化进展（2026-12-20 ～ 2026-12-21）
 
-这一轮按「.NET 11 SIMD 全面挖掘 + Reactor.Advanced 深度应用」的清单在逐项落：
+这一轮按「.NET 11 SIMD 全面挖掘 + Reactor.Advanced 深度应用 + RIFE 混合管线」持续推进，完整提交差异整理见 [CHANGELOG-v2.3.0-to-v2.3.4.md](docs/CHANGELOG-v2.3.0-to-v2.3.4.md)：
 
-- **SIMD**：`DanmakuDensityCurveToolkit` 分桶最大值扫描用 `Vector<int>` 8 路并行；Rust `media_index.rs` 的 sidx 字节扫描加 AVX2 路径（`is_x86_feature_detected!` + 标量回退）；`live.rs` 的 `adler32` 加 SSSE3 向量路径 + 一致性测试。本机探针：Vector128/256 加速、Vector512 无硬件支持（Ryzen 7 5800H，AVX2/FMA 有，AVX-512/AVX-VNNI 无）。
-- **零分配**：Markdown（`TagToType` / `IsHeading` / `HtmlWriter` / `ToLanguage` / `MyHeading` / `MyBlock`）、`CommentPanel`、`AppToolkit`、`LiveInteractionViewModel`、`ImageUrlToolkit` 等一批 `ToLower()` / `Substring` / `Split` 改成 `ReadOnlySpan` + `FrozenSet` / `FrozenDictionary` / `SearchValues`。
-- **运行时 API**：`MediaBufferProxy` 响应头 `StringBuilder` 池（上限 1024）、`NativeDanmakuPerfMeter.Percentiles` 排序副本 `ArrayPool<double>`、`FirstChanceExceptionDiagnostics` 用 `CollectionsMarshal.GetValueRefOrAddDefault`、`VoteService` 已投缓存改 `(cid, voteId)` 元组键、`NativeDanmakuCanvas` 帧交换锁改 `System.Threading.Lock`、`AppViewModel`/`MainWindow`/`CommandDanmakuService` 接 `LoggerMessage` 源生成与 `TimeProvider`。
-- **Reactor / 无障碍**：设置页 19 个分类全 Reactor 卡片（搜索框过滤、卡片 Toggle/Choice 补 `AutomationName`）；`DanmakuCanvasBody` 已用 `Win2DAnimatedCanvas`（`TargetFps = Max(60, Min(panelHz, 240))`、`UseSharedDevice`）；`LoadingView` 复用 XAML `LoadingWidget`。
-- **弹幕处理（pakku 风格）**：弹幕面板新增「合并重复弹幕（相似合并）」「相似度阈值」「合并角标（×N）」「同屏密度上限」「同类弹幕处理（2333/666/fff/hhh）」。合并核心在 Rust（2-gram 词频余弦 + 20s 时间窗；文本相同则直接合并，同形规则由开关控制），合并角标只在绘制/测量文本里追加 ×N，不改源 Text；密度上限落到引擎 RollingDensity，由 Rust 在 rebuild_tracks 里过滤。
-- **仍待做**：WS‑B 的 Channels(已有一处直播有界队列)/Pipelines、WS‑C 的 ObjectPool 更多点与 TimeProvider 注入、WS‑E 的 Reactor Keyed Reconciliation / `UseRef` / `UseResource` / 原生性能追踪、WS‑H 集成验收（Debug + UIA + Release + push）。WS‑F（ReadyToRun）与 WS‑D 的 D3D12 评估已取消。
+- **RIFE 混合管线与瘦身**：`Richasy/mpv` 的 `vf_rife.c` 接入 5 通道 Flow+Mask 模型与原生全分辨率 D3D12 Warp 着色器（`cs_hybrid_warp`），720p 推理光流时直接在源分辨率帧上扭曲混合；移除 VapourSynth 运行库与打包资产后 MSIX 体积从 `346.2 MB` 降至 `295.7 MB`。
+- **Rust 原生扩展与 SIMD**：`danmaku.rs` 接管 Protobuf 批量解码与 pakku 风格 2-gram 余弦近文本合并；`live.rs` 新增 `op=3` 心跳/人气与 `json_fast` 零拷贝扫描（AVX2 加速）及 `adler32` SSSE3；`media_index.rs` 新增 `find_sidx_box` AVX2 扫描与 DASH 解析 `bili_dash_parse`。
+- **.NET 11 新向量 API 与零分配**：生产热路径接入 `Vector256.Unzip` / `ConcatUpperLower` / `Dot<double>` 与 `Vector<int>`；Markdown、评论、直播互动消息、图片 URL、MPV 日志关键词等高频路径改为 `ReadOnlySpan` + `FrozenSet` / `FrozenDictionary` / `SearchValues` + `ArrayPool<double>` / `System.Threading.Lock`。
+- **Reactor / 无障碍**：`PlayerShell` 与全部 19 个设置二级分类完成 Reactor 化（删掉 21 个旧 XAML 设置控件与 26 个死设置键）；`SettingsShell` 与 `VideoChapterPanel` 接入 `UseMemoCellsByKey`；`DanmakuCanvasBody` 转正 `Win2DAnimatedCanvas`（最高 240Hz）。
+- **画质解锁与空降助手**：`bilihelper.cv` 回退补齐请求体与 `QualityUnlockShareToBackup` 开关、8s 独立探测预算；空降助手支持 `server_list` 并发测速 fallback 与弹幕时间戳细项开关。
 - **IPv6 相关**（本机 IPv6 出口不通）：`PlayUrlOptimizer` 探活拒掉有 AAAA 的 CDN 主机；`GlobalDependencies` 反射把 `BiliKernel` 的 `BiliHttpClient` 换成强制 IPv4 的 `HttpClient`；`.NET` 侧走 `IpV4Connector`。
 
 ## 技术栈
@@ -100,7 +99,7 @@ dotnet run --project tests\MediaCache.Tests\MediaCache.Tests.csproj -c Debug -p:
 
 ```powershell
 pwsh -NoProfile -File tools\build-release.ps1 -RustupHome "D:\rust\rustup"   # → dist\<sha12>\payload
-pwsh -NoProfile -File tools\make-msix.ps1 -DistDir "dist\<sha12>" -NewVersion 2.3.0.0
+pwsh -NoProfile -File tools\make-msix.ps1 -DistDir "dist\<sha12>" -NewVersion 2.3.4.0
 Add-AppxPackage -Register "dist\<sha12>\msix\layout\AppxManifest.xml" -ForceUpdateFromAnyVersion
 ```
 
