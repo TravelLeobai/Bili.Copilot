@@ -25,6 +25,8 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 /// <param name="HasOutline">是否描边.</param>
 /// <param name="HasBorder">是否画外框（调试/特殊弹幕）.</param>
 /// <param name="KeepDefinedFontSize">是否保留弹幕自带的字号（不乘全局缩放）.</param>
+/// <param name="MergeTotalCount">pakku 合并集群的总条数（1 = 未合并）.</param>
+/// <param name="ShowMergeBadge">合并时是否在绘制文本末尾追加「 ×N」角标.</param>
 internal readonly record struct NativeDanmakuDrawItem(
     string Text,
     Color Color,
@@ -32,7 +34,9 @@ internal readonly record struct NativeDanmakuDrawItem(
     bool? IsBold,
     bool HasOutline,
     bool HasBorder,
-    bool KeepDefinedFontSize);
+    bool KeepDefinedFontSize,
+    uint MergeTotalCount = 1,
+    bool ShowMergeBadge = false);
 
 /// <summary>
 /// 「只绘制、不计算」的 Win2D 弹幕层（t117 / t118）.
@@ -150,6 +154,17 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     /// <summary>按 source_index 记「本批放不进图集」的条目：本帧直接跳过，不再每帧重建 layout.</summary>
     private bool[] _skippedByItem = [];
+
+    /// <summary>按 source_index 记录当前播放时刻的合并计数（1..MergeTotalCount）.</summary>
+    private uint[] _liveMergeCounts = [];
+
+    /// <summary>按 source_index 记录 <see cref="_spriteByItem"/> 对应的合并计数（用于判断何时换精灵）.</summary>
+    private uint[] _spriteMergeCounts = [];
+
+    /// <summary>按 source_index 锁定首次上屏时的垂直中心 Y（无论滚动或固定，上屏后不再上下跳动）.</summary>
+    private float[] _lockedCenterY = [];
+    private bool[] _visibleNow = [];
+    private readonly List<int> _lockedIndices = [];
     private readonly NativeDanmakuPerfMeter _meter = new();
 
     private NativeDanmakuDrawItem[] _items = [];
@@ -344,6 +359,34 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _items = items is NativeDanmakuDrawItem[] array ? array : [.. items];
             _spriteByItem = new SpriteEntry?[_items.Length];
             _skippedByItem = new bool[_items.Length];
+            _liveMergeCounts = new uint[_items.Length];
+            _spriteMergeCounts = new uint[_items.Length];
+            _lockedCenterY = new float[_items.Length];
+            _visibleNow = new bool[_items.Length];
+            Array.Fill(_liveMergeCounts, 1u);
+            Array.Fill(_lockedCenterY, float.NaN);
+            _lockedIndices.Clear();
+        }
+    }
+
+    /// <summary>更新某条合并弹幕在当前播放时刻已出现的数量（1..MergeTotalCount）.</summary>
+    public void UpdateItemMergeCount(int itemIndex, uint count)
+    {
+        lock (_gate)
+        {
+            if (_disposed || (uint)itemIndex >= (uint)_liveMergeCounts.Length)
+            {
+                return;
+            }
+
+            if (_liveMergeCounts[itemIndex] != count)
+            {
+                _liveMergeCounts[itemIndex] = count;
+                if ((uint)itemIndex < (uint)_skippedByItem.Length)
+                {
+                    _skippedByItem[itemIndex] = false;
+                }
+            }
         }
     }
 
@@ -397,6 +440,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         {
             ReleaseSpritesLocked();
             _items = [];
+            _liveMergeCounts = [];
+            _spriteMergeCounts = [];
+            _lockedCenterY = [];
+            _visibleNow = [];
+            _lockedIndices.Clear();
             lock (_frameSwapLock)
             {
                 _commandCount = 0;
@@ -903,6 +951,15 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 _readerCommands = commands;
             }
 
+            for (var li = 0; li < _lockedIndices.Count; li++)
+            {
+                var idx = _lockedIndices[li];
+                if ((uint)idx < (uint)_visibleNow.Length)
+                {
+                    _visibleNow[idx] = false;
+                }
+            }
+
             for (var i = 0; i < count; i++)
             {
                 var command = commands[i];
@@ -918,21 +975,36 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 }
 
                 var itemIndex = (int)command.SourceIndex;
-                if ((uint)itemIndex < (uint)_skippedByItem.Length && _skippedByItem[itemIndex])
+                if ((uint)itemIndex < (uint)_visibleNow.Length)
+                {
+                    _visibleNow[itemIndex] = true;
+                }
+
+                var liveCount = item.MergeTotalCount > 1 && (uint)itemIndex < (uint)_liveMergeCounts.Length
+                    ? Math.Clamp(_liveMergeCounts[itemIndex], 1u, item.MergeTotalCount)
+                    : 1u;
+
+                if ((uint)itemIndex < (uint)_skippedByItem.Length
+                    && _skippedByItem[itemIndex]
+                    && _spriteMergeCounts[itemIndex] == liveCount)
                 {
                     // 本批这条已经命过图集满：本帧直接跳过（不再每帧重建 layout）.
                     continue;
                 }
 
-                SpriteEntry? sprite = (uint)itemIndex < (uint)_spriteByItem.Length ? _spriteByItem[itemIndex] : null;
+                SpriteEntry? sprite = (uint)itemIndex < (uint)_spriteByItem.Length
+                    && _spriteMergeCounts[itemIndex] == liveCount
+                    ? _spriteByItem[itemIndex]
+                    : null;
                 if (sprite is null)
                 {
-                    sprite = GetOrCreateSpriteLocked(sender, item, dpi);
+                    sprite = GetOrCreateSpriteLocked(sender, item, liveCount, dpi);
                     if (sprite is null)
                     {
                         if ((uint)itemIndex < (uint)_skippedByItem.Length)
                         {
                             _skippedByItem[itemIndex] = true;
+                            _spriteMergeCounts[itemIndex] = liveCount;
                         }
 
                         continue;
@@ -941,6 +1013,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     if ((uint)itemIndex < (uint)_spriteByItem.Length)
                     {
                         _spriteByItem[itemIndex] = sprite;
+                        _spriteMergeCounts[itemIndex] = liveCount;
                     }
                 }
 
@@ -955,15 +1028,51 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 // 全局不透明度已经在 Rust 的 alpha 里（query_visible 乘 text_opacity），这里只夹一下：
                 // 再乘一次就是 opacity²（设置 50% → 实际 25%）.
                 var alpha = Math.Clamp(command.Alpha, 0f, 1f);
-                // 纹理的左上角对应「布局原点 + (墨迹偏移 - 描边留边)」；把墨迹原点放回 (command.X + InkX, command.Y + InkY)，
-                // 与原 DrawTextLayout(layout, command.X, command.Y) 的落点一致.
+                // 垂直中心锁定：任何弹幕（滚动/固定）上屏后都不再上下变动位置；
+                // pakku 合并弹幕随计数轻微放大字号时，绕同一垂直中心对称微扩.
+                float destY;
+                if ((uint)itemIndex < (uint)_lockedCenterY.Length)
+                {
+                    var lockedCenter = _lockedCenterY[itemIndex];
+                    if (float.IsNaN(lockedCenter))
+                    {
+                        var initialHeight = command.Height > 0f ? command.Height : sprite.Height;
+                        lockedCenter = command.Y + (initialHeight * 0.5f);
+                        _lockedCenterY[itemIndex] = lockedCenter;
+                        _lockedIndices.Add(itemIndex);
+                    }
+
+                    destY = lockedCenter - (sprite.Height * 0.5f);
+                }
+                else
+                {
+                    destY = command.Y + sprite.InkY - sprite.Outline;
+                }
+
                 var destination = new Rect(
                     command.X + sprite.InkX - sprite.Outline,
-                    command.Y + sprite.InkY - sprite.Outline,
+                    destY,
                     sprite.Width,
                     sprite.Height);
                 _pending.Add((_atlases[sprite.Page], sprite, destination, alpha));
                 drawn++;
+            }
+
+            // 清理本帧已离开屏幕的条目锁，以便之后 seek 回来时重新取当前轨道.
+            for (var li = _lockedIndices.Count - 1; li >= 0; li--)
+            {
+                var idx = _lockedIndices[li];
+                if ((uint)idx >= (uint)_visibleNow.Length || !_visibleNow[idx])
+                {
+                    if ((uint)idx < (uint)_lockedCenterY.Length)
+                    {
+                        _lockedCenterY[idx] = float.NaN;
+                    }
+
+                    var last = _lockedIndices.Count - 1;
+                    _lockedIndices[li] = _lockedIndices[last];
+                    _lockedIndices.RemoveAt(last);
+                }
             }
 
             if (_pending.Count == 0)
@@ -1008,16 +1117,24 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     }
 
     /// <summary>
-    /// 取或建一条文字的纹理：key = 文本 + 字体 + 字号 + 加粗 + 描边宽 + 文字色 + 描边色 + DPI.
+    /// 取或建一条文字的纹理：key = 文本 + 字体 + 字号 + 字重 + 描边宽 + 文字色 + 描边色 + DPI.
     /// </summary>
-    private SpriteEntry? GetOrCreateSpriteLocked(ICanvasResourceCreator sender, NativeDanmakuDrawItem item, float dpi)
+    private SpriteEntry? GetOrCreateSpriteLocked(ICanvasResourceCreator sender, NativeDanmakuDrawItem item, uint liveCount, float dpi)
     {
         // 排轨度量（VideoDanmakuPanel.MeasureDanmakuBatch）走同一套字号/粗体/描边口径，
         // 这里不再自己算：否则 Rust 按一套尺寸排轨、画布按另一套尺寸栅格 → 叠轨/裁字.
         var style = new DanmakuTextStyle(_fontFamily, _fontScale, _isBold, _outlineSize);
-        var size = DanmakuTextMeasurer.ResolveFontSize(style, item.FontSize, item.KeepDefinedFontSize);
+        var baseSize = DanmakuTextMeasurer.ResolveFontSize(style, item.FontSize, item.KeepDefinedFontSize);
+        var mergeScale = item.MergeTotalCount > 1 ? DanmakuTextMeasurer.ResolveMergeFontScale(liveCount) : 1f;
+        var size = baseSize * mergeScale;
         var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
+        var fontWeight = item.MergeTotalCount > 1
+            ? DanmakuTextMeasurer.ResolveMergeFontWeight(bold, liveCount)
+            : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
+        var drawText = item.ShowMergeBadge && item.MergeTotalCount > 1
+            ? $"{item.Text} \u00D7{liveCount}"
+            : item.Text;
         if (!_loggedSpriteStyle)
         {
             _loggedSpriteStyle = true;
@@ -1039,7 +1156,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ? Color.FromArgb(255, 255, 255, 255)
             : Color.FromArgb(255, 0, 0, 0);
 
-        var key = $"{item.Text}\u0001{_fontFamily}\u0001{size:F2}\u0001{bold}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}";
+        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}";
         if (_sprites.TryGetValue(key, out var cached))
         {
             return cached;
@@ -1067,13 +1184,13 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             if (!_rasterCache.TryGetValue(key, out var raster))
             {
                 // t208：文本样式化/测量只做一次 —— 结果缓存成小位图；超容量档页被回收后重建 sprite 只 blit.
-                format = DanmakuTextMeasurer.CreateTextFormat(style, size, bold);
+                format = DanmakuTextMeasurer.CreateTextFormat(style, size, fontWeight);
 
                 // requestedWidth/Height 用 0（NoWrap + requestedWidth 0 是 Win2D 官方口径的测量写法）：
                 // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。
                 // 之前传 4096f：LayoutBounds 是布局盒宽 ≈4096、DrawBounds 宽度也 ≈4096、GetCharacterRegions 并集也偏大，
                 // 三重回归（72 / 105 / 172）同一个根因 —— 都将「一行只能放一张」当成了容量。
-                layout = new CanvasTextLayout(sender, item.Text, format, 0f, 0f);
+                layout = new CanvasTextLayout(sender, drawText, format, 0f, 0f);
                 layout.WordWrapping = CanvasWordWrapping.NoWrap;
                 var bounds = layout.LayoutBounds;
                 var draw = layout.DrawBounds;
@@ -1093,11 +1210,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     || draw.X + draw.Width > bounds.X + bounds.Width + 0.5f
                     || draw.Y + draw.Height > bounds.Y + bounds.Height + 0.5f)
                 {
-                    LogBoundsOverflowLocked(bounds, draw, item.Text.Length);
+                    LogBoundsOverflowLocked(bounds, draw, drawText.Length);
                 }
 
                 EnsureAtlasLocked(sender, dpi);
-                LogAtlasSizeLocked(dpi, width, height, item.Text.Length);
+                LogAtlasSizeLocked(dpi, width, height, drawText.Length);
                 if (width > _atlasPageWidth || height > _atlasPageHeight)
                 {
                     // 单条比整页还大（超长弹幕）：本帧跳过，不能让它把整页挤满.

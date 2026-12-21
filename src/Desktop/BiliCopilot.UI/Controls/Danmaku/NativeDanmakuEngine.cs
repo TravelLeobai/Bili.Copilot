@@ -232,6 +232,8 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         return hash;
     }
 
+    private static int _mergeSimilarExUsable = 1;
+
     /// <summary>
     /// pakku 风格近文本合并（2-gram 余弦 + 时间窗；输入须按 StartMs 升序）。
     /// <paramref name="texts"/> 与输入等长，返回的 <c>source_index</c> 是输入下标。
@@ -245,13 +247,31 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         bool sameType,
         Span<DanmakuBatchResult> output,
         out int written)
+        => TryMergeSimilarAndSort(input, texts, windowMs, threshold, sameType, output, Span<uint>.Empty, out written, out _);
+
+    /// <summary>
+    /// pakku 风格近文本合并扩展版：可选输出 <paramref name="groupOut"/>（每个输入归入的保留下标），
+    /// 若原生 DLL 不含 <c>bili_danmaku_merge_similar_sorted_ex</c> 则自动回退基础导出（<paramref name="hasGroups"/> = false）。
+    /// </summary>
+    internal static unsafe bool TryMergeSimilarAndSort(
+        ReadOnlySpan<DanmakuNativeInput> input,
+        IReadOnlyList<string> texts,
+        uint windowMs,
+        float threshold,
+        bool sameType,
+        Span<DanmakuBatchResult> output,
+        Span<uint> groupOut,
+        out int written,
+        out bool hasGroups)
     {
         written = 0;
+        hasGroups = false;
         if (!IsAvailable || input.Length == 0 || texts.Count != input.Length || output.Length < input.Length)
         {
             return false;
         }
 
+        var wantGroups = groupOut.Length >= input.Length && Volatile.Read(ref _mergeSimilarExUsable) != 0;
         var offsets = System.Buffers.ArrayPool<uint>.Shared.Rent(input.Length + 1);
         var total = 0;
         for (var i = 0; i < texts.Count; i++)
@@ -275,16 +295,56 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
             fixed (byte* pText = blob)
             fixed (DanmakuBatchResult* pOut = output)
             {
-                var result = NativeMergeSimilarSorted(
-                    pIn,
-                    (nuint)input.Length,
-                    pText,
-                    pOff,
-                    windowMs,
-                    threshold,
-                    sameType ? (byte)1 : (byte)0,
-                    pOut,
-                    (nuint)output.Length);
+                long result;
+                if (wantGroups)
+                {
+                    fixed (uint* pGroups = groupOut)
+                    {
+                        try
+                        {
+                            result = NativeMergeSimilarSortedEx(
+                                pIn,
+                                (nuint)input.Length,
+                                pText,
+                                pOff,
+                                windowMs,
+                                threshold,
+                                sameType ? (byte)1 : (byte)0,
+                                pOut,
+                                (nuint)output.Length,
+                                pGroups);
+                            hasGroups = result >= 0;
+                        }
+                        catch (EntryPointNotFoundException)
+                        {
+                            Volatile.Write(ref _mergeSimilarExUsable, 0);
+                            result = NativeMergeSimilarSorted(
+                                pIn,
+                                (nuint)input.Length,
+                                pText,
+                                pOff,
+                                windowMs,
+                                threshold,
+                                sameType ? (byte)1 : (byte)0,
+                                pOut,
+                                (nuint)output.Length);
+                        }
+                    }
+                }
+                else
+                {
+                    result = NativeMergeSimilarSorted(
+                        pIn,
+                        (nuint)input.Length,
+                        pText,
+                        pOff,
+                        windowMs,
+                        threshold,
+                        sameType ? (byte)1 : (byte)0,
+                        pOut,
+                        (nuint)output.Length);
+                }
+
                 if (result < 0)
                 {
                     return false;
@@ -766,6 +826,19 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         byte sameType,
         DanmakuBatchResult* output,
         nuint outputCap);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_merge_similar_sorted_ex")]
+    private static unsafe partial long NativeMergeSimilarSortedEx(
+        DanmakuNativeInput* items,
+        nuint len,
+        byte* texts,
+        uint* textOffsets,
+        uint windowMs,
+        float threshold,
+        byte sameType,
+        DanmakuBatchResult* output,
+        nuint outputCap,
+        uint* groupOut);
 
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_merge_duplicates_sorted")]
     private static unsafe partial long NativeMergeDuplicatesSorted(

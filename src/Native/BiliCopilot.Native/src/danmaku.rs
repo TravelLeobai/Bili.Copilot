@@ -987,13 +987,15 @@ fn danmaku_cosine(a: &[(u32, u32)], b: &[(u32, u32)]) -> f32 {
 }
 
 /// 合并结果（保留的条目按输入顺序）。返回保留条数；`Err(code)` 为错误码。
-pub unsafe fn merge_similar_sorted_into(
+/// `group_out` 非 `None` 时，为每个输入下标 `i` 写入其归入的保留代表下标 `k`（`0..kept`）。
+pub unsafe fn merge_similar_sorted_with_groups_into(
     items: &[DanmakuNativeInput],
     texts: &[&str],
     window_ms: u32,
     threshold: f32,
     same_type: bool,
     output: &mut [DanmakuBatchResult],
+    mut group_out: Option<&mut [u32]>,
 ) -> Result<usize, i64> {
     let len = items.len();
     if texts.len() != len {
@@ -1004,6 +1006,11 @@ pub unsafe fn merge_similar_sorted_into(
     }
     if output.len() < len {
         return Err(ERR_CAPACITY);
+    }
+    if let Some(ref g) = group_out {
+        if g.len() < len {
+            return Err(ERR_CAPACITY);
+        }
     }
 
     let normalized: Vec<String> = texts
@@ -1017,7 +1024,7 @@ pub unsafe fn merge_similar_sorted_into(
 
     for i in 0..len {
         let start = items[i].start_ms;
-        let mut merged = false;
+        let mut merged_idx: Option<usize> = None;
         // 只在这个时间窗内的代表里找（按开始时间回扫）
         for k in (0..kept.len()).rev() {
             let r = kept[k];
@@ -1031,13 +1038,21 @@ pub unsafe fn merge_similar_sorted_into(
                 || (threshold > 0.0 && danmaku_cosine(&grams[i], &grams[r]) >= threshold);
             if same {
                 counts[k] = counts[k].saturating_add(1);
-                merged = true;
+                merged_idx = Some(k);
                 break;
             }
         }
-        if !merged {
-            kept.push(i);
-            counts.push(1);
+        let assigned_k = match merged_idx {
+            Some(k) => k,
+            None => {
+                let k = kept.len();
+                kept.push(i);
+                counts.push(1);
+                k
+            }
+        };
+        if let Some(ref mut g) = group_out {
+            g[i] = assigned_k as u32;
         }
     }
 
@@ -1051,6 +1066,26 @@ pub unsafe fn merge_similar_sorted_into(
         };
     }
     Ok(kept.len())
+}
+
+/// 合并结果（保留的条目按输入顺序）。返回保留条数；`Err(code)` 为错误码。
+pub unsafe fn merge_similar_sorted_into(
+    items: &[DanmakuNativeInput],
+    texts: &[&str],
+    window_ms: u32,
+    threshold: f32,
+    same_type: bool,
+    output: &mut [DanmakuBatchResult],
+) -> Result<usize, i64> {
+    merge_similar_sorted_with_groups_into(
+        items,
+        texts,
+        window_ms,
+        threshold,
+        same_type,
+        output,
+        None,
+    )
 }
 
 /// 无状态批量排序 + 20,000ms 滑动窗口去重合并。
@@ -1607,13 +1642,70 @@ pub unsafe extern "C" fn bili_danmaku_merge_similar_sorted(
             }
             strings.push(core::str::from_utf8(&blob[a..b]).unwrap_or(""));
         }
-        match merge_similar_sorted_into(
+        match merge_similar_sorted_with_groups_into(
             input,
             &strings,
             window_ms,
             threshold,
             same_type != 0,
             out,
+            None,
+        ) {
+            Ok(n) => n as i64,
+            Err(code) => code,
+        }
+    })
+}
+
+/// pakku 风格近文本合并扩展版：额外通过 `group_out`（长度 >= `len`，可为 null）
+/// 输出每个输入条目归入的代表下标（`0..kept`），供上层按时间动态递增显示 `×1 → ×N`。
+///
+/// # Safety
+/// 指针有效且长度一致；`output` 与非空 `group_out` 容量均至少为 `len`。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_merge_similar_sorted_ex(
+    items: *const DanmakuNativeInput,
+    len: usize,
+    texts: *const u8,
+    text_offsets: *const u32,
+    window_ms: u32,
+    threshold: f32,
+    same_type: u8,
+    output: *mut DanmakuBatchResult,
+    output_cap: usize,
+    group_out: *mut u32,
+) -> i64 {
+    if items.is_null() || texts.is_null() || text_offsets.is_null() || output.is_null() {
+        return ERR_NULL;
+    }
+    let input = slice::from_raw_parts(items, len);
+    let offsets = slice::from_raw_parts(text_offsets, len + 1);
+    let total = *offsets.get(len).unwrap_or(&0) as usize;
+    let blob = slice::from_raw_parts(texts, total);
+    let out = slice::from_raw_parts_mut(output, output_cap);
+    let mut groups = if group_out.is_null() {
+        None
+    } else {
+        Some(slice::from_raw_parts_mut(group_out, len))
+    };
+    guard(|| {
+        let mut strings: Vec<&str> = Vec::with_capacity(len);
+        for i in 0..len {
+            let a = offsets[i] as usize;
+            let b = offsets[i + 1] as usize;
+            if a > b || b > blob.len() {
+                return ERR_INVALID_ARG;
+            }
+            strings.push(core::str::from_utf8(&blob[a..b]).unwrap_or(""));
+        }
+        match merge_similar_sorted_with_groups_into(
+            input,
+            &strings,
+            window_ms,
+            threshold,
+            same_type != 0,
+            out,
+            groups.as_deref_mut(),
         ) {
             Ok(n) => n as i64,
             Err(code) => code,
@@ -2142,6 +2234,43 @@ mod tests {
         assert_eq!(res[0].source_index, 0);
         assert_eq!(res[0].duplicate_count, 2);
         assert_eq!(res[1].source_index, 2);
+    }
+
+    #[test]
+    fn merge_similar_ex_writes_group_indices() {
+        let items = [
+            make_input(0, 1, 1_000, MODE_ROLLING, 1, 100.0),
+            make_input(1, 2, 2_000, MODE_ROLLING, 2, 100.0),
+            make_input(2, 3, 3_000, MODE_ROLLING, 3, 100.0),
+            make_input(3, 4, 4_000, MODE_ROLLING, 4, 100.0),
+        ];
+        let texts = ["哈哈哈", "前排", "哈哈哈哈", "哈哈哈"];
+        let mut blob = Vec::new();
+        let mut offsets = vec![0u32];
+        for t in texts {
+            blob.extend_from_slice(t.as_bytes());
+            offsets.push(blob.len() as u32);
+        }
+        let mut out = vec![DanmakuBatchResult::default(); items.len()];
+        let mut groups = vec![99u32; items.len()];
+        let n = unsafe {
+            bili_danmaku_merge_similar_sorted_ex(
+                items.as_ptr(),
+                items.len(),
+                blob.as_ptr(),
+                offsets.as_ptr(),
+                20_000,
+                0.85,
+                1,
+                out.as_mut_ptr(),
+                out.len(),
+                groups.as_mut_ptr(),
+            )
+        };
+        assert_eq!(n, 2);
+        assert_eq!(groups, vec![0, 1, 0, 0]);
+        assert_eq!(out[0].duplicate_count, 3);
+        assert_eq!(out[1].duplicate_count, 1);
     }
 
     #[test]

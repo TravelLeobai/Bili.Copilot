@@ -103,6 +103,41 @@ internal static class DanmakuTextMeasurer
         => hasOutline && style.OutlineSize > 0f ? style.OutlineSize : 0f;
 
     /// <summary>
+    /// pakku 合并弹幕的字号轻微放大系数：按 <c>log2(count)</c> 缓慢增长，封顶 <c>1.18</c>（+18%）.
+    /// <c>count &lt;= 1</c> 时严格返回 <c>1.0</c>.
+    /// </summary>
+    public static float ResolveMergeFontScale(uint count)
+    {
+        if (count <= 1)
+        {
+            return 1f;
+        }
+
+        return 1f + Math.Min(0.18f, 0.04f * MathF.Log2(count));
+    }
+
+    /// <summary>
+    /// pakku 合并弹幕的字重微调：随重复计数轻轻加粗，封顶 Bold / ExtraBold，避免过于突兀.
+    /// </summary>
+    public static Windows.UI.Text.FontWeight ResolveMergeFontWeight(bool bold, uint count)
+    {
+        if (bold)
+        {
+            return count >= 4
+                ? Microsoft.UI.Text.FontWeights.ExtraBold
+                : Microsoft.UI.Text.FontWeights.Bold;
+        }
+
+        return count switch
+        {
+            <= 1 => Microsoft.UI.Text.FontWeights.Normal,
+            <= 3 => Microsoft.UI.Text.FontWeights.Medium,
+            <= 7 => Microsoft.UI.Text.FontWeights.SemiBold,
+            _ => Microsoft.UI.Text.FontWeights.Bold,
+        };
+    }
+
+    /// <summary>
     /// 建 <see cref="CanvasTextFormat"/>：排轨度量与画布栅格必须用同一组格式参数
     /// （含 <see cref="CanvasDrawTextOptions.NoPixelSnap"/>）.
     /// </summary>
@@ -111,13 +146,20 @@ internal static class DanmakuTextMeasurer
     /// <param name="bold">实际是否加粗（<see cref="ResolveBold"/> 的结果）.</param>
     /// <returns>新的文本格式（调用方负责 Dispose）.</returns>
     public static CanvasTextFormat CreateTextFormat(DanmakuTextStyle style, float fontSize, bool bold)
+        => CreateTextFormat(
+            style,
+            fontSize,
+            bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
+
+    /// <summary>
+    /// 建 <see cref="CanvasTextFormat"/>（指定字重，供 pakku 合并弹幕微调字重使用）.
+    /// </summary>
+    public static CanvasTextFormat CreateTextFormat(DanmakuTextStyle style, float fontSize, Windows.UI.Text.FontWeight fontWeight)
         => new()
         {
             FontFamily = style.FontFamily,
             FontSize = fontSize,
-            FontWeight = bold
-                ? Microsoft.UI.Text.FontWeights.Bold
-                : Microsoft.UI.Text.FontWeights.Normal,
+            FontWeight = fontWeight,
             WordWrapping = CanvasWordWrapping.NoWrap,
             HorizontalAlignment = CanvasHorizontalAlignment.Left,
             VerticalAlignment = CanvasVerticalAlignment.Top,
@@ -128,7 +170,7 @@ internal static class DanmakuTextMeasurer
     /// 按 LayoutBounds 与 DrawBounds 的并集计算位图框，再在四周各留
     /// 「描边宽 + 1 DIP」安全边并向上取整.
     /// </summary>
-    /// <param name="layout">已按 <see cref="CreateTextFormat"/> 建好的文本布局.</param>
+    /// <param name="layout">已按 <see cref="CreateTextFormat(DanmakuTextStyle, float, bool)"/> 建好的文本布局.</param>
     /// <param name="outline">实际描边宽（<see cref="ResolveOutline"/> 的结果）.</param>
     /// <returns>位图度量.</returns>
     public static DanmakuTextMetrics Measure(CanvasTextLayout layout, float outline)

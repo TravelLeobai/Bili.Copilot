@@ -58,6 +58,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// 供「合并角标（×N）」绘制使用；不改 <see cref="DanmakuItem.Text"/> —— 它是下一批的输入文本，改了会叠加角标.
     /// </summary>
     private uint[]? _nativeDuplicateCounts;
+    /// <summary>
+    /// 与 <see cref="_nativeItems"/> 等长的合并时间戳列表（仅对 count &gt; 1 的合并代表分配，升序）.
+    /// 用于随播放进度动态递增角标计数（×1 → ×2 → … → ×N）.
+    /// </summary>
+    private uint[]?[]? _nativeMergeTimestamps;
+    private uint[]? _nativeCurrentMergeCounts;
     /// <summary>上一次应用的 pakku 合并设置快照（是否合并/阈值/同类/角标）；设置面板关闭触发 ResetStyle 时它变了就重建批次.</summary>
     private (bool Merge, double Threshold, bool SameType, bool Badge)? _lastMergeSettings;
     /// <summary>上一次回传给 Rust 的排轨度量所用样式（字体/缩放/粗体/描边；变了要重新测量整批）.</summary>
@@ -1024,6 +1030,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         var posMs = Convert.ToUInt32(pos * 1000);
         UpdateNativeDanmakuWindow(posMs);
+        UpdateLiveMergeCounts(posMs);
         _nativeCanvas?.SetFrame(_nativeFrameBuffer, _lastNativeVisibleCount);
 
         // t117：原生画布在跑时，旧渲染器**不再 UpdateTime** —— 时间索引/轨道/碰撞只由 Rust 算一次.
@@ -1186,6 +1193,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             var loadCount = items.Count;
             DanmakuNativeInput[]? mergedInputs = null;
             uint[]? loadCounts = null;
+            uint[]?[]? loadMergeTimestamps = null;
             if (ViewModel is { DanmakuMergeSimilar: true } && items.Count > 1 && advIndices.Count == 0)
             {
                 var texts = new string[items.Count];
@@ -1194,11 +1202,13 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     texts[i] = items[i].Text ?? string.Empty;
                 }
 
-                // 重喂「已合并列表」（改样式 / 加实时弹幕）时，旧计数按输入下标对齐保留，
+                // 重喂「已合并列表」（改样式 / 加实时弹幕）时，旧计数与旧时间戳按输入下标对齐保留，
                 // 否则第二次合并看不到已被别的条目吸收的重复，角标会变成 1.
                 var priorCounts = ReferenceEquals(items, _nativeItems) ? _nativeDuplicateCounts : null;
+                var priorTimestamps = ReferenceEquals(items, _nativeItems) ? _nativeMergeTimestamps : null;
 
                 var mergeBuffer = ArrayPool<DanmakuBatchResult>.Shared.Rent(items.Count);
+                var groupBuffer = ArrayPool<uint>.Shared.Rent(items.Count);
                 try
                 {
                     if (NativeDanmakuEngine.TryMergeSimilarAndSort(
@@ -1208,12 +1218,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                             (float)Math.Clamp(ViewModel.DanmakuSimilarThreshold, 0.1d, 1d),
                             ViewModel.DanmakuSimilarSameType,
                             mergeBuffer,
-                            out var kept)
+                            groupBuffer,
+                            out var kept,
+                            out var hasGroups)
                         && kept > 0 && kept <= items.Count)
                     {
                         var compactItems = new List<DanmakuItem>(kept);
                         var compactInputs = new DanmakuNativeInput[kept];
                         var counts = new uint[kept];
+                        List<uint>?[]? timeBuckets = hasGroups ? new List<uint>?[kept] : null;
                         for (var k = 0; k < kept; k++)
                         {
                             var src = (int)mergeBuffer[k].SourceIndex;
@@ -1228,6 +1241,44 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                             }
 
                             counts[k] = count;
+                            if (timeBuckets is not null && count > 1)
+                            {
+                                timeBuckets[k] = new List<uint>((int)Math.Min(count, 256u));
+                            }
+                        }
+
+                        if (timeBuckets is not null)
+                        {
+                            for (var i = 0; i < items.Count; i++)
+                            {
+                                var k = groupBuffer[i];
+                                if (k >= (uint)kept || timeBuckets[k] is not { } bucket)
+                                {
+                                    continue;
+                                }
+
+                                if (priorTimestamps is not null
+                                    && (uint)i < (uint)priorTimestamps.Length
+                                    && priorTimestamps[i] is { Length: > 0 } prevTs)
+                                {
+                                    bucket.AddRange(prevTs);
+                                }
+                                else
+                                {
+                                    bucket.Add(inputs[i].StartMs);
+                                }
+                            }
+
+                            loadMergeTimestamps = new uint[]?[kept];
+                            for (var k = 0; k < kept; k++)
+                            {
+                                if (timeBuckets[k] is { Count: > 1 } bucket)
+                                {
+                                    bucket.Sort();
+                                    loadMergeTimestamps[k] = [.. bucket];
+                                    counts[k] = (uint)bucket.Count;
+                                }
+                            }
                         }
 
                         loadItems = compactItems;
@@ -1239,14 +1290,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 finally
                 {
                     ArrayPool<DanmakuBatchResult>.Shared.Return(mergeBuffer);
+                    ArrayPool<uint>.Shared.Return(groupBuffer);
                 }
             }
 
-            // 文字度量：合并后的批次按最终绘制文本量（含「 ×N」角标），
-            // 这样 Rust 排轨用的宽度和画布实际画出来的文字一致.
+            // 文字度量：合并后的批次按最大绘制文本（含「 ×N」角标）与最大字号/字重度量，
+            // 这样计数从 1 增长到 N 时 Rust 轨道宽度足够且不会叠轨.
             if (mergedInputs is not null)
             {
-                var (compactWidths, compactHeights) = MeasureDanmakuBatch(loadItems, BuildDrawTexts(loadItems, loadCounts));
+                var (compactWidths, compactHeights) = MeasureDanmakuBatch(loadItems, BuildDrawTexts(loadItems, loadCounts), loadCounts);
                 for (var k = 0; k < loadCount; k++)
                 {
                     mergedInputs[k].MeasuredWidth = compactWidths[k];
@@ -1274,6 +1326,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 // （SetItems 早于 LoadBatch），中间那几帧会画成别人的字.
                 _nativeItems = loadItems as List<DanmakuItem> ?? [.. loadItems];
                 _nativeDuplicateCounts = loadCounts;
+                _nativeMergeTimestamps = loadMergeTimestamps;
+                _nativeCurrentMergeCounts = loadMergeTimestamps is not null ? new uint[loadCount] : null;
                 PushNativeItemsToCanvas();
 
                 _ = engine.LoadBatch(loadInputSpan, mergeDuplicates: false);
@@ -1310,21 +1364,100 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         var items = _nativeItems;
         var counts = _nativeDuplicateCounts;
+        var showBadge = ViewModel?.DanmakuMergeBadge == true;
+        var hasDynamicTimestamps = _nativeMergeTimestamps is not null;
         var drawItems = new NativeDanmakuDrawItem[items.Count];
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
+            var totalCount = counts is not null && (uint)i < (uint)counts.Length
+                ? Math.Max(1u, counts[i])
+                : 1u;
+            var rawText = item.Text ?? string.Empty;
             drawItems[i] = new NativeDanmakuDrawItem(
-                GetDrawText(item, counts, i),
+                hasDynamicTimestamps || totalCount <= 1 ? rawText : GetDrawText(item, counts, i),
                 item.TextColor,
                 item.BaseFontSize,
                 item.IsBold,
                 item.HasOutline,
                 item.HasBorder,
-                item.KeepDefinedFontSize);
+                item.KeepDefinedFontSize,
+                totalCount,
+                showBadge);
         }
 
         _nativeCanvas.SetItems(drawItems);
+        if (!hasDynamicTimestamps && counts is not null)
+        {
+            for (var i = 0; i < counts.Length; i++)
+            {
+                if (counts[i] > 1)
+                {
+                    _nativeCanvas.UpdateItemMergeCount(i, counts[i]);
+                }
+            }
+        }
+    }
+
+    private void UpdateLiveMergeCounts(uint posMs)
+    {
+        var canvas = _nativeCanvas;
+        var timestampsByItem = _nativeMergeTimestamps;
+        var currentCounts = _nativeCurrentMergeCounts;
+        if (canvas is null || timestampsByItem is null || currentCounts is null)
+        {
+            return;
+        }
+
+        var count = _lastNativeVisibleCount;
+        var commands = _nativeFrameBuffer;
+        for (var i = 0; i < count; i++)
+        {
+            var command = commands[i];
+            if (command.Visible == 0)
+            {
+                continue;
+            }
+
+            var src = (int)command.SourceIndex;
+            if ((uint)src >= (uint)timestampsByItem.Length)
+            {
+                continue;
+            }
+
+            var ts = timestampsByItem[src];
+            if (ts is null || ts.Length <= 1)
+            {
+                continue;
+            }
+
+            var arrived = CountArrived(ts, posMs);
+            if (currentCounts[src] != arrived)
+            {
+                currentCounts[src] = arrived;
+                canvas.UpdateItemMergeCount(src, arrived);
+            }
+        }
+    }
+
+    private static uint CountArrived(uint[] sortedTimestamps, uint posMs)
+    {
+        var lo = 0;
+        var hi = sortedTimestamps.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            if (sortedTimestamps[mid] <= posMs)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return (uint)Math.Clamp(lo, 1, sortedTimestamps.Length);
     }
 
     /// <summary>
@@ -1365,10 +1498,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     /// </summary>
     /// <param name="items">批次条目.</param>
     /// <param name="textOverrides">与 <paramref name="items"/> 等长的绘制文本覆盖（如带「 ×N」角标）；null 用 <c>item.Text</c>.</param>
+    /// <param name="mergeCounts">与 <paramref name="items"/> 等长的合并最大计数（用于预留轻微放大后的字号/字重空间）；null 按未合并处理.</param>
     /// <returns>与 <paramref name="items"/> 等长的宽高数组.</returns>
     private (float[] Widths, float[] Heights) MeasureDanmakuBatch(
         IReadOnlyList<DanmakuItem> items,
-        IReadOnlyList<string>? textOverrides = null)
+        IReadOnlyList<string>? textOverrides = null,
+        IReadOnlyList<uint>? mergeCounts = null)
     {
         var count = items.Count;
         var widths = new float[count];
@@ -1384,7 +1519,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             ViewModel.DanmakuFontFamily,
             ViewModel.IsDanmakuBold,
             ViewModel.OutlineSize);
-        var formats = new Dictionary<(float Size, bool Bold), CanvasTextFormat>();
+        var formats = new Dictionary<(float Size, ushort Weight), CanvasTextFormat>();
         try
         {
             var device = CanvasDevice.GetSharedDevice();
@@ -1398,14 +1533,19 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 }
 
                 // 实际字号 = 同 KeepDefinedFontSize 规则 + 不取整 + 下限 8（与栅格一致）；
-                // 粗体/描边也按单条覆盖 + 全局设置解析（与画布一致）.
-                var fontSize = DanmakuTextMeasurer.ResolveFontSize(style, item.BaseFontSize, item.KeepDefinedFontSize);
+                // 合并弹幕按最大计数预先留出轻微放大后的字号/字重空间，避免长大时叠轨.
+                var mergeCount = mergeCounts is not null && (uint)i < (uint)mergeCounts.Count ? mergeCounts[i] : 1u;
+                var fontSize = DanmakuTextMeasurer.ResolveFontSize(style, item.BaseFontSize, item.KeepDefinedFontSize)
+                    * DanmakuTextMeasurer.ResolveMergeFontScale(mergeCount);
                 var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
+                var fontWeight = mergeCount > 1
+                    ? DanmakuTextMeasurer.ResolveMergeFontWeight(bold, mergeCount)
+                    : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
                 var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
-                var key = (fontSize, bold);
+                var key = (fontSize, fontWeight.Weight);
                 if (!formats.TryGetValue(key, out var format))
                 {
-                    format = DanmakuTextMeasurer.CreateTextFormat(style, fontSize, bold);
+                    format = DanmakuTextMeasurer.CreateTextFormat(style, fontSize, fontWeight);
                     formats[key] = format;
                 }
 
