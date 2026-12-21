@@ -1539,7 +1539,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     * DanmakuTextMeasurer.ResolveMergeFontScale(mergeCount);
                 var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
                 var fontWeight = mergeCount > 1
-                    ? DanmakuTextMeasurer.ResolveMergeFontWeight(bold, mergeCount)
+                    ? DanmakuTextMeasurer.ResolveAvailableFontWeight(
+                        style.FontFamily,
+                        DanmakuTextMeasurer.ResolveMergeFontWeight(bold, mergeCount))
                     : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
                 var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
                 var key = (fontSize, fontWeight.Weight);

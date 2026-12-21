@@ -24,6 +24,8 @@ internal static class DirectWriteOpsz
 
     private static readonly ConcurrentDictionary<string, bool> AxisPresenceCache = new(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly ConcurrentDictionary<(string Family, int Weight), int> WeightCache = new();
+
     /// <summary>
     /// 给 Win2D 文本格式写 opsz：字号按 DIP→pt（×0.75）换成 opsz，clamp 到该字族的轴范围；
     /// 已知字体用实测范围（Segoe UI Variable 8–36、vivo Sans SC VF 10–22），其它字体先问 DirectWrite 有没有 opsz 轴.
@@ -70,6 +72,70 @@ internal static class DirectWriteOpsz
             Serilog.Log.Debug(ex, "opsz 写入失败（{Family}），回退原字体", family);
             return false;
         }
+    }
+
+    /// <summary>
+    /// 在指定字族实际安装的字重里，挑出「不小于 desiredWeight 的最轻一档」；
+    /// 字族没有更重的就用它最重的；查不到就原样返回.
+    /// </summary>
+    public static int ResolveAvailableWeight(string? family, int desiredWeight)
+    {
+        if (string.IsNullOrWhiteSpace(family))
+        {
+            return desiredWeight;
+        }
+
+        return WeightCache.GetOrAdd((family.Trim(), desiredWeight), static key => QueryAvailableWeight(key.Family, key.Weight));
+    }
+
+    private static int QueryAvailableWeight(string family, int desiredWeight)
+    {
+        try
+        {
+            var factory = Factory.Value;
+            if (factory is null)
+            {
+                return desiredWeight;
+            }
+
+            factory.GetSystemFontCollection(out var collection, false);
+            var familyCount = collection.GetFontFamilyCount();
+            for (uint i = 0; i < familyCount; i++)
+            {
+                collection.GetFontFamily(i, out var fontFamily);
+                fontFamily.GetFamilyNames(out var names);
+                if (!MatchesFamily(names, family))
+                {
+                    continue;
+                }
+
+                var count = fontFamily.GetFontCount();
+                var best = -1;
+                var max = 0;
+                for (uint j = 0; j < count; j++)
+                {
+                    fontFamily.GetFont(j, out var font);
+                    var weight = (int)font.GetWeight();
+                    if (weight > max)
+                    {
+                        max = weight;
+                    }
+
+                    if (weight >= desiredWeight && (best < 0 || weight < best))
+                    {
+                        best = weight;
+                    }
+                }
+
+                return best >= 0 ? best : (max > 0 ? max : desiredWeight);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "字重：查询字族可用字重失败（{Family}）", family);
+        }
+
+        return desiredWeight;
     }
 
     /// <summary>

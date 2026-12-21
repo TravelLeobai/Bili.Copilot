@@ -121,20 +121,42 @@ internal static class DanmakuTextMeasurer
     /// </summary>
     public static Windows.UI.Text.FontWeight ResolveMergeFontWeight(bool bold, uint count)
     {
+        if (count <= 1)
+        {
+            return bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
+        }
+
+        // 重复越多字重越重：2-3 SemiBold(600) / 4-7 Bold(700) / 8-15 ExtraBold(800) / 16+ Black(900)；
+        // 用户本就把弹幕设为粗体时整体上移一档：Bold / ExtraBold / Black / Black.
         if (bold)
         {
-            return count >= 4
-                ? Microsoft.UI.Text.FontWeights.ExtraBold
-                : Microsoft.UI.Text.FontWeights.Bold;
+            return count switch
+            {
+                <= 3 => Microsoft.UI.Text.FontWeights.Bold,
+                <= 7 => Microsoft.UI.Text.FontWeights.ExtraBold,
+                _ => Microsoft.UI.Text.FontWeights.Black,
+            };
         }
 
         return count switch
         {
-            <= 1 => Microsoft.UI.Text.FontWeights.Normal,
-            <= 3 => Microsoft.UI.Text.FontWeights.Medium,
-            <= 7 => Microsoft.UI.Text.FontWeights.SemiBold,
-            _ => Microsoft.UI.Text.FontWeights.Bold,
+            <= 3 => Microsoft.UI.Text.FontWeights.SemiBold,
+            <= 7 => Microsoft.UI.Text.FontWeights.Bold,
+            <= 15 => Microsoft.UI.Text.FontWeights.ExtraBold,
+            _ => Microsoft.UI.Text.FontWeights.Black,
         };
+    }
+
+    /// <summary>
+    /// 把期望字重落到指定字体实际有的字重上：取不低于期望值的最轻一档，没有更重的就取最重的；
+    /// 测量（MeasureDanmakuBatch）与栅格（NativeDanmakuCanvas）都走这里，口径一致.
+    /// </summary>
+    public static Windows.UI.Text.FontWeight ResolveAvailableFontWeight(string? family, Windows.UI.Text.FontWeight desired)
+    {
+        var weight = BiliCopilot.UI.Toolkits.DirectWriteOpsz.ResolveAvailableWeight(family, desired.Weight);
+        return weight == desired.Weight
+            ? desired
+            : new Windows.UI.Text.FontWeight { Weight = (ushort)weight };
     }
 
     /// <summary>

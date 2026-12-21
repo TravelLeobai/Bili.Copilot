@@ -1129,7 +1129,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         var size = baseSize * mergeScale;
         var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
         var fontWeight = item.MergeTotalCount > 1
-            ? DanmakuTextMeasurer.ResolveMergeFontWeight(bold, liveCount)
+            ? DanmakuTextMeasurer.ResolveAvailableFontWeight(
+                _fontFamily,
+                DanmakuTextMeasurer.ResolveMergeFontWeight(bold, liveCount))
             : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
         var drawText = item.ShowMergeBadge && item.MergeTotalCount > 1
