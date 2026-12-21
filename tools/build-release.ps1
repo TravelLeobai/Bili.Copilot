@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Release 发布流水线（t64）：快照构建 + dotnet publish + 原生依赖收集 -> dist/<sha12>/。
 
@@ -290,7 +290,9 @@ try {
         Copy-IntoPayload $_.FullName "Assets\Logo\$($_.Name)" 'manifest 视觉资产，构建不输出'
     }
     # 6d. Rust 原生库。
-    Copy-IntoPayload $nativeDll 'bilicopilot_native.dll' 'cargo cdylib，非工程项'
+    # 6d 前先删旧 dll：sync-worktree-assets 可能把主检出 bin 的旧 dll 带进 publish bin，被 6a 抢先收走；这里以 crate 产物为权威来源，覆盖旧 dll
+Remove-Item (Join-Path $payload 'bilicopilot_native.dll') -ErrorAction SilentlyContinue
+Copy-IntoPayload $nativeDll 'bilicopilot_native.dll' 'cargo cdylib，非工程项'
 
     # 6e. 垃圾清扫（publish 可能把 bin 的备份 dll 带进来）。
     $excluded = [System.Collections.Generic.List[string]]::new()
