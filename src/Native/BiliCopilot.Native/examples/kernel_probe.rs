@@ -4,6 +4,7 @@
 use std::ffi::{CStr, CString};
 
 use bilicopilot_native::kernel::{
+    bilicopilot_kernel_user_card, bilicopilot_kernel_video_related,
     bilicopilot_kernel_search_suggest,
     bilicopilot_kernel_free, bilicopilot_kernel_hot_search, bilicopilot_kernel_ping,
     bilicopilot_kernel_search_video, bilicopilot_kernel_video_info,
@@ -52,6 +53,15 @@ fn main() {
         let first = txt.chars().take(160).collect::<String>();
         println!("{label}: ok={ok} sample={first}");
     }
+
+    let bvid2 = CString::new("BV1pAyczKEz7").unwrap();
+    let p = bilicopilot_kernel_video_related(cookie.as_ptr(), bvid2.as_ptr());
+    let pr = unsafe { take(p) };
+    println!("video_related: {}", pr.chars().take(260).collect::<String>());
+    let mid = 2i64;
+    let p = bilicopilot_kernel_user_card(cookie.as_ptr(), mid);
+    let pc = unsafe { take(p) };
+    println!("user_card: {}", pc.chars().take(200).collect::<String>());
 
     let bvid = CString::new("BV1pAyczKEz7").unwrap();
     let p = bilicopilot_kernel_video_info(cookie.as_ptr(), bvid.as_ptr());

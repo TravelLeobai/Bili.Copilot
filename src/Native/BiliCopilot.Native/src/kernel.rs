@@ -227,7 +227,20 @@ fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
         "dimension": info.dimension.as_ref().map(|d| json!({
             "width": d.width, "height": d.height, "rotate": d.rotate,
         })),
-        "community": {
+        "tname": info.tname,
+    "ugc_season": info.ugc_season.as_ref().map(|season| json!({
+        "id": season.id,
+        "title": season.title,
+        "cover": season.cover,
+        "sections": season.sections.iter().map(|sec| json!({
+            "title": sec.title,
+            "episodes": sec.episodes.iter().map(|ep| json!({
+                "aid": ep.aid, "bvid": ep.bvid, "cid": ep.cid,
+                "title": ep.title, "pic": ep.pic, "duration": ep.duration,
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })),
+    "community": {
             "play": info.community.play,
             "like": info.community.like,
             "coin": info.community.coin,
@@ -236,6 +249,77 @@ fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
             "reply": info.community.reply,
             "share": info.community.share,
         },
+    })
+}
+
+/// 视频详情数据（view 含 ugc_season/pages/dimension，供 VideoPlayerView 映射）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_detail_data(cookie: *const c_char, bvid: *const c_char) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let bvid = unsafe { cstr(bvid) }.to_string();
+        if bvid.trim().is_empty() {
+            return err_json("empty bvid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_info(&bvid)).await
+        });
+        match outcome {
+            Ok(Ok(info)) => ok_json(video_info_json(&info)),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 相关推荐视频（related 接口，只读）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_related(cookie: *const c_char, bvid: *const c_char) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let bvid = unsafe { cstr(bvid) }.to_string();
+        if bvid.trim().is_empty() {
+            return err_json("empty bvid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_related(&bvid)).await
+        });
+        match outcome {
+            Ok(Ok(items)) => ok_json(Value::Array(items.iter().map(video_info_json).collect())),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// UP 主卡片信息（fans/attention，只读公开接口）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_user_card(cookie: *const c_char, mid: i64) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        if mid <= 0 {
+            return err_json("invalid mid");
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = VideoService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_user_card(mid)).await
+        });
+        match outcome {
+            Ok(Ok(card)) => ok_json(json!({
+                "mid": card.mid,
+                "name": card.name,
+                "face": card.face,
+                "fans": card.fans,
+                "attention": card.attention,
+            })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
     })
 }
 

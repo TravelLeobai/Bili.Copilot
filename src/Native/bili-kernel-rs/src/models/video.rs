@@ -90,6 +90,10 @@ pub struct VideoInfo {
     pub pages: Vec<VideoPage>,
     /// 画面尺寸（可能缺失）.
     pub dimension: Option<VideoDimension>,
+    /// 分区名称（可能缺失）.
+    pub tname: String,
+    /// UGC 合集信息（非合集 / 失效视频为 None）.
+    pub ugc_season: Option<UgcSeason>,
 }
 
 /// bilibili `/x/web-interface/view` 接口的原始响应结构。
@@ -97,24 +101,28 @@ pub struct VideoInfo {
 #[derive(Debug, Clone, Deserialize)]
 pub struct VideoViewData {
     /// aid。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub aid: i64,
     /// bvid。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bvid: String,
     /// 标题。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub title: String,
     /// 封面。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub pic: String,
     /// 简介。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub desc: String,
     /// 时长（秒）。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub duration: i64,
     /// 发布时间戳。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub pubdate: i64,
     /// 分 P 数。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub videos: i64,
     /// 统计信息（失效视频可能为 null）。
     #[serde(default)]
@@ -123,11 +131,17 @@ pub struct VideoViewData {
     #[serde(default)]
     pub owner: Option<VideoOwner>,
     /// 分 P 列表（含 cid）。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub pages: Vec<VideoPage>,
     /// 画面尺寸。
     #[serde(default)]
     pub dimension: Option<VideoDimension>,
+    /// 分区名称（可能缺失/为 null）。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub tname: String,
+    /// UGC 合集（非合集视频为 null/缺失）。
+    #[serde(default)]
+    pub ugc_season: Option<UgcSeason>,
 }
 
 /// 视频统计信息。
@@ -158,6 +172,222 @@ pub struct VideoOwner {
     pub name: String,
     #[serde(default)]
     pub face: String,
+}
+
+/// UGC 合集（view 接口的 `data.ugc_season`）。
+///
+/// 实测结构：`{ id, title, cover, mid, intro, ..., sections: [...] }`，
+/// 这里只取展示需要的字段；缺失/为 null 时按默认值处理。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UgcSeason {
+    /// 合集 id（实测为数字，宽松接受字符串）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub id: i64,
+    /// 合集标题。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub title: String,
+    /// 合集封面。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub cover: String,
+    /// 合集分组（实测 `sections[].title` + `episodes[]`）。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub sections: Vec<UgcSection>,
+}
+
+/// 合集分组（`ugc_season.sections[]`）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UgcSection {
+    /// 分组标题（如“正片”）。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub title: String,
+    /// 分组内的视频列表。
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub episodes: Vec<UgcEpisode>,
+}
+
+/// 合集内的单个视频（`ugc_season.sections[].episodes[]`）。
+///
+/// 实测 `episodes[]` 顶层只有 `aid/cid/title/bvid/...`，`pic` 与 `duration`
+/// 放在 `arc` 里（`arc.pic` / `arc.duration`）；这里做了回退，顶层有就用顶层，
+/// 没有则取 `arc` 的值。`id/aid/cid` 同时接受数字与字符串。
+#[derive(Debug, Clone, Default)]
+pub struct UgcEpisode {
+    /// 视频 aid。
+    pub aid: i64,
+    /// 视频 bvid。
+    pub bvid: String,
+    /// 视频 cid。
+    pub cid: i64,
+    /// 视频标题。
+    pub title: String,
+    /// 视频封面。
+    pub pic: String,
+    /// 视频时长（秒）。
+    pub duration: i64,
+}
+
+/// 宽松反序列化：字段为 `null` 时也取默认值。
+///
+/// `#[serde(default)]` 只处理“字段缺失”，显式 `null` 仍会报错；新模型要求
+/// 缺失和 null 都能解析，所以字符串/数组等字段统一走这个函数。
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+impl<'de> Deserialize<'de> for UgcEpisode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Default, Deserialize)]
+        struct RawArc {
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            pic: String,
+            #[serde(default, deserialize_with = "deserialize_i64ish")]
+            duration: i64,
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            title: String,
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            bvid: String,
+            #[serde(default, deserialize_with = "deserialize_i64ish")]
+            aid: i64,
+        }
+
+        #[derive(Deserialize)]
+        struct RawEpisode {
+            #[serde(default, deserialize_with = "deserialize_i64ish")]
+            aid: i64,
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            bvid: String,
+            #[serde(default, deserialize_with = "deserialize_i64ish")]
+            cid: i64,
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            title: String,
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            pic: String,
+            #[serde(default, deserialize_with = "deserialize_i64ish")]
+            duration: i64,
+            #[serde(default)]
+            arc: Option<RawArc>,
+        }
+
+        let raw = RawEpisode::deserialize(deserializer)?;
+        let arc = raw.arc.unwrap_or_default();
+        Ok(UgcEpisode {
+            aid: if raw.aid > 0 { raw.aid } else { arc.aid },
+            bvid: if raw.bvid.is_empty() {
+                arc.bvid
+            } else {
+                raw.bvid
+            },
+            cid: raw.cid,
+            title: if raw.title.is_empty() {
+                arc.title
+            } else {
+                raw.title
+            },
+            pic: if raw.pic.is_empty() { arc.pic } else { raw.pic },
+            duration: if raw.duration > 0 {
+                raw.duration
+            } else {
+                arc.duration
+            },
+        })
+    }
+}
+
+/// 相关推荐列表项（`/x/web-interface/archive/related` 的 `data[]`）。
+///
+/// 字段与 view 接口基本一致，但 `stat` / `owner` 可能缺失，且没有 `pages` 的保证；
+/// 因此全部宽松处理。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RelatedVideoData {
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub aid: i64,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub bvid: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub title: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub pic: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub desc: String,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub duration: i64,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub pubdate: i64,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub videos: i64,
+    #[serde(default)]
+    pub stat: Option<VideoStat>,
+    #[serde(default)]
+    pub owner: Option<VideoOwner>,
+    #[serde(default)]
+    pub dimension: Option<VideoDimension>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub pages: Vec<VideoPage>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub tname: String,
+}
+
+/// 用户卡片信息（`/x/web-interface/card` 的展示用子集）。
+#[derive(Debug, Clone, Default)]
+pub struct UserCardInfo {
+    /// 用户 mid。
+    pub mid: i64,
+    /// 用户名。
+    pub name: String,
+    /// 头像 URL。
+    pub face: String,
+    /// 粉丝数。
+    pub fans: i64,
+    /// 关注数。
+    pub attention: i64,
+}
+
+/// `/x/web-interface/card` 的 `data` 原始结构。
+///
+/// 实测：`data.card` 里有 `mid`（**字符串**）、`name`、`face`、`fans`、`attention`，
+/// 顶层另有 `data.follower`（与 fans 同值）；`card` 可能缺失。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UserCardData {
+    #[serde(default)]
+    pub card: Option<UserCard>,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub follower: i64,
+}
+
+/// 用户卡片本体（`data.card`）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UserCard {
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub mid: i64,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub name: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub face: String,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub fans: i64,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub attention: i64,
+}
+
+impl From<UserCardData> for UserCardInfo {
+    fn from(data: UserCardData) -> Self {
+        let card = data.card.unwrap_or_default();
+        UserCardInfo {
+            mid: card.mid,
+            name: card.name,
+            face: card.face,
+            // 实测 data.follower 与 data.card.fans 同值；card.fans 缺失时用它兜底。
+            fans: if card.fans > 0 { card.fans } else { data.follower },
+            attention: card.attention,
+        }
+    }
 }
 
 /// 把 `0/1`、`true/false`、字符串（`"1"` / `"true"`）宽松地读成 bool。
@@ -347,6 +577,43 @@ impl From<VideoViewData> for VideoInfo {
             parts: v.videos,
             pages: v.pages,
             dimension: v.dimension,
+            tname: v.tname,
+            ugc_season: v.ugc_season,
+        }
+    }
+}
+
+impl From<RelatedVideoData> for VideoInfo {
+    fn from(v: RelatedVideoData) -> Self {
+        let stat = v.stat.unwrap_or_default();
+        let owner = v.owner.unwrap_or_default();
+        VideoInfo {
+            identifier: MediaIdentifier {
+                aid: v.aid,
+                bvid: v.bvid,
+            },
+            title: v.title,
+            cover: v.pic,
+            description: v.desc,
+            duration: v.duration,
+            publish_time: v.pubdate,
+            publisher_mid: owner.mid,
+            publisher_name: owner.name,
+            publisher_avatar: owner.face,
+            community: VideoCommunityInfo {
+                play: stat.view,
+                like: stat.like,
+                coin: stat.coin,
+                favorite: stat.favorite,
+                danmaku: stat.danmaku,
+                reply: stat.reply,
+                share: stat.share,
+            },
+            parts: v.videos,
+            pages: v.pages,
+            dimension: v.dimension,
+            tname: v.tname,
+            ugc_season: None,
         }
     }
 }
@@ -540,4 +807,227 @@ mod tests {
         assert_eq!(resp.code, -101);
         assert!(resp.data.is_none());
     }
+    #[test]
+    fn test_video_view_with_ugc_season() {
+        // 截取自真实 view 响应（字段有删减）：episodes 顶层的 pic/duration 在 arc 里。
+        let json = r#"{
+            "aid": 117800131625154,
+            "bvid": "BV1SzUaz1EgB",
+            "title": "你看我像啥",
+            "pic": "http://i0.hdslb.com/bfs/archive/test.jpg",
+            "duration": 352,
+            "videos": 1,
+            "tname": "",
+            "stat": {"view": 2464003, "like": 205245, "coin": 48073, "favorite": 50716, "danmaku": 1665, "reply": 3262, "share": 14697},
+            "owner": {"mid": 438213104, "name": "Flicker2045", "face": "https://i2.hdslb.com/bfs/face/test.jpg"},
+            "ugc_season": {
+                "id": 9826761,
+                "title": "万妖城怪谈",
+                "cover": "https://archive.biliimg.com/bfs/archive/cover.jpg",
+                "mid": 438213104,
+                "ep_count": 5,
+                "sections": [{
+                    "season_id": 9826761,
+                    "id": 11037764,
+                    "title": "正片",
+                    "type": 1,
+                    "episodes": [{
+                        "season_id": 9826761,
+                        "section_id": 11037764,
+                        "id": 239767094,
+                        "aid": 117800131625154,
+                        "cid": 44521687665,
+                        "title": "《今天有神仙来视察》",
+                        "attribute": 0,
+                        "arc": {
+                            "aid": 117800131625154,
+                            "pic": "http://i1.hdslb.com/bfs/archive/ep.jpg",
+                            "title": "《今天有神仙来视察》",
+                            "duration": 352
+                        },
+                        "page": {"cid": 44521687665, "page": 1, "part": "P1", "duration": 352},
+                        "bvid": "BV18umRzrEBX",
+                        "pages": []
+                    }]
+                }]
+            }
+        }"#;
+        let data: VideoViewData = serde_json::from_str(json).unwrap();
+        let info = VideoInfo::from(data);
+        assert_eq!(info.identifier.aid, 117800131625154);
+        assert_eq!(info.tname, "");
+        let season = info.ugc_season.expect("ugc_season should parse");
+        assert_eq!(season.id, 9826761);
+        assert_eq!(season.title, "万妖城怪谈");
+        assert_eq!(season.cover, "https://archive.biliimg.com/bfs/archive/cover.jpg");
+        assert_eq!(season.sections.len(), 1);
+        let section = &season.sections[0];
+        assert_eq!(section.title, "正片");
+        assert_eq!(section.episodes.len(), 1);
+        let ep = &section.episodes[0];
+        assert_eq!(ep.aid, 117800131625154);
+        assert_eq!(ep.bvid, "BV18umRzrEBX");
+        assert_eq!(ep.cid, 44521687665);
+        assert_eq!(ep.title, "《今天有神仙来视察》");
+        // 顶层没有 pic/duration，从 arc 回退
+        assert_eq!(ep.pic, "http://i1.hdslb.com/bfs/archive/ep.jpg");
+        assert_eq!(ep.duration, 352);
+    }
+
+    #[test]
+    fn test_ugc_season_lenient_string_ids_and_nulls() {
+        // id/aid/cid 可能是字符串；字符串/数组字段显式 null 不报错
+        let json = r#"{
+            "aid": "117800131625154",
+            "bvid": "BV1SzUaz1EgB",
+            "title": "测试",
+            "pic": null,
+            "tname": null,
+            "ugc_season": {
+                "id": "9826761",
+                "title": null,
+                "cover": null,
+                "sections": [{
+                    "title": null,
+                    "episodes": [
+                        {
+                            "aid": "123",
+                            "bvid": "BV1xx411c7mD",
+                            "cid": "456",
+                            "title": "第一集",
+                            "pic": null,
+                            "duration": "120",
+                            "arc": null
+                        },
+                        {
+                            "aid": 789,
+                            "cid": 1011,
+                            "title": "第二集",
+                            "arc": {"pic": "http://i0.hdslb.com/bfs/archive/a.jpg", "duration": 60, "bvid": "BV1yy411c7mD", "aid": 789}
+                        }
+                    ]
+                }]
+            }
+        }"#;
+        let data: VideoViewData = serde_json::from_str(json).unwrap();
+        let info = VideoInfo::from(data);
+        assert_eq!(info.title, "测试");
+        assert_eq!(info.cover, "");
+        let season = info.ugc_season.unwrap();
+        assert_eq!(season.id, 9826761);
+        assert_eq!(season.title, "");
+        assert_eq!(season.cover, "");
+        let eps = &season.sections[0].episodes;
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].aid, 123);
+        assert_eq!(eps[0].cid, 456);
+        assert_eq!(eps[0].bvid, "BV1xx411c7mD");
+        assert_eq!(eps[0].pic, "");
+        assert_eq!(eps[0].duration, 120);
+        // 顶层缺失的 bvid/pic/duration 用 arc 兜底
+        assert_eq!(eps[1].aid, 789);
+        assert_eq!(eps[1].cid, 1011);
+        assert_eq!(eps[1].bvid, "BV1yy411c7mD");
+        assert_eq!(eps[1].pic, "http://i0.hdslb.com/bfs/archive/a.jpg");
+        assert_eq!(eps[1].duration, 60);
+
+        // ugc_season 整体为 null / sections 为 null 也不报错
+        let json = r#"{"aid":1,"bvid":"BV1","title":"t","pic":"p","ugc_season":null}"#;
+        let data: VideoViewData = serde_json::from_str(json).unwrap();
+        assert!(VideoInfo::from(data).ugc_season.is_none());
+
+        let json = r#"{"aid":1,"bvid":"BV1","title":"t","pic":"p","ugc_season":{"id":1,"sections":null}}"#;
+        let data: VideoViewData = serde_json::from_str(json).unwrap();
+        let season = VideoInfo::from(data).ugc_season.unwrap();
+        assert!(season.sections.is_empty());
+    }
+
+    #[test]
+    fn test_related_video_deserialize_and_mapping() {
+        // 真实相关推荐项形状（有删减）：含 owner / stat / bvid
+        let json = r#"[{
+            "aid": 377772958,
+            "videos": 1,
+            "pic": "http://i0.hdslb.com/bfs/archive/test.jpg",
+            "title": "相关视频",
+            "desc": "简介",
+            "pubdate": 1630694500,
+            "duration": 220,
+            "owner": {"mid": 1179236221, "name": "UP", "face": "https://i1.hdslb.com/bfs/face/test.jpg"},
+            "stat": {"view": 8765541, "danmaku": 4581, "reply": 4424, "favorite": 149402, "coin": 11321, "share": 18429, "like": 111242},
+            "dimension": {"width": 1920, "height": 1080, "rotate": 0},
+            "bvid": "BV15f4y1A7Hi",
+            "tname": "MV"
+        }, {
+            "aid": "42",
+            "bvid": "BV1xx411c7mD",
+            "title": "缺字段",
+            "pic": null
+        }]"#;
+        let items: Vec<RelatedVideoData> = serde_json::from_str(json).unwrap();
+        let infos: Vec<VideoInfo> = items.into_iter().map(VideoInfo::from).collect();
+        assert_eq!(infos[0].identifier.aid, 377772958);
+        assert_eq!(infos[0].identifier.bvid, "BV15f4y1A7Hi");
+        assert_eq!(infos[0].title, "相关视频");
+        assert_eq!(infos[0].description, "简介");
+        assert_eq!(infos[0].duration, 220);
+        assert_eq!(infos[0].publish_time, 1630694500);
+        assert_eq!(infos[0].publisher_mid, 1179236221);
+        assert_eq!(infos[0].publisher_name, "UP");
+        assert_eq!(infos[0].community.play, 8765541);
+        assert_eq!(infos[0].community.like, 111242);
+        assert_eq!(infos[0].tname, "MV");
+        assert_eq!(infos[0].dimension.as_ref().unwrap().width, 1920);
+        // stat/owner 缺失 → 默认值，不报错
+        assert_eq!(infos[1].identifier.aid, 42);
+        assert_eq!(infos[1].identifier.bvid, "BV1xx411c7mD");
+        assert_eq!(infos[1].cover, "");
+        assert_eq!(infos[1].community.play, 0);
+        assert_eq!(infos[1].publisher_mid, 0);
+        assert_eq!(infos[1].publisher_name, "");
+        assert!(infos[1].pages.is_empty());
+        assert!(infos[1].ugc_season.is_none());
+    }
+
+    #[test]
+    fn test_user_card_deserialize() {
+        // 实测 data.card.mid 是字符串，fans/attention 是数字；data.follower 同值与 fans 一致
+        let json = r#"{
+            "card": {
+                "mid": "2",
+                "name": "碧诗",
+                "face": "https://i2.hdslb.com/bfs/face/test.jpg",
+                "fans": 1444657,
+                "attention": 438
+            },
+            "following": false,
+            "archive_count": 47,
+            "follower": 1444657,
+            "like_num": 0
+        }"#;
+        let data: UserCardData = serde_json::from_str(json).unwrap();
+        let card = UserCardInfo::from(data);
+        assert_eq!(card.mid, 2);
+        assert_eq!(card.name, "碧诗");
+        assert_eq!(card.face, "https://i2.hdslb.com/bfs/face/test.jpg");
+        assert_eq!(card.fans, 1444657);
+        assert_eq!(card.attention, 438);
+
+        // card 缺失 → 用 data.follower 兜底；字符串数字也接受
+        let json = r#"{"card": null, "follower": "123"}"#;
+        let card = UserCardInfo::from(serde_json::from_str::<UserCardData>(json).unwrap());
+        assert_eq!(card.mid, 0);
+        assert_eq!(card.name, "");
+        assert_eq!(card.fans, 123);
+
+        // card.fans 缺失 → follower 兜底
+        let json = r#"{"card": {"mid": 7, "name": null, "face": null}, "follower": 99}"#;
+        let card = UserCardInfo::from(serde_json::from_str::<UserCardData>(json).unwrap());
+        assert_eq!(card.mid, 7);
+        assert_eq!(card.name, "");
+        assert_eq!(card.face, "");
+        assert_eq!(card.fans, 99);
+        assert_eq!(card.attention, 0);
+    }
+
 }

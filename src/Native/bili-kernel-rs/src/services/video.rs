@@ -9,8 +9,9 @@ use crate::core::BiliHttpClient;
 use crate::error::{KernelError, KernelResult};
 use crate::models::common::BiliDataResponse;
 use crate::models::video::{
-    UserRelationData, VideoCoinsData, VideoFavouredData, VideoInfo, VideoLikeData, VideoRelation,
-    VideoStatusResponse, VideoTag, VideoViewData,
+    RelatedVideoData, UserCardData, UserCardInfo, UserRelationData, VideoCoinsData,
+    VideoFavouredData, VideoInfo, VideoLikeData, VideoRelation, VideoStatusResponse, VideoTag,
+    VideoViewData,
 };
 
 /// 视频服务。
@@ -44,6 +45,38 @@ impl VideoService {
         let url = format!("{}?aid={}", apis::media::VIDEO_VIEW, aid);
         let resp: BiliDataResponse<VideoViewData> = self.client.get_json(&url).await?;
         Ok(VideoInfo::from(resp.data))
+    }
+
+    /// 获取与指定视频相关的推荐视频（`/x/web-interface/archive/related`）。
+    ///
+    /// 公开接口，实测未登录（不带 Cookie）返回 `code=0` 与 `data[]`（约 40 条）。
+    /// 单项字段与 view 接口基本一致，但 `stat` / `owner` 可能缺失，映射时按默认值处理。
+    /// 业务失败（非 0 code，例如风控）返回 [`KernelError::Bili`]。
+    ///
+    /// # 参数
+    /// * `bvid` - 视频 BV 号
+    pub async fn get_video_related(&self, bvid: &str) -> KernelResult<Vec<VideoInfo>> {
+        let url = format!(
+            "{}?bvid={}",
+            apis::media::VIDEO_RECOMMEND,
+            urlencoding::encode(bvid)
+        );
+        let items: Vec<RelatedVideoData> = self.get_status_payload(&url).await?;
+        Ok(items.into_iter().map(VideoInfo::from).collect())
+    }
+
+    /// 获取用户卡片信息（`/x/web-interface/card`）。
+    ///
+    /// 公开接口，实测未登录返回 `code=0`；`data.card.mid` 是**字符串**，
+    /// `data.card.fans` 与 `data.follower` 同值，缺失的字段按默认值处理。
+    /// 业务失败（非 0 code）返回 [`KernelError::Bili`]。
+    ///
+    /// # 参数
+    /// * `mid` - 用户 mid
+    pub async fn get_user_card(&self, mid: i64) -> KernelResult<UserCardInfo> {
+        let url = format!("{}?mid={}", apis::account::USER_CARD, mid);
+        let data: UserCardData = self.get_status_payload(&url).await?;
+        Ok(UserCardInfo::from(data))
     }
 
     /// 读取状态类接口（点赞/投币/收藏/关注/标签）。

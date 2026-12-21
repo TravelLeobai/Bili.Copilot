@@ -38,6 +38,12 @@ internal static partial class RustKernelBridge
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_relation")]
     private static partial IntPtr VideoRelationNative(IntPtr cookieUtf8, IntPtr bvidUtf8, long aid, long ownerMid);
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_related")]
+    private static partial IntPtr VideoRelatedNative(IntPtr cookieUtf8, IntPtr bvidUtf8);
+
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_user_card")]
+    private static partial IntPtr UserCardNative(IntPtr cookieUtf8, long mid);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_free")]
     private static partial void FreeNative(IntPtr ptr);
 
@@ -55,6 +61,105 @@ internal static partial class RustKernelBridge
                 return false;
             }
         }
+    }
+
+    /// <summary>相关推荐视频（Rust 内核）；失败返回 false，调用方回退原版.</summary>
+    public static bool TryGetVideoRelated(
+        string cookie,
+        string bvid,
+        out List<Richasy.BiliKernel.Models.Media.VideoInformation> videos,
+        out string error)
+    {
+        var list = new List<Richasy.BiliKernel.Models.Media.VideoInformation>();
+        error = string.Empty;
+        var ok = TryCallJson(cookie, bvid, 0, 0, (c, t, a1, a2) => VideoRelatedNative(c, t), doc =>
+        {
+            foreach (var el in doc.RootElement.GetProperty("data").EnumerateArray())
+            {
+                list.Add(ConvertVideoInfoItem(el));
+            }
+
+            return true;
+        }, out error);
+        videos = list;
+        return ok;
+    }
+
+    /// <summary>UP 主卡片（Rust 内核，fans/attention）；失败返回 false，调用方回退原版.</summary>
+    public static bool TryGetUserCard(
+        string cookie,
+        long mid,
+        out (long Mid, string Name, string Face, long Fans, long Attention) card,
+        out string error)
+    {
+        (long, string, string, long, long) result = default;
+        error = string.Empty;
+        var ok = TryCallJson(cookie, string.Empty, mid, 0, (c, t, a1, a2) => UserCardNative(c, a1), doc =>
+        {
+            var data = doc.RootElement.GetProperty("data");
+            result = (
+                data.TryGetProperty("mid", out var m) && m.ValueKind == JsonValueKind.Number ? m.GetInt64() : 0,
+                GetStr(data, "name"),
+                GetStr(data, "face"),
+                data.TryGetProperty("fans", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetInt64() : 0,
+                data.TryGetProperty("attention", out var a) && a.ValueKind == JsonValueKind.Number ? a.GetInt64() : 0);
+            return true;
+        }, out error);
+        card = result;
+        return ok;
+    }
+
+    private static Richasy.BiliKernel.Models.Media.VideoInformation ConvertVideoInfoItem(JsonElement el)
+    {
+        var aid = el.TryGetProperty("aid", out var aidEl) && aidEl.ValueKind == JsonValueKind.Number ? aidEl.GetInt64().ToString() : string.Empty;
+        var bvid = GetStr(el, "bvid");
+        var title = GetStr(el, "title");
+        var cover = GetStr(el, "cover");
+        Richasy.BiliKernel.Models.Appearance.BiliImage? image = null;
+        if (cover.Length > 0)
+        {
+            if (cover.StartsWith("//", StringComparison.Ordinal))
+            {
+                cover = "https:" + cover;
+            }
+
+            if (Uri.TryCreate(cover, UriKind.Absolute, out var coverUri))
+            {
+                image = new Richasy.BiliKernel.Models.Appearance.BiliImage(coverUri);
+            }
+        }
+
+        var mid = el.TryGetProperty("publisher_mid", out var midEl) && midEl.ValueKind == JsonValueKind.Number ? midEl.GetInt64().ToString() : string.Empty;
+        var publisher = new Richasy.BiliKernel.Models.User.PublisherProfile
+        {
+            User = new Richasy.BiliKernel.Models.User.UserProfile(mid, GetStr(el, "publisher_name"), null),
+            Role = "Publisher",
+        };
+        double? play = null, like = null, danmaku = null, favorite = null, coin = null, reply = null, share = null;
+        if (el.TryGetProperty("community", out var comm) && comm.ValueKind == JsonValueKind.Object)
+        {
+            play = GetNum(comm, "play");
+            like = GetNum(comm, "like");
+            danmaku = GetNum(comm, "danmaku");
+            favorite = GetNum(comm, "favorite");
+            coin = GetNum(comm, "coin");
+            reply = GetNum(comm, "reply");
+            share = GetNum(comm, "share");
+        }
+
+        long? duration = el.TryGetProperty("duration", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetInt64() : null;
+        DateTimeOffset? publishTime = el.TryGetProperty("publish_time", out var pt) && pt.ValueKind == JsonValueKind.Number && pt.GetInt64() > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(pt.GetInt64())
+            : null;
+        var community = new Richasy.BiliKernel.Models.Media.VideoCommunityInformation(aid, play, danmaku, like, favorite, coin, reply, share, null);
+        return new Richasy.BiliKernel.Models.Media.VideoInformation(
+            new Richasy.BiliKernel.Models.Media.MediaIdentifier(aid, title, image),
+            publisher,
+            duration,
+            bvid,
+            publishTime,
+            null,
+            community);
     }
 
     /// <summary>视频标签（Rust 内核，只读公开接口）；失败返回 false，调用方回退原版.</summary>
