@@ -1742,3 +1742,5 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
   验证了 `SearchBoxViewModel` 联想词、`SearchPageViewModel` 首屏、`VideoSearchSectionDetailViewModel` 排序/翻页三条生产调用链都已由 Rust 内核承担，且 C# 排序枚举到 Rust sort 的映射（Play→1）生效。
 - 此前同机验证：`Kernel 路由：my_profile → rust（mid=177800289）`。
 - 未在真机触发的：翻页 `page>=2`（需滚动加载，仅 Rust probe 直接验证过 page=2）、视频详情（尚未接入）。
+
+- 播放回归（2026-12-22 05:25，2.3.13.0）：BILICOPILOT_OPEN_BV=BV1pAyczKEz7 启动直进播放器，日志 播放器就绪（gen=1）→ 首帧就绪（elapsed=13766ms），播放链路未被内核改动影响；测试后已清理用户环境变量。
