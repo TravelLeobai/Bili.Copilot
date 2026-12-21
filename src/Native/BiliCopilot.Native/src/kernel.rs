@@ -168,21 +168,21 @@ pub extern "C" fn bilicopilot_kernel_my_profile(cookie: *const c_char) -> *mut c
         let outcome = runtime().block_on(async move {
             let client = BiliHttpClient::with_cookies(&cookie);
             let service = UserService::new(client);
-            tokio::time::timeout(REQUEST_TIMEOUT, service.get_my_info()).await
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_nav()).await
         });
         match outcome {
-            Ok(Ok(info)) => {
-                if info.mid <= 0 || info.name.is_empty() {
+            Ok(Ok(nav)) => {
+                if !nav.is_login || nav.mid <= 0 || nav.uname.is_empty() {
                     return err_json("not logged in");
                 }
                 ok_json(json!({
-                    "mid": info.mid,
-                    "name": info.name,
-                    "face": info.face,
-                    "sign": info.sign,
-                    "vip_status": info.vip.status,
-                    "level": info.level_info.current_level,
-                    "is_hardcore": info.is_hardcore,
+                    "mid": nav.mid,
+                    "name": nav.uname,
+                    "face": nav.face,
+                    "sign": nav.sign,
+                    "vip_status": nav.vip_status,
+                    "level": nav.level_info.current_level,
+                    "is_hardcore": null,
                 }))
             }
             Ok(Err(e)) => err_json(e.to_string()),

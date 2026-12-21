@@ -46,6 +46,10 @@ pub struct NavData {
     /// 是否大会员。
     #[serde(default)]
     pub vip_status: i64,
+
+    /// 等级信息.
+    #[serde(default)]
+    pub level_info: LevelInfo,
     /// WBI 签名需要的图片 key（注意 bilibili 这个字段是下划线命名）。
     #[serde(default, rename = "wbi_img")]
     pub wbi_img: WbiImg,
