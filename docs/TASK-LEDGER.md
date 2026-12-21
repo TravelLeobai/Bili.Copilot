@@ -1759,3 +1759,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 缺：`view/detail` 复合端点、`x/player/wbi/v2` 观看进度、`archive/relation` 点赞/投币/收藏状态（`get_video_relation` 使用 has/like + coins + favoured + relation 四个请求，语义等价但字段来源不同）、`rights.is_stein_gate` / InteractiveVideoSnapshot、`VideoEpisode → VideoInformation` 的完整映射。
 
 风险：若用现有 Rust 分散接口拼 `VideoPlayerView`，需要 5~6 个 HTTP 请求（可并发），相比原版 1 个 view/detail + 1 个 progress（+1 个 relation）有明显请求数与延迟增加，且 `InteractiveVideoSnapshot` / extension data 未完全等价；为防止功能/性能倒退，`GetVideoPageDetailAsync` 继续走原版 BiliKernel，待 Rust 补 `view/detail` 等价复合接口或等价字段完全对齐后再切换。
+
+
+### 视频详情接入三层路由（2026-12-22 06:54，已真机验证）
+
+- Rust：新增 `VideoService::get_video_detail_composite(aid)`（`/x/web-interface/view/detail` → View/Card/Tags/Related/rights.is_stein_gate）、`get_video_operation(aid)`（`/x/web-interface/archive/relation`）、`get_video_progress(aid,cid)`（`/x/player/wbi/v2` + WBI 签名）；`UgcSection` 补 `id`。C ABI：`bilicopilot_kernel_video_detail_composite` / `_video_operation` / `_video_progress`。Rust 单测 57 passed。
+- C#：新增 `Services/Kernel/VideoDetailMapper.cs`，按原版 `VideoPageResponse.ToVideoPlayerView` 等价映射 `VideoInformation`(含 extension data Description/MediaType/Cid；相关推荐 TagName)、`UserCommunityInformation(mid, following)`、`VideoPart`、`VideoSeason`、相关推荐、`BiliTag`、`PlayerProgress`、`VideoOperationInformation`、`MediaAspectRatio`、`isInteractionVideo=is_stein_gate`；`RustKernelBridge.TryGetVideoDetail`（detail 失败→回退原版；operation/progress 失败→原版行为 null）；`VideoConnectorViewModel.LoadItemDetailAsync` Rust 优先、支持 aid 与 BV 标识（`IdToolkit.Bv2Av`）、失败回退原版并写诊断日志。
+- 真机（2.3.16.0，`BILICOPILOT_OPEN_BV=BV1pAyczKEz7`）：日志 `Kernel 路由：video_detail → rust（aid=117772113747358）` → `播放器就绪（gen=1）` → `首帧就绪 elapsed=12419ms`；唯一报错 `加载字幕列表失败` 与修复前 4 次会话（02:53/05:26/06:18/06:38）同样存在，属既有问题，与本次无关。
+- 未切换：`MediaPreResolver.cs` 的预取仍走原版 `GetVideoPageDetailAsync`（仅取 Parts），可后续复用同一路由。
+- 发布：`dist\fd47ea0f284f\msix\layout`，版本 2.3.16.0（提交 fd47ea0）。
