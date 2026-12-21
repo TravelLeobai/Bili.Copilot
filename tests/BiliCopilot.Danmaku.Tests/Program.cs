@@ -275,14 +275,16 @@ RunTest("持久化引擎：轨道分配 / 碰撞不重叠 / 过滤 / Seek 重建
 
     var cmdBuf = new DanmakuRenderCommand[64];
     AssertTrue(engine.TryQueryVisible(1500, cmdBuf, out var earlyCount), "QueryVisible(1500)");
-    AssertEqual(5, earlyCount, "t=1500 刚入场阶段 5 条滚动轨道各 1 条");
+    // 防重叠策略：滚动区（5 轨）放不下时可竖向扩展到屏幕 75% 高度（300*0.75/30 = 8 轨上限）。
+    // t=1500 时前 5 条各占 1 轨，随后 3 条落到扩展轨道，因此可见数 >= 5 且 <= 8.
+    AssertTrue(earlyCount >= 5 && earlyCount <= 8, $"t=1500 刚入场阶段滚动轨道应占满 5 条且扩展不超过 8 轨，实际={earlyCount}");
 
     AssertTrue(engine.TryQueryVisible(2500, cmdBuf, out var visCount), "QueryVisible(2500)");
     AssertTrue(visCount >= 5, $"t=2500 前批已进屏后轨道复用，应 >= 5 条，实际={visCount}");
     for (var i = 0; i < visCount; i++)
     {
         AssertTrue(cmdBuf[i].SourceIndex != 40 && cmdBuf[i].SourceIndex != 41, "屏蔽词和屏蔽色不得出现在可见指令中");
-        AssertTrue(cmdBuf[i].TrackIndex >= 0 && cmdBuf[i].TrackIndex < 5, $"轨道索引越界: {cmdBuf[i].TrackIndex}");
+        AssertTrue(cmdBuf[i].TrackIndex >= 0 && cmdBuf[i].TrackIndex < 8, $"轨道索引越界（滚动区 5 轨 + 扩展至 75% 屏高共 8 轨）: {cmdBuf[i].TrackIndex}");
     }
 
     // 检查同轨道在 t=2500 无水平重叠
