@@ -4,6 +4,7 @@
 use std::ffi::{CStr, CString};
 
 use bilicopilot_native::kernel::{
+    bilicopilot_kernel_search_suggest,
     bilicopilot_kernel_free, bilicopilot_kernel_hot_search, bilicopilot_kernel_ping,
     bilicopilot_kernel_search_video, bilicopilot_kernel_video_info,
 };
@@ -35,6 +36,12 @@ fn main() {
         "search_video: {}",
         &search.chars().take(400).collect::<String>()
     );
+
+    // 搜索联想词真机抽检
+    let kw3 = CString::new("原神").unwrap();
+    let p = bilicopilot_kernel_search_suggest(cookie.as_ptr(), kw3.as_ptr());
+    let pg = unsafe { take(p) };
+    println!("suggest: {}", pg.chars().take(220).collect::<String>());
 
     // 翻页 & 排序真机抽检：page=2 sort=1(播放)、page=1 sort=3(最新)
     let kw2 = CString::new("原神").unwrap();

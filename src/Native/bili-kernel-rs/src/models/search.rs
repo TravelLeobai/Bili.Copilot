@@ -150,6 +150,42 @@ pub struct HotSearchItem {
     pub show_name: String,
 }
 
+/// 搜索建议条目（清洗后的文本与关键词）。
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct SearchSuggest {
+    /// 展示文本（HTML 高亮标签已清除）。
+    pub text: String,
+    /// 搜索关键词。
+    pub keyword: String,
+}
+
+/// s.search.bilibili.com suggest 接口响应。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SuggestResponse {
+    #[serde(default)]
+    pub code: i64,
+    #[serde(default)]
+    pub result: SuggestResult,
+}
+
+/// suggest 的 result。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SuggestResult {
+    #[serde(default)]
+    pub tag: Vec<SuggestTag>,
+}
+
+/// suggest 的 tag 条目。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SuggestTag {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub term: String,
+    #[serde(default)]
+    pub name: String,
+}
+
 /// 热搜榜单响应 data。
 #[derive(Debug, Clone, Deserialize)]
 pub struct HotSearchData {

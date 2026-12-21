@@ -124,6 +124,23 @@ pub mod media {
     pub const POPULAR: &str = "https://grpc.biliapi.net/bilibili.app.show.popular.v1.Popular/Index";
     /// 排行榜（gRPC）。
     pub const RANKING: &str = "https://grpc.biliapi.net/bilibili.app.show.rank.v1.Rank/RankRegion";
+
+    /// 视频标签列表（GET `bvid=`；公开接口，免登录）。
+    /// 响应 `data` 为 `[{ tag_id, tag_name, ... }]`。
+    pub const VIDEO_TAGS: &str = "https://api.bilibili.com/x/tag/archive/tags";
+    /// 当前用户是否点赞了视频（GET `bvid=`/`aid=`；需登录，未登录 `code=-101`）。
+    /// 响应 `data` 为裸数字 `0`/`1`。
+    pub const VIDEO_HAS_LIKE: &str = "https://api.bilibili.com/x/web-interface/archive/has/like";
+    /// 当前用户对该视频的投币数（GET `bvid=`/`aid=`；需登录，未登录 `code=-101`）。
+    /// 响应 `data` 为 `{ "multiply": 0..2 }`。
+    pub const VIDEO_COINS: &str = "https://api.bilibili.com/x/web-interface/archive/coins";
+    /// 当前用户是否收藏了视频（GET `aid=`/`bvid=`；需登录，未登录 `code=-101`）。
+    /// 响应 `data` 为 `{ "count": 1, "favoured": true }`。
+    pub const VIDEO_FAVOURED: &str = "https://api.bilibili.com/x/v2/fav/video/favoured";
+    /// 当前用户与目标用户的关系（GET `fid=` 目标 mid；需登录，未登录 `code=-101`）。
+    /// 与 [`super::account::RELATION`] 是同一接口，此处单独列出供视频详情聚合使用。
+    /// 响应 `data.attribute`：0 未关注 / 2 已关注 / 6 互粉 / 128 拉黑。
+    pub const USER_RELATION: &str = "https://api.bilibili.com/x/relation";
 }
 
 /// 搜索相关接口。

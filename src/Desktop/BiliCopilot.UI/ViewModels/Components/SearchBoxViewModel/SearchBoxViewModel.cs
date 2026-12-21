@@ -110,7 +110,25 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
                 try
                 {
                     Suggestion.Clear();
-                    var suggests = await _searchService.GetSearchSuggestsAsync(Keyword, token);
+                    // 统一三层路由：搜索联想词优先走 Rust 内核，失败/不可用回退原版.
+            Richasy.BiliKernel.Models.Search.SearchSuggestItem[] suggests;
+            var suggestCookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+            var suggestKeyword = Keyword;
+            var rustSuggest = await Task.Run(() =>
+            {
+                var ok = RustKernelBridge.TryGetSearchSuggest(suggestCookie, suggestKeyword, out var items, out var err);
+                return (ok, items, err);
+            });
+            if (rustSuggest.ok)
+            {
+                suggests = [.. rustSuggest.items];
+                _logger.LogInformation("Kernel 路由：search_suggest → rust（{Count} 条）", suggests.Length);
+            }
+            else
+            {
+                _logger.LogWarning("Kernel 路由：search_suggest → legacy（rust 不可用：{Reason}）", rustSuggest.err);
+                suggests = [.. await _searchService.GetSearchSuggestsAsync(Keyword, token)];
+            }
                     if (IsSuggestRequestStale(cts, token))
                     {
                         return;

@@ -8,4 +8,4 @@ pub mod video;
 
 pub use common::{BiliDataResponse, BiliResponse, BiliResultResponse};
 pub use user::UserProfile;
-pub use video::VideoInfo;
+pub use video::{VideoInfo, VideoRelation};

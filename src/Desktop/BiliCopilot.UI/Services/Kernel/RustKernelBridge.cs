@@ -29,6 +29,9 @@ internal static partial class RustKernelBridge
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_my_profile")]
     private static partial IntPtr MyProfileNative(IntPtr cookieUtf8);
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_suggest")]
+    private static partial IntPtr SearchSuggestNative(IntPtr cookieUtf8, IntPtr termUtf8);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_free")]
     private static partial void FreeNative(IntPtr ptr);
 
@@ -44,6 +47,71 @@ internal static partial class RustKernelBridge
             catch
             {
                 return false;
+            }
+        }
+    }
+
+    /// <summary>搜索联想词（Rust 内核）；失败返回 false，调用方回退原版.</summary>
+    public static bool TryGetSearchSuggest(string cookie, string term, out List<Richasy.BiliKernel.Models.Search.SearchSuggestItem> items, out string error)
+    {
+        items = [];
+        error = string.Empty;
+        IntPtr result = IntPtr.Zero;
+        IntPtr cookiePtr = IntPtr.Zero;
+        IntPtr termPtr = IntPtr.Zero;
+        try
+        {
+            cookiePtr = Marshal.StringToCoTaskMemUTF8(cookie ?? string.Empty);
+            termPtr = Marshal.StringToCoTaskMemUTF8(term ?? string.Empty);
+            result = SearchSuggestNative(cookiePtr, termPtr);
+            if (result == IntPtr.Zero)
+            {
+                error = "rust returned null";
+                return false;
+            }
+
+            var json = Marshal.PtrToStringUTF8(result) ?? string.Empty;
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+            {
+                error = doc.RootElement.TryGetProperty("error", out var e) ? e.GetString() ?? "rust kernel error" : "rust kernel error";
+                return false;
+            }
+
+            foreach (var el in doc.RootElement.GetProperty("data").EnumerateArray())
+            {
+                var text = GetStr(el, "text");
+                var keyword = GetStr(el, "keyword");
+                if (keyword.Length == 0)
+                {
+                    continue;
+                }
+
+                items.Add(new Richasy.BiliKernel.Models.Search.SearchSuggestItem(text.Length > 0 ? text : keyword, keyword));
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name + ": " + ex.Message;
+            return false;
+        }
+        finally
+        {
+            if (result != IntPtr.Zero)
+            {
+                FreeNative(result);
+            }
+
+            if (termPtr != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(termPtr);
+            }
+
+            if (cookiePtr != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(cookiePtr);
             }
         }
     }

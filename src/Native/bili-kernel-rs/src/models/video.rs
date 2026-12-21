@@ -1,6 +1,6 @@
 //! 视频数据模型，对标原项目的 `VideoInformation.cs`。
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 /// 视频标识（aid + bvid）。
 #[derive(Debug, Clone, Default)]
@@ -160,6 +160,164 @@ pub struct VideoOwner {
     pub face: String,
 }
 
+/// 把 `0/1`、`true/false`、字符串（`"1"` / `"true"`）宽松地读成 bool。
+/// 无法识别（null、对象、数组等）时返回 `None`。
+fn value_to_boolish(value: &serde_json::Value) -> Option<bool> {
+    match value {
+        serde_json::Value::Bool(b) => Some(*b),
+        serde_json::Value::Number(n) => n.as_i64().map(|i| i != 0),
+        serde_json::Value::String(s) => {
+            let s = s.trim();
+            if s.eq_ignore_ascii_case("true") {
+                Some(true)
+            } else if s.eq_ignore_ascii_case("false") {
+                Some(false)
+            } else {
+                s.parse::<i64>().ok().map(|i| i != 0)
+            }
+        }
+        _ => None,
+    }
+}
+
+/// 宽松反序列化 bool 字段：数字、布尔、字符串都接受，无法识别时取 false。
+fn deserialize_boolish<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value_to_boolish(&value).unwrap_or(false))
+}
+
+/// 宽松反序列化整数/布尔字段（部分接口会把标志位给成 bool）。
+fn deserialize_i64ish<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(0),
+        serde_json::Value::Bool(b) => {
+            if b {
+                1
+            } else {
+                0
+            }
+        }
+        serde_json::Value::String(s) => s.trim().parse::<i64>().unwrap_or(0),
+        _ => 0,
+    })
+}
+
+/// 状态类接口的通用响应包装。
+///
+/// `code`/`message` 恒在；`data` 在业务失败（如未登录 `code=-101`）时可能缺失或为 `null`，
+/// 因此这里用 `Option<T>` + `#[serde(default)]`，交由业务层按 `code` 决定语义。
+#[derive(Debug, Clone, Deserialize)]
+pub struct VideoStatusResponse<T> {
+    /// 业务码，0 表示成功。
+    #[serde(default)]
+    pub code: i64,
+    /// 业务消息。
+    #[serde(default)]
+    pub message: String,
+    /// 数据本体（可能缺失）。
+    #[serde(default)]
+    pub data: Option<T>,
+}
+
+/// 视频标签（`/x/tag/archive/tags` 的数组元素，只取用到的字段）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoTag {
+    /// 标签 id。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub tag_id: i64,
+    /// 标签名称。
+    #[serde(default)]
+    pub tag_name: String,
+}
+
+/// 点赞状态（`/x/web-interface/archive/has/like` 的 `data`）。
+///
+/// 官方返回裸数字 `0`/`1`；为兼容字段类型变化，同时接受 bool 与字符串。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VideoLikeData(pub bool);
+
+impl VideoLikeData {
+    /// 是否已点赞。
+    pub fn is_liked(&self) -> bool {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for VideoLikeData {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(VideoLikeData(value_to_boolish(&value).unwrap_or(false)))
+    }
+}
+
+/// 投币状态（`/x/web-interface/archive/coins` 的 `data`）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoCoinsData {
+    /// 当前用户已投币数（0–2）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub multiply: i64,
+}
+
+/// 收藏状态（`/x/v2/fav/video/favoured` 的 `data`）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VideoFavouredData {
+    /// 接口附带的计数（含义不稳定，保留备查）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub count: i64,
+    /// 是否已收藏。
+    #[serde(default, deserialize_with = "deserialize_boolish")]
+    pub favoured: bool,
+}
+
+/// 用户关系（`/x/relation?fid=` 的 `data`）。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UserRelationData {
+    /// 目标用户 mid。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub mid: i64,
+    /// 关系属性：0 未关注 / 1 悄悄关注（已下线）/ 2 已关注 / 6 互粉 / 128 拉黑。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub attribute: i64,
+    /// 关注时间（秒级时间戳，未关注为 0）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub mtime: i64,
+}
+
+impl UserRelationData {
+    /// 是否已关注（含互粉）。
+    ///
+    /// 属性值是位标志：bit 1（值 2）为“已关注/互粉”，128 只表示拉黑，不算关注。
+    pub fn is_followed(&self) -> bool {
+        self.attribute & 2 != 0
+    }
+}
+
+/// 当前登录用户对某视频 / UP 主的关系状态（只读快照）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VideoRelation {
+    /// 是否已点赞。
+    pub liked: bool,
+    /// 是否已投币（投币数 > 0）。
+    pub coined: bool,
+    /// 是否已收藏。
+    pub favorited: bool,
+    /// 是否已关注视频 UP 主。
+    pub followed: bool,
+}
+
 impl From<VideoViewData> for VideoInfo {
     fn from(v: VideoViewData) -> Self {
         let stat = v.stat.unwrap_or_default();
@@ -238,5 +396,148 @@ mod tests {
         assert_eq!(info.community.play, 0);
         assert_eq!(info.publisher_mid, 0);
         assert_eq!(info.publisher_name, "");
+    }
+
+    #[test]
+    fn test_video_tags_deserialize() {
+        // 真实响应形状（截取）：data 为数组，每项含 tag_id / tag_name
+        let json = r#"{
+            "code": 0,
+            "message": "0",
+            "ttl": 1,
+            "data": [
+                {"tag_id": 15223081, "tag_name": "Never Gonna Give You Up"},
+                {"tag_id": 2813196, "tag_name": "Rick Astley"}
+            ]
+        }"#;
+        let resp: VideoStatusResponse<Vec<VideoTag>> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.code, 0);
+        let tags = resp.data.unwrap();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[0].tag_id, 15223081);
+        assert_eq!(tags[0].tag_name, "Never Gonna Give You Up");
+    }
+
+    #[test]
+    fn test_video_tags_missing_fields() {
+        // 字段缺失 / 类型变化不报错
+        let json =
+            r#"{"code":0,"message":"0","data":[{"tag_name":"只有名字"},{"tag_id":"42"},{}]}"#;
+        let resp: VideoStatusResponse<Vec<VideoTag>> = serde_json::from_str(json).unwrap();
+        let tags = resp.data.unwrap();
+        assert_eq!(tags[0].tag_name, "只有名字");
+        assert_eq!(tags[0].tag_id, 0);
+        assert_eq!(tags[1].tag_id, 42);
+        assert_eq!(tags[1].tag_name, "");
+        assert_eq!(tags[2].tag_id, 0);
+        assert_eq!(tags[2].tag_name, "");
+    }
+
+    #[test]
+    fn test_like_status_shapes() {
+        // 官方 data 为裸数字 0/1
+        for (json, expected) in [
+            (r#"{"code":0,"message":"0","data":1}"#, true),
+            (r#"{"code":0,"message":"0","data":0}"#, false),
+            // 类型变化：bool / 字符串
+            (r#"{"code":0,"message":"0","data":true}"#, true),
+            (r#"{"code":0,"message":"0","data":false}"#, false),
+            (r#"{"code":0,"message":"0","data":"1"}"#, true),
+            (r#"{"code":0,"message":"0","data":"0"}"#, false),
+            // data 缺失 / null → 默认 false，不报错
+            (r#"{"code":0,"message":"0"}"#, false),
+            (r#"{"code":0,"message":"0","data":null}"#, false),
+        ] {
+            let resp: VideoStatusResponse<VideoLikeData> = serde_json::from_str(json).unwrap();
+            assert_eq!(resp.code, 0, "{json}");
+            assert_eq!(resp.data.unwrap_or_default().is_liked(), expected, "{json}");
+        }
+    }
+
+    #[test]
+    fn test_coins_and_favoured_deserialize() {
+        let json = r#"{"code":0,"message":"0","data":{"multiply":2}}"#;
+        let resp: VideoStatusResponse<VideoCoinsData> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.data.unwrap().multiply, 2);
+
+        let json = r#"{"code":0,"message":"0","data":{"count":1,"favoured":true}}"#;
+        let resp: VideoStatusResponse<VideoFavouredData> = serde_json::from_str(json).unwrap();
+        let fav = resp.data.unwrap();
+        assert!(fav.favoured);
+        assert_eq!(fav.count, 1);
+
+        // 缺失字段 / 类型变化 / null
+        let json = r#"{"code":0,"message":"0","data":{}}"#;
+        let resp: VideoStatusResponse<VideoFavouredData> = serde_json::from_str(json).unwrap();
+        assert!(!resp.data.unwrap().favoured);
+        let json = r#"{"code":0,"message":"0","data":{"favoured":1}}"#;
+        let resp: VideoStatusResponse<VideoFavouredData> = serde_json::from_str(json).unwrap();
+        assert!(resp.data.unwrap().favoured);
+        let json = r#"{"code":0,"message":"0","data":null}"#;
+        let resp: VideoStatusResponse<VideoCoinsData> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.data.unwrap_or_default().multiply, 0);
+    }
+
+    #[test]
+    fn test_relation_deserialize_and_followed() {
+        let json = r#"{
+            "code": 0,
+            "message": "0",
+            "ttl": 1,
+            "data": {"mid": 15858903, "attribute": 6, "mtime": 1548311059, "special": 1, "tag": null}
+        }"#;
+        let resp: VideoStatusResponse<UserRelationData> = serde_json::from_str(json).unwrap();
+        let rel = resp.data.unwrap();
+        assert_eq!(rel.mid, 15858903);
+        assert_eq!(rel.attribute, 6);
+        assert!(rel.is_followed());
+
+        assert!(!UserRelationData {
+            attribute: 0,
+            ..Default::default()
+        }
+        .is_followed());
+        assert!(!UserRelationData {
+            attribute: 1,
+            ..Default::default()
+        }
+        .is_followed());
+        assert!(UserRelationData {
+            attribute: 2,
+            ..Default::default()
+        }
+        .is_followed());
+        assert!(UserRelationData {
+            attribute: 6,
+            ..Default::default()
+        }
+        .is_followed());
+        // 128 是拉黑，不是关注
+        assert!(!UserRelationData {
+            attribute: 128,
+            ..Default::default()
+        }
+        .is_followed());
+
+        // 缺失字段 → 默认值
+        let resp: VideoStatusResponse<UserRelationData> =
+            serde_json::from_str(r#"{"code":0,"message":"0","data":{}}"#).unwrap();
+        let rel = resp.data.unwrap();
+        assert_eq!(rel.mid, 0);
+        assert!(!rel.is_followed());
+    }
+
+    #[test]
+    fn test_not_logged_in_response_shape() {
+        // 实测未登录时这些接口返回：{"code":-101,"message":"账号未登录","ttl":1}（没有 data）
+        let json = r#"{"code":-101,"message":"账号未登录","ttl":1}"#;
+        let resp: VideoStatusResponse<VideoLikeData> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.code, -101);
+        assert_eq!(resp.message, "账号未登录");
+        assert!(resp.data.is_none());
+
+        let resp: VideoStatusResponse<Vec<VideoTag>> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.code, -101);
+        assert!(resp.data.is_none());
     }
 }

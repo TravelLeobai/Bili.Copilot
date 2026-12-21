@@ -107,6 +107,33 @@ pub extern "C" fn bilicopilot_kernel_hot_search(cookie: *const c_char, limit: i3
     })
 }
 
+/// 搜索联想词.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_search_suggest(cookie: *const c_char, term: *const c_char) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let term = unsafe { cstr(term) }.to_string();
+        if term.trim().is_empty() {
+            return ok_json(json!([]));
+        }
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = SearchService::new(client, BiliAuthenticator::new());
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_suggest(&term)).await
+        });
+        match outcome {
+            Ok(Ok(items)) => ok_json(Value::Array(
+                items
+                    .into_iter()
+                    .map(|it| json!({ "text": it.text, "keyword": it.keyword }))
+                    .collect(),
+            )),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
 /// 视频综合搜索（WBI 签名）.
 #[no_mangle]
 pub extern "C" fn bilicopilot_kernel_search_video(

@@ -103,6 +103,54 @@ impl SearchService {
         Ok(resp.data.list)
     }
 
+    /// 获取搜索联想词（web suggest 接口，不需要 WBI）.
+    pub async fn get_suggest(&self, term: &str) -> KernelResult<Vec<crate::models::search::SearchSuggest>> {
+        let keyword = term.trim();
+        if keyword.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!(
+            "https://s.search.bilibili.com/main/suggest?term={}&main_ver=v1",
+            urlencoding::encode(keyword)
+        );
+        let resp: crate::models::search::SuggestResponse = self.client.get_json_raw(&url).await?;
+        if resp.code != 0 {
+            return Err(crate::error::KernelError::Bili {
+                code: resp.code,
+                message: "suggest failed".to_string(),
+            });
+        }
+        let mut out: Vec<crate::models::search::SearchSuggest> = Vec::new();
+        for tag in resp.result.tag {
+            let key = if !tag.term.is_empty() {
+                tag.term.clone()
+            } else if !tag.value.is_empty() {
+                strip_em_tags(&tag.value)
+            } else {
+                strip_em_tags(&tag.name)
+            };
+            let text = if !tag.value.is_empty() {
+                strip_em_tags(&tag.value)
+            } else if !tag.term.is_empty() {
+                strip_em_tags(&tag.term)
+            } else {
+                strip_em_tags(&tag.name)
+            };
+            if text.is_empty() && key.is_empty() {
+                continue;
+            }
+            let keyword = if key.is_empty() { text.clone() } else { key };
+            if out.iter().any(|x: &crate::models::search::SearchSuggest| x.keyword == keyword) {
+                continue;
+            }
+            out.push(crate::models::search::SearchSuggest {
+                text: if text.is_empty() { keyword.clone() } else { text },
+                keyword,
+            });
+        }
+        Ok(out)
+    }
+
     /// 确保 mixin key 已初始化（首次调用时从 nav 接口获取）。
     async fn ensure_wbi(&mut self) -> KernelResult<()> {
         if self.authenticator.mixin_key().is_some() {
@@ -163,5 +211,31 @@ mod tests {
             status: 403,
             url: "https://x".to_string(),
         }));
+    }
+}
+
+/// 去掉搜索结果/联想词里的高亮标签，如 <em class="...">原神</em> → 原神.
+pub fn strip_em_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod suggest_tests {
+    use super::*;
+
+    #[test]
+    fn test_strip_em_tags() {
+        assert_eq!(strip_em_tags("<em class=\"suggest_high_light\">原神</em>剧情"), "原神剧情");
+        assert_eq!(strip_em_tags("plain"), "plain");
     }
 }
