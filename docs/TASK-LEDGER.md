@@ -1677,3 +1677,20 @@ ext_sidx_hit 用 is_x86_feature_detected!("avx2") 选路。cargo test --release 
 - 已直接实现但暂未接调用方的 Rust FFI：`bilicopilot_kernel_search_video`（WBI 视频搜索）、`bilicopilot_kernel_video_info`（view 基础信息）；C# 桥只接了热搜，后续按阶段 A 接入搜索/视频页并做字段等价对齐。
 - 实测：`cargo test --release` 79 passed；`cargo run --release --example kernel_probe` 真实网络（未登录 Cookie）返回 hot_search ok（5 条）、search_video ok（items + next_page）、video_info ok（BV1pAyczKEz7 字段齐全）；Debug x64 全解构建 0 错误。
 - 已知风险/未做：Rust 内核 HTTP 每请求新建 reqwest Client（未共享连接池，违反长期复用要求，待阶段 B 在 fork 中改）；未接代理/IPv4 策略；搜索/视频/用户信息尚未接入业务调用链与原版等价字段对照；评论/动态/收藏/历史/直播等仍用原版 BiliKernel；原版 NuGet 依赖未动。
+
+
+## 2026-12-22 凌晨 04:00~05:00：三层业务内核迁移（阶段 A 接入 + 阶段 B 修复 + 阶段 D 起步）
+
+| 业务 | 原实现 | 新实现 | 默认后端 | 代码路径 | 验证 | 剩余风险 | 可移除原版依赖 |
+|---|---|---|---|---|---|---|---|
+| 热搜榜 | 原版 `ISearchService.GetTotalHotSearchAsync` | Rust `services::search::get_hot_search` + C ABI `bilicopilot_kernel_hot_search` | Rust 优先，失败回退原版 | `Native/BiliCopilot.Native/src/kernel.rs`、`Services/Kernel/RustKernelBridge.cs`、`SearchBoxViewModel.LoadHotSearchAsync` | 真机 probe ok；构建 0 错误 | 只读失败回退；字段仅 keyword/show_name | 否（Search 包其余调用点仍在） |
+| 视频综合搜索（首屏+翻页/排序） | 原版 `GetComprehensiveSearchResultAsync` | Rust `search_video` + C ABI + `TrySearchVideo` 映射 | Rust 优先，失败回退原版 | 同上 + `SearchPageViewModel.SearchAsync`、`VideoSearchSectionDetailViewModel.LoadItemsAsync` | 真机日志 `search_video(first) → rust（20 条，next=2）`，截图确认封面/标题/作者/时长正常 | 排序枚举已映射；原版 gRPC 与 Rust WBI 结果集可能有差异；翻页实机未单独验证 | 否 |
+| 当前用户资料 | 原版 `IMyProfileService.GetMyProfileAsync` | Rust `get_nav` + C ABI `bilicopilot_kernel_my_profile`（myinfo 纯 Cookie 返回 -400 已弃用） | Rust 优先，失败/未登录回退原版 | `kernel.rs`、`RustKernelBridge.TryGetMyProfile`、`AccountViewModel.InitializeAsync` | 真机日志 `my_profile → rust（mid=177800289）` | is_hardcore 暂为 null；等级来自 nav.level_info | 否（User 包其余 56 处仍在） |
+| 视频基础信息 | 原版 `GetVideoPageDetailAsync` | Rust `video_info`/`video_info_by_aid`（补 pages/cid/dimension） | 尚未接业务（缺 tags/关系/进度/seasons 等价字段） | `bili-kernel-rs/src/models/video.rs`、`kernel.rs` | probe 返回 pages 与 dimension | 仍阻塞接入 | 否 |
+| HTTP/WBI 基础设施 | Rust fork 原始实现 | 共享 Client 连接池、Cookie 按请求、错误分类（HttpStatus/InvalidResponse）、WBI 原始参数编码 + -403/-352 刷新重试 | — | `bili-kernel-rs/src/core/{http,auth}.rs`、`error.rs`、`services/search.rs` | 38 Rust 单测；新 WBI 真机 probe 通过 | 代理/IPv4 策略未接；mixin key 每次 SearchService 首次拉 nav | — |
+| 阶段 D 清理 | 2 个 NuGet 包 | 移除 `Resolvers.WinUICookies` / `Resolvers.WinUIToken`（0 调用） | — | `BiliCopilot.UI.csproj` | Debug 全解 0 错误 | 其余 8 包仍有人用 | 这 2 个可移除（已移） |
+
+- 提交索引：1acc9e4（阶段 A 热搜 + vendor）、b55926c（阶段 B HTTP/WBI）、e37be35（同族任意 opsz 识别 + ContentDisplayFontFamily + 卡片作者名 Display）、e197982（迁移映射文档 docs/kernel-migration-map.md）、1aa7a19（搜索接入）、b7cb612（my_profile FFI + 路由）、7aa6a42（my_profile 改 nav）、3cb415a（移 2 包）、1ca42ff（video pages/dimension）。
+- 发布记录：2.3.10.0（1acc9e4）、2.3.11.0（5d02af9）、2.3.12.0（b7cb612）；后续增量提交待最终 08:00 build 重新打包。
+- build-release.ps1 修复：payload 收集 6d 前删旧 dll，避免 sync-worktree-assets 带进 bin 的旧 bilicopilot_native.dll 被 6a 抢先；worktree 与主检出路径长度导致 DLL 体积差异时，用 `-NativeArtifact` + 更新主检出 native-build.json 指纹通过校验。
+- 仍待办：视频详情等价字段（tags/点赞投币收藏状态/关注关系/进度/seasons/互动弹幕）与 `GetVideoPageDetailAsync` 接线；评论/动态/收藏/历史/稍后再看/关系/番剧/直播/消息仍原版（阶段 C）；代理/IPv4、CancellationToken 传递与 FFI 生命周期细节（阶段 B 余项）；`bili-kernel-rs` 真实搜索翻页/排序抽检；其余依赖清理；最终压测与性能数据（P50/P95/FFI 次数/内存）。
