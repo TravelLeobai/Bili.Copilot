@@ -467,6 +467,7 @@ internal static class QualityUnlockService
         // 服务端要的 ui 结构是照脚本来的：ua/mid/vip/level/money/cookie/csrf/name/face.
         // 少了 name、face 会被判成 invalid（实测返回 {"code":2,"message":"invalid"}）.
         var ui = await BuildUiAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
+        var richUi = await BuildUiAsync(cookieForServer, csrf, mid, logger, rich: true).ConfigureAwait(false);
         var body = $"{{\"ui\":{ui},\"url\":\"{Escape(playUrl)}\"}}";
 
         // 只记字段名，不记值：日志有可能被贴出去，凭证不能跟着走.
@@ -486,7 +487,7 @@ internal static class QualityUnlockService
             + $"mid={mid}";
 
         // 把请求体落一份（cookie 打码）：出问题时要能和命令行成功的请求逐字段比.
-        return await SendToServerAsync("api/bzview2", ui, body, playUrl, context, logger).ConfigureAwait(false);
+        return await SendToServerAsync("api/bzview2", ui, body, playUrl, context, logger, richUi).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -513,6 +514,7 @@ internal static class QualityUnlockService
     {
         var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
         var ui = await BuildUiAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
+        var richUi = await BuildUiAsync(cookieForServer, csrf, mid, logger, rich: true).ConfigureAwait(false);
 
         var query = new List<string>
         {
@@ -526,7 +528,7 @@ internal static class QualityUnlockService
         var context = $"服务器={Server} ep={epId} season={seasonId} cid={cid} qn={qn}";
 
         logger?.LogInformation("画质解锁（番剧）请求：{Context}", context);
-        return await SendToServerAsync("api/bzview3", ui, body, targetUrl, context, logger).ConfigureAwait(false);
+        return await SendToServerAsync("api/bzview3", ui, body, targetUrl, context, logger, richUi).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -553,9 +555,10 @@ internal static class QualityUnlockService
         string cookieForServer,
         string csrf,
         string mid,
-        ILogger? logger)
+        ILogger? logger,
+        bool rich = false)
     {
-        var (name, face, vip, level) = await ReadAccountProfileAsync(cookieForServer, mid, logger).ConfigureAwait(false);
+        var (name, face, vip, level, money, region) = await ReadAccountProfileAsync(cookieForServer, mid, logger).ConfigureAwait(false);
         logger?.LogInformation(
             "画质解锁 ui 字段：mid={Mid} name={Name} face={HasFace} vip={Vip} level={Level}",
             mid,
@@ -569,12 +572,23 @@ internal static class QualityUnlockService
         var buvid3Value = ExtractCookieValue(cookieForServer, "buvid3");
         var dedeUserId = ExtractCookieValue(cookieForServer, "DedeUserID");
 
+        if (!rich)
+        {
+            // 主站（mxd）的 ui 维持原样，不要动这一段的字段与顺序.
+            return $"{{\"ua\":\"{Escape(UserAgent)}\",\"mid\":\"{Escape(mid)}\","
+                + $"\"vip\":{(vip ? 1 : 0)},\"level\":{level},\"money\":0,"
+                + $"\"cookie\":\"{Escape(cookieForServer)}\",\"csrf\":\"{Escape(csrf)}\","
+                + $"\"name\":\"{Escape(name)}\",\"face\":\"{Escape(face)}\","
+                + $"\"sessdata\":\"{Escape(sessdata)}\",\"bili_jct\":\"{Escape(biliJct)}\","
+                + $"\"buvid3\":\"{Escape(buvid3Value)}\",\"dedeuserid\":\"{Escape(dedeUserId)}\"}}";
+        }
+
+        // bilihelper 用户脚本的 ui 结构：ua/mid/vip/level/money/cookie/csrf/region/name/face.
         return $"{{\"ua\":\"{Escape(UserAgent)}\",\"mid\":\"{Escape(mid)}\","
-            + $"\"vip\":{(vip ? 1 : 0)},\"level\":{level},\"money\":0,"
+            + $"\"vip\":{(vip ? 1 : 0)},\"level\":{level},\"money\":{money},"
+            + $"\"region\":\"{Escape(region)}\","
             + $"\"cookie\":\"{Escape(cookieForServer)}\",\"csrf\":\"{Escape(csrf)}\","
-            + $"\"name\":\"{Escape(name)}\",\"face\":\"{Escape(face)}\","
-            + $"\"sessdata\":\"{Escape(sessdata)}\",\"bili_jct\":\"{Escape(biliJct)}\","
-            + $"\"buvid3\":\"{Escape(buvid3Value)}\",\"dedeuserid\":\"{Escape(dedeUserId)}\"}}";
+            + $"\"name\":\"{Escape(name)}\",\"face\":\"{Escape(face)}\"}}";
     }
 
     /// <summary>
@@ -734,7 +748,7 @@ internal static class QualityUnlockService
                 || uri.IdnHost.EndsWith(".bilivideo.cn", StringComparison.OrdinalIgnoreCase));
 
     private static async Task<QualityUnlockResult> SendToServerAsync(
-        string apiPath, string ui, string body, string target, string context, ILogger? logger)
+        string apiPath, string ui, string body, string target, string context, ILogger? logger, string? richUi = null)
     {
         var primary = Server;
         if (!Uri.TryCreate(primary, UriKind.Absolute, out var endpoint)
@@ -754,12 +768,22 @@ internal static class QualityUnlockService
         // 默认把发给 MXD 的同一份个人数据（ui 与请求体）发给备用服务（设置可关）；
         // 关掉后退回匿名请求：ui 为空、请求体只留 url，不复用主站请求体/凭据.
         var sharePersonal = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockShareToBackup, true);
-        var backupUi = sharePersonal ? ui : null;
-        var backupBody = sharePersonal ? body : $"{{\"ui\":{{}},\"url\":\"{Escape(target)}\"}}";
+        var backupUi = sharePersonal ? richUi ?? ui : null;
+        var backupBody = sharePersonal
+            ? BuildBackupRequestBody(richUi ?? ui, target)
+            : $"{{\"ui\":{{}},\"url\":\"{Escape(target)}\"}}";
         using var fallbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(sharePersonal ? 14 : 3));
         return await SendOnceAsync(BackupClient, BackupServer, apiPath, backupUi, backupBody,
             BackupServer, logger, fallbackTimeout.Token, backup: true).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// bilihelper 服务器（bilihelper.user.js）的请求体：{ ui, url, body, iic }.
+    /// 脚本里的 body 是被拦截的 playurl 请求体（GET 时为空），iic 是原响应是否含
+    /// 「区域限制/AgeLimit」面板；我们把 url 直接交给服务端取，所以 body 为空、iic 为 false.
+    /// </summary>
+    private static string BuildBackupRequestBody(string ui, string target)
+        => $"{{\"ui\":{ui},\"url\":\"{Escape(target)}\",\"body\":\"\",\"iic\":false}}";
 
     private static async Task<QualityUnlockResult> SendOnceAsync(
         HttpClient client, string server, string apiPath, string? ui, string body,
@@ -845,7 +869,7 @@ internal static class QualityUnlockService
     /// 读一份当前账号的资料：解锁服务器的 ui 需要昵称、头像、会员状态和等级.
     /// 拿不到就退回空串，让服务端自己去判断.
     /// </summary>
-    private static async Task<(string Name, string Face, bool Vip, int Level)> ReadAccountProfileAsync(
+    private static async Task<(string Name, string Face, bool Vip, int Level, int Money, string Region)> ReadAccountProfileAsync(
         string cookie,
         string mid,
         ILogger? logger)
@@ -863,18 +887,26 @@ internal static class QualityUnlockService
             using var response = await Client.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return (string.Empty, string.Empty, false, 2);
+                return (string.Empty, string.Empty, false, 2, 0, string.Empty);
             }
 
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
             if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
             {
-                return (string.Empty, string.Empty, false, 2);
+                return (string.Empty, string.Empty, false, 2, 0, string.Empty);
             }
 
             var name = data.TryGetProperty("uname", out var uname) ? uname.GetString() ?? string.Empty : string.Empty;
             var face = data.TryGetProperty("face", out var faceNode) ? faceNode.GetString() ?? string.Empty : string.Empty;
             var vip = data.TryGetProperty("vipStatus", out var vipNode) && vipNode.TryGetInt32(out var vipStatus) && vipStatus != 0;
+            // bilihelper 用户脚本的 ui.money / ui.region 取自 nav 的 money（硬币数）与 ip_region；缺了服务端可能判非法.
+            var money = 0;
+            if (data.TryGetProperty("money", out var moneyNode) && moneyNode.TryGetInt32(out var moneyValue) && moneyValue >= 0)
+            {
+                money = moneyValue;
+            }
+
+            var region = data.TryGetProperty("ip_region", out var regionNode) ? regionNode.GetString() ?? string.Empty : string.Empty;
             var level = 2;
             if (data.TryGetProperty("level_info", out var levelInfo)
                 && levelInfo.ValueKind == JsonValueKind.Object
@@ -884,12 +916,12 @@ internal static class QualityUnlockService
                 level = currentLevelValue;
             }
 
-            return (name, face, vip, level);
+            return (name, face, vip, level, money, region);
         }
         catch (Exception ex)
         {
             logger?.LogDebug(ex, "读取账号资料失败，按游客身份继续");
-            return (string.Empty, string.Empty, false, 2);
+            return (string.Empty, string.Empty, false, 2, 0, string.Empty);
         }
     }
 

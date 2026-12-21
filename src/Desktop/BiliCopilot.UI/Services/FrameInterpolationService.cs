@@ -715,7 +715,7 @@ internal static class FrameInterpolationService
         // 解码帧直接留在 D3D11 里，省掉 hwdownload → RGBS → Vulkan → hwupload 这一整圈.
         // 注意：随包 libmpv 未编入 VapourSynth；当选择 1.5× 时，原生 vf_rife 以 multiplier=3 配合
         // lavfi=[framestep=2] 抽掉一半中间帧实现真实 1.5×。
-        var onnx = ResolveModelPath(model);
+        var onnx = ResolveModelPath(model, preScaleHeight);
         if (NativeRifeSupport.IsAvailable)
         {
             if (!string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
@@ -846,8 +846,8 @@ internal static class FrameInterpolationService
         return scale.ToString("F2", CultureInfo.InvariantCulture);
     }
 
-    /// <summary>按档位选模型文件：Lite/Fast 优先走 Mixed-FP16 lite 权重，Quality 优先走 Mixed-FP16 标准权重，缺失时回退 FP32.</summary>
-    private static string ResolveModelPath(FrameInterpolationModel model)
+    /// <summary>按档位与缩放策略选模型文件：预处理缩放（如 720p）时优先走 5 通道 Flow+Mask 混合管线模型（由原生着色器在源分辨率帧上扭曲混合）.</summary>
+    private static string ResolveModelPath(FrameInterpolationModel model, int preScaleHeight = 0)
     {
         var configured = BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(
             Models.Constants.SettingNames.FrameInterpolationOnnxModel,
@@ -858,18 +858,19 @@ internal static class FrameInterpolationService
         }
 
         var dir = Path.Combine(AppContext.BaseDirectory, "Assets", "libmpv", "x64", "models");
-        return ResolveModelPathFromDirectory(model, dir);
+        return ResolveModelPathFromDirectory(model, dir, preferHybridFlow: preScaleHeight > 0);
     }
 
-    internal static string ResolveModelPathFromDirectory(FrameInterpolationModel model, string dir)
+    internal static string ResolveModelPathFromDirectory(FrameInterpolationModel model, string dir, bool preferHybridFlow = false)
     {
+        var liteFlow = Path.Combine(dir, "rife_lite_fp16_flow.onnx");
         var liteFp16 = Path.Combine(dir, "rife_lite_fp16.onnx");
         var lite = Path.Combine(dir, "rife_lite.onnx");
         var qualityFp16 = Path.Combine(dir, "rife_fp16.onnx");
         var quality = Path.Combine(dir, "rife.onnx");
         var preferLite = model is FrameInterpolationModel.Lite or FrameInterpolationModel.Fast;
         string[] candidates = preferLite
-            ? [liteFp16, lite, qualityFp16, quality]
+            ? (preferHybridFlow ? [liteFlow, liteFp16, lite, qualityFp16, quality] : [liteFp16, lite, qualityFp16, quality])
             : [qualityFp16, quality, liteFp16, lite];
         foreach (var candidate in candidates)
         {

@@ -680,7 +680,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     UnlockBudgetSeconds);
             }
 
-            unlockBudgetExpired |= unlockToken.IsCancellationRequested
+            // 请求已成功的话不要再把「预算到期」当失败：token 取消不应把已拿到的解锁结果丢掉.
+            unlockBudgetExpired |= !unlocked.Success
+                && unlockToken.IsCancellationRequested
                 && !cancellationToken.IsCancellationRequested
                 && !_mediaToken.IsCancellationRequested;
 
@@ -697,6 +699,12 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             {
                 try
                 {
+
+                    // 探测/验活单独一份预算：解锁结果已经拿到，不能再被上一步用剩的预算连带丢掉
+                    // （mxd 请求+登记花掉 7 秒、输在节点探测那 1 秒时，解锁成功却整份被丢弃）.
+                    using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mediaToken);
+                    probeCts.CancelAfter(TimeSpan.FromSeconds(UnlockBudgetSeconds));
+                    var probeToken = probeCts.Token;
                     logger.LogInformation("AOT-TRACE unlock-continuation resumed tid={Tid}", Environment.CurrentManagedThreadId);
 
                     // 先按客户端既有规则优选，再把 cn-gdfs/upos 之类换到能连通的镜像，
@@ -704,7 +712,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     if (CdnAccelerator.IsEnabled && !string.IsNullOrEmpty(unlocked.Video))
                     {
                         logger.LogInformation("AOT-TRACE before RankHostsAsync tid={Tid}", Environment.CurrentManagedThreadId);
-                        await CdnAccelerator.RankHostsAsync(unlocked.Video!, logger).WaitAsync(unlockToken);
+                        await CdnAccelerator.RankHostsAsync(unlocked.Video!, logger).WaitAsync(probeToken);
                     }
 
                     var unlockedVideo = string.IsNullOrEmpty(unlocked.Video)
@@ -719,9 +727,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     var unlockUsable = true;
                     var audioFallbackToNormal = false;
                     if (unlockedVideo is not null
-                        && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer).WaitAsync(unlockToken))
+                        && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer).WaitAsync(probeToken))
                     {
-                        var rebound = await PlayUrlOptimizer.TryRebindAsync(unlockedVideo, userAgent, referer).WaitAsync(unlockToken);
+                        var rebound = await PlayUrlOptimizer.TryRebindAsync(unlockedVideo, userAgent, referer).WaitAsync(probeToken);
                         if (rebound is not null)
                         {
                             logger.LogInformation("画质解锁地址换节点后可用：{FromHost} => {ToHost}", ReadHost(unlockedVideo), ReadHost(rebound));
@@ -737,9 +745,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     }
 
                     if (unlockUsable && unlockedAudio is not null
-                        && !await PlayUrlOptimizer.IsPlayableAsync(unlockedAudio, userAgent, referer).WaitAsync(unlockToken))
+                        && !await PlayUrlOptimizer.IsPlayableAsync(unlockedAudio, userAgent, referer).WaitAsync(probeToken))
                     {
-                        var reboundAudio = await PlayUrlOptimizer.TryRebindAsync(unlockedAudio, userAgent, referer).WaitAsync(unlockToken);
+                        var reboundAudio = await PlayUrlOptimizer.TryRebindAsync(unlockedAudio, userAgent, referer).WaitAsync(probeToken);
                         if (reboundAudio is not null)
                         {
                             logger.LogInformation("画质解锁音轨换节点后可用：{Host}", ReadHost(reboundAudio));
@@ -760,7 +768,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                         if (audioFallbackToNormal && unlockedAudio is null && aSeg is not null)
                         {
                             unlockedAudio = await PlayUrlOptimizer.PickPlayableUrlAsync(
-                                aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger).WaitAsync(unlockToken);
+                                aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger).WaitAsync(probeToken);
                         }
 
                         // 迟到结果不得覆盖当前源 / 强制切画质：应用前再查一次代次与取消.
