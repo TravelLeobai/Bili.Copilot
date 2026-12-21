@@ -21,6 +21,7 @@ use bili_kernel::core::{BiliAuthenticator, BiliHttpClient};
 use bili_kernel::models::search::SearchSortType;
 use bili_kernel::services::search::SearchService;
 use bili_kernel::services::video::VideoService;
+use bili_kernel::services::user::UserService;
 use serde_json::{json, Value};
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -153,6 +154,37 @@ pub extern "C" fn bilicopilot_kernel_search_video(
                 })).collect::<Vec<_>>(),
                 "next_page": next_page,
             })),
+            Ok(Err(e)) => err_json(e.to_string()),
+            Err(_) => err_json("timeout"),
+        }
+    })
+}
+
+/// 当前登录用户资料（myinfo：mid/name/face/sign/vip/level/hardcore）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_my_profile(cookie: *const c_char) -> *mut c_char {
+    guard(|| {
+        let cookie = unsafe { cstr(cookie) }.to_string();
+        let outcome = runtime().block_on(async move {
+            let client = BiliHttpClient::with_cookies(&cookie);
+            let service = UserService::new(client);
+            tokio::time::timeout(REQUEST_TIMEOUT, service.get_my_info()).await
+        });
+        match outcome {
+            Ok(Ok(info)) => {
+                if info.mid <= 0 || info.name.is_empty() {
+                    return err_json("not logged in");
+                }
+                ok_json(json!({
+                    "mid": info.mid,
+                    "name": info.name,
+                    "face": info.face,
+                    "sign": info.sign,
+                    "vip_status": info.vip.status,
+                    "level": info.level_info.current_level,
+                    "is_hardcore": info.is_hardcore,
+                }))
+            }
             Ok(Err(e)) => err_json(e.to_string()),
             Err(_) => err_json("timeout"),
         }

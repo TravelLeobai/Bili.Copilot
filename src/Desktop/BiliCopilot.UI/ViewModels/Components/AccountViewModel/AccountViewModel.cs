@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.BiliKernel.Bili.User;
+using BiliCopilot.UI.Services.Kernel;
 using Richasy.WinUIKernel.Share.ViewModels;
 using Windows.System;
 
@@ -25,13 +26,18 @@ public sealed partial class AccountViewModel : ViewModelBase
         IMyProfileService myProfileService,
         IMessageService messageService,
         NavigationViewModel navService,
+        IBiliCookiesResolver cookiesResolver,
         ILogger<AccountViewModel> logger)
     {
         _navService = navService;
+        _cookiesResolver = cookiesResolver;
         _messageService = messageService;
         _myProfileService = myProfileService;
         _logger = logger;
+    
     }
+
+    private readonly IBiliCookiesResolver _cookiesResolver;
 
     [RelayCommand]
     private async Task InitializeAsync()
@@ -44,7 +50,23 @@ public sealed partial class AccountViewModel : ViewModelBase
         IsInitializing = true;
         try
         {
-            MyProfile = await _myProfileService.GetMyProfileAsync();
+            // 统一三层路由：当前用户资料优先走 Rust BiliKernel（myinfo）；失败/未登录回退原版 BiliKernel.
+            var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+            var rustProfile = await Task.Run(() =>
+            {
+                var ok = RustKernelBridge.TryGetMyProfile(cookie, out var p, out var e);
+                return (ok, p, e);
+            });
+            if (rustProfile.ok && rustProfile.p is not null)
+            {
+                MyProfile = rustProfile.p;
+                _logger.LogInformation("Kernel 路由：my_profile → rust（mid={Mid}）", MyProfile.User.Id);
+            }
+            else
+            {
+                _logger.LogWarning("Kernel 路由：my_profile → legacy（rust 不可用：{Reason}）", rustProfile.e);
+                MyProfile = await _myProfileService.GetMyProfileAsync();
+            }
             Introduce = string.IsNullOrEmpty(MyProfile.Introduce)
                 ? ResourceToolkit.GetLocalizedString(Models.Constants.StringNames.NoSelfIntroduce)
                 : MyProfile.Introduce;

@@ -92,6 +92,20 @@ pub struct MyInfoData {
     /// 是否大会员（1 为大会员）。
     #[serde(default)]
     pub vip: VipStatus,
+    /// 等级信息（current_level 为当前等级）。
+    #[serde(default)]
+    pub level_info: LevelInfo,
+    /// 是否硬核会员。
+    #[serde(default, rename = "isHardcore")]
+    pub is_hardcore: bool,
+}
+
+/// 用户等级信息。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LevelInfo {
+    /// 当前等级。
+    #[serde(default)]
+    pub current_level: i32,
 }
 
 /// 大会员状态。

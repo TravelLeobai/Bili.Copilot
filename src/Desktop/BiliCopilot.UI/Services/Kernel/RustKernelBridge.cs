@@ -26,6 +26,9 @@ internal static partial class RustKernelBridge
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_video")]
     private static partial IntPtr SearchVideoNative(IntPtr cookieUtf8, IntPtr keywordUtf8, int page, int sort);
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_my_profile")]
+    private static partial IntPtr MyProfileNative(IntPtr cookieUtf8);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_free")]
     private static partial void FreeNative(IntPtr ptr);
 
@@ -41,6 +44,86 @@ internal static partial class RustKernelBridge
             catch
             {
                 return false;
+            }
+        }
+    }
+
+    /// <summary>当前登录用户资料（Rust 内核，myinfo）；未登录/失败返回 false，调用方回退原版.</summary>
+    public static bool TryGetMyProfile(
+        string cookie,
+        out Richasy.BiliKernel.Models.User.UserDetailProfile? profile,
+        out string error)
+    {
+        profile = null;
+        error = string.Empty;
+        IntPtr result = IntPtr.Zero;
+        IntPtr cookiePtr = IntPtr.Zero;
+        try
+        {
+            cookiePtr = Marshal.StringToCoTaskMemUTF8(cookie ?? string.Empty);
+            result = MyProfileNative(cookiePtr);
+            if (result == IntPtr.Zero)
+            {
+                error = "rust returned null";
+                return false;
+            }
+
+            var json = Marshal.PtrToStringUTF8(result) ?? string.Empty;
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+            {
+                error = doc.RootElement.TryGetProperty("error", out var e) ? e.GetString() ?? "rust kernel error" : "rust kernel error";
+                return false;
+            }
+
+            var data = doc.RootElement.GetProperty("data");
+            var mid = data.TryGetProperty("mid", out var m) && m.ValueKind == JsonValueKind.Number ? m.GetInt64().ToString() : string.Empty;
+            var name = data.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? string.Empty : string.Empty;
+            if (mid.Length == 0 || name.Length == 0)
+            {
+                error = "empty profile";
+                return false;
+            }
+
+            Richasy.BiliKernel.Models.Appearance.BiliImage? avatar = null;
+            var face = data.TryGetProperty("face", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() ?? string.Empty : string.Empty;
+            if (face.Length > 0)
+            {
+                if (face.StartsWith("//", StringComparison.Ordinal))
+                {
+                    face = "https:" + face;
+                }
+
+                if (Uri.TryCreate(face, UriKind.Absolute, out var faceUri))
+                {
+                    avatar = new Richasy.BiliKernel.Models.Appearance.BiliImage(faceUri);
+                }
+            }
+
+            var sign = data.TryGetProperty("sign", out var sg) && sg.ValueKind == JsonValueKind.String ? sg.GetString() : null;
+            int? level = data.TryGetProperty("level", out var lv) && lv.ValueKind == JsonValueKind.Number ? lv.GetInt32() : null;
+            bool? isVip = data.TryGetProperty("vip_status", out var vp) && vp.ValueKind == JsonValueKind.Number ? vp.GetInt64() == 1 : null;
+            bool? isHardcore = data.TryGetProperty("is_hardcore", out var hc) && (hc.ValueKind == JsonValueKind.True || hc.ValueKind == JsonValueKind.False) ? hc.GetBoolean() : null;
+
+            var user = new Richasy.BiliKernel.Models.User.UserProfile(mid, name, avatar);
+            profile = new Richasy.BiliKernel.Models.User.UserDetailProfile(user, sign, level, isVip, isHardcore);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name + ": " + ex.Message;
+            return false;
+        }
+        finally
+        {
+            if (result != IntPtr.Zero)
+            {
+                FreeNative(result);
+            }
+
+            if (cookiePtr != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(cookiePtr);
             }
         }
     }
