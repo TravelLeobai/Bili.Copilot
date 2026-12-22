@@ -1980,3 +1980,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 问题：三列致谢里可点击项用 HyperlinkButton（链接色/内边距/高度不同）与不可点击 TextBlock 样式位置不一致；行高不固定导致各列横线错位；页脚前多了一条整宽分隔线。
 - 修复：可点击项改为 `Button(TextBlock(name).FontSize(13), ...)` + `.SubtleButton().Padding(0).MinWidth(0).MinHeight(0).HAlign(Left).HorizontalContentAlignment(Left).AutomationName(name)`，与不可点击项同一字体/字号/位置；`BuildAboutAckItem` 行改为固定 `Height(44)`、第 0 行 Star 垂直居中、第 1 行 1px 分隔线，8 行等距对齐；删除页脚前多余整宽分隔线，页脚仅保留「许可证」链接与免责声明。
 - 验证：Debug 0 错误；截图（Debug 2.3.63.0 与 release 2.3.64.0）确认三列横线水平对齐、可点击/不可点击名称样式一致、无多余横线；release `dist\3b98f2b1c02e` → MSIX 2.3.64.0 注册启动正常。
+
+
+### 关于页删除版本号复制按钮（2026-12-22 20:01，2.3.65.0，HEAD 626b13e）
+
+- 需求：删掉关于页版本号旁的复制按钮。
+- 实现：`SettingsCards.AboutPage` 移除版本行里的复制 Button 与 HStack，只保留 `版本 x.y.z.w` TextBlock；删除已无用的 `CopyText` 辅助方法。
+- 验证：Debug 0 错误；release `dist\626b13ec8f7b` → MSIX 2.3.65.0 注册启动正常；UIA 搜索「复制版本号」0 命中，版本文字 2.3.65.0 可见。
