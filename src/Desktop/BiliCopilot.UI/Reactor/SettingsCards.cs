@@ -278,44 +278,20 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.TopSpeed, L(StringNames.GlobalPlaybackRate), L(StringNames.GlobalPlaybackRateDescription), vm.GlobalPlayerSpeed, v => vm.GlobalPlayerSpeed = v),
             Toggle(FluentIcons.Common.Symbol.LayoutColumnTwo, L(StringNames.BottomProgressVisible), L(StringNames.BottomProgressVisibleDescription), vm.BottomProgressVisible, v => vm.BottomProgressVisible = v));
 
+    public static Element AudioPage(SettingsPageViewModel vm)
+    {
+        var audioLayouts = new[] { L(StringNames.Auto), L(StringNames.Stereo), L(StringNames.Mono), L(StringNames.Custom) };
+        return CardStack(
+            Toggle(FluentIcons.Common.Symbol.TopSpeed, "音频独占", "--audio-exclusive", vm.AudioExclusiveEnabled, v => vm.AudioExclusiveEnabled = v),
+            Choice(FluentIcons.Common.Symbol.TopSpeed, "声道布局", "--audio-channels", audioLayouts, (int)vm.PreferAudioChannelLayout, i => vm.PreferAudioChannelLayout = (AudioChannelLayoutType)i),
+            Card(FluentIcons.Common.Symbol.TopSpeed, "最大音量", "--volume-max", NumberBox(vm.MaxVolume, v => vm.MaxVolume = (int)Math.Round(v)).MinWidth(120).AutomationName("最大音量")));
+    }
+
     public static Element PlayerBehaviorPage(SettingsPageViewModel vm)
         => CardStack(
             Toggle(FluentIcons.Common.Symbol.EyeOff, L(StringNames.HideMainWindowOnPlay), L(StringNames.HideMainWindowOnPlayDescription), vm.HideMainWindowOnPlay, v => vm.HideMainWindowOnPlay = v),
             Toggle(FluentIcons.Common.Symbol.DockRow, L(StringNames.UseIntegrationBehavior), L(StringNames.UseIntegrationBehaviorDescription), vm.UseIntegrationWhenSinglePlayWindow, v => vm.UseIntegrationWhenSinglePlayWindow = v)
                 .IsVisible(vm.HideMainWindowOnPlay),
-            Choice(
-                FluentIcons.Common.Symbol.Video,
-                L(StringNames.PreferDecode),
-                L(StringNames.PreferDecodeDescription),
-                vm.PreferDecodeCollection.Select(DecodeLabel).ToArray(),
-                Math.Max(0, vm.PreferDecodeCollection.IndexOf(vm.PreferDecode)),
-                i =>
-                {
-                    if (i >= 0 && i < vm.PreferDecodeCollection.Count)
-                    {
-                        vm.PreferDecode = vm.PreferDecodeCollection[i];
-                    }
-                }),
-            Card(
-                FluentIcons.Common.Symbol.Edit,
-                L(StringNames.CustomMpvConfig),
-                L(StringNames.CustomMpvConfigDescription),
-                Button("打开", () => vm.OpenMpvConfigInEditorCommand.Execute(null)))
-                .IsVisible(vm.IsMpvCustomOptionVisible),
-            Choice(
-                FluentIcons.Common.Symbol.Hd,
-                L(StringNames.PreferQuality),
-                "仅在关闭画质解锁时生效；开着画质解锁时以画质解锁里的「画质偏好」为准",
-                vm.PreferQualityCollection.Select(QualityLabel).ToArray(),
-                Math.Max(0, vm.PreferQualityCollection.IndexOf(vm.PreferQuality)),
-                i =>
-                {
-                    if (i >= 0 && i < vm.PreferQualityCollection.Count)
-                    {
-                        vm.PreferQuality = vm.PreferQualityCollection[i];
-                    }
-                })
-                .IsVisible(!vm.QualityUnlockEnabled),
             Choice(
                 FluentIcons.Common.Symbol.FullScreenMaximize,
                 L(StringNames.DefaultPlayerDisplayMode),
@@ -336,6 +312,37 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.Globe, "使用网页播放器", "改用 WebView2 网页播放器播放（参考 BiliLite 的 Shaka/Mpegts 方案）。网页模式不支持着色器、超分辨率与 mpv 字幕", vm.PreferWebEngine, v => vm.PreferWebEngine = v),
             Toggle(FluentIcons.Common.Symbol.Add, "播放失败自动回落", "mpv 初始化或播放失败时，自动切到网页播放器（Shaka）并从当前进度继续", vm.AutoFallbackToWeb, v => vm.AutoFallbackToWeb = v),
             Toggle(FluentIcons.Common.Symbol.PresenceBlocked, "屏蔽低等级用户的评论与弹幕", "等级低于 3 的用户发的评论与直播弹幕不再显示。等级未知的内容不受影响；点播弹幕接口不返回发送者等级，暂不受此开关控制", vm.BlockLowLevelUsers, v => vm.BlockLowLevelUsers = v));
+
+    public static Element DecodeRenderPage(SettingsPageViewModel vm)
+    {
+        var gpuDevices = vm.GpuDevices.Count > 0 ? vm.GpuDevices.ToArray() : ["Auto"];
+        var profiles = new[] { L(StringNames.Auto), L(StringNames.HighQuality), L(StringNames.Fast) };
+        return CardStack(
+            Choice(
+                FluentIcons.Common.Symbol.Video,
+                L(StringNames.PreferDecode),
+                L(StringNames.PreferDecodeDescription),
+                vm.PreferDecodeCollection.Select(DecodeLabel).ToArray(),
+                Math.Max(0, vm.PreferDecodeCollection.IndexOf(vm.PreferDecode)),
+                i =>
+                {
+                    if (i >= 0 && i < vm.PreferDecodeCollection.Count)
+                    {
+                        vm.PreferDecode = vm.PreferDecodeCollection[i];
+                    }
+                }),
+            Card(
+                FluentIcons.Common.Symbol.Edit,
+                L(StringNames.CustomMpvConfig),
+                L(StringNames.CustomMpvConfigDescription),
+                Button("打开", () => vm.OpenMpvConfigInEditorCommand.Execute(null)))
+                .IsVisible(vm.IsMpvCustomOptionVisible),
+            Toggle(FluentIcons.Common.Symbol.TopSpeed, "记住着色器与超分设置", "关闭后每次启动播放器都从「不启用着色器 / 不启用超分」开始", vm.RememberPlaybackEnhancements, v => vm.RememberPlaybackEnhancements = v),
+            Choice(FluentIcons.Common.Symbol.Video, "适用于 D3D11 的视频输出显卡", "--d3d11-adapter", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.D3D11AdapterName)), i => vm.D3D11AdapterName = gpuDevices[i]),
+            Choice(FluentIcons.Common.Symbol.Video, "适用于 Vulkan 的视频输出显卡", "--vulkan-device", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.VulkanDeviceName)), i => vm.VulkanDeviceName = gpuDevices[i]),
+            Choice(FluentIcons.Common.Symbol.TopSpeed, "内置配置切换", "--profile", profiles, BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.ToComboBoxIndex(vm.MpvBuiltInProfile), i => vm.MpvBuiltInProfile = BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.FromComboBoxIndex(i)),
+            Choice(FluentIcons.Common.Symbol.TopSpeed, "精确跳转选项", "--hr-seek", ["No", "Absolute", "Default", "Yes"], (int)vm.HrSeek, i => vm.HrSeek = (HrSeekType)i));
+    }
 
     private static string CodecLabel(PreferCodecType codec) => codec switch
     {
@@ -454,6 +461,20 @@ internal static class SettingsCards
                     }
                 })
                 .IsVisible(vm.QualityUnlockEnabled),
+            Choice(
+                FluentIcons.Common.Symbol.Hd,
+                L(StringNames.PreferQuality),
+                "仅在关闭画质解锁时生效；开着画质解锁时以「画质偏好」为准",
+                vm.PreferQualityCollection.Select(QualityLabel).ToArray(),
+                Math.Max(0, vm.PreferQualityCollection.IndexOf(vm.PreferQuality)),
+                i =>
+                {
+                    if (i >= 0 && i < vm.PreferQualityCollection.Count)
+                    {
+                        vm.PreferQuality = vm.PreferQualityCollection[i];
+                    }
+                })
+                .IsVisible(!vm.QualityUnlockEnabled),
             Card(FluentIcons.Common.Symbol.Server, "解析服务器", "油猴脚本里的 box.home，可手改；每天会自动从上游同步一次", TextBox(vm.QualityUnlockServer, s => vm.QualityUnlockServer = s).MinWidth(240).AutomationName("解析服务器"))
                 .IsVisible(vm.QualityUnlockEnabled),
             Card(FluentIcons.Common.Symbol.Globe, "上游主页", "上游主页，assets/home.txt 与用户脚本都从这里取", TextBox(vm.QualityUnlockHomePage, s => vm.QualityUnlockHomePage = s).MinWidth(240).AutomationName("上游主页"))
@@ -726,24 +747,17 @@ internal static class SettingsCards
         }
     }
 
-    public static Element ProxyPage(SettingsPageViewModel vm)
+    public static Element ProxyServerPage(SettingsPageViewModel vm)
         => CardStack(
             Toggle(FluentIcons.Common.Symbol.Globe, "启用播放代理", "把取播放地址的请求发到解析服务器，用于解锁港澳台等区域内容", vm.ProxyEnabled, v => vm.ProxyEnabled = v),
             Card(FluentIcons.Common.Symbol.Server, "首选代理服务器", "默认服务器不稳定，建议换成自己信任的解析服务器", TextBox(vm.ProxyServer, t => vm.ProxyServer = t ?? string.Empty).MinWidth(280).AutomationName("首选代理服务器")),
             Card(FluentIcons.Common.Symbol.Server, "自定义港澳代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerHk, t => vm.ProxyServerHk = t ?? string.Empty).MinWidth(280).AutomationName("自定义港澳代理服务器")),
             Card(FluentIcons.Common.Symbol.Server, "自定义台湾代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerTw, t => vm.ProxyServerTw = t ?? string.Empty).MinWidth(280).AutomationName("自定义台湾代理服务器")),
-            Card(FluentIcons.Common.Symbol.Server, "自定义大陆代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerCn, t => vm.ProxyServerCn = t ?? string.Empty).MinWidth(280).AutomationName("自定义大陆代理服务器")),
+            Card(FluentIcons.Common.Symbol.Server, "自定义大陆代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerCn, t => vm.ProxyServerCn = t ?? string.Empty).MinWidth(280).AutomationName("自定义大陆代理服务器")));
+
+    public static Element CdnPage(SettingsPageViewModel vm)
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Globe, "替换 CDN 链接", "把播放地址的主机名换成更快的 CDN 节点", vm.ReplaceCdnEnabled, v => vm.ReplaceCdnEnabled = v),
-            Toggle(FluentIcons.Common.Symbol.Globe, "媒体字节缓存代理", "在本机回环上开一个 Range 代理，播放器从本地字节缓存取数据", vm.PrefetchProxyEnabled, v => vm.PrefetchProxyEnabled = v),
-            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "启用主动预取", "默认关闭；打开后视频动态页会按可见顺序预取", vm.PrefetchEnabled, v => vm.PrefetchEnabled = v),
-            Choice(FluentIcons.Common.Symbol.ArrowDownload, "预取目标秒数", "阶段一 3 秒 → 阶段二 10 秒 → 阶段三 30 秒", ["5 秒", "10 秒", "30 秒"], vm.PrefetchSecondsIndex, i => vm.PrefetchSecondsIndex = i),
-            Card(FluentIcons.Common.Symbol.ArrowDownload, "预取并发上限", "同时最多几个上游区间请求在飞（默认 2）", NumberBox(vm.PrefetchMaxConcurrent, v => vm.PrefetchMaxConcurrent = (int)Math.Round(v)).MinWidth(120).AutomationName("预取并发上限")),
-            Card(FluentIcons.Common.Symbol.ArrowDownload, "预取预算（MiB）", "预取账本预算，超了先淘汰最冷的卡片（默认 256 MiB）", NumberBox(vm.PrefetchBudgetMiB, v => vm.PrefetchBudgetMiB = (int)Math.Round(v)).MinWidth(120).AutomationName("预取预算")),
-            Card(FluentIcons.Common.Symbol.ArrowDownload, "滚出后保留（秒）", "卡片滚出视口后还留多久再释放（默认 30 秒）", NumberBox(vm.PrefetchRetentionSeconds, v => vm.PrefetchRetentionSeconds = (int)Math.Round(v)).MinWidth(120).AutomationName("滚出后保留")),
-            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "计量网络下也预取", "移动网络 / 计费热点下不预取，避免偷跑流量", vm.PrefetchOnMeteredNetwork, v => vm.PrefetchOnMeteredNetwork = v),
-            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "播放中暂停预取", "正在播放时暂停其它卡片的后台预取，避免和播放抢带宽", vm.PrefetchPauseDuringPlayback, v => vm.PrefetchPauseDuringPlayback = v),
-            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "画质解锁时也预取", "画质解锁走第三方服务器，返回档位可能与本地解析不同", vm.PrefetchWhenQualityUnlocked, v => vm.PrefetchWhenQualityUnlocked = v),
-            Card(FluentIcons.Common.Symbol.ArrowDownload, "预取统计", vm.PrefetchStatusText ?? string.Empty, Button("刷新统计", () => vm.RefreshPrefetchStatusCommand.Execute(null))),
             Choice(FluentIcons.Common.Symbol.Globe, "替换模式", "只想修复卡顿时选「仅替换 PCDN 视频」", ["不替换", "替换全部视频", "仅替换 PCDN 视频", "仅替换代理视频"], vm.CdnReplaceModeIndex, i => vm.CdnReplaceModeIndex = i),
             Toggle(FluentIcons.Common.Symbol.Globe, "自动优选与切换", "用当前视频实测候选节点速度并自动选最快的，卡顿时会自动换线", vm.CdnAutoSelect, v => vm.CdnAutoSelect = v),
             Toggle(FluentIcons.Common.Symbol.Globe, "过滤异常端口（防 PCDN）", "把非标准端口的地址判定为 PCDN 并替换掉", vm.CdnFilterPort, v => vm.CdnFilterPort = v),
@@ -753,20 +767,20 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.Globe, "CDN 节点池", vm.CdnPoolStatusText ?? string.Empty, Button("刷新节点池", () => vm.RefreshCdnPoolCommand.Execute(null))),
             Card(FluentIcons.Common.Symbol.Globe, "CDN 节点延迟", "测试各候选节点的响应延迟", Button("测试服务器延迟", () => vm.TestCdnLatencyCommand.Execute(null))));
 
-    public static Element MpvExtraPage(SettingsPageViewModel vm)
-    {
-        var gpuDevices = vm.GpuDevices.Count > 0 ? vm.GpuDevices.ToArray() : ["Auto"];
-        var audioLayouts = new[] { L(StringNames.Auto), L(StringNames.Stereo), L(StringNames.Mono), L(StringNames.Custom) };
-        var profiles = new[] { L(StringNames.Auto), L(StringNames.HighQuality), L(StringNames.Fast) };
-        return CardStack(
-            Toggle(FluentIcons.Common.Symbol.TopSpeed, "记住着色器与超分设置", "关闭后每次启动播放器都从「不启用着色器 / 不启用超分」开始", vm.RememberPlaybackEnhancements, v => vm.RememberPlaybackEnhancements = v),
-            Choice(FluentIcons.Common.Symbol.Video, "适用于 D3D11 的视频输出显卡", "--d3d11-adapter", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.D3D11AdapterName)), i => vm.D3D11AdapterName = gpuDevices[i]),
-            Choice(FluentIcons.Common.Symbol.Video, "适用于 Vulkan 的视频输出显卡", "--vulkan-device", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.VulkanDeviceName)), i => vm.VulkanDeviceName = gpuDevices[i]),
-            Toggle(FluentIcons.Common.Symbol.TopSpeed, "音频独占", "--audio-exclusive", vm.AudioExclusiveEnabled, v => vm.AudioExclusiveEnabled = v),
-            Choice(FluentIcons.Common.Symbol.TopSpeed, "声道布局", "--audio-channels", audioLayouts, (int)vm.PreferAudioChannelLayout, i => vm.PreferAudioChannelLayout = (AudioChannelLayoutType)i),
-            Choice(FluentIcons.Common.Symbol.TopSpeed, "内置配置切换", "--profile", profiles, BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.ToComboBoxIndex(vm.MpvBuiltInProfile), i => vm.MpvBuiltInProfile = BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.FromComboBoxIndex(i)),
-            Choice(FluentIcons.Common.Symbol.TopSpeed, "精确跳转选项", "--hr-seek", ["No", "Absolute", "Default", "Yes"], (int)vm.HrSeek, i => vm.HrSeek = (HrSeekType)i),
-            Card(FluentIcons.Common.Symbol.TopSpeed, "最大音量", "--volume-max", NumberBox(vm.MaxVolume, v => vm.MaxVolume = (int)Math.Round(v)).MinWidth(120).AutomationName("最大音量")),
+    public static Element PrefetchPage(SettingsPageViewModel vm)
+        => CardStack(
+            Toggle(FluentIcons.Common.Symbol.Globe, "媒体字节缓存代理", "在本机回环上开一个 Range 代理，播放器从本地字节缓存取数据", vm.PrefetchProxyEnabled, v => vm.PrefetchProxyEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "启用主动预取", "默认关闭；打开后视频动态页会按可见顺序预取", vm.PrefetchEnabled, v => vm.PrefetchEnabled = v),
+            Choice(FluentIcons.Common.Symbol.ArrowDownload, "预取目标秒数", "阶段一 3 秒 → 阶段二 10 秒 → 阶段三 30 秒", ["5 秒", "10 秒", "30 秒"], vm.PrefetchSecondsIndex, i => vm.PrefetchSecondsIndex = i),
+            Card(FluentIcons.Common.Symbol.ArrowDownload, "预取并发上限", "同时最多几个上游区间请求在飞（默认 2）", NumberBox(vm.PrefetchMaxConcurrent, v => vm.PrefetchMaxConcurrent = (int)Math.Round(v)).MinWidth(120).AutomationName("预取并发上限")),
+            Card(FluentIcons.Common.Symbol.ArrowDownload, "预取预算（MiB）", "预取账本预算，超了先淘汰最冷的卡片（默认 256 MiB）", NumberBox(vm.PrefetchBudgetMiB, v => vm.PrefetchBudgetMiB = (int)Math.Round(v)).MinWidth(120).AutomationName("预取预算")),
+            Card(FluentIcons.Common.Symbol.ArrowDownload, "滚出后保留（秒）", "卡片滚出视口后还留多久再释放（默认 30 秒）", NumberBox(vm.PrefetchRetentionSeconds, v => vm.PrefetchRetentionSeconds = (int)Math.Round(v)).MinWidth(120).AutomationName("滚出后保留")),
+            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "计量网络下也预取", "移动网络 / 计费热点下不预取，避免偷跑流量", vm.PrefetchOnMeteredNetwork, v => vm.PrefetchOnMeteredNetwork = v),
+            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "播放中暂停预取", "正在播放时暂停其它卡片的后台预取，避免和播放抢带宽", vm.PrefetchPauseDuringPlayback, v => vm.PrefetchPauseDuringPlayback = v),
+            Toggle(FluentIcons.Common.Symbol.ArrowDownload, "画质解锁时也预取", "画质解锁走第三方服务器，返回档位可能与本地解析不同", vm.PrefetchWhenQualityUnlocked, v => vm.PrefetchWhenQualityUnlocked = v),
+            Card(FluentIcons.Common.Symbol.ArrowDownload, "预取统计", vm.PrefetchStatusText ?? string.Empty, Button("刷新统计", () => vm.RefreshPrefetchStatusCommand.Execute(null))));
+    public static Element MpvCachePage(SettingsPageViewModel vm)
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.ArrowDownload, "跟随 mpv 默认（自动）", "打开后不下发前向缓存与预读秒数，完全跟随 mpv 默认", vm.CacheAutoMode, v => vm.CacheAutoMode = v),
             Card(FluentIcons.Common.Symbol.ArrowDownload, "前向缓存大小（MB）", "--demuxer-max-bytes", NumberBox(vm.MaxCacheSize, v => vm.MaxCacheSize = v).MinWidth(120).AutomationName("前向缓存大小")),
             Card(FluentIcons.Common.Symbol.ArrowDownload, "后向缓存大小（MB）", "--demuxer-max-back-bytes（0 = 不限制）", NumberBox(vm.MaxBackCacheSize, v => vm.MaxBackCacheSize = v).MinWidth(120).AutomationName("后向缓存大小")),
@@ -781,17 +795,8 @@ internal static class SettingsCards
                     Button("选择目录", () => vm.PickCacheFolderCommand.Execute(null)),
                     Button("恢复默认目录", () => vm.ClearCacheFolderCommand.Execute(null)).IsVisible(vm.HasCustomCacheDir))),
             Card(FluentIcons.Common.Symbol.ArrowSync, "恢复默认", "只重置这一组缓冲设置，不动其它播放器设置与 mpv.conf", Button("恢复默认", () => vm.ResetMpvCacheOptionsCommand.Execute(null))));
-    }
-
-    public static Element AdSkipPage(SettingsPageViewModel vm)
-    {
-        var statusText = string.IsNullOrWhiteSpace(vm.AiTestStatusText)
-            ? string.IsNullOrWhiteSpace(vm.AdSkipStatusText)
-                ? "暂无状态：还没有在这里保存或测试过 AI 配置，所以状态栏目前为空。\n点上方「保存」或「测试 API / 测试模型 / 测试音频分析」后，结果会显示在这里；出错时日志也会写在这里。"
-                : vm.AdSkipStatusText
-            : vm.AiTestStatusText;
-
-        return CardStack(
+    public static Element SponsorBlockPage(SettingsPageViewModel vm)
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.History, "自动跳过", "自动跳过赞助、片头、片尾等片段（数据来自 SponsorBlock）", vm.IsSponsorBlockEnabled, v => vm.IsSponsorBlockEnabled = v),
             Card(FluentIcons.Common.Symbol.Server, "片段数据服务器",
                 string.IsNullOrWhiteSpace(vm.SponsorServerFeedbackText)
@@ -809,16 +814,32 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.History, "最短片段时长（秒）", "短于这个秒数的片段会被忽略", NumberBox(vm.SponsorMinDuration, v => vm.SponsorMinDuration = v).MinWidth(120).AutomationName("最短片段时长")),
             Toggle(FluentIcons.Common.Symbol.History, "包含自我推广", "除赞助片段外，还识别 UP 主自我推广", vm.SponsorIncludeSelfPromo, v => vm.SponsorIncludeSelfPromo = v),
             Toggle(FluentIcons.Common.Symbol.History, "包含片头", "包含片头（Intro）片段", vm.SponsorIncludeIntro, v => vm.SponsorIncludeIntro = v),
-            Toggle(FluentIcons.Common.Symbol.History, "包含片尾", "包含片尾（Outro）片段", vm.SponsorIncludeOutro, v => vm.SponsorIncludeOutro = v),
-            Toggle(FluentIcons.Common.Symbol.Globe, "云端广告数据", "从社区云端数据库按 BV 号拉取已标注的广告片段", vm.AdCloudEnabled, v => vm.AdCloudEnabled = v),
-            Card(FluentIcons.Common.Symbol.Globe, "云端接口地址", "支持 {bvid} 占位符；不写占位符时会自动拼 ?bvid=", TextBox(vm.AdCloudUrl, t => vm.AdCloudUrl = t ?? string.Empty).MinWidth(320).AutomationName("云端接口地址")),
-            Toggle(FluentIcons.Common.Symbol.Globe, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
-            Card(FluentIcons.Common.Symbol.Globe, "分析正文长度上限", "写进提示词里，同时解析时按这个上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")),
+            Toggle(FluentIcons.Common.Symbol.History, "包含片尾", "包含片尾（Outro）片段", vm.SponsorIncludeOutro, v => vm.SponsorIncludeOutro = v));
+
+    public static Element DanmakuJumpPage(SettingsPageViewModel vm)
+        => CardStack(
             Toggle(FluentIcons.Common.Symbol.Chat, "弹幕时间戳跳转", "识别弹幕里的跳转时间戳（如「跳伞 12:34」）", vm.DanmakuJumpEnabled, v => vm.DanmakuJumpEnabled = v),
             Toggle(FluentIcons.Common.Symbol.Chat, "弹幕时间戳自动跳过", "开启后遇到有效跳转弹幕时直接自动跳过去", vm.DanmakuJumpAutoSkip, v => vm.DanmakuJumpAutoSkip = v),
             Toggle(FluentIcons.Common.Symbol.Chat, "识别无前缀纯时间戳", "关闭后只识别带「跳伞 / 跳至 / 跳转 / 空降 / 跳到」前缀的", vm.DanmakuJumpAllowBareTimestamp, v => vm.DanmakuJumpAllowBareTimestamp = v),
             Card(FluentIcons.Common.Symbol.Chat, "最小跳转跨度（秒）", "目标时间必须比当前播放位置至少靠后这么多秒才触发（1~300）", NumberBox(vm.DanmakuJumpMinDeltaSeconds, v => vm.DanmakuJumpMinDeltaSeconds = (int)Math.Round(v)).MinWidth(120).AutomationName("最小跳转跨度")),
-            Card(FluentIcons.Common.Symbol.Chat, "跳转提示停留时长（秒）", "手动提示模式下左下角「跳至 mm:ss」按钮的停留时长（3~30）", NumberBox(vm.DanmakuJumpPromptDurationSeconds, v => vm.DanmakuJumpPromptDurationSeconds = (int)Math.Round(v)).MinWidth(120).AutomationName("跳转提示停留时长")),
+            Card(FluentIcons.Common.Symbol.Chat, "跳转提示停留时长（秒）", "手动提示模式下左下角「跳至 mm:ss」按钮的停留时长（3~30）", NumberBox(vm.DanmakuJumpPromptDurationSeconds, v => vm.DanmakuJumpPromptDurationSeconds = (int)Math.Round(v)).MinWidth(120).AutomationName("跳转提示停留时长")));
+
+    public static Element AdCloudInterestPage(SettingsPageViewModel vm)
+        => CardStack(
+            Toggle(FluentIcons.Common.Symbol.Globe, "云端广告数据", "从社区云端数据库按 BV 号拉取已标注的广告片段", vm.AdCloudEnabled, v => vm.AdCloudEnabled = v),
+            Card(FluentIcons.Common.Symbol.Globe, "云端接口地址", "支持 {bvid} 占位符；不写占位符时会自动拼 ?bvid=", TextBox(vm.AdCloudUrl, t => vm.AdCloudUrl = t ?? string.Empty).MinWidth(320).AutomationName("云端接口地址")),
+            Toggle(FluentIcons.Common.Symbol.Globe, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
+            Card(FluentIcons.Common.Symbol.Globe, "分析正文长度上限", "写进提示词里，同时解析时按这个上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")));
+
+    public static Element AiAdPage(SettingsPageViewModel vm)
+    {
+        var statusText = string.IsNullOrWhiteSpace(vm.AiTestStatusText)
+            ? string.IsNullOrWhiteSpace(vm.AdSkipStatusText)
+                ? "暂无状态：还没有在这里保存或测试过 AI 配置，所以状态栏目前为空。\n点上方「保存」或「测试 API / 测试模型 / 测试音频分析」后，结果会显示在这里；出错时日志也会写在这里。"
+                : vm.AdSkipStatusText
+            : vm.AiTestStatusText;
+
+        return CardStack(
             Toggle(FluentIcons.Common.Symbol.Chat, "AI 识别广告", "用 AI 识别视频内容里的植入广告", vm.AiAdEnabled, v => vm.AiAdEnabled = v),
             Card(FluentIcons.Common.Symbol.Chat, "AI 接口地址", "OpenAI 兼容接口地址", TextBox(vm.AiAdEndpoint, t => vm.AiAdEndpoint = t ?? string.Empty).MinWidth(300).AutomationName("AI 接口地址")),
             Card(FluentIcons.Common.Symbol.Chat, "AI 密钥", "AI 接口密钥", PasswordBox(vm.AiAdKey, t => vm.AiAdKey = t ?? string.Empty).MinWidth(280).AutomationName("AI 密钥")),
@@ -850,3 +871,6 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.History, "状态", statusText, TextBlock(string.Empty)));
     }
 }
+
+
+

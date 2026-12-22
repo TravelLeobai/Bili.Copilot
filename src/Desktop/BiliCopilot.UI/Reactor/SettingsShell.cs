@@ -42,6 +42,28 @@ public sealed class SettingsShell : Component
         var fontLeaf = new SettingLeaf("settings-font", "字体", "界面拉丁字族与中文字体", () => SettingsCards.FontPage(_viewModel));
         var layoutLeaf = new SettingLeaf("settings-layout", "动态卡片布局", "动态视频卡片密度与已看标记", () => SettingsCards.LayoutPage(_viewModel));
         var searchLeaf = new SettingLeaf("settings-search", "搜索", "搜索页推荐显示", () => SettingsCards.SearchPage(_viewModel));
+        var scrollLeaf = new SettingLeaf("settings-scroll", "滚动", "列表滚动加速", () => SettingsCards.ScrollPage(_viewModel));
+        var navigationLeaf = new SettingLeaf("settings-navigation", "导航栏", "侧边导航与顶栏可见项", () => SettingsCards.NavigationPage(_viewModel));
+        var closeBehaviorLeaf = new SettingLeaf("settings-close-behavior", "关闭行为", "关闭窗口时的行为", () => SettingsCards.CloseBehaviorPage(_viewModel));
+        var screenshotLeaf = new SettingLeaf("settings-screenshot", "截图", "截图目录与截图后行为", () => SettingsCards.ScreenshotPage(_viewModel));
+        var downloadLeaf = new SettingLeaf("settings-download", "下载", "下载目录、弹幕与外部下载器", () => SettingsCards.DownloadPage(_viewModel));
+        var cacheLeaf = new SettingLeaf("settings-cache", "缓存", "图像缓存", () => SettingsCards.CachePage(_viewModel));
+        var loggerLeaf = new SettingLeaf("settings-logger", "日志", "日志模块与日志级别", () => SettingsCards.LoggerPage(_viewModel));
+        var invalidFavoriteLeaf = new SettingLeaf("settings-invalid-favorite", "失效收藏恢复", "恢复失效的收藏视频", () => SettingsCards.InvalidFavoriteRestorePage(_viewModel));
+        var notificationLeaf = new SettingLeaf("settings-notification", "通知", "动态、直播、回复与后台通知", () => SettingsCards.NotificationPage(_viewModel));
+        var playerControlLeaf = new SettingLeaf("settings-player-control", "播放控制", "编码偏好、快进快退与倍速", () => SettingsCards.PlayerControlPage(_viewModel));
+        var audioLeaf = new SettingLeaf("settings-audio", "音频", "音频独占、声道布局与最大音量", () => SettingsCards.AudioPage(_viewModel));
+        var playbackBehaviorLeaf = new SettingLeaf("settings-player-behavior", "播放行为", "窗口与连播、播放源与过滤", () => SettingsCards.PlayerBehaviorPage(_viewModel));
+        var decodeRenderLeaf = new SettingLeaf("settings-decode-render", "解码与渲染", "解码方式、MPV 配置与显卡选择", () => SettingsCards.DecodeRenderPage(_viewModel));
+        var proxyServerLeaf = new SettingLeaf("settings-proxy", "播放代理", "启用播放代理与解析服务器", () => SettingsCards.ProxyServerPage(_viewModel));
+        var qualityUnlockLeaf = new SettingLeaf("settings-quality-unlock", "画质解锁", "画质偏好与解锁服务器", () => SettingsCards.QualityUnlockPage(_viewModel));
+        var cdnLeaf = new SettingLeaf("settings-cdn", "CDN 加速", "CDN 替换与节点选择", () => SettingsCards.CdnPage(_viewModel));
+        var prefetchLeaf = new SettingLeaf("settings-prefetch", "媒体预取", "字节缓存代理与主动预取", () => SettingsCards.PrefetchPage(_viewModel));
+        var sponsorLeaf = new SettingLeaf("settings-sponsor", "空降助手", "SponsorBlock 赞助、片头片尾跳过", () => SettingsCards.SponsorBlockPage(_viewModel));
+        var danmakuJumpLeaf = new SettingLeaf("settings-danmaku-jump", "弹幕空降", "弹幕时间戳识别与跳转", () => SettingsCards.DanmakuJumpPage(_viewModel));
+        var aiAdLeaf = new SettingLeaf("settings-ai-ad", "AI 广告识别", "AI 广告识别与音频分析配置", () => SettingsCards.AiAdPage(_viewModel));
+        var adCloudLeaf = new SettingLeaf("settings-ad-cloud", "云端广告与兴趣", "云端广告数据与观看兴趣分析", () => SettingsCards.AdCloudInterestPage(_viewModel));
+        var aboutLeaf = new SettingLeaf("settings-about", "关于", "版本与项目信息", () => SettingsCards.AboutPage(_viewModel));
         _categories =
         [
             new("appearance", "界面与页面", FluentIcons.Common.Symbol.Color,
@@ -52,72 +74,49 @@ public sealed class SettingsShell : Component
                     new("appearance-layout", "动态卡片布局", "影响动态页视频卡片密度与已看标记", [layoutLeaf]),
                     new("appearance-search", "搜索", "影响搜索页的推荐内容显示", [searchLeaf]),
                 ]),
-            new("scroll", "滚动", FluentIcons.Common.Symbol.ArrowSort,
+            new("window", "窗口与导航", FluentIcons.Common.Symbol.Navigation,
+                [navigationLeaf, scrollLeaf, closeBehaviorLeaf],
                 [
-                    new("settings-scroll", "滚动", "列表滚动加速", () => SettingsCards.ScrollPage(_viewModel)),
+                    new("window-navigation", "导航栏", "影响侧边栏与顶栏可见入口", [navigationLeaf]),
+                    new("window-scroll", "滚动", "影响列表滚动加速", [scrollLeaf]),
+                    new("window-close", "关闭行为", "影响关闭主窗口时的行为", [closeBehaviorLeaf]),
                 ]),
-            new("navigation", "导航栏", FluentIcons.Common.Symbol.Navigation,
+            new("output", "截图与下载", FluentIcons.Common.Symbol.Screenshot,
+                [screenshotLeaf, downloadLeaf],
                 [
-                    new("settings-navigation", "导航栏", "侧边导航与顶栏可见项", () => SettingsCards.NavigationPage(_viewModel)),
+                    new("output-screenshot", "截图", "影响截图保存目录与截图后的处理", [screenshotLeaf]),
+                    new("output-download", "下载", "影响下载目录、弹幕与外部下载器", [downloadLeaf]),
                 ]),
-            new("close-behavior", "关闭行为", FluentIcons.Common.Symbol.Dismiss,
+            new("maintenance", "缓存与维护", FluentIcons.Common.Symbol.Image,
+                [cacheLeaf, loggerLeaf, invalidFavoriteLeaf],
                 [
-                    new("settings-close-behavior", "关闭行为", "关闭窗口时的行为", () => SettingsCards.CloseBehaviorPage(_viewModel)),
+                    new("maintenance-cache", "图像缓存", "影响图片缓存占用与清理", [cacheLeaf]),
+                    new("maintenance-log", "日志", "影响日志模块与日志级别", [loggerLeaf]),
+                    new("maintenance-favorite", "失效收藏恢复", "影响失效收藏视频的恢复开关", [invalidFavoriteLeaf]),
                 ]),
-            new("player-control", "播放控制", FluentIcons.Common.Symbol.VideoClip,
+            new("notification", "通知", FluentIcons.Common.Symbol.Alert, [notificationLeaf]),
+            new("player-control", "播放控制与音频", FluentIcons.Common.Symbol.VideoClip,
+                [playerControlLeaf, audioLeaf],
                 [
-                    new("settings-player-control", "播放控制", "编码偏好、快进快退与倍速", () => SettingsCards.PlayerControlPage(_viewModel)),
+                    new("player-control-basic", "播放控制", "影响编码偏好、快进快退与倍速", [playerControlLeaf]),
+                    new("player-control-audio", "音频", "影响 mpv 音频独占、声道布局与最大音量", [audioLeaf]),
                 ]),
-            new("player-behavior", "播放行为", FluentIcons.Common.Symbol.EyeOff,
+            new("player-behavior", "播放行为", FluentIcons.Common.Symbol.EyeOff, [playbackBehaviorLeaf]),
+            new("decode-render", "解码与渲染", FluentIcons.Common.Symbol.Video, [decodeRenderLeaf]),
+            new("proxy-unlock", "播放代理与解锁", FluentIcons.Common.Symbol.Globe,
+                [proxyServerLeaf, qualityUnlockLeaf],
                 [
-                    new("settings-player-behavior", "播放行为", "解码、画质与自动连播", () => SettingsCards.PlayerBehaviorPage(_viewModel)),
+                    new("proxy-unlock-proxy", "播放代理", "影响港澳台等区域内容的取流地址", [proxyServerLeaf]),
+                    new("proxy-unlock-quality", "画质解锁", "影响画质解锁偏好与解析服务器", [qualityUnlockLeaf]),
                 ]),
-            new("mpv-extra", "MPV 进阶", FluentIcons.Common.Symbol.Edit,
-                [
-                    new("settings-mpv-extra", "MPV 进阶", "渲染设备、音频与缓存参数", () => SettingsCards.MpvExtraPage(_viewModel)),
-                ]),
-            new("screenshot", "截图", FluentIcons.Common.Symbol.Screenshot,
-                [
-                    new("settings-screenshot", "截图", "截图目录与截图后行为", () => SettingsCards.ScreenshotPage(_viewModel)),
-                ]),
-            new("quality-unlock", "画质解锁", FluentIcons.Common.Symbol.Hd,
-                [
-                    new("settings-quality-unlock", "画质解锁", "画质偏好与解锁服务器", () => SettingsCards.QualityUnlockPage(_viewModel)),
-                ]),
-            new("proxy", "播放代理与加速", FluentIcons.Common.Symbol.Globe,
-                [
-                    new("settings-proxy", "播放代理与加速", "代理、CDN 替换与预取", () => SettingsCards.ProxyPage(_viewModel)),
-                ]),
-            new("ad-skip", "空降助手", FluentIcons.Common.Symbol.History,
-                [
-                    new("settings-ad-skip", "空降助手", "跳过片头、弹幕跳转与广告分析", () => SettingsCards.AdSkipPage(_viewModel)),
-                ]),
-            new("download", "下载", FluentIcons.Common.Symbol.ArrowDownload,
-                [
-                    new("settings-download", "下载", "下载目录、弹幕与外部下载器", () => SettingsCards.DownloadPage(_viewModel)),
-                ]),
-            new("cache", "缓存", FluentIcons.Common.Symbol.Image,
-                [
-                    new("settings-cache", "缓存", "图像缓存", () => SettingsCards.CachePage(_viewModel)),
-                ]),
-            new("notification", "通知", FluentIcons.Common.Symbol.Alert,
-                [
-                    new("settings-notification", "通知", "动态、直播、回复与后台通知", () => SettingsCards.NotificationPage(_viewModel)),
-                ]),
-            new("logger", "日志", FluentIcons.Common.Symbol.Document,
-                [
-                    new("settings-logger", "日志", "日志模块与日志级别", () => SettingsCards.LoggerPage(_viewModel)),
-                ]),
-            new("invalid-favorite", "失效收藏恢复", FluentIcons.Common.Symbol.Star,
-                [
-                    new("settings-invalid-favorite", "失效收藏恢复", "恢复失效的收藏视频", () => SettingsCards.InvalidFavoriteRestorePage(_viewModel)),
-                ]),
-            new("about", "关于", FluentIcons.Common.Symbol.Info,
-                [
-                    new("settings-about", "关于", "版本与项目信息", () => SettingsCards.AboutPage(_viewModel)),
-                ]),
+            new("cdn", "CDN 加速", FluentIcons.Common.Symbol.Globe, [cdnLeaf]),
+            new("prefetch", "媒体预取", FluentIcons.Common.Symbol.ArrowDownload, [prefetchLeaf]),
+            new("sponsor", "空降助手", FluentIcons.Common.Symbol.History, [sponsorLeaf]),
+            new("danmaku-jump", "弹幕空降", FluentIcons.Common.Symbol.Chat, [danmakuJumpLeaf]),
+            new("ai-ad", "AI 广告识别", FluentIcons.Common.Symbol.Chat, [aiAdLeaf]),
+            new("ad-cloud", "云端广告与兴趣", FluentIcons.Common.Symbol.Globe, [adCloudLeaf]),
+            new("about", "关于", FluentIcons.Common.Symbol.Info, [aboutLeaf]),
         ];
-
         _navEntries =
         [
             new NavEntry("home", "首页", FluentIcons.Common.Symbol.Home, -1),
@@ -484,3 +483,4 @@ public sealed class SettingsShell : Component
     /// <param name="SetSectionIndex">打开该分类.</param>
     private sealed record OverviewCardState(SettingCategory Category, int Index, Action<int> SetSectionIndex);
 }
+
