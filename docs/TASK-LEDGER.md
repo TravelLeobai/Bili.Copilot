@@ -1973,3 +1973,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：不要把角标字体写死为 Segoe UI Variable Small；允许自定义字体的拉丁字族替换角标字体；给第三方字体设置对应 opsz，没有 opsz 轴的字族做 fallback。
 - 实现：`OpticalSizeFont.ResolveSmallOpsz`：默认拉丁族返回 8（Small 命名实例），其它带 opsz 轴的第三方字体取该轴最小档（Micro/Small），无 opsz 轴返回 null；`DanmakuTextMeasurer.ResolveBadgeFont` 读取 `UiFontService.LatinFamily`，有 opsz 轴则用其归一后的基础字族 + 对应小字 opsz，无 opsz 轴则回退 `Segoe UI Variable + opsz 8`（`CreateBadgeTextFormat` 轴写入失败时再回退 `Segoe UI Variable Small`）；`NativeDanmakuCanvas` 的 merge-sprite 日志改为动态输出实际 badgeFont / badgeOpsz / badgeFallback。
 - 验证：Debug 0 错误；release `dist\252b7350adf8` → MSIX 2.3.62.0 注册启动正常。
+
+
+### 关于页致谢横线/字体样式/对齐修复（2026-12-22 19:38，2.3.64.0，HEAD 3b98f2b）
+
+- 问题：三列致谢里可点击项用 HyperlinkButton（链接色/内边距/高度不同）与不可点击 TextBlock 样式位置不一致；行高不固定导致各列横线错位；页脚前多了一条整宽分隔线。
+- 修复：可点击项改为 `Button(TextBlock(name).FontSize(13), ...)` + `.SubtleButton().Padding(0).MinWidth(0).MinHeight(0).HAlign(Left).HorizontalContentAlignment(Left).AutomationName(name)`，与不可点击项同一字体/字号/位置；`BuildAboutAckItem` 行改为固定 `Height(44)`、第 0 行 Star 垂直居中、第 1 行 1px 分隔线，8 行等距对齐；删除页脚前多余整宽分隔线，页脚仅保留「许可证」链接与免责声明。
+- 验证：Debug 0 错误；截图（Debug 2.3.63.0 与 release 2.3.64.0）确认三列横线水平对齐、可点击/不可点击名称样式一致、无多余横线；release `dist\3b98f2b1c02e` → MSIX 2.3.64.0 注册启动正常。
