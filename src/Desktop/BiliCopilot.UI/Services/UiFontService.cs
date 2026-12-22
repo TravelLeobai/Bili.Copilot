@@ -54,8 +54,10 @@ internal static class UiFontService
             var family = new FontFamily(familyString);
             if (Application.Current is not null)
             {
-                // 控件默认字族（样式里用 ContentControlThemeFontFamily）；同时覆盖 XamlAutoFontFamily.
+                // 控件默认字族（样式里用 ContentControlThemeFontFamily）；同时覆盖 XamlAutoFontFamily
+                // 与 ContentDisplayFontFamily（卡片大标题等用它的样式此前一直停在默认 Segoe UI）.
                 Application.Current.Resources["ContentControlThemeFontFamily"] = family;
+                Application.Current.Resources["ContentDisplayFontFamily"] = family;
                 Application.Current.Resources["XamlAutoFontFamily"] = family;
             }
 

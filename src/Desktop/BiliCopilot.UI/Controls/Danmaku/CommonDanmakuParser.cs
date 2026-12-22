@@ -404,7 +404,7 @@ public static class BilibiliDanmakuParser
                     }
 
                     danmakuItem.HasOutline = false;
-                    danmakuItem.FontFamilyName = "Consolas"; // Default monospaced font
+                    danmakuItem.FontFamilyName = BiliCopilot.UI.Services.UiFontService.CurrentFamilyString;
                     danmakuItem.KeepDefinedFontSize = true;
                 }
                 catch (Exception ex)

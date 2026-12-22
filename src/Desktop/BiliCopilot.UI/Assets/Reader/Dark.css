@@ -1,4 +1,4 @@
-﻿html {
+html {
     padding: 0;
     overflow-y: auto;
     max-width: 820px;
@@ -179,7 +179,7 @@ code {
     padding: 0 .4rem;
     font-size: .875em;
     color: #d6d3cd;
-    font-family: Menlo,ui-monospace,SFMono-Regular,Monaco,Consolas,Liberation Mono,Courier New,monospace;
+    font-family: '$FontFamily$', Menlo,ui-monospace,SFMono-Regular,Monaco,Consolas,Liberation Mono,Courier New,monospace;
 }
 
 :not(pre) > code {
@@ -200,7 +200,7 @@ pre {
     overflow: auto;
     padding: .5rem .8rem;
     white-space: pre-wrap;
-    font-family: Consolas,Monaco,Andale Mono,Ubuntu Mono,monospace;
+    font-family: '$FontFamily$', Consolas,Monaco,Andale Mono,Ubuntu Mono,monospace;
 }
 
     pre > code {

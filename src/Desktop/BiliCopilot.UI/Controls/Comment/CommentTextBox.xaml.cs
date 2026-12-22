@@ -402,11 +402,13 @@ public sealed partial class CommentTextBox : LayoutUserControlBase
             var family = hasCjk
                 ? BiliCopilot.UI.Services.UiFontService.ChineseFamily
                 : BiliCopilot.UI.Services.UiFontService.LatinFamily;
-            return string.IsNullOrWhiteSpace(family) ? "Microsoft YaHei" : family.Trim();
+            return string.IsNullOrWhiteSpace(family)
+                ? (hasCjk ? BiliCopilot.UI.Services.UiFontService.DefaultChineseFamily : BiliCopilot.UI.Services.UiFontService.DefaultLatinFamily)
+                : family.Trim();
         }
         catch
         {
-            return "Microsoft YaHei";
+            return BiliCopilot.UI.Services.UiFontService.DefaultChineseFamily;
         }
     }
 

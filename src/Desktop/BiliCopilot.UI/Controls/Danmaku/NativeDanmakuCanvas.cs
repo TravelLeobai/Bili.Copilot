@@ -192,7 +192,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     private bool _disposed;
 
     private float _fontScale = 1f;
-    private string _fontFamily = "Microsoft YaHei UI";
+    private string _fontFamily = DanmakuTextStyle.DefaultFontFamily;
     private bool _isBold;
     private float _outlineSize = 1.5f;
     private double _variationWeight;

@@ -434,10 +434,14 @@ public sealed partial class PlayerViewModel
             Fonts.Add(item);
         }
 
-        var localFont = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.SubtitleFontFamily, "Segoe UI");
+        var defaultFont = BiliCopilot.UI.Services.UiFontService.LatinFamily;
+        var localFont = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.SubtitleFontFamily, defaultFont);
         if (!Fonts.Select(p => p.LocalName).Contains(localFont))
         {
-            localFont = "Segoe UI";
+            localFont = Fonts.Select(p => p.LocalName)
+                .FirstOrDefault(name => name.Equals(defaultFont, StringComparison.OrdinalIgnoreCase))
+                ?? Fonts.FirstOrDefault()?.LocalName
+                ?? defaultFont;
         }
 
         ChangeSubtitleFontFamilyCommand.Execute(localFont);

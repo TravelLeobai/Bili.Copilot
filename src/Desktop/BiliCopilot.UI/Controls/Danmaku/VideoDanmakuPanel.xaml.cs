@@ -804,7 +804,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             config.TextOpacity = ViewModel.DanmakuOpacity;
             config.FontSizeScale = ViewModel.DanmakuFontSize;
             config.RollingAreaRatio = (float)ViewModel.DanmakuArea;
-            config.FontFamilyName = ViewModel.DanmakuFontFamily ?? "Segoe UI";
+            config.FontFamilyName = ViewModel.DanmakuFontFamily ?? BiliCopilot.UI.Services.UiFontService.LatinFamily;
             config.IsTextBold = ViewModel.IsDanmakuBold;
             config.OutlineSize = ViewModel.OutlineSize;
 

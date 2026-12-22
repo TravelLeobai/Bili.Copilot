@@ -20,8 +20,8 @@ internal readonly record struct DanmakuTextStyle(
     bool IsBold,
     float OutlineSize)
 {
-    /// <summary>默认字体族.</summary>
-    public const string DefaultFontFamily = "Segoe UI Variable";
+    /// <summary>默认字体族：跟随界面自定义拉丁字族.</summary>
+    public static string DefaultFontFamily => BiliCopilot.UI.Services.UiFontService.LatinFamily;
 
     /// <summary>
     /// 从设置值规范化出样式（限幅与 <see cref="NativeDanmakuCanvas.SetStyle"/> 完全一致）.

@@ -158,7 +158,9 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuFontSize = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuFontSize, 1.2d);
         DanmakuArea = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuArea, 1d);
         DanmakuSpeed = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSpeed, 1.2d);
-        DanmakuFontFamily = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuFontFamily, "Segoe UI");
+        DanmakuFontFamily = SettingsToolkit.ReadLocalSetting(
+            Models.Constants.SettingNames.DanmakuFontFamily,
+            BiliCopilot.UI.Services.UiFontService.LatinFamily);
         IsDanmakuBold = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsDanmakuBold, true);
         OutlineSize = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuOutlineSize, 1d);
         IsRollingEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsRollingDanmakuEnabled, true);
@@ -201,10 +203,14 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
             Fonts.Add(item);
         }
 
-        var localFont = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuFontFamily, "Segoe UI");
+        var defaultFont = BiliCopilot.UI.Services.UiFontService.LatinFamily;
+        var localFont = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuFontFamily, defaultFont);
         if (!Fonts.Select(p => p.LocalName).Contains(localFont))
         {
-            localFont = "Segoe UI";
+            localFont = Fonts.Select(p => p.LocalName)
+                .FirstOrDefault(name => name.Equals(defaultFont, StringComparison.OrdinalIgnoreCase))
+                ?? Fonts.FirstOrDefault()?.LocalName
+                ?? defaultFont;
         }
 
         DanmakuFontFamily = localFont;
