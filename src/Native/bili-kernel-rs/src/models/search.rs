@@ -1,6 +1,6 @@
 //! 搜索数据模型，对标原项目的 `SearchPartitionResponse`。
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 
 /// 搜索排序类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

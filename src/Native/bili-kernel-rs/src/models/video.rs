@@ -392,6 +392,10 @@ pub struct UserCardInfo {
     pub name: String,
     /// 头像 URL。
     pub face: String,
+    /// 个性签名。
+    pub sign: String,
+    /// 当前等级。
+    pub level: i32,
     /// 粉丝数。
     pub fans: i64,
     /// 关注数。
@@ -419,6 +423,10 @@ pub struct UserCard {
     pub name: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub face: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub sign: String,
+    #[serde(default)]
+    pub level_info: crate::models::user::LevelInfo,
     #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub fans: i64,
     #[serde(default, deserialize_with = "deserialize_i64ish")]
@@ -432,6 +440,8 @@ impl From<UserCardData> for UserCardInfo {
             mid: card.mid,
             name: card.name,
             face: card.face,
+            sign: card.sign,
+            level: card.level_info.current_level,
             // 实测 data.follower 与 data.card.fans 同值；card.fans 缺失时用它兜底。
             fans: if card.fans > 0 { card.fans } else { data.follower },
             attention: card.attention,

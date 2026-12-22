@@ -60,7 +60,12 @@ public sealed partial class AccountViewModel : ViewModelBase
             if (rustProfile.ok && rustProfile.p is not null)
             {
                 MyProfile = rustProfile.p;
-                _logger.LogInformation("Kernel 路由：my_profile → rust（mid={Mid}）", MyProfile.User.Id);
+                _logger.LogInformation(
+                    "Kernel 路由：my_profile → rust（mid={Mid}，avatar={Avatar}，signLen={SignLen}，level={Level}）",
+                    MyProfile.User.Id,
+                    MyProfile.User.Avatar?.Uri?.ToString() ?? "(null)",
+                    MyProfile.Introduce?.Length ?? 0,
+                    MyProfile.Level);
             }
             else
             {

@@ -510,6 +510,10 @@ internal static partial class RustKernelBridge
                 {
                     face = "https:" + face;
                 }
+                else if (face.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                {
+                    face = "https://" + face[7..];
+                }
 
                 if (Uri.TryCreate(face, UriKind.Absolute, out var faceUri))
                 {

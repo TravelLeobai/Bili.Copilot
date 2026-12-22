@@ -47,8 +47,8 @@ pub struct NavData {
     #[serde(default)]
     pub vip_status: i64,
 
-    /// 等级信息.
-    #[serde(default)]
+    /// 等级信息（nav 响应用 `level_info` 下划线命名，而结构体是 camelCase，需显式覆盖）.
+    #[serde(default, rename = "level_info")]
     pub level_info: LevelInfo,
     /// WBI 签名需要的图片 key（注意 bilibili 这个字段是下划线命名）。
     #[serde(default, rename = "wbi_img")]

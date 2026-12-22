@@ -497,20 +497,45 @@ pub extern "C" fn bilicopilot_kernel_my_profile(cookie: *const c_char) -> *mut c
         let outcome = runtime().block_on(async move {
             let client = BiliHttpClient::with_cookies(&cookie);
             let service = UserService::new(client);
-            tokio::time::timeout(REQUEST_TIMEOUT, service.get_nav()).await
+            tokio::time::timeout(REQUEST_TIMEOUT, async {
+                let nav = service.get_nav().await?;
+                let card: Option<bili_kernel::models::video::UserCardInfo> =
+                    if nav.is_login && nav.mid > 0 && !nav.uname.is_empty() {
+                        // nav 不带个性签名（sign 恒空），头像偶发为空：用公开名片补齐 profile 字段.
+                        service.get_account_card(nav.mid).await.ok()
+                    } else {
+                        None
+                    };
+                Ok::<_, bili_kernel::KernelError>((nav, card))
+            }).await
         });
         match outcome {
-            Ok(Ok(nav)) => {
+            Ok(Ok((nav, card))) => {
                 if !nav.is_login || nav.mid <= 0 || nav.uname.is_empty() {
                     return err_json("not logged in");
                 }
+                let face = if !nav.face.is_empty() {
+                    nav.face.clone()
+                } else {
+                    card.as_ref().map(|c| c.face.clone()).unwrap_or_default()
+                };
+                let sign = if !nav.sign.is_empty() {
+                    nav.sign.clone()
+                } else {
+                    card.as_ref().map(|c| c.sign.clone()).unwrap_or_default()
+                };
+                let level = if nav.level_info.current_level > 0 {
+                    nav.level_info.current_level
+                } else {
+                    card.as_ref().map(|c| c.level).unwrap_or(0)
+                };
                 ok_json(json!({
                     "mid": nav.mid,
                     "name": nav.uname,
-                    "face": nav.face,
-                    "sign": nav.sign,
+                    "face": face,
+                    "sign": sign,
                     "vip_status": nav.vip_status,
-                    "level": nav.level_info.current_level,
+                    "level": level,
                     "is_hardcore": null,
                 }))
             }

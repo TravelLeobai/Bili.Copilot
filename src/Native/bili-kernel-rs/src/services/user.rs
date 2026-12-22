@@ -7,6 +7,7 @@ use crate::core::BiliHttpClient;
 use crate::error::KernelResult;
 use crate::models::common::BiliDataResponse;
 use crate::models::user::{MyInfoData, NavData, UserProfile};
+use crate::models::video::{UserCardData, UserCardInfo};
 
 /// 用户服务。
 #[derive(Clone)]
@@ -38,6 +39,15 @@ impl UserService {
     pub async fn get_my_profile(&self) -> KernelResult<UserProfile> {
         let nav = self.get_nav().await?;
         Ok(UserProfile::from(nav))
+    }
+
+    /// 获取指定用户的公开名片（`/x/web-interface/card`）。
+    ///
+    /// nav 接口不返回个性签名，且部分情况下头像为空；用名片补齐头像/签名/等级。
+    pub async fn get_account_card(&self, mid: i64) -> KernelResult<UserCardInfo> {
+        let url = format!("{}?mid={}", apis::account::USER_CARD, mid);
+        let resp: BiliDataResponse<UserCardData> = self.client.get_json(&url).await?;
+        Ok(UserCardInfo::from(resp.data))
     }
 
     /// 获取当前登录用户信息（走 `/x/v2/account/myinfo`，App 端接口）。
