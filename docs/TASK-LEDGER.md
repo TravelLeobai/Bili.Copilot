@@ -1926,3 +1926,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：仿 BiliFluent 关于页布局重构；项目主页指向 TravelLeobai/Bili.Copilot；开源致谢补上 biliuwp-lite、BiliFluent、Richasy 原仓库、mpv、bili-kernel-rs / Richasy bili-kernel、Reactor、FFmpeg 等。
 - 实现：`SettingsCards.AboutPage` 新布局：应用图标 + 哔哩助理标题/副标题/版本号与复制按钮 + 右上「开发者主页」（https://github.com/TravelLeobai）；三张入口卡片「项目主页 / 阅读文档 / 反馈问题」指向 TravelLeobai/Bili.Copilot（README / issues）；开源致谢双列 10 项（BiliLite（biliuwp-lite）未声明、BiliFluent GPL-3.0、Richasy Bili.Copilot GPL-3.0、Richasy Bili.Uwp MIT、bili-kernel-rs GPL-3.0、Richasy bili-kernel GPL-3.0、mpv/libmpv GPL-2.0-or-later、Microsoft.UI.Reactor MIT、FFmpeg/ffprobe LGPL-2.1-or-later、Fluent System Icons MIT），名称可点开原仓库；页脚 © Richasy · Rodel.Bili + 许可证链接 + 免责声明。
 - 验证：Debug 0 错误；真机截图确认头部布局、三卡片、双列致谢、页脚与参考图一致；Debug bin 缺少 Assets/Logo 需复制源 Logo 才能看到图标，release payload 自带 Logo（已确认 Square150x150Logo.scale-200.png 存在）且 Image 改用 `ms-appx:///Assets/Logo/Square150x150Logo.png` 逻辑路径解析。release `dist\41afff584990` → MSIX 2.3.55.0 启动正常。
+
+
+### 关于页致谢扩充与入口调整（2026-12-22 17:18，2.3.57.0，HEAD 2109226）
+
+- 需求：把参考学习过的项目全填入开源致谢（含 .NET、Reactor、FFmpeg 等）；去掉「阅读文档」入口；反馈问题导向 TravelLeobai/Bili.Copilot 的 New Issue；标注 DSH / Codex / Antigravity 协力开发。
+- 实现：`SettingsCards.AboutPage` 头部版本号下加「由 DSH / Codex / Antigravity 协力开发」；入口卡片改为两张（项目主页 / 反馈问题，后者指向 `https://github.com/TravelLeobai/Bili.Copilot/issues/new`）；开源致谢扩到双列 24 项——BiliLite（biliuwp-lite，未声明）、BiliFluent GPL-3.0、Richasy Bili.Copilot GPL-3.0、Richasy Bili.Uwp MIT、bili-kernel-rs GPL-3.0、Richasy bili-kernel GPL-3.0、Richasy.MpvKernel/WinUIKernel MIT、Richasy.AgentKernel MIT、Danmaku.Core/Legacy/Share MIT、Rodel.Mpv/Rodel.Danmaku MIT、H.NotifyIcon.WinUI MIT、ComputeSharp.D2D1 MIT；右列 .NET MIT、Microsoft.UI.Reactor MIT、Windows App SDK/WinUI MIT、Microsoft.Graphics.Win2D MIT、Microsoft.Windows.CsWin32 MIT、CommunityToolkit.WinUI MIT、mpv/libmpv GPL-2.0-or-later、FFmpeg/ffprobe LGPL-2.1-or-later、Fluent System Icons/FluentIcons MIT、Serilog Apache-2.0、SQLitePCLRaw Apache-2.0、Markdig/HtmlAgilityPack BSD-2-Clause/MIT。
+- 验证：Debug 0 错误；release `dist\2109226db887` → MSIX 2.3.57.0 注册启动正常。
