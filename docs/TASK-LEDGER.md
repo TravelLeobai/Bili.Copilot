@@ -1987,3 +1987,17 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：删掉关于页版本号旁的复制按钮。
 - 实现：`SettingsCards.AboutPage` 移除版本行里的复制 Button 与 HStack，只保留 `版本 x.y.z.w` TextBlock；删除已无用的 `CopyText` 辅助方法。
 - 验证：Debug 0 错误；release `dist\626b13ec8f7b` → MSIX 2.3.65.0 注册启动正常；UIA 搜索「复制版本号」0 命中，版本文字 2.3.65.0 可见。
+
+
+### 写死字体彻查并接入自定义字体（2026-12-22 20:18，2.3.66.0，HEAD 069ad45）
+
+- 需求：彻查所有写死字体，接入自定义字体。
+- 审计与修复：
+  - `UiFontService.Apply` 除 `ContentControlThemeFontFamily` / `XamlAutoFontFamily` 外补充覆盖 `ContentDisplayFontFamily`（此前卡片大标题仍用 App.xaml 默认 Segoe UI Variable Display）。
+  - `CommentTextBox.ResolveRtfFont` 的 `"Microsoft YaHei"` 字面量改为 `UiFontService` 默认常量。
+  - `MyInlineCode` 的硬编码 `Cascadia Code` 改为 `UiFontService.CurrentFamilyString`。
+  - `Dark.css` / `Light.css` 的 code/pre `font-family` 在原有等宽回退链前加 `'$FontFamily$'`；顺带补上 Light.css `pre` 缺失的分号。
+  - `DanmakuTextStyle.DefaultFontFamily` 改为跟随 `UiFontService.LatinFamily`；`NativeDanmakuCanvas` 默认字段不再写死 `Microsoft YaHei UI`；`DanmakuRenderViewModel` 与 `VideoDanmakuPanel` 的默认/兜底 `"Segoe UI"` 改跟自定义拉丁字族；高级弹幕 `FontFamilyName = "Consolas"` 改跟 `UiFontService.CurrentFamilyString`。
+  - `PlayerViewModel.Commands` 字幕默认/兜底字体改为自定义拉丁字族，列表找不到时取首个已安装字体。
+  - 保留 `UiFontService.DefaultLatinFamily/DefaultChineseFamily` 作为默认/兜底常量，`SymbolThemeFontFamily` 图标字体不动。
+- 验证：Debug 0 错误；release `dist\069ad450c5ad` → MSIX 2.3.66.0 注册启动正常，日志确认界面字体仍为 Helvetica Now Var, vivo Sans SC VF。注：图标字体（SymbolIcon/FluentIcons）不参与自定义文本字体替换。
