@@ -1808,3 +1808,16 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
    - 另核对无丢失：`my_profile`（原版 `MyInfo → UserDetailProfile` 的 Avatar/Name/Introduce/Level/IsVip 均有映射，IsHardcore 原版也 null）、`video_progress`/`video_operation`、`VideoPart.first_frame`、`UgcEpisode` community/pubdate、suggest、AspectRatio（UI 未消费）。
 - 构建：Rust 57 passed；native build ok（`json!` 递归上限提升为 256）；Debug 0 错误；release `dist\5b079591f6a2` → MSIX 2.3.20.0 注册启动：`App version: 2.3.20.0`、`my_profile → rust`、`video_detail → rust（aid=117805970096466）`、`播放器就绪`、`首帧就绪 13228ms`。
 - 未真机验证：搜索卡片头像/TagName 与热搜图标视觉（数据链路/FFI 字段已核对，curl 确认 HOT 接口返回 icon/position/hot_id）。
+
+
+### 弹幕字重/字宽设置持久化修复（2026-12-22 10:00，2.3.21.0，HEAD 06a82a0）
+
+- 现象：弹幕设置里拖动「可变字重(wght)」「可变字宽(wdth)」后重启不记忆，回到默认（200/100）。
+- 根因（WinUI Slider 初始化/夹值顺序）：原 XAML 用 `Value="{x:Bind ViewModel.DanmakuVariationWeight, Mode=TwoWay}"` 且 `Maximum/Minimum` 是异步/后置绑定；Slider 默认 `Maximum=100`，Value 先被夹到 100，TwoWay 立刻把 100 写回 ViewModel（覆盖保存值），WDTH 同理。随后 `RefreshVariationAxes()` 见 wght=100 低于字体下限（ZevHeiTC-F Dev A10 为 200-900）又重置成默认 200，于是永久丢失。
+- 修复：
+  - `DanmakuDisplayOptions.xaml` 的 wght/wdth 滑块去掉 Value/Min/Max 的 x:Bind，改挂 `ValueChanged`；
+  - `DanmakuDisplayOptions.xaml.cs` 统一 `SyncAxisSliders()`：**先**设置 Minimum/Maximum，再设置 Value（`_isSyncingAxis` 防回写），并且 `OnViewModelChanged` / `Loaded` / VM 属性变化时同步；用户拖动时把值写回 ViewModel（`OnDanmakuVariationWeightChanged/WidthChanged` 已负责 `WriteLocalSetting`）；
+  - 静态字重下拉补恢复选中项（`SyncStaticWeightSelection()` + `_isSyncingStaticWeight` 防回写）；
+  - `DanmakuRenderViewModel` 启动恢复后记录日志：`弹幕字重字宽：font=... wght=...（min-max）wdth=...（min-max）static=...`，便于核对记忆值。
+- 验证：Debug 0 错误；release `dist\06a82a07d6b0` → MSIX 2.3.21.0 注册启动，日志 `App version: 2.3.21.0`，10:00:10 记录 `弹幕字重字宽：font=ZevHeiTC-F Dev A10 wght=200（200-900）wdth=100（75-125）static=0`（此前被夹成 100 的旧值已恢复为默认，新拖动值将持久保存）。
+- 未完成：真机 UIA 拖动滑块→重启核对数值未执行（播放器控制条自动隐藏，UIA 拿不到设置按钮/弹层）。
