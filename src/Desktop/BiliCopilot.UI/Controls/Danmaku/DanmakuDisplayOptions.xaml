@@ -67,10 +67,8 @@
             <Slider
                 x:Name="DanmakuWeightAxisSlider"
                 AutomationProperties.Name="弹幕可变字重"
-                Maximum="{x:Bind ViewModel.DanmakuWeightAxisMax, Mode=OneWay}"
-                Minimum="{x:Bind ViewModel.DanmakuWeightAxisMin, Mode=OneWay}"
                 StepFrequency="1"
-                Value="{x:Bind ViewModel.DanmakuVariationWeight, Mode=TwoWay}" />
+                ValueChanged="OnDanmakuWeightAxisValueChanged" />
         </StackPanel>
         <StackPanel
             Spacing="4"
@@ -79,10 +77,8 @@
             <Slider
                 x:Name="DanmakuWidthAxisSlider"
                 AutomationProperties.Name="弹幕可变字宽"
-                Maximum="{x:Bind ViewModel.DanmakuWidthAxisMax, Mode=OneWay}"
-                Minimum="{x:Bind ViewModel.DanmakuWidthAxisMin, Mode=OneWay}"
                 StepFrequency="1"
-                Value="{x:Bind ViewModel.DanmakuVariationWidth, Mode=TwoWay}" />
+                ValueChanged="OnDanmakuWidthAxisValueChanged" />
         </StackPanel>
         <ComboBox
             x:Name="DanmakuStaticWeightComboBox"

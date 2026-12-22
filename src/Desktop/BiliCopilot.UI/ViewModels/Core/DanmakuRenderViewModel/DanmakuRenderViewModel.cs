@@ -142,6 +142,16 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuVariationWidth = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWidth, 0d);
         DanmakuStaticWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuStaticWeight, 0);
         RefreshVariationAxes();
+        Serilog.Log.Information(
+            "弹幕字重字宽：font={Font} wght={Weight}（{WMin}-{WMax}）wdth={Width}（{WdMin}-{WdMax}）static={StaticWeight}",
+            DanmakuFontFamily,
+            DanmakuVariationWeight,
+            DanmakuWeightAxisMin,
+            DanmakuWeightAxisMax,
+            DanmakuVariationWidth,
+            DanmakuWidthAxisMin,
+            DanmakuWidthAxisMax,
+            DanmakuStaticWeight);
         IsDanmakuLimit = true;
         ResetStyle();
     }
