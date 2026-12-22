@@ -1890,3 +1890,11 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 修改：测试完成后用 `ContentDialog` 展示结果（标题「CDN 节点延迟」、摘要「测试完成，最快 <host>（ms）」+ 按延迟升序的主机列表、颜色分档沿用 `CdnLatencyItem.DelayBrush`，可滚动、关闭按钮）；节点池为空/异常/测试失败也在对话框里给出提示。
 - 稳定性：加 `_cdnLatencyTestRunning` 重入保护与 `_cdnLatencyDialogOpen` 单开保护，`ShowAsync` 包 try/catch，避免重复点击触发 WinUI「Only a single ContentDialog can be open at any time」把进程带崩（修复前调试点击出现过该崩溃）。
 - 验证：Debug 0 错误；真机点击后弹窗显示 18 个节点结果（最快 upos-sz-mirrorcosov.bilivideo.com 14ms，229ms/不可用排最后），进程存活；release `dist\add61bb3985c` → MSIX 2.3.44.0 注册启动正常。
+
+
+### 空降助手片段数据服务器改为上游节点清单选择（2026-12-22 15:13，2.3.46.0，HEAD 81b251e）
+
+- 需求：设置 → 空降助手 →「片段数据服务器」去掉自定义输入框、应用/重置按钮，改为从上游节点清单抓取服务器，并在下拉框里选择。
+- 实现：`SettingsPageViewModel.Sponsor.cs` 新增 `SponsorServerOptions`，从 `SponsorServerRegistry.Shared.CurrentSnapshot.Nodes` 生成「自动（多节点故障切换）」+ 节点 host 列表；`RefreshSponsorServerListAsync`（button「刷新服务器」）调用 `RefreshSharedManuallyAsync` 走 BilibiliSponsorBlock/server_list → 节点 /api/ota → 上游快照链路，完成后重建选项并保留当前选中地址（不在新清单里的历史选中项保留为额外项）。选择节点写 `SettingNames.SponsorBlockServer`，状态/副标题显示选择反馈；移除 ApplyCustomSponsorServer/ResetCustomSponsorServer 控件与命令。
+- 验证：Debug 0 错误；真机进入空降助手显示「自动（多节点故障切换）」+「刷新服务器」，下拉可选到上游抓到的 bsb.yqu.moe（共 18 个节点），选择后副标题显示「已选择节点：bsb.yqu.moe（写入仍走 HTTPS）」，点刷新显示「当前已是最新官方节点清单（v20261217，共 18 个节点）」；已验证测试后已切回自动。
+- Release `dist\81b251e1cc3b` → MSIX 2.3.46.0 注册启动，字体/登录路由日志正常。
