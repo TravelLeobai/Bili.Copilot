@@ -2037,3 +2037,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
   - 底部「导入主题 / 导入图片 / 导入视频」+ 右侧「获取装扮」；导入/删除后刷新列表并给出状态文案；卡片按 entry.Id 设 Key 防止重排串图。
   - 接入 `SettingsCards.ThemePage`，设置搜索可匹配「搜索页背景」；主题分类副标题同步更新。
 - 验证：Debug 0 错误；Debug 2.3.68.7 截图确认四张预览卡/三按钮/获取装扮布局；点击透明卡当前标记切换，再点回「创作之翼个性主题」恢复；搜索页 UIA 搜索「背景设置」0 命中，返回后 VSR 日志 `VO: [gpu] 2484x2148`。Release `dist\453e613b1ac5` → MSIX 2.3.68.8 启动正常，主题与背景页识别「搜索页背景」，搜索页无背景设置按钮。
+
+### 界面与页面合并分组 + 背景卡片悬停/叉号居中（2026-12-23 00:20，2.3.68.10，HEAD 0e455b4）
+
+- 需求：背景卡片的删除叉号居中；确认是否有 AnimatedIcon 可替换；装扮卡片补上视频卡片同款 hover；主题与背景、字体、动态卡片布局、搜索合并成一类，按小粗字标题+影响说明分组。
+- 实现：
+  - 删除按钮改用 FluentIcons `Dismiss` SymbolIcon，Button Padding=0/宽高26/圆角13 + 水平/垂直内容居中。Windows App SDK 2.6.5 的 `AnimatedVisuals` 只有 Accept/Back/Chevron/GlobalNavigationButton/Settings/Find 等，没有 Dismiss 动画源；FluentIcons.WinUI 2.2.345 也不含 AnimatedIcon，保留静态图标。
+  - 装扮卡片 hover 复用 CardControl 的 `ButtonBackgroundPointerOver` / `ButtonBorderBrushPointerOver`，通过 OnPointerEntered/Exited 状态切换；当前背景保留 Accent 描边。
+  - SettingsShell 新增 SettingGroup，把 theme/font/layout/search 合并为「界面与页面」分类；分组标题 13 SemiBold + 11 号影响说明（主窗口与搜索首页、全局界面/评论/文章/弹幕/字幕、动态页卡片、搜索页推荐），分类页按组渲染。
+- 验证：Debug 0 错误；Debug 2.3.68.9 截图确认分组标题与说明、叉号居中；Release `dist\0e455b4f556c` → MSIX 2.3.68.10 启动正常，UIA 识别「界面与页面」及分组说明「影响主窗口与搜索首页的外观及背景」。
