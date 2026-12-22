@@ -1,3 +1,4 @@
+using BiliCopilot.UI.Controls.Danmaku;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.Input;
@@ -18,8 +19,38 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
     public void Initialize(IList<DanmakuInformation> danmakus)
     {
         _cachedDanmakus = danmakus;
+        UpdateDanmakuCounts(danmakus);
         ResetData();
         Redraw("items");
+    }
+
+    private void UpdateDanmakuCounts(IList<DanmakuInformation> danmakus)
+    {
+        DanmakuTotalCount = danmakus.Count;
+        try
+        {
+            var items = BilibiliDanmakuParser.GetDanmakuList(danmakus, true);
+            var groups = 0;
+            var merged = 0;
+            foreach (var item in items)
+            {
+                var count = BilibiliDanmakuParser.GetDuplicateCount(item);
+                if (count > 1)
+                {
+                    groups++;
+                    merged += (int)count - 1;
+                }
+            }
+
+            DanmakuMergedGroupCount = groups;
+            DanmakuMergedItemCount = merged;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "统计弹幕合并数量失败");
+            DanmakuMergedGroupCount = 0;
+            DanmakuMergedItemCount = 0;
+        }
     }
 
     public IList<DanmakuInformation> GetCachedDanmakus()

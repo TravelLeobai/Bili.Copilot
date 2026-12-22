@@ -1,8 +1,11 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.ObjectModel;
+using BiliCopilot.UI.Controls.Danmaku;
 using BiliCopilot.UI.Models;
+using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Resolvers;
+using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
@@ -184,6 +187,7 @@ public sealed partial class PlayerViewModel
             }
 
             AppendEnhancementStatistics(lines);
+            AppendDanmakuStatistics(lines);
 
             // 缓冲实况：面板上要的是「实际」而不是设置里的上限，所以单独一组.
             AppendCacheStatistics(lines);
@@ -529,6 +533,45 @@ public sealed partial class PlayerViewModel
             _ => source!,
         };
     /// <summary>
+    /// 弹幕引擎与数量：当前实际走的渲染路径 + 弹幕总数 + 重复合并统计.
+    /// </summary>
+    private void AppendDanmakuStatistics(List<PlayerStatisticItem> lines)
+    {
+        lines.Add(new("弹幕引擎", DescribeDanmakuEngine()));
+        var total = Danmaku.DanmakuTotalCount;
+        lines.Add(new("弹幕总数", total > 0 ? $"{total:N0} 条" : "0 条"));
+        if (Danmaku.DanmakuMergedGroupCount > 0)
+        {
+            lines.Add(new(
+                "合并弹幕数量",
+                $"{Danmaku.DanmakuMergedGroupCount:N0} 组（合并掉 {Danmaku.DanmakuMergedItemCount:N0} 条）"));
+        }
+        else
+        {
+            lines.Add(new("合并弹幕数量", "0"));
+        }
+    }
+
+    private static string DescribeDanmakuEngine()
+    {
+        if (NativeDanmakuEngine.Available)
+        {
+            var useReactor = !string.Equals(
+                Environment.GetEnvironmentVariable("BILICOPILOT_DANMAKU_REACTOR_CANVAS"),
+                "0",
+                StringComparison.Ordinal);
+            return useReactor
+                ? "Rust 原生 DanmakuEngine + Win2D（Reactor 画布）"
+                : "Rust 原生 DanmakuEngine + Win2D（CanvasAnimatedControl）";
+        }
+
+        var renderer = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
+        return renderer == DanmakuRendererType.DirectX
+            ? "DirectX 旧渲染器（原生引擎不可用，回退）"
+            : "Win2D 旧渲染器（原生引擎不可用，回退）";
+    }
+
+    /// <summary>
     /// 显卡与占用：名字来自 DXGI（LUID 与解码/DirectML 对齐），占用来 PDH 的 GPU Engine 计数器.
     /// 补帧在跑时优先显示补帧真正用的那块卡，否则显示全系统最忙的那块.
     /// </summary>
@@ -565,6 +608,11 @@ public sealed partial class PlayerViewModel
     /// <summary>按标签归类到面板分组.</summary>
     private static string SectionFor(string label)
     {
+        if (label.Contains("弹幕"))
+        {
+            return "弹幕";
+        }
+
         if (label.Contains("补帧") || label.Contains("RIFE") || label.Contains("输出帧率") || label.Contains("丢帧") || label.Contains("帧插值"))
         {
             return "补帧";

@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -119,6 +119,18 @@ public sealed partial class DanmakuRenderViewModel
 
     [ObservableProperty]
     public partial string? DanmakuCountText { get; set; }
+
+    /// <summary>已加载的原始弹幕总数.</summary>
+    [ObservableProperty]
+    public partial int DanmakuTotalCount { get; set; }
+
+    /// <summary>发生重复合并的弹幕组数（每组至少 2 条）.</summary>
+    [ObservableProperty]
+    public partial int DanmakuMergedGroupCount { get; set; }
+
+    /// <summary>被合并掉的重复弹幕条数（原始总数 - 合并后保留数）.</summary>
+    [ObservableProperty]
+    public partial int DanmakuMergedItemCount { get; set; }
 
     [ObservableProperty]
     public partial string? Title { get; set; }
