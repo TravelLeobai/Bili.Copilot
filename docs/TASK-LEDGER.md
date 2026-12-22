@@ -1947,3 +1947,15 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：弹幕合并角标（×N）的字体默认改用 micro/small 光学面，并写入其对应的 opsz。
 - 实现：`OpticalSizeFont` 新增 `SmallOpsz = 8`；`DirectWriteOpsz.TryApplyFontAxes` 支持 `opszOverride`；`DanmakuTextMeasurer.CreateBadgeTextFormat` 默认用 `Segoe UI Variable` 写入固定 opsz=8（不可写轴时回退 `Segoe UI Variable Small` 命名实例），并新增 `MeasureWithBadge` 做正文 + 角标两段布局的合并测量/基线对齐。`NativeDanmakuCanvas` 与 `VideoDanmakuPanel.MeasureDanmakuBatch` 都改为正文（`item.Text`）与角标（` ×N`）分开排版、分开描边/正文绘制，角标走 micro/small 格式，测量与栅格口径一致；`merge-sprite` 日志追加 `badgeFont=Segoe UI Variable Small badgeOpsz=8`。
 - 验证：Debug 0 错误；release `dist\ea2f9eac0156` → MSIX 2.3.59.0 注册启动正常。
+
+
+### 五分钟监工 / UIA 复核（2026-12-22 18:24，2.3.59.0）
+
+- 监工：建立 5 分钟定时任务（最晚 19:10）；核对今日全部条目均有实现、commit、release 版本与验证记录后，按「今日任务全部完成无遗漏」条件删除定时任务停止自动化。
+- `tools/ui-regression.ps1` 旧脚本：4 PASS / 10 FAIL / 8 WARN；失败为脚本老化（`Select-Nav` 的 `SelectionItemPattern.Select` 不触发导航需真实 click；`配置状态`/`测试接口`/`CDN 节点池` 标签已改名或换位置；动态卡片旧坐标），非应用崩溃。
+- 针对性 UIA（winapp ui + 限深遍历，安装版 2.3.59.0）：
+  - 设置首页：分类副标题可见（主题与背景、字体、动态卡片布局、滚动、导航栏、关闭行为、播放控制、播放行为等）。
+  - 关于页：版本 2.3.59.0、`由 DSH / Codex / Antigravity 协力开发`、项目主页/反馈问题入口、开源致谢含 .NET/Microsoft.UI.Reactor/Win2D/BiliLite 等；无「阅读文档」。
+  - 空降助手：片段数据服务器 ComboBox + 刷新服务器；AI 模型输入 + 获取模型；保存/测试 API 与 测试模型/测试音频分析分两行；状态卡默认说明可见。
+  - 播放代理与加速：CDN 节点池显示 48 个节点；点「测试服务器延迟」弹出 CDN 节点延迟对话框，结果按 9 ms → 1026 ms 排序，可关闭。
+  - 动态页：已看过说明与视频卡片可见；打开 GMOD 视频 → 右键属性 → 统计信息面板截图确认「弹幕」分组显示 `弹幕引擎：Rust 原生 DanmakuEngine + Win2D（Reactor 画布）`、`弹幕总数：1 条`、`合并弹幕数量：0`（该视频无重复弹幕，合并且角标字体路径未触发实机出现）。
