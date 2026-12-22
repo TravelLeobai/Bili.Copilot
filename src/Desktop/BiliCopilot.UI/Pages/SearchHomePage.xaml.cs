@@ -1,7 +1,9 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.ComponentModel;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.ViewModels.Components;
+using BiliCopilot.UI.ViewModels.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -25,6 +27,7 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     private bool _isPageLoaded;
     private bool _regionUpdateQueued;
     private BiliCopilot.UI.Forms.MainWindow? _hookedWindow;
+    private NavigationViewModel? _navigation;
     private Windows.Foundation.Point? _lastGoodOrigin;
 
     /// <summary>
@@ -62,6 +65,12 @@ public sealed partial class SearchHomePage : SearchHomePageBase
         // 必须在页面被隐藏时主动停掉，否则会盖到别的页面上.
         if (Visibility == Visibility.Visible)
         {
+            if (_navigation?.IsOverlayOpen == true)
+            {
+                StopVideo();
+                return;
+            }
+
             ApplyCurrentBackground();
             DispatcherQueue.TryEnqueue(UpdateVsrBoundsAndRegion);
         }
@@ -75,8 +84,15 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     {
         _isPageLoaded = true;
         HookWindowEvents();
+        HookNavigation();
         // 顺手把没被任何记录引用的残留目录清掉（比如旧版本下的 ThemeCache）.
         BackgroundLibrary.CleanupOrphanCache();
+        if (_navigation?.IsOverlayOpen == true)
+        {
+            StopVideo();
+            return;
+        }
+
         ApplyCurrentBackground();
     }
 
@@ -84,7 +100,52 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     {
         _isPageLoaded = false;
         UnhookWindowEvents();
+        UnhookNavigation();
         StopVideo();
+    }
+
+    private void HookNavigation()
+    {
+        var navigation = this.Get<NavigationViewModel>();
+        if (ReferenceEquals(navigation, _navigation))
+        {
+            return;
+        }
+
+        UnhookNavigation();
+        _navigation = navigation;
+        _navigation.PropertyChanged += OnNavigationPropertyChanged;
+    }
+
+    private void UnhookNavigation()
+    {
+        if (_navigation is null)
+        {
+            return;
+        }
+
+        _navigation.PropertyChanged -= OnNavigationPropertyChanged;
+        _navigation = null;
+    }
+
+    private void OnNavigationPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(NavigationViewModel.IsOverlayOpen))
+        {
+            return;
+        }
+
+        // 搜索结果页/收藏等浮层会盖在搜索首页上方，mpv 子窗口不会跟着隐层，
+        // 必须在浮层打开时停掉背景，否则 VSR 视频会压住整页搜索结果.
+        if (_navigation?.IsOverlayOpen == true)
+        {
+            StopVideo();
+        }
+        else if (_isPageLoaded && Visibility == Visibility.Visible)
+        {
+            ApplyCurrentBackground();
+            DispatcherQueue.TryEnqueue(UpdateVsrBoundsAndRegion);
+        }
     }
 
     private void HookWindowEvents()
