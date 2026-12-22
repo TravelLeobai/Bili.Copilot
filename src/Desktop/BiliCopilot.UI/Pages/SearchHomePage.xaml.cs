@@ -24,6 +24,7 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     private bool _isBusy;
     private bool _vsrBoundsFailureLogged;
     private bool _isPageLoaded;
+    private bool _regionUpdateQueued;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SearchHomePage"/> class.
@@ -161,10 +162,25 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     }
 
     private void OnRootGridSizeChanged(object sender, SizeChangedEventArgs e)
-        => UpdateVsrBoundsAndRegion();
+        => QueueRegionUpdate();
 
     private void OnSearchBoxSizeChanged(object sender, SizeChangedEventArgs e)
-        => UpdateVsrBoundsAndRegion();
+        => QueueRegionUpdate();
+
+    private void QueueRegionUpdate()
+    {
+        if (_regionUpdateQueued || _backgroundVsr is null || DispatcherQueue is null)
+        {
+            return;
+        }
+
+        _regionUpdateQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _regionUpdateQueued = false;
+            UpdateVsrBoundsAndRegion();
+        });
+    }
 
     private void UpdateVsrBoundsAndRegion()
     {
