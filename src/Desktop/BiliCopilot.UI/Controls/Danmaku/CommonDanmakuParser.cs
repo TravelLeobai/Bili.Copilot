@@ -6,6 +6,7 @@ using Richasy.Danmaku.Models;
 using System.Buffers;
 using System.Diagnostics;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Windows.UI;
 
@@ -16,6 +17,54 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 /// </summary>
 public static class BilibiliDanmakuParser
 {
+    private sealed class DuplicateCountHolder
+    {
+        public uint Value;
+    }
+
+    /// <summary>
+    /// 重复合并的原始条数（DanmakuItem 本身没有这个字段，用弱表挂在对象上；
+    /// 合并后的文本不再把「×N」直接写进 Text，由渲染层按计数统一加角标并缩放字号/字重）.
+    /// </summary>
+    private static readonly ConditionalWeakTable<DanmakuItem, DuplicateCountHolder> DuplicateCounts = new();
+
+    /// <summary>取重复合并条数（未合并 = 1）.</summary>
+    public static uint GetDuplicateCount(DanmakuItem item)
+        => DuplicateCounts.TryGetValue(item, out var holder) ? Math.Max(1u, holder.Value) : 1u;
+
+    private static void SetDuplicateCount(DanmakuItem item, uint count)
+    {
+        if (count <= 1)
+        {
+            return;
+        }
+
+        DuplicateCounts.GetValue(item, static _ => new DuplicateCountHolder()).Value = count;
+    }
+
+    /// <summary>
+    /// 给旧渲染器（DanmakuMaster / Win2D 旧渲染器）用的文本角标：它们不认侧表计数，
+    /// 仍把「×N」拼进 Text；原生画布路径不加，改由画布按 MergeTotalCount 动态画角标.
+    /// </summary>
+    public static void AppendDuplicateBadges(IReadOnlyList<DanmakuItem>? items)
+    {
+        if (items is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var count = GetDuplicateCount(item);
+            if (count > 1
+                && (item.Mode == DanmakuMode.Rolling || item.Mode == DanmakuMode.Top || item.Mode == DanmakuMode.Bottom))
+            {
+                item.Text = $"{item.Text}\u00D7{count}";
+            }
+        }
+    }
+
     /// <summary>
     /// 从 protobuf 弹幕列表中获取弹幕.
     /// </summary>
@@ -96,7 +145,7 @@ public static class BilibiliDanmakuParser
                 if (r.DuplicateCount > 1
                     && (item.Mode == DanmakuMode.Rolling || item.Mode == DanmakuMode.Top || item.Mode == DanmakuMode.Bottom))
                 {
-                    item.Text = $"{item.Text}\u00D7{r.DuplicateCount}";
+                    SetDuplicateCount(item, r.DuplicateCount);
                 }
 
                 list.Add(item);
@@ -195,7 +244,7 @@ public static class BilibiliDanmakuParser
                 {
                     if (dupCounts[i] > 1)
                     {
-                        list[i].Text = $"{list[i].Text}\u00D7{dupCounts[i]}";
+                        SetDuplicateCount(list[i], dupCounts[i]);
                     }
                 }
             }

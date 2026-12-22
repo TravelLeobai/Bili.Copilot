@@ -249,6 +249,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>是否已打过一行「字形样式/字号解析结果」的诊断（第一条 sprite 一次）.</summary>
     private bool _loggedSpriteStyle;
 
+    private bool _loggedMergeSprite;
+
     /// <summary>
     /// 一条弹幕文字对应的纹理缓存项.
     /// </summary>
@@ -1169,6 +1171,20 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         {
             fontWeight = new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp(_staticWeight, 1, 999) };
         }
+
+        if (!_loggedMergeSprite && item.MergeTotalCount > 1)
+        {
+            _loggedMergeSprite = true;
+            Serilog.Log.Information(
+                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight}",
+                liveCount,
+                item.MergeTotalCount,
+                baseSize,
+                mergeScale,
+                size,
+                fontWeight.Weight);
+        }
+
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
         var drawText = item.ShowMergeBadge && item.MergeTotalCount > 1
             ? $"{item.Text} \u00D7{liveCount}"
