@@ -565,7 +565,8 @@ internal static class SettingsCards
                                         .SubtleButton()
                                         .Padding(6)
                                         .MinWidth(0)
-                                        .MinHeight(0)))
+                                        .MinHeight(0)),
+                            TextBlock("由 DSH / Codex / Antigravity 协力开发").FontSize(12).Opacity(0.72))
                         .VAlign(VerticalAlignment.Center))
                 .Grid(row: 0, column: 0),
             Button(
@@ -579,28 +580,21 @@ internal static class SettingsCards
                 .VAlign(VerticalAlignment.Top));
 
         var links = Grid(
-            columns: [GridSize.Star(), GridSize.Star(), GridSize.Star()],
+            columns: [GridSize.Star(), GridSize.Star()],
             rows: [GridSize.Auto],
             BuildAboutLinkCard(
                     FluentIcons.Common.Symbol.Globe,
                     "项目主页",
-                    "在 GitHub 上查看源码和发行版。",
+                    "在 GitHub 上查看源码和发行版本。",
                     "https://github.com/TravelLeobai/Bili.Copilot")
                 .Grid(row: 0, column: 0)
-                .Margin(0, 0, 12, 0),
-            BuildAboutLinkCard(
-                    FluentIcons.Common.Symbol.Document,
-                    "阅读文档",
-                    "了解如何开始使用和配置应用。",
-                    "https://github.com/TravelLeobai/Bili.Copilot/blob/master/README.md")
-                .Grid(row: 0, column: 1)
                 .Margin(0, 0, 12, 0),
             BuildAboutLinkCard(
                     FluentIcons.Common.Symbol.Chat,
                     "反馈问题",
                     "报告问题或提出改进建议。",
-                    "https://github.com/TravelLeobai/Bili.Copilot/issues")
-                .Grid(row: 0, column: 2));
+                    "https://github.com/TravelLeobai/Bili.Copilot/issues/new")
+                .Grid(row: 0, column: 1));
 
         var acknowledgements = Grid(
             columns: [GridSize.Star(), GridSize.Star()],
@@ -611,16 +605,30 @@ internal static class SettingsCards
                     BuildAboutAckItem("BiliFluent", "GPL-3.0", "https://github.com/Better-Native-APPs/BiliFluent"),
                     BuildAboutAckItem("Richasy Bili.Copilot", "GPL-3.0", "https://github.com/Richasy/Bili.Copilot"),
                     BuildAboutAckItem("Richasy Bili.Uwp", "MIT", "https://github.com/Richasy/Bili.Uwp"),
-                    BuildAboutAckItem("bili-kernel-rs", "GPL-3.0", "https://github.com/TravelLeobai/bili-kernel-rs"))
+                    BuildAboutAckItem("bili-kernel-rs", "GPL-3.0", "https://github.com/TravelLeobai/bili-kernel-rs"),
+                    BuildAboutAckItem("Richasy bili-kernel", "GPL-3.0", "https://github.com/Richasy/bili-kernel"),
+                    BuildAboutAckItem("Richasy.MpvKernel / WinUIKernel", "MIT"),
+                    BuildAboutAckItem("Richasy.AgentKernel", "MIT"),
+                    BuildAboutAckItem("Danmaku.Core / Legacy / Share", "MIT"),
+                    BuildAboutAckItem("Rodel.Mpv / Rodel.Danmaku", "MIT"),
+                    BuildAboutAckItem("H.NotifyIcon.WinUI", "MIT", "https://github.com/HavenDV/H.NotifyIcon"),
+                    BuildAboutAckItem("ComputeSharp.D2D1", "MIT", "https://github.com/Sergio0694/ComputeSharp"))
                 .Grid(row: 0, column: 0)
                 .Margin(0, 0, 24, 0),
             VStack(
                     0,
-                    BuildAboutAckItem("Richasy bili-kernel", "GPL-3.0", "https://github.com/Richasy/bili-kernel"),
-                    BuildAboutAckItem("mpv / libmpv", "GPL-2.0-or-later", "https://github.com/mpv-player/mpv"),
+                    BuildAboutAckItem(".NET", "MIT", "https://github.com/dotnet/runtime"),
                     BuildAboutAckItem("Microsoft.UI.Reactor", "MIT", "https://github.com/microsoft/microsoft-ui-reactor"),
+                    BuildAboutAckItem("Windows App SDK / WinUI", "MIT", "https://github.com/microsoft/WindowsAppSDK"),
+                    BuildAboutAckItem("Microsoft.Graphics.Win2D", "MIT", "https://github.com/microsoft/Win2D"),
+                    BuildAboutAckItem("Microsoft.Windows.CsWin32", "MIT", "https://github.com/microsoft/CsWin32"),
+                    BuildAboutAckItem("CommunityToolkit.WinUI", "MIT", "https://github.com/CommunityToolkit/Windows"),
+                    BuildAboutAckItem("mpv / libmpv", "GPL-2.0-or-later", "https://github.com/mpv-player/mpv"),
                     BuildAboutAckItem("FFmpeg / ffprobe", "LGPL-2.1-or-later", "https://ffmpeg.org/"),
-                    BuildAboutAckItem("Fluent System Icons", "MIT", "https://github.com/microsoft/fluentui-system-icons"))
+                    BuildAboutAckItem("Fluent System Icons / FluentIcons", "MIT", "https://github.com/microsoft/fluentui-system-icons"),
+                    BuildAboutAckItem("Serilog", "Apache-2.0", "https://github.com/serilog/serilog"),
+                    BuildAboutAckItem("SQLitePCLRaw", "Apache-2.0", "https://github.com/ericsink/SQLitePCL.raw"),
+                    BuildAboutAckItem("Markdig / HtmlAgilityPack", "BSD-2-Clause / MIT", "https://github.com/xoofx/markdig"))
                 .Grid(row: 0, column: 1));
 
         var footer = VStack(
