@@ -1832,3 +1832,16 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 根因 2（控件）：`AccountCard.xaml` / `HeaderAccountControl.xaml` 头像用 `BasicCoverImage` + `x:Load` + `x:Bind Source`，在账号资料异步到达/浮层模板路径下未触发加载（始终占位，日志无失败记录）。
 - 修复 2（c6474ca + c84400c）：头像改为 `Border + <Image x:Name="AvatarImage">`，代码后置在 `MyProfile` 变化 / Loaded 时用 `BitmapImage` 手动同步（先设 `AvatarImage.Source = bitmap` 再设 `UriSource`，符合 WinUI live-tree 要求）。
 - 验证：Debug 0 错误；release `dist\c84400c1f049` → MSIX 2.3.23.0 注册启动，11:05 日志同上；截图 `D:\temp\account-2.3.23.png` 左下角头像已显示真实头像（非灰色占位）。
+
+
+### 弹幕字重/字宽调整后文字叠字修复（2026-12-22 11:28，2.3.24.0，HEAD 082e223）
+
+- 现象：在弹幕设置里调整可变字重(wght)/字宽(wdth)后，弹幕文字横向重叠；部分弹幕看起来仍是旧字重/字宽。
+- 根因：
+  1. `VideoDanmakuPanel.ResetDanmakuStyle()` 只在 `DanmakuTextStyle`（字体/字号/粗体/描边）变化时调用 `SyncNativeEngineBatch` 重测宽度；`DanmakuVariationWeight/Width` 与 `DanmakuStaticWeight` 变化时画布 `SetStyle/SetVariation` 已用新轴值栅格，但 Rust 排轨引擎仍拿着旧宽度 → 新文字按旧轨道宽度定位，相邻弹幕重叠。
+  2. `NativeDanmakuCanvas` 的 sprite/raster 缓存 key 只有 `文本/字体/字号/fontWeight/描边/颜色/DPI`，不含 variation 轴值（`wght/wdth`），与变化轴值相关的缓存命中语义不严谨（常规变化会整表清理，但增补轴值后彻底隔离）。
+- 修复：
+  - `VideoDanmakuPanel` 新增 `_lastMeasuredVariation`（wght, wdth, staticWeight），`MeasureDanmakuBatch` 成功后记录；`ResetDanmakuStyle` 比较 style 或 variation 任一变化即 `SyncNativeEngineBatch(_nativeItems, _lastNativeProgressMs)` 重测宽度并 `RebuildTracks`，同时打日志 `弹幕样式变更：重测排轨宽度 ...`；
+  - `NativeDanmakuCanvas` sprite key 追加 `{_variationWeight:F1}\u0001{_variationWidth:F1}`。
+- 验证：Debug 0 错误；release `dist\082e2238b821` → MSIX 2.3.24.0 注册启动，11:28 日志 `App version: 2.3.24.0`、`弹幕字重字宽：font=ZevHeiTC-F Dev A10 wght=200（200-900）wdth=100（75-125）static=0`、`DANMAKU | rebuild ... events=2602`。
+- 未真机复现：未通过 UIA 实际拖动 wght/wdth 滑块再截图核对（播放器控制条自动隐藏）；逻辑与缓存路径已修复，待用户复测。
