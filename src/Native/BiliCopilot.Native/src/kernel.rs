@@ -223,6 +223,7 @@ fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
         "parts": info.parts,
         "pages": info.pages.iter().map(|pg| json!({
             "cid": pg.cid, "page": pg.page, "part": pg.part, "duration": pg.duration,
+            "first_frame": pg.first_frame,
         })).collect::<Vec<_>>(),
         "dimension": info.dimension.as_ref().map(|d| json!({
             "width": d.width, "height": d.height, "rotate": d.rotate,
@@ -238,6 +239,17 @@ fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
             "episodes": sec.episodes.iter().map(|ep| json!({
                 "aid": ep.aid, "bvid": ep.bvid, "cid": ep.cid,
                 "title": ep.title, "pic": ep.pic, "duration": ep.duration,
+                "publish_time": ep.publish_time,
+                "description": ep.description,
+                "community": {
+                    "play": ep.stat.view,
+                    "like": ep.stat.like,
+                    "coin": ep.stat.coin,
+                    "favorite": ep.stat.favorite,
+                    "danmaku": ep.stat.danmaku,
+                    "reply": ep.stat.reply,
+                    "share": ep.stat.share,
+                },
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })),

@@ -45,6 +45,9 @@ pub struct VideoPage {
     /// 分 P 时长（秒）.
     #[serde(default)]
     pub duration: i64,
+    /// 分 P 封面（view 的 pages[].first_frame，旧视频可能没有）.
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub first_frame: String,
 }
 
 /// 视频画面尺寸.
@@ -244,6 +247,12 @@ pub struct UgcEpisode {
     pub pic: String,
     /// 视频时长（秒）。
     pub duration: i64,
+    /// 分集统计（来自 `arc.stat`，用于合集卡片显示播放量/弹幕数）。
+    pub stat: VideoStat,
+    /// 分集发布时间戳（来自 `arc.pubdate`）。
+    pub publish_time: i64,
+    /// 分集简介（来自 `arc.desc`）。
+    pub description: String,
 }
 
 /// 宽松反序列化：字段为 `null` 时也取默认值。
@@ -275,6 +284,12 @@ impl<'de> Deserialize<'de> for UgcEpisode {
             bvid: String,
             #[serde(default, deserialize_with = "deserialize_i64ish")]
             aid: i64,
+            #[serde(default)]
+            stat: Option<VideoStat>,
+            #[serde(default, deserialize_with = "deserialize_i64ish")]
+            pubdate: i64,
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            desc: String,
         }
 
         #[derive(Deserialize)]
@@ -316,6 +331,9 @@ impl<'de> Deserialize<'de> for UgcEpisode {
             } else {
                 arc.duration
             },
+            stat: arc.stat.unwrap_or_default(),
+            publish_time: arc.pubdate,
+            description: arc.desc,
         })
     }
 }

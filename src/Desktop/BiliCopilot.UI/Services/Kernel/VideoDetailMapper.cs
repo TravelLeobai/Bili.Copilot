@@ -134,6 +134,8 @@ internal static class VideoDetailMapper
         List<VideoPart>? parts = null;
         if (viewEl.TryGetProperty("pages", out var pagesEl) && pagesEl.ValueKind == JsonValueKind.Array)
         {
+            // 旧视频 pages[] 没有 first_frame，回退到主封面，避免分集卡片出现空白封面.
+            var fallbackCover = ToImage(GetStr(viewEl, "cover"));
             parts = [];
             foreach (var p in pagesEl.EnumerateArray())
             {
@@ -141,7 +143,8 @@ internal static class VideoDetailMapper
                 var partTitle = GetStr(p, "part");
                 var pageIndex = (int)GetLong(p, "page", 0);
                 var pageDuration = (int)GetLong(p, "duration", 0);
-                parts.Add(new VideoPart(new MediaIdentifier(pageCid.ToString(CultureInfo.InvariantCulture), partTitle, null), pageIndex, pageDuration));
+                var partCover = ToImage(GetStr(p, "first_frame")) ?? fallbackCover;
+                parts.Add(new VideoPart(new MediaIdentifier(pageCid.ToString(CultureInfo.InvariantCulture), partTitle, partCover), pageIndex, pageDuration));
             }
         }
 
@@ -213,20 +216,39 @@ internal static class VideoDetailMapper
     private static VideoInformation MapEpisode(JsonElement ep)
     {
         var aid = GetLong(ep, "aid", 0);
+        var aidText = aid.ToString(CultureInfo.InvariantCulture);
         var cid = GetLong(ep, "cid", 0);
         var title = HtmlTagRegex.Replace(GetStr(ep, "title"), string.Empty);
         var duration = GetLong(ep, "duration", 0);
         var pic = GetStr(ep, "pic");
+        var description = GetStr(ep, "description");
+        var publishTime = GetLong(ep, "publish_time", 0);
+
+        double? play = null, like = null, danmaku = null, favorite = null, coin = null, reply = null, share = null;
+        if (ep.TryGetProperty("community", out var comm) && comm.ValueKind == JsonValueKind.Object)
+        {
+            play = GetDouble(comm, "play");
+            like = GetDouble(comm, "like");
+            danmaku = GetDouble(comm, "danmaku");
+            favorite = GetDouble(comm, "favorite");
+            coin = GetDouble(comm, "coin");
+            reply = GetDouble(comm, "reply");
+            share = GetDouble(comm, "share");
+        }
+
+        var community = new VideoCommunityInformation(aidText, play, danmaku, like, favorite, coin, reply, share, null);
+        var publish = publishTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(publishTime).ToLocalTime() : (DateTimeOffset?)null;
         var info = new VideoInformation(
-            new MediaIdentifier(aid.ToString(CultureInfo.InvariantCulture), title, ToImage(pic)),
+            new MediaIdentifier(aidText, title, ToImage(pic)),
             null!,
             duration,
             null,
+            publish,
             null,
-            null,
-            null);
+            community);
         info.AddExtensionIfNotNull(VideoExtensionDataId.Cid, cid);
         info.AddExtensionIfNotNull("MediaType", MediaType.Video);
+        info.AddExtensionIfNotNull(VideoExtensionDataId.Description, description);
         return info;
     }
 

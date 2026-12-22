@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls;
 using BiliCopilot.UI.Controls.Components;
 using BiliCopilot.UI.Controls.Player;
 using BiliCopilot.UI.Models.Constants;
@@ -101,41 +102,61 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
             var isCurrent = viewModel.SelectedPart is not null
                 && viewModel.SelectedPart.Identifier.Id == part.Identifier.Id;
             var partId = part.Identifier.Id;
-
-            // Memo(key, factory)：选中分集时只有「旧选中 + 新选中」两行的 key 变化，
-            // 其余行同 key 直接跳过 factory 与子树 diff（原来每次点分集都会把全部分集行重建一遍）.
-            // key 里带上标题/时长/序号：同一部视频刷新后内容变了 key 也会变，不会留旧行.
-            rows.Add(Memo((partId, part.Index, part.Identifier.Title, part.Duration, isCurrent, colorScheme), () =>
+            var coverUri = part.Identifier.Cover?.Uri;
+            // 用「视频合集」卡片（封面 + 时长角标 + 标题）重画分集列表，选中的行高亮.
+            rows.Add(Memo((partId, part.Index, part.Identifier.Title, part.Duration, coverUri, isCurrent, colorScheme), () =>
             {
-                var title = TextBlock(part.Identifier.Title)
-                    .FontSize(13)
-                    .VAlign(VerticalAlignment.Center);
-
-                var duration = TextBlock(FormatDuration(TimeSpan.FromSeconds(part.Duration)))
+                var caption = TextBlock($"P{part.Index}")
                     .FontSize(11)
-                    .Opacity(0.6)
-                    .VAlign(VerticalAlignment.Center)
-                    .Grid(column: 1);
-
+                    .Foreground(ResolveBrush("TextFillColorTertiaryBrush"))
+                    .MaxLines(1);
+                var title = TextBlock(part.Identifier.Title)
+                    .FontSize(14)
+                    .MaxLines(2);
+                var info = VStack(6, caption, title)
+                    .Grid(column: 1)
+                    .Padding(8, 8, 12, 8)
+                    .VAlign(VerticalAlignment.Stretch);
+                var cover = new XamlHostElement(
+                    () => new BasicCoverImage
+                    {
+                        Source = coverUri,
+                        DecodeWidth = 160,
+                        CornerRadius = new CornerRadius(4),
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        VerticalAlignment = VerticalAlignment.Stretch,
+                        Margin = new Thickness(6),
+                    },
+                    _ => { });
+                var durationBadge = ((Element)Border(TextBlock(FormatDuration(TimeSpan.FromSeconds(part.Duration))).FontSize(11).Foreground(ResolveBrush("TextOnAccentFillColorPrimaryBrush")))
+                        .Background(new SolidColorBrush(Microsoft.UI.Colors.Black) { Opacity = 0.6 })
+                        .CornerRadius(4)
+                        .Padding(4, 2, 4, 2)
+                        .Margin(8)
+                        .HAlign(HorizontalAlignment.Right)
+                        .VAlign(VerticalAlignment.Bottom))
+                    .Grid(row: 0, column: 0);
+                var coverGrid = Grid(
+                    new[] { GridSize.Star() },
+                    new[] { GridSize.Star() },
+                    cover.Grid(row: 0, column: 0),
+                    durationBadge);
                 var content = Grid(
-                    columns: new[] { GridSize.Star(), GridSize.Auto },
-                    rows: new[] { GridSize.Auto },
-                    title.Grid(column: 0),
-                    duration);
-
+                    new[] { GridSize.Px(120), GridSize.Star() },
+                    new[] { GridSize.Star() },
+                    coverGrid.Grid(row: 0, column: 0),
+                    info.Grid(row: 0, column: 1));
                 var element = (Element)Border(content)
                     .Background(ResolveBrush(isCurrent ? "AccentFillColorDefaultBrush" : "CardBackgroundFillColorDefaultBrush"))
                     .CornerRadius(4)
-                    .Padding(12, 8, 12, 8)
+                    .Height(86)
                     .Margin(0, 0, 0, 8)
                     .WithKey("part-" + partId);
                 element.OnMountAdd(el => AttachClick(el, () => viewModel.SelectPartCommand.Execute(part)));
                 return element;
             }));
         }
-
         var stack = VStack(0, [.. rows]).Padding(12, 0, 12, 12);
-
         return ScrollView(stack)
             .Padding(0)
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
