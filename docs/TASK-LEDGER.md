@@ -1821,3 +1821,14 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
   - `DanmakuRenderViewModel` 启动恢复后记录日志：`弹幕字重字宽：font=... wght=...（min-max）wdth=...（min-max）static=...`，便于核对记忆值。
 - 验证：Debug 0 错误；release `dist\06a82a07d6b0` → MSIX 2.3.21.0 注册启动，日志 `App version: 2.3.21.0`，10:00:10 记录 `弹幕字重字宽：font=ZevHeiTC-F Dev A10 wght=200（200-900）wdth=100（75-125）static=0`（此前被夹成 100 的旧值已恢复为默认，新拖动值将持久保存）。
 - 未完成：真机 UIA 拖动滑块→重启核对数值未执行（播放器控制条自动隐藏，UIA 拿不到设置按钮/弹层）。
+
+
+### 账户头像/个人介绍加载修复（2026-12-22 11:05，2.3.23.0，HEAD c84400c）
+
+- 现象：左下角头像与账户浮层头像都是灰色占位，个人介绍（签名）为空。
+- 根因 1（数据）：Rust `my_profile` 走 `/x/web-interface/nav`，nav 不返回个性签名（sign 恒空），且 `NavData` 标了 `rename_all="camelCase"` 导致 snake_case 的 `level_info` 读成空；头像 URL 若为 http 还可能被图片控件拒载。
+- 修复 1（099a1f2）：`NavData.level_info` 显式 `rename = "level_info"`；`UserService` 新增 `get_account_card(mid)`（`/x/web-interface/card`），FFI `my_profile` 在 nav 后用公开名片补齐 `face/sign/level`（`UserCard/UserCardInfo` 补 `sign/level_info`）；C# bridge 把头像 `http://` 归一为 `https://`；`AccountViewModel` 日志输出 avatar/signLen/level。
+  - 验证日志：`Kernel 路由：my_profile → rust（mid=177800289，avatar=https://i0.hdslb.com/bfs/face/4a759f152c12f1038696febe73c6403d74ac9c87.jpg，signLen=25，level=6）`；截图确认个人介绍显示 `游戏网址：pvz.jiangnangame.com`。
+- 根因 2（控件）：`AccountCard.xaml` / `HeaderAccountControl.xaml` 头像用 `BasicCoverImage` + `x:Load` + `x:Bind Source`，在账号资料异步到达/浮层模板路径下未触发加载（始终占位，日志无失败记录）。
+- 修复 2（c6474ca + c84400c）：头像改为 `Border + <Image x:Name="AvatarImage">`，代码后置在 `MyProfile` 变化 / Loaded 时用 `BitmapImage` 手动同步（先设 `AvatarImage.Source = bitmap` 再设 `UriSource`，符合 WinUI live-tree 要求）。
+- 验证：Debug 0 错误；release `dist\c84400c1f049` → MSIX 2.3.23.0 注册启动，11:05 日志同上；截图 `D:\temp\account-2.3.23.png` 左下角头像已显示真实头像（非灰色占位）。
