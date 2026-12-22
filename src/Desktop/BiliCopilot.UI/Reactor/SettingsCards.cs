@@ -636,9 +636,7 @@ internal static class SettingsCards
                 .Grid(row: 0, column: 2));
 
         var footer = VStack(
-            12,
-            Grid([GridSize.Star()], [GridSize.Px(1)])
-                .Background(Brush("DividerStrokeColorDefaultBrush")),
+            8,
             HStack(
                     12,
                     HyperlinkButton("许可证", onClick: () => _ = OpenUriAsync("https://github.com/TravelLeobai/Bili.Copilot/blob/master/LICENSE"))),
@@ -688,17 +686,26 @@ internal static class SettingsCards
     {
         Element nameElement = url is null
             ? TextBlock(name).FontSize(13)
-            : HyperlinkButton(name, onClick: () => _ = OpenUriAsync(url));
+            : Button(
+                    TextBlock(name).FontSize(13),
+                    () => _ = OpenUriAsync(url))
+                .AutomationName(name)
+                .SubtleButton()
+                .Padding(0)
+                .MinWidth(0)
+                .MinHeight(0)
+                .HAlign(HorizontalAlignment.Left)
+                .HorizontalContentAlignment(HorizontalAlignment.Left);
         var content = VStack(
             1,
             nameElement,
             TextBlock(license).FontSize(10).Opacity(0.65));
         return Grid(
                 columns: [GridSize.Star()],
-                rows: [GridSize.Auto, GridSize.Px(1)],
-                content.Grid(row: 0, column: 0).Margin(0, 0, 0, 6),
+                rows: [GridSize.Star(), GridSize.Px(1)],
+                content.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
                 Rectangle().Fill(Brush("DividerStrokeColorDefaultBrush")).Grid(row: 1, column: 0))
-            .MinHeight(44);
+            .Height(44);
     }
 
     private static void CopyText(string text)
