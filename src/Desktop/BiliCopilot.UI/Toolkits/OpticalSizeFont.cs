@@ -119,11 +119,11 @@ internal static class OpticalSizeFont
     /// </summary>
     private static string ResolveOpticalBaseUncached(string name)
     {
-        if (DirectWriteOpsz.GetOpticalAxisRange(name).HasValue)
-        {
-            return name;
-        }
-
+        // 先拆「基础字族 + 光学档位后缀」：DirectWrite 的命名实例族也会报出完整可变
+        // opsz 轴范围（Helvetica Now Var Text 查到的仍是 4–30 整条轴），若先查自身
+        // 就会把用户选中的 Text/Display 档位当成基础字族锁死在那个 opsz 上；先拆后缀
+        // 才能归一到基础字族，让 XAML 的自动光学尺寸落到 Text 略靠下、而不是直接跳
+        // Small/Micro 档位.
         foreach (var suffix in OpticalInstanceSuffixes)
         {
             if (name.Length <= suffix.Length + 1 || !name.EndsWith(" " + suffix, StringComparison.OrdinalIgnoreCase))
@@ -132,10 +132,16 @@ internal static class OpticalSizeFont
             }
 
             var candidate = name[..^(suffix.Length + 1)].Trim();
-            if (candidate.Length > 0 && DirectWriteOpsz.GetOpticalAxisRange(candidate).HasValue)
+            if (candidate.Length > 0
+                && (DirectWriteOpsz.GetOpticalAxisRange(candidate).HasValue || IsPerUserOpticalFamily(candidate)))
             {
                 return candidate;
             }
+        }
+
+        if (DirectWriteOpsz.GetOpticalAxisRange(name).HasValue || IsPerUserOpticalFamily(name))
+        {
+            return name;
         }
 
         // 运行时枚举所有带可变 opsz 轴的字族：只要选中名以某个这样的字族名开头（空格分隔），就归一到它.
@@ -155,6 +161,123 @@ internal static class OpticalSizeFont
         }
 
         return best.Length > 0 ? best : name;
+    }
+
+    private static readonly ConcurrentDictionary<string, bool> PerUserOpticalCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 每用户安装的字体（%LOCALAPPDATA%\Microsoft\Windows\Fonts）不在 DirectWrite 的
+    /// 系统字体集合里（GetSystemFontCollection 看不到），这里补一条从 HKCU 字体注册表到
+    /// 字体文件 fvar 的兜底：基础字族文件带 opsz 轴才算光学字族，避免把普通的
+    /// 「xxx Text」静态字体误拆成基础字族.
+    /// </summary>
+    private static bool IsPerUserOpticalFamily(string family)
+        => PerUserOpticalCache.GetOrAdd(family, static name =>
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows NT\CurrentVersion\Fonts",
+                    false);
+                if (key is null)
+                {
+                    return false;
+                }
+
+                foreach (var valueName in key.GetValueNames())
+                {
+                    var suffixIndex = valueName.LastIndexOf(" (", StringComparison.Ordinal);
+                    var installedName = (suffixIndex > 0 ? valueName[..suffixIndex] : valueName).Trim();
+                    if (!string.Equals(installedName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (key.GetValue(valueName) is string path && HasOpticalAxisInFontFile(path))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Debug(ex, "opsz：检查每用户字族失败（{Family}）", name);
+            }
+
+            return false;
+        });
+
+    private static bool HasOpticalAxisInFontFile(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return false;
+            }
+
+            using var stream = File.OpenRead(path);
+            using var reader = new BinaryReader(stream);
+            if (stream.Length < 12)
+            {
+                return false;
+            }
+
+            // BinaryReader 按小端读；这里比较的是大端字节序 tag 的小端数值.
+            var signature = reader.ReadUInt32();
+            // 0x00000100 为 TrueType（00 01 00 00），OTTO 为 OpenType/CFF；ttcf 是集合文件，不在这里展开.
+            if (signature is not 0x00000100 and not 0x4F54544F)
+            {
+                return false;
+            }
+
+            stream.Position = 4;
+            var numTables = reader.ReadUInt16();
+            stream.Position = 12;
+            long fvarOffset = -1;
+            for (var i = 0; i < numTables; i++)
+            {
+                var tag = reader.ReadUInt32();
+                _ = reader.ReadUInt32(); // checksum
+                var offset = reader.ReadUInt32();
+                _ = reader.ReadUInt32(); // length
+                if (tag == 0x72617666) // 'fvar'
+                {
+                    fvarOffset = offset;
+                    break;
+                }
+            }
+
+            if (fvarOffset < 0 || fvarOffset + 16 > stream.Length)
+            {
+                return false;
+            }
+
+            stream.Position = fvarOffset + 4;
+            var axesArrayOffset = reader.ReadUInt16();
+            _ = reader.ReadUInt16(); // reserved
+            var axisCount = reader.ReadUInt16();
+            var axisSize = reader.ReadUInt16();
+            if (axisSize < 4 || axesArrayOffset + (axisCount * axisSize) > stream.Length - fvarOffset)
+            {
+                return false;
+            }
+
+            for (var a = 0; a < axisCount; a++)
+            {
+                stream.Position = fvarOffset + axesArrayOffset + (a * axisSize);
+                if (reader.ReadUInt32() == 0x7A73706F) // 'opsz'
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "opsz：读取字族 fvar 失败（{Path}）", path);
+        }
+
+        return false;
     }
 
     /// <summary>字体链（"Segoe UI Variable, Microsoft YaHei UI"）逐段把光学命名实例归一成基础字族，空段丢弃.</summary>
