@@ -1882,3 +1882,11 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 刷新：overview 卡的 `UseMemoCellsByKey` key 拼上当前副标题，标题列表在 VM 初始化后更新时重建卡片（只把 Summary 塞进 record 构造会让 XAML 编译器 WMC9999，所以放在 key selector 里）。
 - 验证：Debug 0 错误；release `dist\5ce74c3998ec` → MSIX 2.3.41.0 部署启动，设置首页截图确认：主题与背景「应用程序主题、亚克力背景」、字体「拉丁字体、中文字体」、动态卡片布局「动态页面视频排布紧凑程度、动态视频打开标记」、导航栏「顶部导航栏可见性、搜索、流行视频、动态等」、播放控制「编码偏好、跳进秒数、后退秒数、临时播放倍速等」等。
 - 备注：UI 项目单独 `dotnet build` 时未带 `-p:SolutionDir` 会让 `BiliCopilot.UI.Models` 的 Resources.resw 分析器找不到文件导致 StringNames 缺失（CS0246 / XAML 转换器 Unknown）；已用带 SolutionDir 的 Rebuild 修复，后续构建走解决方案即可。
+
+
+### CDN 节点延迟测试结果弹窗（2026-12-22 14:53，2.3.44.0，HEAD add61bb）
+
+- 现象：设置 → 播放代理与加速 →「CDN 节点延迟 / 测试服务器延迟」点了没反应；`TestCdnLatencyAsync` 只把结果写进 `CdnLatencyText` / `CdnLatencyItems`，页面没有绑定这两个字段。
+- 修改：测试完成后用 `ContentDialog` 展示结果（标题「CDN 节点延迟」、摘要「测试完成，最快 <host>（ms）」+ 按延迟升序的主机列表、颜色分档沿用 `CdnLatencyItem.DelayBrush`，可滚动、关闭按钮）；节点池为空/异常/测试失败也在对话框里给出提示。
+- 稳定性：加 `_cdnLatencyTestRunning` 重入保护与 `_cdnLatencyDialogOpen` 单开保护，`ShowAsync` 包 try/catch，避免重复点击触发 WinUI「Only a single ContentDialog can be open at any time」把进程带崩（修复前调试点击出现过该崩溃）。
+- 验证：Debug 0 错误；真机点击后弹窗显示 18 个节点结果（最快 upos-sz-mirrorcosov.bilivideo.com 14ms，229ms/不可用排最后），进程存活；release `dist\add61bb3985c` → MSIX 2.3.44.0 注册启动正常。
