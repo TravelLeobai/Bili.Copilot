@@ -1898,3 +1898,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 实现：`SettingsPageViewModel.Sponsor.cs` 新增 `SponsorServerOptions`，从 `SponsorServerRegistry.Shared.CurrentSnapshot.Nodes` 生成「自动（多节点故障切换）」+ 节点 host 列表；`RefreshSponsorServerListAsync`（button「刷新服务器」）调用 `RefreshSharedManuallyAsync` 走 BilibiliSponsorBlock/server_list → 节点 /api/ota → 上游快照链路，完成后重建选项并保留当前选中地址（不在新清单里的历史选中项保留为额外项）。选择节点写 `SettingNames.SponsorBlockServer`，状态/副标题显示选择反馈；移除 ApplyCustomSponsorServer/ResetCustomSponsorServer 控件与命令。
 - 验证：Debug 0 错误；真机进入空降助手显示「自动（多节点故障切换）」+「刷新服务器」，下拉可选到上游抓到的 bsb.yqu.moe（共 18 个节点），选择后副标题显示「已选择节点：bsb.yqu.moe（写入仍走 HTTPS）」，点刷新显示「当前已是最新官方节点清单（v20261217，共 18 个节点）」；已验证测试后已切回自动。
 - Release `dist\81b251e1cc3b` → MSIX 2.3.46.0 注册启动，字体/登录路由日志正常。
+
+
+### 空降助手 AI 模型恢复「获取模型」按钮（2026-12-22 15:46，2.3.48.0，HEAD af42036）
+
+- 需求：设置 → 空降助手 →「AI 模型」缺少从接口 /models 一键拉取可用模型的按钮，补回。
+- 实现：`SettingsCards.cs` 的 AI 模型卡片在模型输入框右侧加「获取模型」按钮，调用 `DetectAiModelsCommand`；卡片描述显示 `AiModelDetectStatusText`（默认提示）；拉到列表后用 `AiModelOptions.ToArray()` 填 `ComboBox`（Reactor ComboBox 只收 `string[]`，传 ObservableCollection 会让 XAML 编译器报 WMC9999 掩盖 CS 参数错误），新增 `AiModelPickedIndex` 联动 `AiModelPicked` → `AiAdModel`。
+- 验证：Debug 0 错误；本地 mock `/v1/models`（3 个模型）实测点击后显示「查到 3 个模型（11 ms），在下面挑一个，或继续手填」，模型框自动选中 `deepseek-chat`，下方出现可用模型下拉；测完已把接口地址/模型清回空白。release `dist\af42036f2646` → MSIX 2.3.48.0 启动正常。
