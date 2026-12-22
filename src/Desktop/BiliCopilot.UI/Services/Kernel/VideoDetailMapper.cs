@@ -205,8 +205,11 @@ internal static class VideoDetailMapper
         }
         else if (isRelated)
         {
+            // 对齐原版 VideoPageRelated.ToVideoInformation：MediaType / Description / Cid / TagId / TagName.
             info.AddExtensionIfNotNull("MediaType", MediaType.Video);
             info.AddExtensionIfNotNull(VideoExtensionDataId.Description, description);
+            info.AddExtensionIfNotNull(VideoExtensionDataId.Cid, GetLong(el, "cid", 0));
+            info.AddExtensionIfNotNull(VideoExtensionDataId.TagId, (int)GetLong(el, "tid", 0));
             info.AddExtensionIfNotNull(VideoExtensionDataId.TagName, GetStr(el, "tname"));
         }
 

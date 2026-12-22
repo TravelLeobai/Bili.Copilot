@@ -98,7 +98,15 @@ pub extern "C" fn bilicopilot_kernel_hot_search(cookie: *const c_char, limit: i3
             Ok(Ok(items)) => ok_json(Value::Array(
                 items
                     .into_iter()
-                    .map(|it| json!({ "keyword": it.keyword, "show_name": it.show_name }))
+                    .map(|it| json!({
+                        "keyword": it.keyword,
+                        "show_name": it.show_name,
+                        "position": it.position,
+                        "hot_id": it.hot_id,
+                        "resource_id": it.resource_id,
+                        "show_live_icon": it.show_live_icon,
+                        "icon": it.icon,
+                    }))
                     .collect(),
             )),
             Ok(Err(e)) => err_json(e.to_string()),
@@ -178,6 +186,8 @@ pub extern "C" fn bilicopilot_kernel_search_video(
                     "mid": v.mid,
                     "author": v.author,
                     "typename": v.typename,
+                "typeid": v.typeid,
+                "upic": v.upic,
                 })).collect::<Vec<_>>(),
                 "next_page": next_page,
             })),
@@ -212,6 +222,8 @@ fn video_info_json(info: &bili_kernel::models::video::VideoInfo) -> Value {
     json!({
         "aid": info.identifier.aid,
         "bvid": info.identifier.bvid,
+        "cid": info.cid,
+        "tid": info.tid,
         "title": info.title,
         "cover": info.cover,
         "description": info.description,

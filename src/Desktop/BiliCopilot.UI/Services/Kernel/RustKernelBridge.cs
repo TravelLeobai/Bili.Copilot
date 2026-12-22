@@ -647,9 +647,24 @@ internal static partial class RustKernelBridge
 
         var author = GetStr(el, "author");
         var mid = el.TryGetProperty("mid", out var midEl) && midEl.ValueKind == JsonValueKind.Number ? midEl.GetInt64().ToString() : string.Empty;
+        Richasy.BiliKernel.Models.Appearance.BiliImage? avatar = null;
+        var upic = GetStr(el, "upic");
+        if (upic.Length > 0)
+        {
+            if (upic.StartsWith("//", StringComparison.Ordinal))
+            {
+                upic = "https:" + upic;
+            }
+
+            if (Uri.TryCreate(upic, UriKind.Absolute, out var upicUri))
+            {
+                avatar = new Richasy.BiliKernel.Models.Appearance.BiliImage(upicUri);
+            }
+        }
+
         var publisher = new Richasy.BiliKernel.Models.User.PublisherProfile
         {
-            User = new Richasy.BiliKernel.Models.User.UserProfile(mid, author, null),
+            User = new Richasy.BiliKernel.Models.User.UserProfile(mid, author, avatar),
             Role = "Publisher",
         };
 
@@ -669,7 +684,7 @@ internal static partial class RustKernelBridge
             null,
             null);
 
-        return new Richasy.BiliKernel.Models.Media.VideoInformation(
+        var info = new Richasy.BiliKernel.Models.Media.VideoInformation(
             new Richasy.BiliKernel.Models.Media.MediaIdentifier(aid, title, cover),
             publisher,
             duration,
@@ -677,6 +692,12 @@ internal static partial class RustKernelBridge
             publishTime,
             null,
             community);
+        // 对齐原版 SearchClient.ToVideoInformation：补齐 MediaType / Description / TagName / TagId 扩展数据.
+        info.AddExtensionIfNotNull("MediaType", Richasy.BiliKernel.Models.MediaType.Video);
+        info.AddExtensionIfNotNull(Richasy.BiliKernel.Models.Media.VideoExtensionDataId.Description, GetStr(el, "description"));
+        info.AddExtensionIfNotNull(Richasy.BiliKernel.Models.Media.VideoExtensionDataId.TagName, GetStr(el, "typename"));
+        info.AddExtensionIfNotNull(Richasy.BiliKernel.Models.Media.VideoExtensionDataId.TagId, GetStr(el, "typeid"));
+        return info;
     }
 
     private static string GetStr(JsonElement el, string name)
@@ -735,16 +756,45 @@ internal static partial class RustKernelBridge
             }
 
             var data = doc.RootElement.GetProperty("data");
+            var fallbackIndex = 0;
             foreach (var el in data.EnumerateArray())
             {
-                var keyword = el.TryGetProperty("keyword", out var k) ? k.GetString() ?? string.Empty : string.Empty;
-                var showName = el.TryGetProperty("show_name", out var s) ? s.GetString() ?? string.Empty : string.Empty;
+                var keyword = GetStr(el, "keyword");
+                var showName = GetStr(el, "show_name");
                 if (keyword.Length == 0)
                 {
                     continue;
                 }
 
-                items.Add(new HotSearchItem(keyword, items.Count + 1, keyword, showName.Length > 0 ? showName : keyword));
+                fallbackIndex++;
+                var position = el.TryGetProperty("position", out var posEl) && posEl.ValueKind == JsonValueKind.Number && posEl.GetInt32() > 0
+                    ? posEl.GetInt32()
+                    : fallbackIndex;
+                var id = el.TryGetProperty("hot_id", out var hidEl) && hidEl.ValueKind == JsonValueKind.Number
+                    ? hidEl.GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : keyword;
+                bool? isLive = el.TryGetProperty("show_live_icon", out var liveEl) && (liveEl.ValueKind == JsonValueKind.True || liveEl.ValueKind == JsonValueKind.False)
+                    ? liveEl.GetBoolean()
+                    : null;
+                string? liveRoomId = el.TryGetProperty("resource_id", out var ridEl) && ridEl.ValueKind == JsonValueKind.Number
+                    ? ridEl.GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : null;
+                Richasy.BiliKernel.Models.Appearance.BiliImage? icon = null;
+                var iconUrl = GetStr(el, "icon");
+                if (iconUrl.Length > 0)
+                {
+                    if (iconUrl.StartsWith("//", StringComparison.Ordinal))
+                    {
+                        iconUrl = "https:" + iconUrl;
+                    }
+
+                    if (Uri.TryCreate(iconUrl, UriKind.Absolute, out var iconUri))
+                    {
+                        icon = new Richasy.BiliKernel.Models.Appearance.BiliImage(iconUri);
+                    }
+                }
+
+                items.Add(new HotSearchItem(id, position, keyword, showName.Length > 0 ? showName : keyword, isLive, liveRoomId, icon));
             }
 
             return true;

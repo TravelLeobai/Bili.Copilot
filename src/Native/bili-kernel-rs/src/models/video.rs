@@ -69,6 +69,10 @@ pub struct VideoDimension {
 pub struct VideoInfo {
     /// 视频标识。
     pub identifier: MediaIdentifier,
+    /// 默认分 P 的 cid（view 顶层 cid / 相关推荐 cid）。
+    pub cid: i64,
+    /// 分区 id（tname 对应的 tid；原版相关推荐 extension TagId 用）。
+    pub tid: i64,
     /// 视频标题。
     pub title: String,
     /// 视频封面 URL。
@@ -109,6 +113,9 @@ pub struct VideoViewData {
     /// 默认选中分 P 的 cid（view 接口顶层 `cid`，原版 `VideoPageVideo.cid`）。
     #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub cid: i64,
+    /// 分区 id（view 顶层 `tid`，原版 `VideoPageVideo.tid`）。
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub tid: i64,
     /// bvid。
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bvid: String,
@@ -173,7 +180,7 @@ pub struct VideoStat {
     pub like: i64,
     #[serde(default)]
     pub coin: i64,
-    #[serde(default)]
+    #[serde(default, alias = "fav")]
     pub favorite: i64,
     #[serde(default)]
     pub danmaku: i64,
@@ -346,6 +353,10 @@ impl<'de> Deserialize<'de> for UgcEpisode {
 pub struct RelatedVideoData {
     #[serde(default, deserialize_with = "deserialize_i64ish")]
     pub aid: i64,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub cid: i64,
+    #[serde(default, deserialize_with = "deserialize_i64ish")]
+    pub tid: i64,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub bvid: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
@@ -817,6 +828,8 @@ impl From<VideoViewData> for VideoInfo {
                 aid: v.aid,
                 bvid: v.bvid,
             },
+            cid: v.cid,
+            tid: v.tid,
             title: v.title,
             cover: v.pic,
             description: v.desc,
@@ -852,6 +865,8 @@ impl From<RelatedVideoData> for VideoInfo {
                 aid: v.aid,
                 bvid: v.bvid,
             },
+            cid: v.cid,
+            tid: v.tid,
             title: v.title,
             cover: v.pic,
             description: v.desc,

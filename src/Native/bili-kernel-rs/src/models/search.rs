@@ -1,6 +1,6 @@
 //! 搜索数据模型，对标原项目的 `SearchPartitionResponse`。
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 /// 搜索排序类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +60,10 @@ pub struct SearchVideo {
     pub author: String,
     /// 分区名。
     pub typename: String,
+    /// 分区 id（原版 extension TagId）。
+    pub typeid: String,
+    /// UP 主头像 URL（原版搜索映射用于 PublisherProfile.User.Avatar）。
+    pub upic: String,
 }
 
 /// bilibili `/x/web-interface/wbi/search/type` 的 data 结构。
@@ -115,6 +119,10 @@ pub struct SearchVideoRaw {
     pub author: String,
     #[serde(default)]
     pub typename: String,
+    #[serde(default, deserialize_with = "deserialize_stringish")]
+    pub typeid: String,
+    #[serde(default, deserialize_with = "deserialize_stringish")]
+    pub upic: String,
 }
 
 impl From<SearchVideoRaw> for SearchVideo {
@@ -135,6 +143,8 @@ impl From<SearchVideoRaw> for SearchVideo {
             mid: raw.mid,
             author: raw.author,
             typename: raw.typename,
+            typeid: raw.typeid,
+            upic: raw.upic,
         }
     }
 }
@@ -145,9 +155,24 @@ pub struct HotSearchItem {
     /// 关键词。
     #[serde(default)]
     pub keyword: String,
-    /// 热度。
+    /// 显示名。
     #[serde(default)]
     pub show_name: String,
+    /// 榜单名次（原版 `position`）。
+    #[serde(default, deserialize_with = "deserialize_i32ish")]
+    pub position: i32,
+    /// 热搜 id（原版 `HotSearchItem.Id`）。
+    #[serde(default)]
+    pub hot_id: Option<i64>,
+    /// 直播间 id / 资源 id（原版 `LiveRoomId`）。
+    #[serde(default)]
+    pub resource_id: Option<i64>,
+    /// 是否显示直播图标（原版 `IsLive`）。
+    #[serde(default, deserialize_with = "deserialize_opt_boolish")]
+    pub show_live_icon: Option<bool>,
+    /// 图标 URL（新/热/直播等角标）。
+    #[serde(default, deserialize_with = "deserialize_stringish")]
+    pub icon: String,
 }
 
 /// 搜索建议条目（清洗后的文本与关键词）。
@@ -233,4 +258,43 @@ mod tests {
         assert_eq!(video.bvid, "BV1xx");
         assert_eq!(video.play, 1000);
     }
+}
+
+/// 宽松解析字符串：数字/布尔/null/字符串都接受，其余返回空串。
+fn deserialize_stringish<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(deserializer)?;
+    Ok(match v {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    })
+}
+
+fn deserialize_i32ish<'de, D>(deserializer: D) -> Result<i32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(deserializer)?;
+    Ok(match v {
+        serde_json::Value::Number(n) => n.as_i64().unwrap_or(0) as i32,
+        serde_json::Value::String(s) => s.parse::<i32>().unwrap_or(0),
+        _ => 0,
+    })
+}
+
+fn deserialize_opt_boolish<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(deserializer)?;
+    Ok(match v {
+        serde_json::Value::Bool(b) => Some(b),
+        serde_json::Value::Number(n) => Some(n.as_i64().unwrap_or(0) != 0),
+        serde_json::Value::String(s) => Some(s == "true" || s == "1"),
+        _ => None,
+    })
 }
