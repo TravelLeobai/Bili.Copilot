@@ -2019,3 +2019,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 问题：窄窗口下「项目主页」说明换两行、「反馈问题」只占一行，两张卡片高度不一致。
 - 修复：`SettingsCards.BuildAboutLinkCard` 给按钮加 `.VAlign(VerticalAlignment.Stretch)`，同一 Grid 行内两张卡片随最高内容一起撑满，等高对齐。
 - 验证：Debug 2.3.68.3 在 1351px 宽截图确认两卡上下沿对齐；Release `dist\e82b3d1efd15` → MSIX 2.3.68.4 注册启动正常，1000px 宽窗口打开设置 > 关于，两卡等高。
+
+### 搜索页背景 mpv 子窗口在窗口变化/激活时重新校准（2026-12-22 22:32，2.3.68.6，HEAD 80786c3）
+
+- 问题：缩放/最大化/点击激活窗口后，背景视频偶发盖住侧栏与搜索框，只剩一个错位的黑色搜索框洞。
+- 修复：
+  - `BackgroundVsrPlayer.RefreshWindow()`：每次同步前重新枚举 `class=mpv` 子窗口并重新绑定；mpv 重建窗口后新窗口默认铺满父窗口，旧 hwnd 的 region 不再生效。
+  - 搜索页监听主窗口 `Activated`、`AppWindow.Changed` 与 `RootGrid.LayoutUpdated`，激活/尺寸/位置/布局变化后排队重新执行 bounds + region 同步（180ms 后再补一次）。
+  - `TransformToVisual` 在过渡帧偶发返回 `(0,0)` 时沿用上次有效原点；bounds 按 `XamlRoot.Size` 裁剪，避免把子窗口摆到全窗压住导航栏。
+- 验证：Debug 0 错误；Debug 2.3.68.5 连续 resize（900~1400 宽）/最大化/还原/minimize-restore/点击搜索框后，mpv rect 始终在搜索页内容区内；Release `dist\80786c316d6b` → MSIX 2.3.68.6 启动正常，max/restore 后截图布局正常，日志确认 VSR `VO: [gpu] 2484x2148`。未复现原始概率触发，按上述三条窗口重建/坐标竞争路径加固。
