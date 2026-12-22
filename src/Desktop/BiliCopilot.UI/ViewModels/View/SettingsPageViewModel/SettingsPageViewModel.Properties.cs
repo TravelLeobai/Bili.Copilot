@@ -329,6 +329,10 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial string AiModelPicked { get; set; }
 
+    /// <summary>可用模型下拉的选中下标；-1 表示未选中.</summary>
+    [ObservableProperty]
+    public partial int AiModelPickedIndex { get; set; }
+
     /// <summary>
     /// 检测模型列表的过程状态.
     /// </summary>

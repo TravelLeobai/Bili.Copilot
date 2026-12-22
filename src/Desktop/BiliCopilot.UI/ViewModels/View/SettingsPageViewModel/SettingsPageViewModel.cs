@@ -1409,6 +1409,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         AiModelDetectStatusText = "正在查询可用模型…";
         var (ok, message, models) = await AiEndpointTester.FetchModelsAsync(AiAdEndpoint, AiAdKey);
         AiModelOptions.Clear();
+        AiModelPickedIndex = -1;
         if (!ok)
         {
             AiModelDetectStatusText = message;
@@ -1431,6 +1432,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             if (matched is not null)
             {
                 AiModelPicked = matched;
+                AiModelPickedIndex = AiModelOptions.IndexOf(matched);
             }
         }
     }
@@ -1440,6 +1442,14 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         if (!string.IsNullOrWhiteSpace(value))
         {
             AiAdModel = value;
+        }
+    }
+
+    partial void OnAiModelPickedIndexChanged(int value)
+    {
+        if (value >= 0 && value < AiModelOptions.Count)
+        {
+            AiModelPicked = AiModelOptions[value];
         }
     }
     /// <summary>

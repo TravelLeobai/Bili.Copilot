@@ -650,7 +650,18 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.Chat, "AI 识别广告", "用 AI 识别视频内容里的植入广告", vm.AiAdEnabled, v => vm.AiAdEnabled = v),
             Card(FluentIcons.Common.Symbol.Chat, "AI 接口地址", "OpenAI 兼容接口地址", TextBox(vm.AiAdEndpoint, t => vm.AiAdEndpoint = t ?? string.Empty).MinWidth(300).AutomationName("AI 接口地址")),
             Card(FluentIcons.Common.Symbol.Chat, "AI 密钥", "AI 接口密钥", PasswordBox(vm.AiAdKey, t => vm.AiAdKey = t ?? string.Empty).MinWidth(280).AutomationName("AI 密钥")),
-            Card(FluentIcons.Common.Symbol.Chat, "AI 模型", "模型 ID", TextBox(vm.AiAdModel, t => vm.AiAdModel = t ?? string.Empty).MinWidth(220).AutomationName("AI 模型")),
+            Card(FluentIcons.Common.Symbol.Chat, "AI 模型",
+                string.IsNullOrWhiteSpace(vm.AiModelDetectStatusText)
+                    ? "模型 ID；可点「获取模型」从接口 /models 拉取可用列表"
+                    : vm.AiModelDetectStatusText,
+                VStack(6,
+                    HStack(8,
+                        TextBox(vm.AiAdModel, t => vm.AiAdModel = t ?? string.Empty).MinWidth(200).AutomationName("AI 模型"),
+                        Button("获取模型", () => vm.DetectAiModelsCommand.Execute(null))),
+                    ComboBox(vm.AiModelOptions.ToArray(), vm.AiModelPickedIndex, i => vm.AiModelPickedIndex = i)
+                        .MinWidth(240)
+                        .AutomationName("可用模型")
+                        .IsVisible(vm.AiModelOptions.Count > 0))),
             Card(FluentIcons.Common.Symbol.Chat, "识别提示词", "识别广告用的提示词", TextBox(vm.AiAdPrompt, t => vm.AiAdPrompt = t ?? string.Empty).MinWidth(280).AutomationName("识别提示词")),
             Toggle(FluentIcons.Common.Symbol.Chat, "音频分析", "用音频转写识别口播广告", vm.AudioAdEnabled, v => vm.AudioAdEnabled = v),
             Card(FluentIcons.Common.Symbol.Chat, "阿里云密钥", "DashScope API Key", PasswordBox(vm.DashScopeKey, t => vm.DashScopeKey = t ?? string.Empty).MinWidth(280).AutomationName("阿里云密钥")),
