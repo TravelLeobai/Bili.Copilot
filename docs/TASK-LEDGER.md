@@ -2028,3 +2028,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
   - 搜索页监听主窗口 `Activated`、`AppWindow.Changed` 与 `RootGrid.LayoutUpdated`，激活/尺寸/位置/布局变化后排队重新执行 bounds + region 同步（180ms 后再补一次）。
   - `TransformToVisual` 在过渡帧偶发返回 `(0,0)` 时沿用上次有效原点；bounds 按 `XamlRoot.Size` 裁剪，避免把子窗口摆到全窗压住导航栏。
 - 验证：Debug 0 错误；Debug 2.3.68.5 连续 resize（900~1400 宽）/最大化/还原/minimize-restore/点击搜索框后，mpv rect 始终在搜索页内容区内；Release `dist\80786c316d6b` → MSIX 2.3.68.6 启动正常，max/restore 后截图布局正常，日志确认 VSR `VO: [gpu] 2484x2148`。未复现原始概率触发，按上述三条窗口重建/坐标竞争路径加固。
+
+### 搜索页背景管理移入设置-主题与背景（2026-12-22 23:05，2.3.68.8，HEAD 453e613）
+
+- 需求：搜索页右下角背景设置弹窗被背景 mpv 子窗口遮挡；删掉该按钮，把背景管理做成「设置 → 主题与背景」里的设置项，布局参考横排预览卡 + 底部三按钮 + 右侧获取装扮。
+- 实现：删除 SearchHomePage 的 BackgroundButton 与 Flyout 及旧导入/列表方法；新增 `Reactor/SearchBackgroundSettingsSection.cs`：
+  - 横排背景预览卡（168px）：透明项 + 已保存主题/图片/视频；当前项 Accent 描边 + AutomationName 标注「当前背景」；点卡片即切换 CurrentId；右上角 ✕ 删除。
+  - 底部「导入主题 / 导入图片 / 导入视频」+ 右侧「获取装扮」；导入/删除后刷新列表并给出状态文案；卡片按 entry.Id 设 Key 防止重排串图。
+  - 接入 `SettingsCards.ThemePage`，设置搜索可匹配「搜索页背景」；主题分类副标题同步更新。
+- 验证：Debug 0 错误；Debug 2.3.68.7 截图确认四张预览卡/三按钮/获取装扮布局；点击透明卡当前标记切换，再点回「创作之翼个性主题」恢复；搜索页 UIA 搜索「背景设置」0 命中，返回后 VSR 日志 `VO: [gpu] 2484x2148`。Release `dist\453e613b1ac5` → MSIX 2.3.68.8 启动正常，主题与背景页识别「搜索页背景」，搜索页无背景设置按钮。
