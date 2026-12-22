@@ -621,12 +621,13 @@ internal static class SettingsCards
     public static Element AdSkipPage(SettingsPageViewModel vm)
         => CardStack(
             Toggle(FluentIcons.Common.Symbol.History, "自动跳过", "自动跳过赞助、片头、片尾等片段（数据来自 SponsorBlock）", vm.IsSponsorBlockEnabled, v => vm.IsSponsorBlockEnabled = v),
-            Card(FluentIcons.Common.Symbol.Server, "片段数据服务器", "多节点自动故障切换：健康 HTTPS 节点优先，异常节点按指数退避",
+            Card(FluentIcons.Common.Symbol.Server, "片段数据服务器",
+                string.IsNullOrWhiteSpace(vm.SponsorServerFeedbackText)
+                    ? "从上游节点清单抓取并选择服务器；未选择时自动按健康度与延迟故障切换"
+                    : vm.SponsorServerFeedbackText,
                 HStack(8,
-                    ComboBox(["自动（官方多节点 + 故障切换）", "赞助官方 sponsor.ajay.app", "B站镜像 bsbsb.top", "自定义"], vm.SponsorServerIndex, i => vm.SponsorServerIndex = i).MinWidth(240),
-                    TextBox(vm.SponsorServerCustom, t => vm.SponsorServerCustom = t ?? string.Empty).MinWidth(200).AutomationName("自定义片段数据服务器"),
-                    Button("应用", () => vm.ApplyCustomSponsorServerCommand.Execute(null)),
-                    Button("重置", () => vm.ResetCustomSponsorServerCommand.Execute(null)))),
+                    ComboBox(vm.SponsorServerOptions, vm.SponsorServerIndex, i => vm.SponsorServerIndex = i).MinWidth(210).AutomationName("片段数据服务器"),
+                    Button("刷新服务器", () => vm.RefreshSponsorServerListCommand.Execute(null)))),
             Toggle(FluentIcons.Common.Symbol.History, "允许只读回退官方 HTTP 镜像", "当全部官方 HTTPS 节点都不可用时，允许只读回退到官方明文镜像", vm.AllowHttpMirrorFallback, v => vm.AllowHttpMirrorFallback = v),
             Card(FluentIcons.Common.Symbol.History, "节点清单与测速", "从 BilibiliSponsorBlock/server_ 拉取节点清单并测速",
                 HStack(8,

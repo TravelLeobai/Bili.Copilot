@@ -13,6 +13,9 @@ namespace BiliCopilot.UI.ViewModels.View;
 /// </summary>
 public sealed partial class SettingsPageViewModel
 {
+    private string[] _sponsorServerUrls = [string.Empty];
+    private bool _isRebuildingSponsorServerOptions;
+
     /// <summary>
     /// 是否允许只读回退官方明文 HTTP 镜像（默认关）.
     /// </summary>
@@ -52,45 +55,79 @@ public sealed partial class SettingsPageViewModel
         // 现在按存下来的地址反推下标，并把只读 HTTP 回退开关一起读回来.
         AllowHttpMirrorFallback = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockAllowHttpMirror, false);
         var saved = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockServer, string.Empty);
-        SponsorServerCustom = SponsorServerRegistry.TryNormalizeServerAddress(saved, out var normalized, out _)
-            && normalized is not null
-            ? normalized.AbsoluteUri.TrimEnd('/')
-            : string.Empty;
-        SponsorServerIndex = ResolveSponsorServerIndex(SponsorServerCustom);
+        SponsorServerCustom = NormalizeSponsorServerAddress(saved);
+        RebuildSponsorServerOptions();
         RefreshSponsorServerStatus();
     }
 
-    private static int ResolveSponsorServerIndex(string server)
-        => (server ?? string.Empty).TrimEnd('/') switch
+    private static string NormalizeSponsorServerAddress(string? raw)
+        => SponsorServerRegistry.TryNormalizeServerAddress(raw, out var normalized, out _) && normalized is not null
+            ? normalized.AbsoluteUri.TrimEnd('/')
+            : string.Empty;
+
+    private static string GetSponsorServerDisplay(Uri address)
+        => address.IsAbsoluteUri ? address.Authority : address.OriginalString.TrimEnd('/');
+
+    /// <summary>
+    /// 用上游节点清单刷新下拉选项：第一项固定为自动，其余取自注册表当前快照；
+    /// 当前已保存但不在新清单里的地址保留为额外一项，避免清单变动后选中项丢失.
+    /// </summary>
+    private void RebuildSponsorServerOptions()
+    {
+        var labels = new List<string> { "自动（多节点故障切换）" };
+        var urls = new List<string> { string.Empty };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in SponsorServerRegistry.Shared.CurrentSnapshot.Nodes)
         {
-            "" => 0,
-            "https://sponsor.ajay.app" => 1,
-            "https://bsbsb.top" or "https://bsbsb.top/api" => 2,
-            _ => 3,
-        };
+            var url = node.Address.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+            if (string.IsNullOrEmpty(url) || !seen.Add(url))
+            {
+                continue;
+            }
+
+            labels.Add(GetSponsorServerDisplay(node.Address));
+            urls.Add(url);
+        }
+
+        var current = NormalizeSponsorServerAddress(SponsorServerCustom);
+        if (current.Length > 0 && seen.Add(current))
+        {
+            labels.Add(Uri.TryCreate(current, UriKind.Absolute, out var currentUri) ? GetSponsorServerDisplay(currentUri) : current);
+            urls.Add(current);
+        }
+
+        _sponsorServerUrls = [.. urls];
+        _isRebuildingSponsorServerOptions = true;
+        try
+        {
+            SponsorServerOptions = [.. labels];
+            var index = current.Length == 0
+                ? 0
+                : urls.FindIndex(u => string.Equals(u, current, StringComparison.OrdinalIgnoreCase));
+            SponsorServerIndex = index >= 0 ? index : 0;
+        }
+        finally
+        {
+            _isRebuildingSponsorServerOptions = false;
+        }
+    }
 
     partial void OnSponsorServerIndexChanged(int value)
     {
-        var server = value switch
+        if (_isRebuildingSponsorServerOptions)
         {
-            // 0 = 「自动」：把自定义项清空，让注册表按官方多节点 + 健康/冷却自己排.
-            0 => string.Empty,
-            1 => "https://sponsor.ajay.app",
-            2 => "https://bsbsb.top",
-            _ => SponsorServerCustom,
-        };
+            return;
+        }
 
+        var server = value >= 0 && value < _sponsorServerUrls.Length
+            ? _sponsorServerUrls[value] ?? string.Empty
+            : string.Empty;
+        SponsorServerCustom = server;
         SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockServer, server);
         RefreshSponsorServerStatus();
-    }
-
-    partial void OnSponsorServerCustomChanged(string value)
-    {
-        if (SponsorServerIndex == 3)
-        {
-            SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockServer, value);
-            RefreshSponsorServerStatus();
-        }
+        SponsorServerFeedbackText = value <= 0 || string.IsNullOrEmpty(server)
+            ? "已切换为自动：按健康度与延迟在官方节点间故障切换。"
+            : $"已选择节点：{SponsorServerOptions.ElementAtOrDefault(value)}（写入仍走 HTTPS）。";
     }
 
     partial void OnAllowHttpMirrorFallbackChanged(bool value)
@@ -100,44 +137,6 @@ public sealed partial class SettingsPageViewModel
         SponsorServerFeedbackText = value
             ? "已允许只读回退到官方明文镜像；写入（提交/投票）仍只走 HTTPS。"
             : "已关闭明文镜像回退，只读请求也只走 HTTPS 节点。";
-    }
-
-    /// <summary>
-    /// 校验并应用自定义服务器地址（留空 = 恢复官方自动）.
-    /// </summary>
-    [RelayCommand]
-    private void ApplyCustomSponsorServer()
-    {
-        if (!SponsorServerRegistry.TryNormalizeServerAddress(SponsorServerCustom, out var normalized, out var isHttps))
-        {
-            SponsorServerFeedbackText = "地址格式无效：请填完整的 http:// 或 https:// 服务器地址（不能带账号信息、查询参数或片段），或留空恢复默认。";
-            return;
-        }
-
-        var persisted = normalized?.AbsoluteUri.TrimEnd('/') ?? string.Empty;
-        SponsorServerCustom = persisted;
-        SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockServer, normalized?.AbsoluteUri ?? string.Empty);
-        SponsorServerIndex = ResolveSponsorServerIndex(persisted);
-        RefreshSponsorServerStatus();
-
-        SponsorServerFeedbackText = normalized is null
-            ? "已恢复自动使用官方节点。"
-            : isHttps
-                ? "已切换到自定义 HTTPS 服务器。"
-                : "已切换到自定义明文 HTTP 服务器：只读可用，写入仍会自动改走官方 HTTPS 节点。";
-    }
-
-    /// <summary>
-    /// 恢复官方自动节点.
-    /// </summary>
-    [RelayCommand]
-    private void ResetCustomSponsorServer()
-    {
-        SponsorServerCustom = string.Empty;
-        SponsorServerIndex = 0;
-        SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockServer, string.Empty);
-        RefreshSponsorServerStatus();
-        SponsorServerFeedbackText = "已恢复自动使用官方节点。";
     }
 
     /// <summary>
@@ -157,6 +156,7 @@ public sealed partial class SettingsPageViewModel
         try
         {
             var result = await SponsorServerRegistry.RefreshSharedManuallyAsync(CancellationToken.None);
+            RebuildSponsorServerOptions();
             RefreshSponsorServerStatus();
             SponsorServerFeedbackText = result.Reason switch
             {

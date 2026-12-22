@@ -262,6 +262,10 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial int SponsorServerIndex { get; set; }
 
+    /// <summary>片段数据服务器下拉列表（第一项为自动，其余来自上游节点清单）.</summary>
+    [ObservableProperty]
+    public partial string[] SponsorServerOptions { get; set; } = [];
+
     [ObservableProperty]
     public partial string SponsorServerCustom { get; set; }
 
