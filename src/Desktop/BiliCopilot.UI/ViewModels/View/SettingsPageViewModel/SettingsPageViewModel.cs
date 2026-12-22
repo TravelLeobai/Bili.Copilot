@@ -1353,6 +1353,19 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     partial void OnAiAutoSaveChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiAutoSave, value);
 
+    private void SetAiStatus(string text, bool isError = false, string? logDetail = null)
+    {
+        if (isError)
+        {
+            var detail = string.IsNullOrWhiteSpace(logDetail) ? text : logDetail;
+            this.Get<ILogger<SettingsPageViewModel>>().LogWarning("空降助手 AI 状态：{Detail}", detail);
+            text = $"{text}\n[日志 {DateTime.Now:HH:mm:ss}] {detail}";
+        }
+
+        AiTestStatusText = text;
+        AdSkipStatusText = text;
+    }
+
     [RelayCommand]
     private async Task SaveAiSettingsAsync()
     {
@@ -1362,45 +1375,48 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         SettingsToolkit.WriteLocalSetting(SettingNames.AiAdPrompt, AiAdPrompt ?? string.Empty);
         SettingsToolkit.WriteLocalSetting(SettingNames.DashScopeKey, DashScopeKey ?? string.Empty);
         SettingsToolkit.WriteLocalSetting(SettingNames.DashScopeModel, DashScopeModel ?? string.Empty);
-        AiTestStatusText = $"已保存（{DateTime.Now:HH:mm:ss}）";
+        var savedText = $"已保存（{DateTime.Now:HH:mm:ss}）";
 
         // 音频分析用的是另一套配置（阿里云 Key + 转写模型），漏填要到播放时才暴露，
         // 所以保存时顺手核一遍.
         var (ok, message) = await AiEndpointTester.TestAudioAnalysisAsync(DashScopeKey, DashScopeModel);
-        AiTestStatusText += ok
+        savedText += ok
             ? $" · 音频分析可用：{message}"
             : $" · 音频分析不可用：{message}";
-        if (!ok)
-        {
-            AdSkipStatusText = AiTestStatusText;
-        }
+        SetAiStatus(savedText, !ok, ok ? null : $"音频分析测试失败：{message}");
     }
 
     [RelayCommand]
     private async Task TestAudioAnalysisAsync()
     {
-        AiTestStatusText = "正在测试音频分析…";
+        SetAiStatus("正在测试音频分析…");
         var (ok, message) = await AiEndpointTester.TestAudioAnalysisAsync(DashScopeKey, DashScopeModel);
-        AiTestStatusText = (ok ? "音频分析可用：" : "音频分析有问题：") + message;
-        AdSkipStatusText = AiTestStatusText;
+        SetAiStatus(
+            (ok ? "音频分析可用：" : "音频分析有问题：") + message,
+            !ok,
+            ok ? null : $"音频分析测试失败：{message}");
     }
 
     [RelayCommand]
     private async Task TestAiApiAsync()
     {
-        AiTestStatusText = "正在测试接口…";
+        SetAiStatus("正在测试接口…");
         var (ok, message) = await AiEndpointTester.TestApiAsync(AiAdEndpoint, AiAdKey);
-        AiTestStatusText = (ok ? "接口正常：" : "接口有问题：") + message;
-        AdSkipStatusText = AiTestStatusText;
+        SetAiStatus(
+            (ok ? "接口正常：" : "接口有问题：") + message,
+            !ok,
+            ok ? null : $"AI 接口测试失败：{message}");
     }
 
     [RelayCommand]
     private async Task TestAiModelAsync()
     {
-        AiTestStatusText = "正在测试模型…";
+        SetAiStatus("正在测试模型…");
         var (ok, message) = await AiEndpointTester.TestModelAsync(AiAdEndpoint, AiAdKey, AiAdModel);
-        AiTestStatusText = (ok ? "模型正常：" : "模型有问题：") + message;
-        AdSkipStatusText = AiTestStatusText;
+        SetAiStatus(
+            (ok ? "模型正常：" : "模型有问题：") + message,
+            !ok,
+            ok ? null : $"AI 模型测试失败：{message}");
     }
 
     [RelayCommand]
@@ -1413,6 +1429,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         if (!ok)
         {
             AiModelDetectStatusText = message;
+            SetAiStatus($"获取模型失败：{message}", true, $"获取可用模型失败：{message}");
             return;
         }
 
@@ -1424,6 +1441,14 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         AiModelDetectStatusText = models.Count > 0
             ? $"{message}，在下面挑一个，或继续手填"
             : message;
+        if (models.Count > 0)
+        {
+            SetAiStatus($"获取模型：{message}");
+        }
+        else
+        {
+            SetAiStatus($"获取模型：{message}", true, $"获取可用模型返回空列表：{message}");
+        }
 
         // 已经填着的模型如果就在列表里，顺手选中，免得用户以为没查出来.
         if (models.Count > 0 && !string.IsNullOrWhiteSpace(AiAdModel))

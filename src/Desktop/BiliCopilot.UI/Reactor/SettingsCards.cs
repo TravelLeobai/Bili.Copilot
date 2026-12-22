@@ -88,7 +88,7 @@ internal static class SettingsCards
                 VStack(
                         2,
                         TextBlock(title).FontSize(14).SemiBold(),
-                        TextBlock(description).FontSize(12).Opacity(0.72))
+                        TextBlock(description).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
                     .Grid(row: 0, column: 1)
                     .VAlign(VerticalAlignment.Center)
                     .Margin(0, 0, 12, 0),
@@ -619,7 +619,14 @@ internal static class SettingsCards
     }
 
     public static Element AdSkipPage(SettingsPageViewModel vm)
-        => CardStack(
+    {
+        var statusText = string.IsNullOrWhiteSpace(vm.AiTestStatusText)
+            ? string.IsNullOrWhiteSpace(vm.AdSkipStatusText)
+                ? "暂无状态：还没有在这里保存或测试过 AI 配置，所以状态栏目前为空。\n点上方「保存」或「测试 API / 测试模型 / 测试音频分析」后，结果会显示在这里；出错时日志也会写在这里。"
+                : vm.AdSkipStatusText
+            : vm.AiTestStatusText;
+
+        return CardStack(
             Toggle(FluentIcons.Common.Symbol.History, "自动跳过", "自动跳过赞助、片头、片尾等片段（数据来自 SponsorBlock）", vm.IsSponsorBlockEnabled, v => vm.IsSponsorBlockEnabled = v),
             Card(FluentIcons.Common.Symbol.Server, "片段数据服务器",
                 string.IsNullOrWhiteSpace(vm.SponsorServerFeedbackText)
@@ -675,6 +682,6 @@ internal static class SettingsCards
                         Button("测试模型", () => vm.TestAiModelCommand.Execute(null)),
                         Button("测试音频分析", () => vm.TestAudioAnalysisCommand.Execute(null))))),
             Toggle(FluentIcons.Common.Symbol.Chat, "自动保存输入内容", "编辑这些 AI 设置时自动保存", vm.AiAutoSave, v => vm.AiAutoSave = v),
-            Card(FluentIcons.Common.Symbol.Chat, "配置状态", vm.AiTestStatusText ?? string.Empty, TextBlock(string.Empty)),
-            Card(FluentIcons.Common.Symbol.History, "状态", vm.AdSkipStatusText ?? string.Empty, TextBlock(string.Empty)));
+            Card(FluentIcons.Common.Symbol.History, "状态", statusText, TextBlock(string.Empty)));
+    }
 }
