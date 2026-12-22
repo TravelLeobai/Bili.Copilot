@@ -1854,3 +1854,13 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 说明：`ImageLightboxDialog` 仍保留给 EmoteTextBlock（评论正文内嵌图片）使用；评论附图原本就走 GalleryWindow。
 - 验证：Debug 0 错误；release `dist\3a511cc64bd8` → MSIX 2.3.25.0 注册启动，11:52:42 日志 `my_profile → rust（mid=177800289，avatar=...，signLen=25，level=6）`。
 - 未真机点开动态九宫格截图复测（需人工点击验证 GalleryWindow 弹出）。
+
+
+### 界面字体 opsz：Named Text 实例归一到基础可变字族（2026-12-22 13:01，2.3.29.0，HEAD 7cd1258）
+
+- 需求：在已有 opsz 基础上微调——英文小写字母的 opsz 略低于 Text 档，不要直接落到 Micro/Small 档位。
+- 根因：所选界面拉丁字体 `Helvetica Now Var Text` 被 `OpticalSizeFont.ResolveBaseFamily` 原样保留——DirectWrite 的命名实例族也报出整条可变 opsz 轴（4–30），而先查自身命中的是「Text」实例族，字体被锁死在 opsz=12（Text）；且用户字体装在 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`，DirectWrite `GetSystemFontCollection` 查不到，后缀拆分后的基础字族查询也失败。
+- 修改：`OpticalSizeFont.ResolveOpticalBaseUncached` 先拆 `Display/Text/Micro/Small` 后缀再查自身；新增每用户字体兜底 `IsPerUserOpticalFamily`（HKCU Fonts 注册表 → 字体文件 fvar，按 OpenType 大端读取并确认存在 opsz 轴，避免误拆普通静态 `xxx Text` 字体）。
+- 结果：启动日志 `界面字体：Helvetica Now Var, vivo Sans SC VF`（此前一直是 `Helvetica Now Var Text, vivo Sans SC VF`）；WinUI XAML 自动光学尺寸按字号生效（14 DIP≈10.5pt、12 DIP≈9pt，低于 Text 12 且远离 Micro 4；16 DIP 才到 Text 12）。
+- 验证：Debug 0 错误；release `dist\7cd125825924` → MSIX 2.3.29.0 注册启动，13:01:37 日志归一化 + `my_profile → rust` 正常。
+- 备注：调试期间用 tools\run-app.ps1 -NoBuild 触发其「版本更低→卸载重装」分支，清过一次 Dev 包 LocalState（旧设置/登录态）；当前已重新登录并重设字体。
