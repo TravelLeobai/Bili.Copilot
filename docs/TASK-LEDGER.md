@@ -2001,3 +2001,15 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
   - `PlayerViewModel.Commands` 字幕默认/兜底字体改为自定义拉丁字族，列表找不到时取首个已安装字体。
   - 保留 `UiFontService.DefaultLatinFamily/DefaultChineseFamily` 作为默认/兜底常量，`SymbolThemeFontFamily` 图标字体不动。
 - 验证：Debug 0 错误；release `dist\069ad450c5ad` → MSIX 2.3.66.0 注册启动正常，日志确认界面字体仍为 Helvetica Now Var, vivo Sans SC VF。注：图标字体（SymbolIcon/FluentIcons）不参与自定义文本字体替换。
+
+### 搜索页视频背景与装扮视频背景默认走 mpv VSR（2026-12-22 21:56，2.3.68.2，HEAD 37d29a3）
+
+- 需求：搜索页的动态背景与 B 站装扮带来的视频背景默认走 VSR 超分。
+- 实现：新增 `Services/BackgroundVsrPlayer.cs`，用独立 `MpvClient` 播放背景视频并默认挂 `@NVvsr`（scale=2）；搜索页优先启动它，失败/无 NVIDIA 卡时保留 `MediaPlayerElement` 兜底。
+  - 背景 mpv 固定 `vo=gpu` 且 `gpu-api=d3d11`、`hwdec=d3d11va`、`panscan=1.0`；实测 `gpu-next` 下 `d3d11vpp` 放大输出整块黑屏，`vo=gpu` 正常且日志出现 `VO: [gpu] 2484x2148 d3d11[nv12]`。
+  - 临时 mpv.conf 写 `loop-file=inf`、`audio=no`、`mute=yes`；背景关闭音频，避免静音 audio 时钟让播放停在 0.04 秒。
+  - mpv 子窗口按搜索页内容区定位，用窗口 region 挖掉搜索框/设置按钮让 XAML 交互；静态图在 VSR 生效时收起，洞内用深色底衬保证外观一致。
+  - `MainFrame` 切页只切 Visibility 不卸载页面：监听 SearchHomePage Visibility，隐藏时停掉背景 mpv，显示时重新应用背景；窗口缩放时用 DispatcherQueue Low 延后同步子窗口位置与 hole。
+  - 背景视频在约 6 秒后循环播放；日志确认 `ReachedFileEnd` 之外 `loop-file=inf` 生效（帧在 5 秒间隔哈希不同）。
+- 验证：Debug 0 错误；Debug 2.3.68.1 截图确认搜索页背景视频动态、搜索框/设置按钮可点击、动画复播；反复切到动态页 mpv 停止、切回重启；窗口 resize 后 hole 对齐。Release `dist\37d29a340ff2` → MSIX 2.3.68.2 注册启动正常；日志 `背景超分：已启动 mpv 背景播放并挂上 @NVvsr` 与 `VO: [gpu] 2484x2148 d3d11[nv12]`，两张隔 4 秒截图哈希不同。
+- 已知：无 NVIDIA 显卡或 mpv 启动失败时回退到原 MediaPlayerElement；背景 VSR 档位固定为 2.0，不读取播放器 NvidiaVsrScale 设置；搜索框/设置按钮区域以深色底衬替代视频透出。
