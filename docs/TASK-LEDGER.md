@@ -2013,3 +2013,9 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
   - 背景视频在约 6 秒后循环播放；日志确认 `ReachedFileEnd` 之外 `loop-file=inf` 生效（帧在 5 秒间隔哈希不同）。
 - 验证：Debug 0 错误；Debug 2.3.68.1 截图确认搜索页背景视频动态、搜索框/设置按钮可点击、动画复播；反复切到动态页 mpv 停止、切回重启；窗口 resize 后 hole 对齐。Release `dist\37d29a340ff2` → MSIX 2.3.68.2 注册启动正常；日志 `背景超分：已启动 mpv 背景播放并挂上 @NVvsr` 与 `VO: [gpu] 2484x2148 d3d11[nv12]`，两张隔 4 秒截图哈希不同。
 - 已知：无 NVIDIA 显卡或 mpv 启动失败时回退到原 MediaPlayerElement；背景 VSR 档位固定为 2.0，不读取播放器 NvidiaVsrScale 设置；搜索框/设置按钮区域以深色底衬替代视频透出。
+
+### 关于页项目主页/反馈问题卡片窄窗口等高（2026-12-22 22:12，2.3.68.4，HEAD e82b3d1）
+
+- 问题：窄窗口下「项目主页」说明换两行、「反馈问题」只占一行，两张卡片高度不一致。
+- 修复：`SettingsCards.BuildAboutLinkCard` 给按钮加 `.VAlign(VerticalAlignment.Stretch)`，同一 Grid 行内两张卡片随最高内容一起撑满，等高对齐。
+- 验证：Debug 2.3.68.3 在 1351px 宽截图确认两卡上下沿对齐；Release `dist\e82b3d1efd15` → MSIX 2.3.68.4 注册启动正常，1000px 宽窗口打开设置 > 关于，两卡等高。
