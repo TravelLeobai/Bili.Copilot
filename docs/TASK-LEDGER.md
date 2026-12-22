@@ -2053,3 +2053,16 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 分类结果（设置项数量）：界面与页面 8；窗口与导航 11（导航栏/滚动/关闭行为）；截图与下载 9；缓存与维护 5（图像缓存/日志/失效收藏恢复）；通知 9；播放控制与音频 9；播放行为 10；解码与渲染 7；播放代理与解锁 12（播放代理/画质解锁）；CDN 加速 9；媒体预取 10；空降助手 9；弹幕空降 5；AI 广告识别 11；云端广告与兴趣 4；关于（信息页）。
 - 代码拆分：新增 AudioPage、DecodeRenderPage、MpvCachePage、ProxyServerPage、CdnPage、PrefetchPage、SponsorBlockPage、DanmakuJumpPage、AdCloudInterestPage、AiAdPage；PlayerBehaviorPage/QualityUnlockPage 收窄；SettingsShell 更新为 16 个分类及分组。
 - 验证：Debug 0 错误；Debug 2.3.68.11 首页概览确认新分类名称与卡片摘要，解码与渲染页显示 7 项；Release `dist\7d3288e793d2` → MSIX 2.3.68.12 启动正常，UIA 确认旧「MPV 进阶」已移除、媒体预取页含「启用主动预取/预取统计」。
+
+### 用户空间视频热度/时间排序 + 点赞/投币列表扩展分页（2026-12-23 01:12，2.3.68.14，HEAD b65bee2）
+
+- 需求：用户空间视频页右上角加「按热度/按时间」排序，默认时间（原逻辑）；扩展「我的收藏 → 点赞的视频/投币的视频」覆盖范围。
+- 研究：biliuwp-lite 的 `UserDetailAPI.SubmitVideos` 用 `/x/space/wbi/arc/search`，`SubmitVideoOrder` 为 `pubdate/click/stow`，默认 `pubdate`；`UserSubmitVideoViewModel` 用 `order=click` 实现热度。第三方客户端的点赞/投币全量列表则走 APP `/x/v2/space/likearc`、`/x/v2/space/coinarc`（如 LiLite `CreatorLibrary.swift`），带 `pn/ps/vmid` 并解析 `data.item/count`；web `/x/space/like/video` 的 `pn` 无效，只返回最近 20 条。
+- 实现：
+  - 新增 `UserVideoSortMode` 与 `UserSpaceVideoSortService`：热度走 WBI 签名 `/x/space/wbi/arc/search?order=click`，每页 30 条，映射为 `MomentInformation`；时间分支继续走原 `GetUserVideoMomentsAsync`（DynVideoPersonal）。
+  - `UserMomentDetailViewModel` 支持排序切换/刷新并重置分页；`UserSpacePageViewModel` 暴露 `IsVideoSortVisible/IsTimeSortSelected/IsHotSortSelected` 与 `ChangeVideoSortAsync`；`UserSpacePageHeader` 右上角加入两个互斥 ToggleButton，只显示在「视频」分段且非搜索态。
+  - `LikedCoinVideoService` 改用 APP `likearc/coinarc` 分页（`data.item/count/has_next`），返回 `NextPageNumber`，web 接口仅作失败兜底；APP 列表中的 `is_pgc` 项跳过，避免非 aid 内容点开失败。
+- 验证：
+  - Debug `2.3.68.13` 0 错误；用户空间视频页 UIA 找到「按时间/按热度」按钮，默认按时间；点热度后列表切换为播放量排序（日志 `空间视频热度排序：mid=177800289 第 1 页 → 30 条（total=89，more=true）`），再点时间恢复原动态列表。
+  - 点赞列表 UIA 进入「点赞过的视频」，日志 `点赞 第 1 页 → 20 条（total=600，hasNext=true）`；滚到底自动加载第 2 页 `第 2 页 → 20 条（total=600，hasNext=true）`，截图确认卡片内容更新。
+  - Release `dist\b65bee250c2e` → MSIX `2.3.68.14` 注册启动正常；release 用户空间看到排序按钮且热度日志正常。投币列表当前账号 APP 返回 `total=0`（隐私/为空），未获得实际投币分页样本；分页实现与点赞共用。
