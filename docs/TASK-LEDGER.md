@@ -1912,3 +1912,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 现象：设置 → 空降助手 →「AI 设置」右侧四个按钮（保存 / 测试 API / 测试模型 / 测试音频分析）一行排不下，首按钮被截掉。
 - 修改：`SettingsCards.cs` 的 AI 设置卡片改为 `VStack(6, HStack(8, 保存, 测试 API), HStack(8, 测试模型, 测试音频分析))` 两行排列。
 - 验证：Debug 0 错误；真机截图确认两行四个按钮均完整显示；release `dist\fb34cbb1537d` → MSIX 2.3.50.0 注册启动正常。
+
+
+### 空降助手配置状态与状态合并（2026-12-22 16:26，2.3.52.0，HEAD a25bded）
+
+- 需求：合并「配置状态」「状态」两张卡，空状态给出缺省说明，并把错误日志写到状态里。
+- 实现：`SettingsCards.AdSkipPage` 只保留一张「状态」卡，按 `AiTestStatusText` → `AdSkipStatusText` → 缺省说明（为什么目前为空、点哪些按钮会出结果）回退；Card 描述文本加 `TextWrapping.Wrap` 支持多行；`SettingsPageViewModel` 新增 `SetAiStatus`，AI 保存/测试接口/测试模型/测试音频分析/获取模型失败时在状态正文末尾追加 `[日志 HH:mm:ss] ...` 并同时写 Serilog Warning。
+- 验证：Debug 0 错误；真机确认只剩一张状态卡，缺省文案换行完整显示；点击「测试 API」（接口为空）状态卡显示「接口有问题：接口地址还没填」+ `[日志 16:11:41] AI 接口测试失败：接口地址还没填`。release `dist\a25bded380fc` → MSIX 2.3.52.0 启动正常。
