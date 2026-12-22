@@ -11,7 +11,7 @@
     mc:Ignorable="d">
 
     <!--  搜索首页：背景来自用户导入的主题包/图片，前景只有一个复用来的 AppSearchBox.  -->
-    <Grid x:Name="RootGrid" Background="Transparent">
+    <Grid x:Name="RootGrid" Background="Transparent" SizeChanged="OnRootGridSizeChanged">
 
         <!--  静态背景  -->
         <Image
@@ -29,6 +29,7 @@
         <Border x:Name="Scrim" Background="#40000000" />
 
         <components:AppSearchBox
+            x:Name="SearchBox"
             Width="560"
             Margin="0,-110,0,0"
             HorizontalAlignment="Center"

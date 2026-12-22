@@ -279,6 +279,12 @@ internal static partial class MpvSurfaceService
     /// 一个可见的都没有时再退回最后一个匹配项，并把「同时存在多个」这件事记进日志，便于真机复核。
     /// </para>
     /// </summary>
+    /// <summary>
+    /// 给搜索页背景宿主用：找当前窗口里的 mpv 画面子窗口.
+    /// </summary>
+    internal static IntPtr FindMpvSurface(IntPtr parent)
+        => parent == IntPtr.Zero ? IntPtr.Zero : FindChildByClass(parent, "mpv");
+
     private static IntPtr FindChildByClass(IntPtr parent, string className)
     {
         var search = new ChildSearch(className, null);

@@ -19,7 +19,11 @@ namespace BiliCopilot.UI.Pages;
 public sealed partial class SearchHomePage : SearchHomePageBase
 {
     private MediaPlayer? _player;
+    private BackgroundVsrPlayer? _backgroundVsr;
+    private int _backgroundGeneration;
     private bool _isBusy;
+    private bool _vsrBoundsFailureLogged;
+    private bool _isPageLoaded;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SearchHomePage"/> class.
@@ -40,10 +44,33 @@ public sealed partial class SearchHomePage : SearchHomePageBase
 
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
+        SearchBox.SizeChanged += OnSearchBoxSizeChanged;
+        RegisterPropertyChangedCallback(VisibilityProperty, OnPageVisibilityChanged);
+    }
+
+    private void OnPageVisibilityChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        if (!_isPageLoaded)
+        {
+            return;
+        }
+
+        // MainFrame 切页只切 Visibility，不卸载页面；背景 mpv 子窗口不会自己消失，
+        // 必须在页面被隐藏时主动停掉，否则会盖到别的页面上.
+        if (Visibility == Visibility.Visible)
+        {
+            ApplyCurrentBackground();
+            DispatcherQueue.TryEnqueue(UpdateVsrBoundsAndRegion);
+        }
+        else
+        {
+            StopVideo();
+        }
     }
 
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        _isPageLoaded = true;
         // 顺手把没被任何记录引用的残留目录清掉（比如旧版本下的 ThemeCache）.
         BackgroundLibrary.CleanupOrphanCache();
         RefreshBackgroundList();
@@ -52,16 +79,153 @@ public sealed partial class SearchHomePage : SearchHomePageBase
 
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
+        _isPageLoaded = false;
         StopVideo();
+    }
+
+    private async void StartBackgroundVsr(string videoPath, int generation)
+    {
+        try
+        {
+            if (!GpuMonitor.Adapters.Any(p => p.Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            var window = this.Get<BiliCopilot.UI.ViewModels.Core.AppViewModel>()
+                .Windows
+                .OfType<BiliCopilot.UI.Forms.MainWindow>()
+                .FirstOrDefault();
+            if (window is null)
+            {
+                return;
+            }
+
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+            var player = new BackgroundVsrPlayer(hwnd, videoPath);
+            var started = await player.StartAsync();
+            if (!started)
+            {
+                return;
+            }
+
+            if (generation != _backgroundGeneration)
+            {
+                await player.DisposeAsync();
+                return;
+            }
+
+            _backgroundVsr = player;
+
+            // VSR 背景已经起来，停掉作为兜底的 MediaPlayerElement，避免两路解码同时跑.
+            _player?.Pause();
+            _player?.Dispose();
+            _player = null;
+            VideoBackground.SetMediaPlayer(null);
+            VideoBackground.Opacity = 0;
+
+            // 搜索框/设置按钮所在的窗口 region 洞会露出 XAML 底层；把静态图收起来，
+            // 用一层深色底衬着，避免洞里露出与视频不同帧的静态背景.
+            StaticBackground.Visibility = Visibility.Collapsed;
+            RootGrid.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                Microsoft.UI.ColorHelper.FromArgb(0x66, 0, 0, 0));
+
+            UpdateVsrBoundsAndRegion();
+            DispatcherQueue.TryEnqueue(UpdateVsrBoundsAndRegion);
+            await Task.Delay(120);
+            UpdateVsrBoundsAndRegion();
+            Serilog.Log.Information("背景超分：搜索页动态背景已切换为 mpv VSR（{Video}）", videoPath);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "背景超分：启动后台流程失败，保留 MediaPlayerElement");
+        }
     }
 
     private void StopVideo()
     {
+        _backgroundGeneration++;
+        var vsr = _backgroundVsr;
+        _backgroundVsr = null;
+        if (vsr is not null)
+        {
+            _ = vsr.DisposeAsync();
+        }
+
         _player?.Pause();
         _player?.Dispose();
         _player = null;
         VideoBackground.SetMediaPlayer(null);
         VideoBackground.Opacity = 0;
+        RootGrid.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    private void OnRootGridSizeChanged(object sender, SizeChangedEventArgs e)
+        => UpdateVsrBoundsAndRegion();
+
+    private void OnSearchBoxSizeChanged(object sender, SizeChangedEventArgs e)
+        => UpdateVsrBoundsAndRegion();
+
+    private void UpdateVsrBoundsAndRegion()
+    {
+        var vsr = _backgroundVsr;
+        if (vsr is null || !vsr.IsValid || XamlRoot is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var mainWindow = this.Get<BiliCopilot.UI.ViewModels.Core.AppViewModel>()
+                .Windows
+                .OfType<BiliCopilot.UI.Forms.MainWindow>()
+                .FirstOrDefault();
+            var rootVisual = mainWindow?.Content as UIElement;
+            var origin = new Windows.Foundation.Point();
+            if (rootVisual is not null && !ReferenceEquals(rootVisual, RootGrid))
+            {
+                origin = RootGrid.TransformToVisual(rootVisual).TransformPoint(new Windows.Foundation.Point());
+            }
+
+            var scale = XamlRoot.RasterizationScale;
+            var pageX = (int)Math.Round(origin.X * scale);
+            var pageY = (int)Math.Round(origin.Y * scale);
+            var pageW = Math.Max(1, (int)Math.Round(RootGrid.ActualWidth * scale));
+            var pageH = Math.Max(1, (int)Math.Round(RootGrid.ActualHeight * scale));
+            vsr.SetBounds(pageX, pageY, pageW, pageH);
+            var holes = new List<BackgroundHole>();
+            AddHole(SearchBox, 0, 8, scale, holes);
+            AddHole(BackgroundButton, 2, 20, scale, holes);
+            vsr.SetHoles(holes);
+        }
+        catch (Exception ex)
+        {
+            if (!_vsrBoundsFailureLogged)
+            {
+                _vsrBoundsFailureLogged = true;
+                Serilog.Log.Warning(ex, "背景超分：同步 mpv 子窗口位置/裁剪区域失败");
+            }
+        }
+    }
+
+    private void AddHole(
+        FrameworkElement element,
+        double paddingDip,
+        double radiusDip,
+        double scale,
+        List<BackgroundHole> holes)
+    {
+        if (element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var point = element.TransformToVisual(RootGrid).TransformPoint(new Windows.Foundation.Point());
+        var x = (int)Math.Round((point.X - paddingDip) * scale);
+        var y = (int)Math.Round((point.Y - paddingDip) * scale);
+        var width = (int)Math.Round((element.ActualWidth + (paddingDip * 2)) * scale);
+        var height = (int)Math.Round((element.ActualHeight + (paddingDip * 2)) * scale);
+        holes.Add(new BackgroundHole(x, y, width, height, (int)Math.Round(radiusDip * scale)));
     }
 
     /// <summary>
@@ -107,6 +271,7 @@ public sealed partial class SearchHomePage : SearchHomePageBase
                 VideoBackground.SetMediaPlayer(_player);
                 VideoBackground.Opacity = 1;
                 _player.Play();
+                StartBackgroundVsr(entry.VideoPath, _backgroundGeneration);
             }
             catch (Exception ex)
             {
