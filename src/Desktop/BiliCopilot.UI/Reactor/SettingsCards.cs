@@ -597,7 +597,7 @@ internal static class SettingsCards
                 .Grid(row: 0, column: 1));
 
         var acknowledgements = Grid(
-            columns: [GridSize.Star(), GridSize.Star()],
+            columns: [GridSize.Star(), GridSize.Star(), GridSize.Star()],
             rows: [GridSize.Auto],
             VStack(
                     0,
@@ -608,19 +608,23 @@ internal static class SettingsCards
                     BuildAboutAckItem("bili-kernel-rs", "GPL-3.0", "https://github.com/TravelLeobai/bili-kernel-rs"),
                     BuildAboutAckItem("Richasy bili-kernel", "GPL-3.0", "https://github.com/Richasy/bili-kernel"),
                     BuildAboutAckItem("Richasy.MpvKernel / WinUIKernel", "MIT"),
-                    BuildAboutAckItem("Richasy.AgentKernel", "MIT"),
-                    BuildAboutAckItem("Danmaku.Core / Legacy / Share", "MIT"),
-                    BuildAboutAckItem("Rodel.Mpv / Rodel.Danmaku", "MIT"),
-                    BuildAboutAckItem("H.NotifyIcon.WinUI", "MIT", "https://github.com/HavenDV/H.NotifyIcon"),
-                    BuildAboutAckItem("ComputeSharp.D2D1", "MIT", "https://github.com/Sergio0694/ComputeSharp"))
+                    BuildAboutAckItem("Richasy.AgentKernel", "MIT"))
                 .Grid(row: 0, column: 0)
                 .Margin(0, 0, 24, 0),
             VStack(
                     0,
+                    BuildAboutAckItem("Danmaku.Core / Legacy / Share", "MIT"),
+                    BuildAboutAckItem("Rodel.Mpv / Rodel.Danmaku", "MIT"),
+                    BuildAboutAckItem("H.NotifyIcon.WinUI", "MIT", "https://github.com/HavenDV/H.NotifyIcon"),
+                    BuildAboutAckItem("ComputeSharp.D2D1", "MIT", "https://github.com/Sergio0694/ComputeSharp"),
                     BuildAboutAckItem(".NET", "MIT", "https://github.com/dotnet/runtime"),
                     BuildAboutAckItem("Microsoft.UI.Reactor", "MIT", "https://github.com/microsoft/microsoft-ui-reactor"),
                     BuildAboutAckItem("Windows App SDK / WinUI", "MIT", "https://github.com/microsoft/WindowsAppSDK"),
-                    BuildAboutAckItem("Microsoft.Graphics.Win2D", "MIT", "https://github.com/microsoft/Win2D"),
+                    BuildAboutAckItem("Microsoft.Graphics.Win2D", "MIT", "https://github.com/microsoft/Win2D"))
+                .Grid(row: 0, column: 1)
+                .Margin(0, 0, 24, 0),
+            VStack(
+                    0,
                     BuildAboutAckItem("Microsoft.Windows.CsWin32", "MIT", "https://github.com/microsoft/CsWin32"),
                     BuildAboutAckItem("CommunityToolkit.WinUI", "MIT", "https://github.com/CommunityToolkit/Windows"),
                     BuildAboutAckItem("mpv / libmpv", "GPL-2.0-or-later", "https://github.com/mpv-player/mpv"),
@@ -629,7 +633,7 @@ internal static class SettingsCards
                     BuildAboutAckItem("Serilog", "Apache-2.0", "https://github.com/serilog/serilog"),
                     BuildAboutAckItem("SQLitePCLRaw", "Apache-2.0", "https://github.com/ericsink/SQLitePCL.raw"),
                     BuildAboutAckItem("Markdig / HtmlAgilityPack", "BSD-2-Clause / MIT", "https://github.com/xoofx/markdig"))
-                .Grid(row: 0, column: 1));
+                .Grid(row: 0, column: 2));
 
         var footer = VStack(
             12,
@@ -637,7 +641,6 @@ internal static class SettingsCards
                 .Background(Brush("DividerStrokeColorDefaultBrush")),
             HStack(
                     12,
-                    TextBlock("© Richasy · Rodel.Bili").FontSize(12).Opacity(0.72).VAlign(VerticalAlignment.Center),
                     HyperlinkButton("许可证", onClick: () => _ = OpenUriAsync("https://github.com/TravelLeobai/Bili.Copilot/blob/master/LICENSE"))),
             TextBlock("哔哩助理是独立的第三方客户端，与哔哩哔哩官方无隶属关系。").FontSize(12).Opacity(0.72));
 
@@ -684,19 +687,19 @@ internal static class SettingsCards
     private static Element BuildAboutAckItem(string name, string license, string? url = null)
     {
         Element nameElement = url is null
-            ? TextBlock(name).FontSize(14).VAlign(VerticalAlignment.Center)
+            ? TextBlock(name).FontSize(13).VAlign(VerticalAlignment.Center)
             : HyperlinkButton(name, onClick: () => _ = OpenUriAsync(url));
         var row = Grid(
             columns: [GridSize.Star(), GridSize.Auto],
             rows: [GridSize.Auto],
             nameElement.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
-            TextBlock(license).FontSize(12).Opacity(0.72).Grid(row: 0, column: 1).VAlign(VerticalAlignment.Center));
+            TextBlock(license).FontSize(11).Opacity(0.68).Grid(row: 0, column: 1).VAlign(VerticalAlignment.Center));
         return Grid(
                 columns: [GridSize.Star()],
                 rows: [GridSize.Auto, GridSize.Px(1)],
-                row.Grid(row: 0, column: 0).Margin(0, 0, 0, 10),
+                row.Grid(row: 0, column: 0).Margin(0, 0, 0, 6),
                 Rectangle().Fill(Brush("DividerStrokeColorDefaultBrush")).Grid(row: 1, column: 0))
-            .MinHeight(48);
+            .MinHeight(38);
     }
 
     private static void CopyText(string text)
