@@ -664,6 +664,7 @@ internal static class SettingsCards
                 () => _ = OpenUriAsync(url))
             .AutomationName(title)
             .HAlign(HorizontalAlignment.Stretch)
+            .VAlign(VerticalAlignment.Stretch)
             .HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .Background(Brush("CardBackgroundFillColorDefaultBrush"))
             .WithBorder(Brush("CardStrokeColorDefaultBrush"), 1)
