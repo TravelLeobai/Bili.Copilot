@@ -29,12 +29,45 @@ internal static class SettingsCards
     /// <summary>设置页搜索词（非空时 Card 只显示标题或描述包含该词的卡片）.</summary>
     internal static string? SearchFilter { get; set; }
 
+    [ThreadStatic]
+    private static List<string>? _titleCollector;
+
+    /// <summary>
+    /// 收集一个分类页里实际出现的设置项标题（用于首页分类卡片的副标题，
+    /// 直接跟随 Card 定义，避免另维护一份会过期的目录）.
+    /// </summary>
+    internal static string[] CollectPageTitles(Func<Element> pageBuilder)
+    {
+        var previous = _titleCollector;
+        var titles = new List<string>();
+        _titleCollector = titles;
+        try
+        {
+            _ = pageBuilder();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "设置：收集分类设置项标题失败");
+        }
+        finally
+        {
+            _titleCollector = previous;
+        }
+
+        return [.. titles];
+    }
+
     // 搜索时仅让匹配的卡片承担间距，隐藏项和空分类不占用垂直空间。
     private static Element CardStack(params Element[] cards)
         => VStack(SearchFilter is null ? 8 : 0, cards);
 
     private static Element Card(FluentIcons.Common.Symbol icon, string title, string description, Element control)
     {
+        if (_titleCollector is { } titles && !string.IsNullOrWhiteSpace(title) && !titles.Contains(title, StringComparer.Ordinal))
+        {
+            titles.Add(title);
+        }
+
         var filter = SearchFilter;
         if (filter is not null && !title.Contains(filter, StringComparison.OrdinalIgnoreCase)
             && !description.Contains(filter, StringComparison.OrdinalIgnoreCase))

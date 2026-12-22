@@ -29,6 +29,7 @@ public sealed class SettingsShell : Component
     private BreadcrumbBar? _breadcrumb;
     private int _crumbCount;
     private Action<int>? _crumbClicked;
+    private bool _summariesReady;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsShell"/> class.
@@ -205,11 +206,24 @@ public sealed class SettingsShell : Component
             .Margin(8, 0, 8, 0);
 
         var filter = query.Trim();
+
+        // 设置页 VM 首次初始化是异步的：集合字段就绪前 LayoutPage/PlayerControlPage 等会取不到值，
+        // 所以标题采集放在 Render 里；VM 属性变化会触发重渲染，直到所有分类都采到设置项为止.
+        if (!_summariesReady)
+        {
+            RefreshCategorySummaries();
+            _summariesReady = _categories.All(static category => category.Items.Length > 0);
+        }
+
         // 首页卡片同样按分类 Key 复用元素（hook 必须无条件调用，保持在 Render 里的固定顺序）.
         var overviewStates = _categories
             .Select((category, index) => new OverviewCardState(category, index, setSectionIndex))
             .ToList();
-        var overviewCards = this.UseMemoCellsByKey(overviewStates, static state => state.Category.Key, BuildOverviewCell, colorScheme);
+        var overviewCards = this.UseMemoCellsByKey(
+            overviewStates,
+            static state => state.Category.Key + "|" + BuildCategorySummary(state.Category),
+            BuildOverviewCell,
+            colorScheme);
         Element content;
         if (filter.Length > 0)
         {
@@ -304,9 +318,37 @@ public sealed class SettingsShell : Component
             .WithKey("nav-" + state.Entry.Key);
 
     private static Element BuildOverviewCell(OverviewCardState state, int _)
-        => BuildCard(state.Category.Title, $"{state.Category.Leaves.Length} 组设置", state.Category.Icon,
+        => BuildCard(state.Category.Title, BuildCategorySummary(state.Category), state.Category.Icon,
                 () => state.SetSectionIndex(state.Index))
             .WithKey(state.Category.Key);
+
+    private void RefreshCategorySummaries()
+    {
+        foreach (var category in _categories)
+        {
+            string[] titles = [];
+            foreach (var leaf in category.Leaves)
+            {
+                titles = [.. titles, .. SettingsCards.CollectPageTitles(leaf.Builder)];
+            }
+
+            category.Items = titles.Distinct(StringComparer.Ordinal).ToArray();
+        }
+    }
+
+    private static string BuildCategorySummary(SettingCategory category)
+    {
+        var items = category.Items;
+        if (items.Length == 0)
+        {
+            return $"{category.Leaves.Length} 组设置";
+        }
+
+        const int MaxItems = 4;
+        return items.Length > MaxItems
+            ? $"{string.Join("、", items.Take(MaxItems))}等"
+            : string.Join("、", items);
+    }
 
     private static Element BuildNavItem(string title, FluentIcons.Common.Symbol icon, bool selected, Action onClick)
     {
@@ -379,7 +421,11 @@ public sealed class SettingsShell : Component
     private sealed record SettingLeaf(string Key, string Title, string Description, Func<Element> Builder);
 
     /// <summary>分类：一组子页.</summary>
-    private sealed record SettingCategory(string Key, string Title, FluentIcons.Common.Symbol Icon, SettingLeaf[] Leaves);
+    private sealed record SettingCategory(string Key, string Title, FluentIcons.Common.Symbol Icon, SettingLeaf[] Leaves)
+    {
+        /// <summary>该分类页里实际出现的设置项标题（首页副标题用）.</summary>
+        public string[] Items { get; set; } = [];
+    }
 
     /// <summary>侧栏条目（首页 CategoryIndex = -1）.</summary>
     private sealed record NavEntry(string Key, string Title, FluentIcons.Common.Symbol Icon, int CategoryIndex);
