@@ -18,6 +18,8 @@ using Richasy.WinUIKernel.Share.Base;
 using Richasy.WinUIKernel.Share.Toolkits;
 using Windows.Storage;
 using Windows.System;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace BiliCopilot.UI.ViewModels.View;
 
@@ -960,49 +962,145 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     [RelayCommand]
     private async Task TestCdnLatencyAsync()
     {
-        CdnLatencyText = "测试中…";
-        CdnLatencyItems.Clear();
-        if (CdnPoolService.Count == 0)
+        if (_cdnLatencyTestRunning)
         {
-            await CdnPoolService.SyncAsync(this.Get<ILogger<SettingsPageViewModel>>());
-            RebuildCdnServerList();
-        }
-
-        if (CdnPoolService.Count == 0)
-        {
-            CdnLatencyText = "节点池是空的，先点上面「刷新节点池」";
-            Services.CdnStatusBus.Report("CDN 延迟测试：节点池为空，先刷新节点池");
             return;
         }
 
-        var tasks = CdnPoolService.GetCandidates(16)
-            .Select(async host =>
-            {
-                // 设置页没有可用样本：传空串让 TestLatencyAsync 走「https://host/ + TCP 兜底」.
-                var ms = await CdnAccelerator.TestLatencyAsync(
-                    host,
-                    string.Empty,
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                    "https://www.bilibili.com");
-                return (host, ms);
-            })
-            .ToList();
-
-        var results = await Task.WhenAll(tasks);
-        foreach (var item in results
-            .OrderBy(p => p.ms < 0 ? int.MaxValue : p.ms)
-            .Select(p => new Items.CdnLatencyItem(p.host, p.ms)))
+        _cdnLatencyTestRunning = true;
+        CdnLatencyText = "测试中…";
+        CdnLatencyItems.Clear();
+        try
         {
-            CdnLatencyItems.Add(item);
+            if (CdnPoolService.Count == 0)
+            {
+                await CdnPoolService.SyncAsync(this.Get<ILogger<SettingsPageViewModel>>());
+                RebuildCdnServerList();
+            }
+
+            if (CdnPoolService.Count == 0)
+            {
+                CdnLatencyText = "节点池是空的，先点上面「刷新节点池」";
+                Services.CdnStatusBus.Report("CDN 延迟测试：节点池为空，先刷新节点池");
+                await ShowCdnLatencyDialogAsync(CdnLatencyText, Array.Empty<Items.CdnLatencyItem>());
+                return;
+            }
+
+            var tasks = CdnPoolService.GetCandidates(16)
+                .Select(async host =>
+                {
+                    // 设置页没有可用样本：传空串让 TestLatencyAsync 走「https://host/ + TCP 兜底」.
+                    var ms = await CdnAccelerator.TestLatencyAsync(
+                        host,
+                        string.Empty,
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                        "https://www.bilibili.com");
+                    return (host, ms);
+                })
+                .ToList();
+
+            var results = await Task.WhenAll(tasks);
+            foreach (var item in results
+                .OrderBy(p => p.ms < 0 ? int.MaxValue : p.ms)
+                .Select(p => new Items.CdnLatencyItem(p.host, p.ms)))
+            {
+                CdnLatencyItems.Add(item);
+            }
+
+            var best = results.Where(p => p.ms >= 0).OrderBy(p => p.ms).FirstOrDefault();
+            CdnLatencyText = best.host is null
+                ? $"测试完成，{results.Length} 个节点全部不可用"
+                : $"测试完成，最快 {best.host}（{best.ms} ms）";
+            Services.CdnStatusBus.Report(best.host is null
+                ? "CDN 延迟测试：全部节点不可用"
+                : $"CDN 延迟测试完成，最快 {best.host}（{best.ms}ms）");
+            await ShowCdnLatencyDialogAsync(CdnLatencyText, CdnLatencyItems.ToList());
+        }
+        catch (Exception ex)
+        {
+            CdnLatencyText = $"测试失败：{ex.Message}";
+            Services.CdnStatusBus.Report(CdnLatencyText);
+            this.Get<ILogger<SettingsPageViewModel>>().LogWarning(ex, "CDN 延迟测试失败");
+            await ShowCdnLatencyDialogAsync(CdnLatencyText, Array.Empty<Items.CdnLatencyItem>());
+        }
+        finally
+        {
+            _cdnLatencyTestRunning = false;
+        }
+    }
+
+    private async Task ShowCdnLatencyDialogAsync(string summary, IReadOnlyList<Items.CdnLatencyItem> items)
+    {
+        if (_cdnLatencyDialogOpen)
+        {
+            return;
         }
 
-        var best = results.Where(p => p.ms >= 0).OrderBy(p => p.ms).FirstOrDefault();
-        CdnLatencyText = best.host is null
-            ? $"测试完成，{results.Length} 个节点全部不可用"
-            : $"测试完成，最快 {best.host}（{best.ms} ms）";
-        Services.CdnStatusBus.Report(best.host is null
-            ? "CDN 延迟测试：全部节点不可用"
-            : $"CDN 延迟测试完成，最快 {best.host}（{best.ms}ms）");
+        var root = ResolveXamlRoot();
+        if (root is null)
+        {
+            return;
+        }
+
+        _cdnLatencyDialogOpen = true;
+        try
+        {
+            var panel = new StackPanel { Spacing = 10, Width = 440 };
+            panel.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap });
+            if (items.Count > 0)
+            {
+                var list = new StackPanel { Spacing = 6 };
+                foreach (var item in items)
+                {
+                    var row = new Grid { ColumnSpacing = 12 };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) });
+                    var host = new TextBlock
+                    {
+                        Text = item.Host,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    var delay = new TextBlock
+                    {
+                        Text = item.DelayText,
+                        Foreground = item.DelayBrush,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    Grid.SetColumn(host, 0);
+                    Grid.SetColumn(delay, 1);
+                    row.Children.Add(host);
+                    row.Children.Add(delay);
+                    list.Children.Add(row);
+                }
+
+                panel.Children.Add(new ScrollViewer
+                {
+                    Content = list,
+                    MaxHeight = 360,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                });
+            }
+
+            var dialog = new ContentDialog
+            {
+                Title = "CDN 节点延迟",
+                Content = panel,
+                CloseButtonText = "关闭",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = root,
+            };
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex)
+        {
+            this.Get<ILogger<SettingsPageViewModel>>().LogWarning(ex, "显示 CDN 延迟测试结果对话框失败");
+        }
+        finally
+        {
+            _cdnLatencyDialogOpen = false;
+        }
     }
 
     partial void OnDefaultDownloadPathChanged(string value)
