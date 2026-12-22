@@ -1782,3 +1782,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 验证：`Get-AppxPackage Richasy.BiliCopilot.Dev` Version=2.3.18.0，InstallLocation=`dist\3b98bf052dbe\msix\layout`；启动进程 PID 53664 路径指向新布局；`BILICOPILOT_OPEN_BV=BV1pAyczKEz7` 日志：`Kernel 路由：my_profile → rust（mid=177800289）`、`Kernel 路由：video_detail → rust（aid=117772113747358）`、`播放器就绪（gen=1）`、`首帧就绪 elapsed=12931ms`；测试后已清理用户环境变量。
 - 本轮三层内核迁移最终覆盖：热搜、搜索联想词、视频搜索（首屏/翻页/排序）、当前用户资料、视频详情（主路径 + 预取路径）均 Rust 优先、失败回退原版；阶段 D 移除 WinUICookies/WinUIToken 两个包；HTTP/WBI/IPv4/连接池/错误分类基础设施修复；视频详情 tags/relation/related/user_card/ugc_season/progress 数据源齐备；Rust 单测 57 passed；Console 测试 Danmaku（5 PASS）/CommentPoll（85）/MpvCacheOptions（15）/Moment/Notify/CredentialStore/LiveParser/Diagnostics exit=0。
 - 剩余未完成：阶段 C 其它域（评论/动态/收藏/历史/稍后再看/关系/番剧/直播/消息/文章）仍走原版 Richasy.BiliKernel；阶段 D 其余包（Authorizers.TV、Resolvers.WinUIQRCode、Services.*）仍被引用；预取路径日志未做真机触发（CLI 直进播放器不触发）；搜索 page>=2 仅 Rust probe 验证。
+
+
+### 合集/分集 UI 修复（2026-12-22 08:53，2.3.19.0，HEAD be7e188）
+
+- 合集卡片播放量为 0 根因：视频详情切 Rust 后，`UgcEpisode` 只解析了 aid/bvid/cid/title/pic/duration，丢了 `arc.stat`/`arc.pubdate`，Mapper 构造的 `VideoInformation.CommunityInformation` 为 null。修复：Rust `UgcEpisode` 补 `stat`/`publish_time`/`description`（自定义 deserializer 从 `arc` 取），FFI episodes JSON 输出 `community`/`publish_time`/`description`，C# `VideoDetailMapper.MapEpisode` 构造 `VideoCommunityInformation` 与发布时间。真实 FFI 核对（BV1SzUaz1EgB / aid=117805970096466）：第一集 `community.play=2502736, danmaku=1680, publish_time=1797487569`，与线上响应 `arc.stat.view` 一致（数量随时间变化）。
+- 侧栏顶部空白：`VideoPlayerPanel.xaml` 顶部 12px `Rectangle Height=12` 占位行删除，Grid 行定义由 4 行改为 3 行（Header/Divider/Body）。
+- 分集（图二）重构：`VideoPartsPanel` 列表改为合集式卡片（封面 120 宽 + 时长角标 + `P{n}` 小标 + 两行标题 + 选中强调色背景；保留「仅显示序号」开关与序号网格）。Rust `VideoPage` 补 `first_frame` 并在 FFI pages 输出；`VideoDetailMapper.MapParts` 用 `first_frame` 作分集封面、旧视频缺失时回退主封面；真实 FFI 核对 BV1SzUaz1EgB 返回 `first_frame` 非空。
+- 构建：Rust 单测 57 passed；`bilicopilot-native` build ok；Debug x64 0 错误；`build-release` → `dist\be7e1885371a`（683 文件/657.5 MB）→ MSIX 2.3.19.0 注册并启动，日志 `video_detail → rust（aid=117805970096466）`、`播放器就绪`、`首帧就绪 15061ms`。
+- 未完成：2.3.19.0 的合集/分集面板截图为播放器窗口（侧栏未自动展开），未对卡片 UI 做逐像素视觉验收；FFI/数据链路已核对。
