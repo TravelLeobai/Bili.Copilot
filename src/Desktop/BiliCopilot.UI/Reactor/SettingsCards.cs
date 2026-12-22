@@ -687,19 +687,18 @@ internal static class SettingsCards
     private static Element BuildAboutAckItem(string name, string license, string? url = null)
     {
         Element nameElement = url is null
-            ? TextBlock(name).FontSize(13).VAlign(VerticalAlignment.Center)
+            ? TextBlock(name).FontSize(13)
             : HyperlinkButton(name, onClick: () => _ = OpenUriAsync(url));
-        var row = Grid(
-            columns: [GridSize.Star(), GridSize.Auto],
-            rows: [GridSize.Auto],
-            nameElement.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
-            TextBlock(license).FontSize(11).Opacity(0.68).Grid(row: 0, column: 1).VAlign(VerticalAlignment.Center));
+        var content = VStack(
+            1,
+            nameElement,
+            TextBlock(license).FontSize(10).Opacity(0.65));
         return Grid(
                 columns: [GridSize.Star()],
                 rows: [GridSize.Auto, GridSize.Px(1)],
-                row.Grid(row: 0, column: 0).Margin(0, 0, 0, 6),
+                content.Grid(row: 0, column: 0).Margin(0, 0, 0, 6),
                 Rectangle().Fill(Brush("DividerStrokeColorDefaultBrush")).Grid(row: 1, column: 0))
-            .MinHeight(38);
+            .MinHeight(44);
     }
 
     private static void CopyText(string text)
