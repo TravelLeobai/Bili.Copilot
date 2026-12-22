@@ -539,16 +539,164 @@ internal static class SettingsCards
     }
 
     public static Element AboutPage(SettingsPageViewModel vm)
-        => CardStack(
-            Card(FluentIcons.Common.Symbol.Info, "哔哩助理", vm.Copyright ?? string.Empty, TextBlock(vm.PackageVersion ?? string.Empty).VAlign(VerticalAlignment.Center)),
-            Card(
-                FluentIcons.Common.Symbol.Info,
-                "相关链接",
-                string.Empty,
-                HStack(
-                    8,
-                    Button(L(StringNames.BiliHomePage), () => _ = OpenUriAsync("https://space.bilibili.com/5992670")),
-                    Button(L(StringNames.ProjectHomePage), () => _ = OpenUriAsync("https://github.com/Richasy/Bili.Copilot")))));
+    {
+        var version = string.IsNullOrWhiteSpace(vm.PackageVersion) ? "未知" : vm.PackageVersion.Trim();
+        var header = Grid(
+            columns: [GridSize.Star(), GridSize.Auto],
+            rows: [GridSize.Auto],
+            HStack(
+                    20,
+                    Image("ms-appx:///Assets/Logo/Square150x150Logo.png")
+                        .Size(88, 88)
+                        .AccessibilityHidden(),
+                    VStack(
+                            4,
+                            TextBlock("哔哩助理").FontSize(30).SemiBold(),
+                            TextBlock("为 Windows 打造的哔哩哔哩客户端。").FontSize(14).Opacity(0.72),
+                            HStack(
+                                    6,
+                                    TextBlock($"版本 {version}").FontSize(12).Opacity(0.72).VAlign(VerticalAlignment.Center),
+                                    Button(
+                                            new XamlHostElement(
+                                                () => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Copy },
+                                                _ => { }),
+                                            () => CopyText(version))
+                                        .AutomationName("复制版本号")
+                                        .SubtleButton()
+                                        .Padding(6)
+                                        .MinWidth(0)
+                                        .MinHeight(0)))
+                        .VAlign(VerticalAlignment.Center))
+                .Grid(row: 0, column: 0),
+            Button(
+                    TextBlock("开发者主页").FontSize(13).Foreground(new SolidColorBrush(Microsoft.UI.Colors.White)),
+                    () => _ = OpenUriAsync("https://github.com/TravelLeobai"))
+                .AutomationName("开发者主页")
+                .Background(Brush("AccentFillColorDefaultBrush"))
+                .CornerRadius(4)
+                .Padding(14, 7, 14, 7)
+                .Grid(row: 0, column: 1)
+                .VAlign(VerticalAlignment.Top));
+
+        var links = Grid(
+            columns: [GridSize.Star(), GridSize.Star(), GridSize.Star()],
+            rows: [GridSize.Auto],
+            BuildAboutLinkCard(
+                    FluentIcons.Common.Symbol.Globe,
+                    "项目主页",
+                    "在 GitHub 上查看源码和发行版。",
+                    "https://github.com/TravelLeobai/Bili.Copilot")
+                .Grid(row: 0, column: 0)
+                .Margin(0, 0, 12, 0),
+            BuildAboutLinkCard(
+                    FluentIcons.Common.Symbol.Document,
+                    "阅读文档",
+                    "了解如何开始使用和配置应用。",
+                    "https://github.com/TravelLeobai/Bili.Copilot/blob/master/README.md")
+                .Grid(row: 0, column: 1)
+                .Margin(0, 0, 12, 0),
+            BuildAboutLinkCard(
+                    FluentIcons.Common.Symbol.Chat,
+                    "反馈问题",
+                    "报告问题或提出改进建议。",
+                    "https://github.com/TravelLeobai/Bili.Copilot/issues")
+                .Grid(row: 0, column: 2));
+
+        var acknowledgements = Grid(
+            columns: [GridSize.Star(), GridSize.Star()],
+            rows: [GridSize.Auto],
+            VStack(
+                    0,
+                    BuildAboutAckItem("BiliLite（biliuwp-lite）", "未声明", "https://github.com/ywmoyue/biliuwp-lite"),
+                    BuildAboutAckItem("BiliFluent", "GPL-3.0", "https://github.com/Better-Native-APPs/BiliFluent"),
+                    BuildAboutAckItem("Richasy Bili.Copilot", "GPL-3.0", "https://github.com/Richasy/Bili.Copilot"),
+                    BuildAboutAckItem("Richasy Bili.Uwp", "MIT", "https://github.com/Richasy/Bili.Uwp"),
+                    BuildAboutAckItem("bili-kernel-rs", "GPL-3.0", "https://github.com/TravelLeobai/bili-kernel-rs"))
+                .Grid(row: 0, column: 0)
+                .Margin(0, 0, 24, 0),
+            VStack(
+                    0,
+                    BuildAboutAckItem("Richasy bili-kernel", "GPL-3.0", "https://github.com/Richasy/bili-kernel"),
+                    BuildAboutAckItem("mpv / libmpv", "GPL-2.0-or-later", "https://github.com/mpv-player/mpv"),
+                    BuildAboutAckItem("Microsoft.UI.Reactor", "MIT", "https://github.com/microsoft/microsoft-ui-reactor"),
+                    BuildAboutAckItem("FFmpeg / ffprobe", "LGPL-2.1-or-later", "https://ffmpeg.org/"),
+                    BuildAboutAckItem("Fluent System Icons", "MIT", "https://github.com/microsoft/fluentui-system-icons"))
+                .Grid(row: 0, column: 1));
+
+        var footer = VStack(
+            12,
+            Grid([GridSize.Star()], [GridSize.Px(1)])
+                .Background(Brush("DividerStrokeColorDefaultBrush")),
+            HStack(
+                    12,
+                    TextBlock("© Richasy · Rodel.Bili").FontSize(12).Opacity(0.72).VAlign(VerticalAlignment.Center),
+                    HyperlinkButton("许可证", onClick: () => _ = OpenUriAsync("https://github.com/TravelLeobai/Bili.Copilot/blob/master/LICENSE"))),
+            TextBlock("哔哩助理是独立的第三方客户端，与哔哩哔哩官方无隶属关系。").FontSize(12).Opacity(0.72));
+
+        return VStack(
+                24,
+                header,
+                links,
+                VStack(
+                        10,
+                        TextBlock("开源致谢").FontSize(20).SemiBold(),
+                        TextBlock("感谢为本应用提供支持的开源项目。").FontSize(12).Opacity(0.72),
+                        acknowledgements),
+                footer)
+            .Padding(32, 28, 32, 24);
+    }
+
+    private static Element BuildAboutLinkCard(FluentIcons.Common.Symbol icon, string title, string description, string url)
+        => Button(
+                Grid(
+                    columns: [GridSize.Auto, GridSize.Star(), GridSize.Auto],
+                    rows: [GridSize.Auto],
+                    new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { })
+                        .Grid(row: 0, column: 0)
+                        .VAlign(VerticalAlignment.Center)
+                        .Margin(0, 0, 12, 0),
+                    VStack(
+                            2,
+                            TextBlock(title).FontSize(14).SemiBold(),
+                            TextBlock(description).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
+                        .Grid(row: 0, column: 1)
+                        .VAlign(VerticalAlignment.Center),
+                    new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Link }, _ => { })
+                        .Grid(row: 0, column: 2)
+                        .VAlign(VerticalAlignment.Center)),
+                () => _ = OpenUriAsync(url))
+            .AutomationName(title)
+            .HAlign(HorizontalAlignment.Stretch)
+            .HorizontalContentAlignment(HorizontalAlignment.Stretch)
+            .Background(Brush("CardBackgroundFillColorDefaultBrush"))
+            .WithBorder(Brush("CardStrokeColorDefaultBrush"), 1)
+            .CornerRadius(6)
+            .Padding(16, 14, 16, 14);
+
+    private static Element BuildAboutAckItem(string name, string license, string? url = null)
+    {
+        Element nameElement = url is null
+            ? TextBlock(name).FontSize(14).VAlign(VerticalAlignment.Center)
+            : HyperlinkButton(name, onClick: () => _ = OpenUriAsync(url));
+        var row = Grid(
+            columns: [GridSize.Star(), GridSize.Auto],
+            rows: [GridSize.Auto],
+            nameElement.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
+            TextBlock(license).FontSize(12).Opacity(0.72).Grid(row: 0, column: 1).VAlign(VerticalAlignment.Center));
+        return Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Auto, GridSize.Px(1)],
+                row.Grid(row: 0, column: 0).Margin(0, 0, 0, 10),
+                Rectangle().Fill(Brush("DividerStrokeColorDefaultBrush")).Grid(row: 1, column: 0))
+            .MinHeight(48);
+    }
+
+    private static void CopyText(string text)
+    {
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+    }
 
     private static async Task OpenUriAsync(string url)
     {
