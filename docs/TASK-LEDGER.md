@@ -1966,3 +1966,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：调整开源致谢排版；删除左下角 `Richasy · Rodel.Bili` 字样。
 - 实现：`SettingsCards.AboutPage` 致谢由双列 12 行改为三列各 8 行；`BuildAboutAckItem` 改为名称在上、许可证在下的紧凑条目（MinHeight 44，行距 6，分割线保留），避免三列中长名称与许可证互相挤压截断；页脚移除 `© Richasy · Rodel.Bili`，只保留「许可证」链接与免责声明。
 - 验证：Debug 0 错误；截图中三列 24 项完整显示、无名称截断；release `dist\125624d817a5` → MSIX 2.3.61.0 注册启动正常，关于页截图确认页脚已无署名。
+
+
+### 合并角标字体改为跟随自定义拉丁字族（2026-12-22 19:16，2.3.62.0，HEAD 252b735）
+
+- 需求：不要把角标字体写死为 Segoe UI Variable Small；允许自定义字体的拉丁字族替换角标字体；给第三方字体设置对应 opsz，没有 opsz 轴的字族做 fallback。
+- 实现：`OpticalSizeFont.ResolveSmallOpsz`：默认拉丁族返回 8（Small 命名实例），其它带 opsz 轴的第三方字体取该轴最小档（Micro/Small），无 opsz 轴返回 null；`DanmakuTextMeasurer.ResolveBadgeFont` 读取 `UiFontService.LatinFamily`，有 opsz 轴则用其归一后的基础字族 + 对应小字 opsz，无 opsz 轴则回退 `Segoe UI Variable + opsz 8`（`CreateBadgeTextFormat` 轴写入失败时再回退 `Segoe UI Variable Small`）；`NativeDanmakuCanvas` 的 merge-sprite 日志改为动态输出实际 badgeFont / badgeOpsz / badgeFallback。
+- 验证：Debug 0 错误；release `dist\252b7350adf8` → MSIX 2.3.62.0 注册启动正常。
