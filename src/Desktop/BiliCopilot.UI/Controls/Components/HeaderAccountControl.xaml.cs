@@ -104,8 +104,9 @@ public sealed partial class HeaderAccountControl : HeaderAccountControlBase
         _avatarUri = uri;
         var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
         bitmap.DecodePixelWidth = 96;
-        bitmap.UriSource = uri;
+        // 先挂进可视树再设置 UriSource，否则 BitmapImage 在离树状态设源可能不触发下载.
         AvatarImage.Source = bitmap;
+        bitmap.UriSource = uri;
     }
 
     private void OnFlyoutOpened(object sender, object e)
