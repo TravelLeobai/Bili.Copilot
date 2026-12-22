@@ -1873,3 +1873,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 诊断日志：`弹幕重复合并：{Batch} 条中 {Merged} 条带重复计数，最大 ×{Max}，角标={Badge}`；画布首次合并 sprite 记 `DANMAKU | merge-sprite count={Live}/{Total} base=… scale=… size=… weight=…`。
 - 真机验证（测试视频 BV1SzUaz1EgB）：`弹幕重复合并：2613 条中 212 条带重复计数，最大 ×557，角标=true`；`DANMAKU | merge-sprite count=8/9 base=19.8 scale=1.120 size=22.18 weight=800` → 字号 19.8→22.18、字重到 ExtraBold(800) 生效。
 - 验证：Debug 0 错误；release `dist\c3523418b076` → MSIX 2.3.33.0 注册启动，界面字体归一化与 `my_profile → rust` 正常。
+
+
+### 设置首页分类副标题改为设置项列表（2026-12-22 14:24，2.3.41.0，HEAD 5ce74c3）
+
+- 需求：设置首页每张分类卡片下的「N 组设置」改为该分类里实际包含的设置项；超过 4 项只列前 4 项并加「等」。
+- 实现：`SettingsCards.Card` 在构建时把标题记进 `[ThreadStatic]` 收集器；`SettingsShell` 在 Render 里用 `CollectPageTitles` 采集各分类子页标题（页面构建依赖 VM 异步初始化，未就绪前会重试直到所有分类拿到标题），`SettingCategory.Items` 保存列表，`BuildCategorySummary` 生成「A、B、C、D等」副标题。
+- 刷新：overview 卡的 `UseMemoCellsByKey` key 拼上当前副标题，标题列表在 VM 初始化后更新时重建卡片（只把 Summary 塞进 record 构造会让 XAML 编译器 WMC9999，所以放在 key selector 里）。
+- 验证：Debug 0 错误；release `dist\5ce74c3998ec` → MSIX 2.3.41.0 部署启动，设置首页截图确认：主题与背景「应用程序主题、亚克力背景」、字体「拉丁字体、中文字体」、动态卡片布局「动态页面视频排布紧凑程度、动态视频打开标记」、导航栏「顶部导航栏可见性、搜索、流行视频、动态等」、播放控制「编码偏好、跳进秒数、后退秒数、临时播放倍速等」等。
+- 备注：UI 项目单独 `dotnet build` 时未带 `-p:SolutionDir` 会让 `BiliCopilot.UI.Models` 的 Resources.resw 分析器找不到文件导致 StringNames 缺失（CS0246 / XAML 转换器 Unknown）；已用带 SolutionDir 的 Rebuild 修复，后续构建走解决方案即可。
