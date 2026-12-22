@@ -1933,3 +1933,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：把参考学习过的项目全填入开源致谢（含 .NET、Reactor、FFmpeg 等）；去掉「阅读文档」入口；反馈问题导向 TravelLeobai/Bili.Copilot 的 New Issue；标注 DSH / Codex / Antigravity 协力开发。
 - 实现：`SettingsCards.AboutPage` 头部版本号下加「由 DSH / Codex / Antigravity 协力开发」；入口卡片改为两张（项目主页 / 反馈问题，后者指向 `https://github.com/TravelLeobai/Bili.Copilot/issues/new`）；开源致谢扩到双列 24 项——BiliLite（biliuwp-lite，未声明）、BiliFluent GPL-3.0、Richasy Bili.Copilot GPL-3.0、Richasy Bili.Uwp MIT、bili-kernel-rs GPL-3.0、Richasy bili-kernel GPL-3.0、Richasy.MpvKernel/WinUIKernel MIT、Richasy.AgentKernel MIT、Danmaku.Core/Legacy/Share MIT、Rodel.Mpv/Rodel.Danmaku MIT、H.NotifyIcon.WinUI MIT、ComputeSharp.D2D1 MIT；右列 .NET MIT、Microsoft.UI.Reactor MIT、Windows App SDK/WinUI MIT、Microsoft.Graphics.Win2D MIT、Microsoft.Windows.CsWin32 MIT、CommunityToolkit.WinUI MIT、mpv/libmpv GPL-2.0-or-later、FFmpeg/ffprobe LGPL-2.1-or-later、Fluent System Icons/FluentIcons MIT、Serilog Apache-2.0、SQLitePCLRaw Apache-2.0、Markdig/HtmlAgilityPack BSD-2-Clause/MIT。
 - 验证：Debug 0 错误；release `dist\2109226db887` → MSIX 2.3.57.0 注册启动正常。
+
+
+### 属性面板新增弹幕信息（2026-12-22 17:42，2.3.58.0，HEAD cb25808）
+
+- 需求：在播放器属性（统计信息）面板里显示当前弹幕引擎、弹幕总数、合并弹幕数量。
+- 实现：`DanmakuRenderViewModel` 在 `Initialize(danmakus)` 时记录 `DanmakuTotalCount`，并通过 `BilibiliDanmakuParser.GetDanmakuList(danmakus, true)` + `GetDuplicateCount` 统计 `DanmakuMergedGroupCount`（有重复合并的组数）和 `DanmakuMergedItemCount`（被合并掉的条数）；`PlayerViewModel.Statistics` 新增 `AppendDanmakuStatistics` 与「弹幕」分组：弹幕引擎按实际路径显示 `Rust 原生 DanmakuEngine + Win2D（Reactor 画布 / CanvasAnimatedControl）`，原生不可用时按设置显示 DirectX/Win2D 旧渲染器回退；弹幕总数显示「N 条」，合并数量显示「M 组（合并掉 K 条）」。
+- 验证：Debug 0 错误；release `dist\cb25808ca5b0` → MSIX 2.3.58.0 注册启动正常。
