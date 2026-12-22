@@ -9,12 +9,11 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Richasy.WinUIKernel.Share.Base;
 using Windows.Media.Core;
 using Windows.Media.Playback;
-using Windows.Storage.Pickers;
 
 namespace BiliCopilot.UI.Pages;
 
 /// <summary>
-/// 搜索首页，界面上只有一个搜索框加右下角的背景设置入口.
+/// 搜索首页，界面上只有一个搜索框；背景在「设置 → 主题与背景」里管理.
 /// 背景支持：B 站主题 JSON 导入、本地图片、透明；导入过的都留在本地可选.
 /// </summary>
 public sealed partial class SearchHomePage : SearchHomePageBase
@@ -22,7 +21,6 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     private MediaPlayer? _player;
     private BackgroundVsrPlayer? _backgroundVsr;
     private int _backgroundGeneration;
-    private bool _isBusy;
     private bool _vsrBoundsFailureLogged;
     private bool _isPageLoaded;
     private bool _regionUpdateQueued;
@@ -79,7 +77,6 @@ public sealed partial class SearchHomePage : SearchHomePageBase
         HookWindowEvents();
         // 顺手把没被任何记录引用的残留目录清掉（比如旧版本下的 ThemeCache）.
         BackgroundLibrary.CleanupOrphanCache();
-        RefreshBackgroundList();
         ApplyCurrentBackground();
     }
 
@@ -304,7 +301,6 @@ public sealed partial class SearchHomePage : SearchHomePageBase
 
             var holes = new List<BackgroundHole>();
             AddHole(SearchBox, 0, 8, scale, holes);
-            AddHole(BackgroundButton, 2, 20, scale, holes);
             vsr.SetHoles(holes);
         }
         catch (Exception ex)
@@ -388,229 +384,6 @@ public sealed partial class SearchHomePage : SearchHomePageBase
                 VideoBackground.Opacity = 0;
             }
         }
-    }
-
-    /// <summary>
-    /// 重建背景选择列表.
-    /// </summary>
-    private void RefreshBackgroundList()
-    {
-        BackgroundListPanel.Children.Clear();
-        var currentId = BackgroundLibrary.CurrentId;
-
-        foreach (var entry in BackgroundLibrary.Load())
-        {
-            var row = new Grid { Height = 56, ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            // 左边小预览图，右边名字；透明那项没有图就留空.
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-            if (!string.IsNullOrEmpty(entry.PreviewPath) && System.IO.File.Exists(entry.PreviewPath))
-            {
-                content.Children.Add(new Border
-                {
-                    Width = 72,
-                    Height = 44,
-                    CornerRadius = new CornerRadius(4),
-                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black),
-                    Child = new Image
-                    {
-                        Source = new BitmapImage(new Uri(entry.PreviewPath)),
-                        Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill,
-                    },
-                });
-            }
-
-            content.Children.Add(new TextBlock
-            {
-                Text = (entry.Id == currentId ? "✓ " : string.Empty) + entry.Name,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 210,
-            });
-
-            var pick = new Button
-            {
-                Content = content,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(6, 4, 6, 4),
-                Tag = entry.Id,
-            };
-            pick.Click += OnBackgroundPickClick;
-
-            row.Children.Add(pick);
-            if (!entry.IsTransparent)
-            {
-                var del = new Button
-                {
-                    Content = "✕",
-                    Width = 36,
-                    Tag = entry.Id,
-                };
-                del.Click += OnBackgroundDeleteClick;
-                Grid.SetColumn(del, 1);
-                row.Children.Add(del);
-            }
-
-            BackgroundListPanel.Children.Add(row);
-        }
-    }
-
-    private void OnBackgroundPickClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button button || button.Tag is not string id)
-        {
-            return;
-        }
-
-        BackgroundLibrary.CurrentId = id;
-        ApplyCurrentBackground();
-        RefreshBackgroundList();
-    }
-
-    private void OnBackgroundDeleteClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button button || button.Tag is not string id)
-        {
-            return;
-        }
-
-        // 删除前先把这个视频停掉，否则文件被 MediaPlayer 占着，目录删不干净.
-        StopVideo();
-        BackgroundLibrary.Remove(id);
-        ApplyCurrentBackground();
-        RefreshBackgroundList();
-    }
-
-    private async void OnImportThemeClick(object sender, RoutedEventArgs e)
-    {
-        if (_isBusy)
-        {
-            return;
-        }
-
-        var path = await PickFileAsync(".json");
-        if (path is null)
-        {
-            return;
-        }
-
-        _isBusy = true;
-        StatusText.Text = "正在下载并解析主题包…";
-        try
-        {
-            var entry = await BackgroundLibrary.ImportThemeAsync(path);
-            BackgroundLibrary.CurrentId = entry.Id;
-            ApplyCurrentBackground();
-            RefreshBackgroundList();
-            StatusText.Text = $"已导入：{entry.Name}";
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "导入主题失败");
-            StatusText.Text = "导入失败：" + ex.Message;
-        }
-        finally
-        {
-            _isBusy = false;
-        }
-    }
-
-    private async void OnImportImageClick(object sender, RoutedEventArgs e)
-    {
-        if (_isBusy)
-        {
-            return;
-        }
-
-        var path = await PickFileAsync(".jpg", ".jpeg", ".png", ".webp", ".bmp");
-        if (path is null)
-        {
-            return;
-        }
-
-        _isBusy = true;
-        StatusText.Text = "正在保存图片…";
-        try
-        {
-            var entry = BackgroundLibrary.ImportImage(path);
-            BackgroundLibrary.CurrentId = entry.Id;
-            ApplyCurrentBackground();
-            RefreshBackgroundList();
-            StatusText.Text = $"已导入：{entry.Name}";
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "导入图片失败");
-            StatusText.Text = "导入失败：" + ex.Message;
-        }
-        finally
-        {
-            _isBusy = false;
-        }
-    }
-
-    private async void OnImportVideoClick(object sender, RoutedEventArgs e)
-    {
-        if (_isBusy)
-        {
-            return;
-        }
-
-        var path = await PickFileAsync(".mp4", ".webm", ".mkv", ".mov", ".avi");
-        if (path is null)
-        {
-            return;
-        }
-
-        _isBusy = true;
-        StatusText.Text = "正在保存视频…";
-        try
-        {
-            var entry = BackgroundLibrary.ImportVideo(path);
-            BackgroundLibrary.CurrentId = entry.Id;
-            ApplyCurrentBackground();
-            RefreshBackgroundList();
-            StatusText.Text = $"已导入：{entry.Name}";
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "导入视频失败");
-            StatusText.Text = "导入失败：" + ex.Message;
-        }
-        finally
-        {
-            _isBusy = false;
-        }
-    }
-
-    /// <summary>
-    /// 弹文件选择器，返回选中文件的本地路径.
-    /// </summary>
-    private async System.Threading.Tasks.Task<string?> PickFileAsync(params string[] extensions)
-    {
-        var picker = new FileOpenPicker();
-        foreach (var extension in extensions)
-        {
-            picker.FileTypeFilter.Add(extension);
-        }
-
-        var window = this.Get<BiliCopilot.UI.ViewModels.Core.AppViewModel>()
-            .Windows
-            .OfType<BiliCopilot.UI.Forms.MainWindow>()
-            .FirstOrDefault();
-        if (window is null)
-        {
-            return null;
-        }
-
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-
-        var file = await picker.PickSingleFileAsync();
-        return file?.Path;
     }
 }
 

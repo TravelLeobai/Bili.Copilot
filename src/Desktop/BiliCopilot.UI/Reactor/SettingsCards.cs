@@ -61,6 +61,22 @@ internal static class SettingsCards
     private static Element CardStack(params Element[] cards)
         => VStack(SearchFilter is null ? 8 : 0, cards);
 
+    internal static void RecordTitle(string title)
+    {
+        if (_titleCollector is { } titles && !string.IsNullOrWhiteSpace(title) && !titles.Contains(title, StringComparer.Ordinal))
+        {
+            titles.Add(title);
+        }
+    }
+
+    internal static bool IsFilteredOut(string title, string description)
+    {
+        var filter = SearchFilter;
+        return filter is not null
+            && !title.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            && !description.Contains(filter, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static Element Card(FluentIcons.Common.Symbol icon, string title, string description, Element control)
     {
         if (_titleCollector is { } titles && !string.IsNullOrWhiteSpace(title) && !titles.Contains(title, StringComparer.Ordinal))
@@ -116,6 +132,7 @@ internal static class SettingsCards
             ElementTheme.Dark => 1,
             _ => 2,
         };
+        RecordTitle("搜索页背景");
         return CardStack(
             Card(
                 FluentIcons.Common.Symbol.Color,
@@ -135,7 +152,8 @@ internal static class SettingsCards
                 "亚克力背景",
                 "使用系统亚克力材质作为窗口背景，可透出桌面内容",
                 vm.IsAcrylicBackdropEnabled,
-                v => vm.IsAcrylicBackdropEnabled = v));
+                v => vm.IsAcrylicBackdropEnabled = v),
+            Component<SearchBackgroundSettingsSection>());
     }
 
     public static Element FontPage(SettingsPageViewModel vm)

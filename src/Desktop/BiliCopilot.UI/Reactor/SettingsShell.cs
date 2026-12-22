@@ -42,7 +42,7 @@ public sealed class SettingsShell : Component
         [
             new("theme", "主题与背景", FluentIcons.Common.Symbol.Color,
                 [
-                    new("settings-theme", "主题与背景", "应用主题与亚克力背景", () => SettingsCards.ThemePage(_viewModel)),
+                    new("settings-theme", "主题与背景", "应用主题、亚克力背景与搜索页背景", () => SettingsCards.ThemePage(_viewModel)),
                 ]),
             new("font", "字体", FluentIcons.Common.Symbol.TextFont,
                 [

@@ -5,7 +5,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:components="using:BiliCopilot.UI.Controls.Components"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:ic="using:FluentIcons.WinUI"
     xmlns:local="using:BiliCopilot.UI.Pages"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -35,69 +34,6 @@
             HorizontalAlignment="Center"
             VerticalAlignment="Center" />
 
-        <!--  右下角：背景设置入口  -->
-        <Button
-            x:Name="BackgroundButton"
-            Width="40"
-            Height="40"
-            Margin="0,0,24,24"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Bottom"
-            AutomationProperties.Name="背景设置"
-            Background="#33000000"
-            BorderThickness="0"
-            CornerRadius="20"
-            ToolTipService.ToolTip="背景设置">
-            <ic:SymbolIcon FontSize="16" Foreground="White" Symbol="Edit" />
-            <Button.Flyout>
-                <Flyout Placement="TopEdgeAlignedRight">
-                    <StackPanel Width="300" Spacing="10">
-                        <TextBlock
-                            FontSize="14"
-                            FontWeight="SemiBold"
-                            Text="背景设置" />
-
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Button
-                                MinWidth="118"
-                                Click="OnImportThemeClick"
-                                Content="导入主题" />
-                            <Button
-                                MinWidth="76"
-                                Click="OnImportImageClick"
-                                Content="图片" />
-                            <Button
-                                MinWidth="76"
-                                Click="OnImportVideoClick"
-                                Content="视频" />
-                        </StackPanel>
-
-                        <TextBlock
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="已保存的背景（选中即生效，叉号删除）" />
-
-                        <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="BackgroundListPanel" Spacing="6" />
-                        </ScrollViewer>
-
-                        <TextBlock
-                            x:Name="StatusText"
-                            FontSize="12"
-                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                            Text="" />
-
-                        <!--  右下角：去群里找现成的装扮  -->
-                        <HyperlinkButton
-                            Padding="0"
-                            HorizontalAlignment="Right"
-                            Content="获取装扮"
-                            FontSize="12"
-                            NavigateUri="https://t.me/Bilibili_skin" />
-                    </StackPanel>
-                </Flyout>
-            </Button.Flyout>
-        </Button>
     </Grid>
 </local:SearchHomePageBase>
 
