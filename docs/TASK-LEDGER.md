@@ -2046,3 +2046,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
   - 装扮卡片 hover 复用 CardControl 的 `ButtonBackgroundPointerOver` / `ButtonBorderBrushPointerOver`，通过 OnPointerEntered/Exited 状态切换；当前背景保留 Accent 描边。
   - SettingsShell 新增 SettingGroup，把 theme/font/layout/search 合并为「界面与页面」分类；分组标题 13 SemiBold + 11 号影响说明（主窗口与搜索首页、全局界面/评论/文章/弹幕/字幕、动态页卡片、搜索页推荐），分类页按组渲染。
 - 验证：Debug 0 错误；Debug 2.3.68.9 截图确认分组标题与说明、叉号居中；Release `dist\0e455b4f556c` → MSIX 2.3.68.10 启动正常，UIA 识别「界面与页面」及分组说明「影响主窗口与搜索首页的外观及背景」。
+
+### 设置分类按场景重组并平衡每类设置项（2026-12-23 00:40，2.3.68.12，HEAD 7d3288e）
+
+- 目标：避免 1~2 个设置项的小类与 20+ 设置项的大类；大项按用途拆分，小项按场景合并；多组分类保留小粗字标题+影响说明。
+- 分类结果（设置项数量）：界面与页面 8；窗口与导航 11（导航栏/滚动/关闭行为）；截图与下载 9；缓存与维护 5（图像缓存/日志/失效收藏恢复）；通知 9；播放控制与音频 9；播放行为 10；解码与渲染 7；播放代理与解锁 12（播放代理/画质解锁）；CDN 加速 9；媒体预取 10；空降助手 9；弹幕空降 5；AI 广告识别 11；云端广告与兴趣 4；关于（信息页）。
+- 代码拆分：新增 AudioPage、DecodeRenderPage、MpvCachePage、ProxyServerPage、CdnPage、PrefetchPage、SponsorBlockPage、DanmakuJumpPage、AdCloudInterestPage、AiAdPage；PlayerBehaviorPage/QualityUnlockPage 收窄；SettingsShell 更新为 16 个分类及分组。
+- 验证：Debug 0 错误；Debug 2.3.68.11 首页概览确认新分类名称与卡片摘要，解码与渲染页显示 7 项；Release `dist\7d3288e793d2` → MSIX 2.3.68.12 启动正常，UIA 确认旧「MPV 进阶」已移除、媒体预取页含「启用主动预取/预取统计」。
