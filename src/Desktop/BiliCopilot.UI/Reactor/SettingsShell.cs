@@ -38,19 +38,19 @@ public sealed class SettingsShell : Component
     public SettingsShell(SettingsPageViewModel viewModel)
     {
         _viewModel = viewModel;
+        var themeLeaf = new SettingLeaf("settings-theme", "主题与背景", "应用主题、亚克力背景与搜索页背景", () => SettingsCards.ThemePage(_viewModel));
+        var fontLeaf = new SettingLeaf("settings-font", "字体", "界面拉丁字族与中文字体", () => SettingsCards.FontPage(_viewModel));
+        var layoutLeaf = new SettingLeaf("settings-layout", "动态卡片布局", "动态视频卡片密度与已看标记", () => SettingsCards.LayoutPage(_viewModel));
+        var searchLeaf = new SettingLeaf("settings-search", "搜索", "搜索页推荐显示", () => SettingsCards.SearchPage(_viewModel));
         _categories =
         [
-            new("theme", "主题与背景", FluentIcons.Common.Symbol.Color,
+            new("appearance", "界面与页面", FluentIcons.Common.Symbol.Color,
+                [themeLeaf, fontLeaf, layoutLeaf, searchLeaf],
                 [
-                    new("settings-theme", "主题与背景", "应用主题、亚克力背景与搜索页背景", () => SettingsCards.ThemePage(_viewModel)),
-                ]),
-            new("font", "字体", FluentIcons.Common.Symbol.TextFont,
-                [
-                    new("settings-font", "字体", "界面拉丁字族与中文字体", () => SettingsCards.FontPage(_viewModel)),
-                ]),
-            new("layout", "动态卡片布局", FluentIcons.Common.Symbol.Grid,
-                [
-                    new("settings-layout", "动态卡片布局", "动态视频卡片密度与已看标记", () => SettingsCards.LayoutPage(_viewModel)),
+                    new("appearance-theme", "主题与背景", "影响主窗口与搜索首页的外观及背景", [themeLeaf]),
+                    new("appearance-font", "字体", "影响全局界面、评论、文章、弹幕与字幕的字体", [fontLeaf]),
+                    new("appearance-layout", "动态卡片布局", "影响动态页视频卡片密度与已看标记", [layoutLeaf]),
+                    new("appearance-search", "搜索", "影响搜索页的推荐内容显示", [searchLeaf]),
                 ]),
             new("scroll", "滚动", FluentIcons.Common.Symbol.ArrowSort,
                 [
@@ -103,10 +103,6 @@ public sealed class SettingsShell : Component
             new("notification", "通知", FluentIcons.Common.Symbol.Alert,
                 [
                     new("settings-notification", "通知", "动态、直播、回复与后台通知", () => SettingsCards.NotificationPage(_viewModel)),
-                ]),
-            new("search", "搜索", FluentIcons.Common.Symbol.Search,
-                [
-                    new("settings-search", "搜索", "搜索页推荐显示", () => SettingsCards.SearchPage(_viewModel)),
                 ]),
             new("logger", "日志", FluentIcons.Common.Symbol.Document,
                 [
@@ -396,9 +392,42 @@ public sealed class SettingsShell : Component
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
     private Element BuildCategoryContent(SettingCategory category)
-        => ScrollView(VStack(8, BuildCategoryItems(category)))
+    {
+        if (category.Groups is { Length: > 0 } groups)
+        {
+            var sections = new Element[groups.Length];
+            for (var i = 0; i < groups.Length; i++)
+            {
+                sections[i] = BuildGroupSection(groups[i]).WithKey("group-" + groups[i].Key);
+            }
+
+            return ScrollView(VStack(12, sections))
+                .Padding(16, 0, 16, 16)
+                .VerticalScrollMode(ScrollingScrollMode.Enabled);
+        }
+
+        return ScrollView(VStack(8, BuildCategoryItems(category)))
             .Padding(16, 0, 16, 16)
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
+    }
+
+    private static Element BuildGroupSection(SettingGroup group)
+    {
+        var cards = new Element[group.Leaves.Length];
+        for (var i = 0; i < cards.Length; i++)
+        {
+            var leaf = group.Leaves[i];
+            cards[i] = leaf.Builder().WithKey(leaf.Key);
+        }
+
+        return VStack(
+            6,
+            VStack(
+                0,
+                TextBlock(group.Title).FontSize(13).SemiBold(),
+                TextBlock(group.Description).FontSize(11).Opacity(0.65).TextWrapping(TextWrapping.Wrap)),
+            VStack(8, cards));
+    }
 
     private static Element[] BuildCategoryItems(SettingCategory category)
     {
@@ -420,8 +449,16 @@ public sealed class SettingsShell : Component
     /// <summary>子页：对应一个设置控件.</summary>
     private sealed record SettingLeaf(string Key, string Title, string Description, Func<Element> Builder);
 
+    /// <summary>分类内的小分类：小粗字标题 + 说明 + 这一批设置项.</summary>
+    private sealed record SettingGroup(string Key, string Title, string Description, SettingLeaf[] Leaves);
+
     /// <summary>分类：一组子页.</summary>
-    private sealed record SettingCategory(string Key, string Title, FluentIcons.Common.Symbol Icon, SettingLeaf[] Leaves)
+    private sealed record SettingCategory(
+        string Key,
+        string Title,
+        FluentIcons.Common.Symbol Icon,
+        SettingLeaf[] Leaves,
+        SettingGroup[]? Groups = null)
     {
         /// <summary>该分类页里实际出现的设置项标题（首页副标题用）.</summary>
         public string[] Items { get; set; } = [];

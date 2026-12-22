@@ -30,6 +30,7 @@ internal sealed class SearchBackgroundSettingsSection : Component
         var (tick, setTick) = UseState(0);
         var (status, setStatus) = UseState(string.Empty);
         var (busy, setBusy) = UseState(false);
+        var (hoveredId, setHoveredId) = UseState<string?>(null);
         _ = tick;
         _ = busy;
 
@@ -116,7 +117,7 @@ internal sealed class SearchBackgroundSettingsSection : Component
         var cards = new List<Element>();
         foreach (var entry in entries)
         {
-            cards.Add(BuildEntryCard(entry, entry.Id == currentId, Select, Delete));
+            cards.Add(BuildEntryCard(entry, entry.Id == currentId, entry.Id == hoveredId, setHoveredId, Select, Delete));
         }
 
         var previewRow = ScrollView(HStack(10, cards.ToArray()).Padding(0, 0, 0, 4))
@@ -176,6 +177,8 @@ internal sealed class SearchBackgroundSettingsSection : Component
     private Element BuildEntryCard(
         BackgroundEntry entry,
         bool isCurrent,
+        bool isHovered,
+        Action<string?> setHovered,
         Action<string> select,
         Action<string> delete)
     {
@@ -236,18 +239,27 @@ internal sealed class SearchBackgroundSettingsSection : Component
             .HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .Padding(6)
             .Width(168)
-            .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
+            .Background(isHovered
+                ? ResolveBrush("ButtonBackgroundPointerOver")
+                : ResolveBrush("CardBackgroundFillColorDefaultBrush"))
             .WithBorder(
-                isCurrent ? ResolveBrush("AccentFillColorDefaultBrush") : ResolveBrush("CardStrokeColorDefaultBrush"),
+                isCurrent
+                    ? ResolveBrush("AccentFillColorDefaultBrush")
+                    : (isHovered ? ResolveBrush("ButtonBorderBrushPointerOver") : ResolveBrush("CardStrokeColorDefaultBrush")),
                 isCurrent ? 2 : 1)
             .CornerRadius(6);
 
         if (entry.IsTransparent)
         {
-            return cardButton.WithKey(entry.Id);
+            return cardButton.WithKey(entry.Id)
+                .OnPointerEntered((_, _) => setHovered(entry.Id))
+                .OnPointerExited((_, _) => setHovered(null));
         }
 
-        var deleteButton = Button(TextBlock("✕").FontSize(11), () => delete(entry.Id))
+        var dismissIcon = new XamlHostElement(
+            () => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Dismiss, FontSize = 11 },
+            _ => { });
+        var deleteButton = Button(dismissIcon, () => delete(entry.Id))
             .AutomationName($"删除背景：{entry.Name}")
             .SubtleButton()
             .Padding(0)
@@ -255,6 +267,8 @@ internal sealed class SearchBackgroundSettingsSection : Component
             .MinHeight(0)
             .Width(26)
             .Height(26)
+            .HorizontalContentAlignment(HorizontalAlignment.Center)
+            .VerticalContentAlignment(VerticalAlignment.Center)
             .CornerRadius(13)
             .Background(new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0xB0, 0, 0, 0)))
             .HAlign(HorizontalAlignment.Right)
@@ -266,7 +280,9 @@ internal sealed class SearchBackgroundSettingsSection : Component
                 rows: [GridSize.Auto],
                 cardButton.Grid(row: 0, column: 0),
                 deleteButton.Grid(row: 0, column: 0))
-            .WithKey(entry.Id);
+            .WithKey(entry.Id)
+            .OnPointerEntered((_, _) => setHovered(entry.Id))
+            .OnPointerExited((_, _) => setHovered(null));
     }
 
     private static async Task<string?> PickFileAsync(params string[] extensions)
