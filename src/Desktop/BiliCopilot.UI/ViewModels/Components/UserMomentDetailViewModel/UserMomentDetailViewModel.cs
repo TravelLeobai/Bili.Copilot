@@ -1,11 +1,14 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services.Media;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Moment;
+using Richasy.BiliKernel.Models.Moment;
 using Richasy.BiliKernel.Models.User;
 using Richasy.WinUIKernel.Share.ViewModels;
 
@@ -49,10 +52,33 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
     public bool IsVideo()
         => _isVideo;
 
+    /// <summary>
+    /// 视频页当前排序方式；默认按时间（原动态 feed 逻辑）.
+    /// </summary>
+    public UserVideoSortMode VideoSortMode => _videoSortMode;
+
+    /// <summary>
+    /// 切换视频排序方式并重新加载列表.
+    /// </summary>
+    /// <param name="mode">排序方式.</param>
+    /// <returns>任务.</returns>
+    public async Task ChangeVideoSortAsync(UserVideoSortMode mode)
+    {
+        if (!_isVideo || _videoSortMode == mode)
+        {
+            return;
+        }
+
+        _videoSortMode = mode;
+        Clear();
+        await LoadItemsAsync();
+    }
+
     [RelayCommand]
     private void Reset(UserProfile profile)
     {
         Clear();
+        _videoSortMode = UserVideoSortMode.Time;
         _user = profile;
     }
 
@@ -78,6 +104,7 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
     private void Clear()
     {
         _offset = default;
+        _hotPage = 0;
         IsEmpty = false;
         _preventLoadMore = false;
         Items = new System.Collections.ObjectModel.ObservableCollection<MomentItemViewModel>();
@@ -94,11 +121,25 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
         try
         {
             IsLoading = true;
-            var (moments, offset, hasMore) = _isVideo
-                ? await _service.GetUserVideoMomentsAsync(_user, _offset)
-                : await _service.GetUserComprehensiveMomentsAsync(_user, _offset);
-            _offset = offset;
-            _preventLoadMore = !hasMore || string.IsNullOrEmpty(offset);
+            IReadOnlyList<MomentInformation>? moments;
+            if (_isVideo && _videoSortMode == UserVideoSortMode.Hot)
+            {
+                var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                var (hotMoments, nextPage, hasMore) = await UserSpaceVideoSortService.GetHotAsync(_user.Id, _hotPage, cookie, _logger);
+                _hotPage = nextPage;
+                _preventLoadMore = !hasMore;
+                moments = hotMoments;
+            }
+            else
+            {
+                var (rawMoments, offset, hasMore) = _isVideo
+                    ? await _service.GetUserVideoMomentsAsync(_user, _offset)
+                    : await _service.GetUserComprehensiveMomentsAsync(_user, _offset);
+                _offset = offset;
+                _preventLoadMore = !hasMore || string.IsNullOrEmpty(offset);
+                moments = rawMoments;
+            }
+
             if (moments is not null)
             {
                 foreach (var item in moments.Select(p => new MomentItemViewModel(p, _isVideo ? MomentCardStyle.Video : MomentCardStyle.Comprehensive, _showCommentAction)))

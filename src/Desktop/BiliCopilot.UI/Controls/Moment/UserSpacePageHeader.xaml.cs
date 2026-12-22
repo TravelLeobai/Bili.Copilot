@@ -1,5 +1,6 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Models;
 using BiliCopilot.UI.ViewModels.Components;
 
 namespace BiliCopilot.UI.Controls.Moment;
@@ -35,6 +36,30 @@ public sealed partial class UserSpacePageHeader : UserSpacePageControlBase
 
     private void OnViewModelInitialized(object? sender, EventArgs e)
         => InitializeChildPartitions();
+
+    private async void OnSortTimeClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        try
+        {
+            await ViewModel.ChangeVideoSortAsync(UserVideoSortMode.Time);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "切换视频时间排序失败");
+        }
+    }
+
+    private async void OnSortHotClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        try
+        {
+            await ViewModel.ChangeVideoSortAsync(UserVideoSortMode.Hot);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "切换视频热度排序失败");
+        }
+    }
 
     private void OnSelectorChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {

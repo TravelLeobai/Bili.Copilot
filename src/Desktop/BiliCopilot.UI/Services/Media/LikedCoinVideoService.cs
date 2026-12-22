@@ -14,12 +14,12 @@ namespace BiliCopilot.UI.Services.Media;
 /// 「点赞过的视频」与「投币过的视频」列表.
 /// <para>
 /// BiliKernel 只封装了收藏夹（<c>/x/v3/fav/resource/list</c>），没有这两个列表，
-/// 所以直接打 B 站 web 接口：
+/// 所以直接打 B 站接口：
 /// <list type="bullet">
-/// <item>点赞：<c>GET /x/space/like/video</c></item>
-/// <item>投币：<c>GET /x/space/coin/video</c></item>
+/// <item>点赞：APP <c>GET /x/v2/space/likearc</c>（web <c>/x/space/like/video</c> 仅兜底）</item>
+/// <item>投币：APP <c>GET /x/v2/space/coinarc</c>（web <c>/x/space/coin/video</c> 仅兜底）</item>
 /// </list>
-/// 两者都要 <c>vmid</c> + WBI 签名（wts / w_rid），签名复用直播侧那份 <see cref="BiliWbiSigner"/>。
+/// APP 接口带 <c>count / item / has_next</c>，可以按 <c>pn</c> 翻页覆盖完整历史（web 接口只会返回最近 20 条）。
 /// 返回结果按收藏夹的 DTO 组装，页面上的视频卡片因此能和收藏夹共用同一套模板。
 /// </para>
 /// </summary>
@@ -95,14 +95,45 @@ internal static class LikedCoinVideoService
             ["ps"] = PageSize.ToString(CultureInfo.InvariantCulture),
         };
 
-        // 社区实现（RSSHub 的 bilibili/like.ts、coin.ts）是**裸请求**、不加 WBI 签名：
-        //   https://api.bilibili.com/x/space/like/video?vmid=<mid>
-        // 所以先按这个来；万一撞上风控（-352 / -412）再补签名重试一次。
-        var path = isCoin ? "/x/space/coin/video" : "/x/space/like/video";
+        // 社区实现里，web 接口 /x/space/like/video 与 /x/space/coin/video 的 pn/ps
+        // 实际上只会返回最近 20 条，不能翻页；APP 的 likearc / coinarc 才带
+        // count + item + has_next，可以一页页翻出完整历史（第三方客户端如 LiLite 也走这条）。
+        var appPath = isCoin ? "/x/v2/space/coinarc" : "/x/v2/space/likearc";
 
         try
         {
-            var (videos, total, code) = await RequestAsync(path, parameters, cookie, isCoin, logger, cancellationToken)
+            var (videos, total, hasNext, code) = await RequestAppAsync(appPath, parameters, cookie, isCoin, logger, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (code == 0)
+            {
+                logger?.LogInformation(
+                    "点赞/投币列表：{Kind} 第 {Page} 页 → {Count} 条（total={Total}，hasNext={HasNext}）",
+                    isCoin ? "投币" : "点赞",
+                    page,
+                    videos.Count,
+                    total,
+                    hasNext);
+                var next = hasNext && videos.Count > 0 ? page : (int?)null;
+                return (new VideoFavoriteFolderDetail(folder, videos, total), next);
+            }
+
+            logger?.LogWarning(
+                "{Kind} 列表 APP 接口返回 code={Code}，回退 web 接口（仅最近 20 条）",
+                isCoin ? "投币" : "点赞",
+                code);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "{Kind} 列表 APP 接口失败，回退 web 接口（仅最近 20 条）", isCoin ? "投币" : "点赞");
+        }
+
+        // 老 web 接口只给「最近的一批」，仅作为 APP 接口不可用时的兜底；
+        // 永远不返回下一页，否则加载更多会把同一批数据再追加一遍。
+        var webPath = isCoin ? "/x/space/coin/video" : "/x/space/like/video";
+        try
+        {
+            var (videos, total, code) = await RequestAsync(webPath, parameters, cookie, isCoin, logger, cancellationToken)
                 .ConfigureAwait(false);
 
             if (code is -352 or -412 or 412)
@@ -110,19 +141,17 @@ internal static class LikedCoinVideoService
                 logger?.LogWarning("{Kind} 列表被风控（code={Code}），改用 WBI 签名重试", isCoin ? "投币" : "点赞", code);
                 var signed = await BiliWbiSigner.SignAsync(parameters, cookie, logger).ConfigureAwait(false);
                 var signedQuery = ParseQuery(signed);
-                (videos, total, code) = await RequestAsync(path, signedQuery, cookie, isCoin, logger, cancellationToken)
+                (videos, total, code) = await RequestAsync(webPath, signedQuery, cookie, isCoin, logger, cancellationToken)
                     .ConfigureAwait(false);
             }
 
             logger?.LogInformation(
-                "点赞/投币列表：{Kind} 第 {Page} 页 → {Count} 条（total={Total}）",
+                "点赞/投币列表：{Kind} 第 {Page} 页 → {Count} 条（total={Total}，web 兜底）",
                 isCoin ? "投币" : "点赞",
                 page,
                 videos.Count,
                 total);
 
-            // 这两个 web 接口只给「最近的一批」（社区文档：仅包含最近 20 个视频），
-            // 没有可靠的分页，所以永远不返回下一页 —— 否则加载更多会把同一批数据再追加一遍。
             return (new VideoFavoriteFolderDetail(folder, videos, total), null);
         }
         catch (Exception ex)
@@ -155,6 +184,120 @@ internal static class LikedCoinVideoService
         using var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         return Parse(json, isCoin, logger);
+    }
+
+    private static async Task<(List<VideoInformation> Videos, int Total, bool HasNext, int Code)> RequestAppAsync(
+        string path,
+        IDictionary<string, string> parameters,
+        string cookie,
+        bool isCoin,
+        ILogger? logger,
+        CancellationToken cancellationToken)
+    {
+        var query = string.Join(
+            '&',
+            parameters.Select(p => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(p.Value)}"));
+        var url = $"https://app.bilibili.com{path}?{query}";
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.TryAddWithoutValidation("Cookie", cookie);
+        request.Headers.TryAddWithoutValidation("Referer", "https://space.bilibili.com/");
+        request.Headers.TryAddWithoutValidation(
+            "User-Agent",
+            "Mozilla/5.0 BiliDroid/7.70.0 (bbcallen@gmail.com) os/android");
+
+        using var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return ParseApp(json, parameters, isCoin, logger);
+    }
+
+    private static (List<VideoInformation> Videos, int Total, bool HasNext, int Code) ParseApp(
+        string json,
+        IDictionary<string, string> parameters,
+        bool isCoin,
+        ILogger? logger)
+    {
+        var videos = new List<VideoInformation>();
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("code", out var code) || code.GetInt32() != 0)
+            {
+                var value = code.GetInt32();
+                var message = root.TryGetProperty("message", out var m) ? m.GetString() : "unknown";
+                logger?.LogWarning("{Kind} APP 接口返回 {Code}：{Message}", isCoin ? "投币" : "点赞", value, message);
+                return (videos, 0, false, value);
+            }
+
+            if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            {
+                return (videos, 0, false, 0);
+            }
+
+            if (!data.TryGetProperty("item", out var list) || list.ValueKind != JsonValueKind.Array)
+            {
+                return (videos, 0, false, 0);
+            }
+
+            var total = data.TryGetProperty("count", out var count) && count.ValueKind == JsonValueKind.Number
+                ? count.GetInt32()
+                : list.GetArrayLength();
+            var page = parameters.TryGetValue("pn", out var pageText) && int.TryParse(pageText, out var parsedPage) ? parsedPage : 1;
+            var hasNext = data.TryGetProperty("has_next", out var nextNode) && nextNode.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? nextNode.GetBoolean()
+                : page * PageSize < total;
+
+            foreach (var item in list.EnumerateArray())
+            {
+                var video = MapApp(item, logger, isCoin);
+                if (video is not null)
+                {
+                    videos.Add(video);
+                }
+            }
+
+            return (videos, total, hasNext, 0);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogError(ex, "解析 {Kind} APP 列表失败", isCoin ? "投币" : "点赞");
+            return (videos, 0, false, -1);
+        }
+    }
+
+    private static VideoInformation? MapApp(JsonElement item, ILogger? logger, bool isCoin)
+    {
+        // APP 的 likearc/coinarc 列表项：param 是 aid，bvid/标题/封面/作者/时长齐全；
+        // 番剧/课程等非 UGC 视频没有可用的 aid，跳过，避免放进视频收藏后点开失败.
+        if (item.TryGetProperty("is_pgc", out var pgc) && pgc.ValueKind == JsonValueKind.True)
+        {
+            return null;
+        }
+
+        var aid = ReadLong(item, "aid") ?? ReadLong(item, "param") ?? 0;
+        var bvid = ReadString(item, "bvid");
+        var title = ReadString(item, "title");
+        if (aid <= 0 && string.IsNullOrEmpty(bvid))
+        {
+            return null;
+        }
+
+        var cover = ReadString(item, "cover") ?? ReadString(item, "pic");
+        var duration = ReadLong(item, "duration");
+        var publish = ReadLong(item, "ctime") ?? ReadLong(item, "pubdate") ?? ReadLong(item, "publish_time");
+        var authorName = ReadString(item, "author") ?? ReadString(item, "uname") ?? string.Empty;
+        var authorId = ReadString(item, "mid") ?? ReadString(item, "author_mid") ?? "0";
+
+        var identifier = new MediaIdentifier(
+            aid > 0 ? aid.ToString(CultureInfo.InvariantCulture) : bvid!,
+            title,
+            string.IsNullOrWhiteSpace(cover) ? null : new BiliImage(new Uri(NormalizeCover(cover))));
+        var publisher = new PublisherProfile(new UserProfile(authorId, authorName, null));
+        var publishTime = publish is { } seconds && seconds > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+            : (DateTimeOffset?)null;
+        return new VideoInformation(identifier, publisher, duration, bvid, publishTime);
     }
 
     private static Dictionary<string, string> ParseQuery(string query)

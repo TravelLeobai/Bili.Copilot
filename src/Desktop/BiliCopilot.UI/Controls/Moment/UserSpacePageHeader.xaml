@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <local:UserSpacePageControlBase
     x:Class="BiliCopilot.UI.Controls.Moment.UserSpacePageHeader"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -218,6 +218,30 @@
             VerticalAlignment="Center"
             Orientation="Horizontal"
             Spacing="8">
+            <StackPanel
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="4"
+                Visibility="{x:Bind ViewModel.IsVideoSortVisible, Mode=OneWay}">
+                <ToggleButton
+                    MinWidth="64"
+                    Padding="10,6"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="按时间排序"
+                    Click="OnSortTimeClick"
+                    Content="按时间"
+                    IsChecked="{x:Bind ViewModel.IsTimeSortSelected, Mode=OneWay}"
+                    ToolTipService.ToolTip="按发布时间排序" />
+                <ToggleButton
+                    MinWidth="64"
+                    Padding="10,6"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="按热度排序"
+                    Click="OnSortHotClick"
+                    Content="按热度"
+                    IsChecked="{x:Bind ViewModel.IsHotSortSelected, Mode=OneWay}"
+                    ToolTipService.ToolTip="按播放量排序" />
+            </StackPanel>
             <Button
                 VerticalAlignment="Center"
                 Command="{x:Bind ViewModel.PinCommand, Mode=OneWay}"

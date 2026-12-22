@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Models;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
@@ -19,6 +20,8 @@ public sealed partial class UserMomentDetailViewModel
     private bool _isVideo;
     private bool _preventLoadMore;
     private string? _offset;
+    private int _hotPage;
+    private UserVideoSortMode _videoSortMode = UserVideoSortMode.Time;
     private UserProfile _user;
     private Action<MomentItemViewModel> _showCommentAction;
 

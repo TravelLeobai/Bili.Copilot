@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
@@ -78,6 +78,7 @@ public sealed partial class UserSpacePageViewModel : ViewModelBase
             SelectedSection.InitializeCommand.Execute(default);
         }
 
+        NotifyVideoSortState();
         await InitializeRelationAsync();
 
         Initialized?.Invoke(this, EventArgs.Empty);
@@ -116,7 +117,50 @@ public sealed partial class UserSpacePageViewModel : ViewModelBase
         SelectedSection = section;
         SettingsToolkit.WriteLocalSetting(SettingNames.LastUserSpaceSectionIsVideo, SelectedSection.IsVideo());
         SelectedSection.InitializeCommand.Execute(default);
+        NotifyVideoSortState();
     }
+
+    /// <summary>
+    /// 视频页是否显示排序按钮（只有视频分段 + 非搜索态）.
+    /// </summary>
+    public bool IsVideoSortVisible => !IsSearchMode && SelectedSection is { } section && section.IsVideo();
+
+    /// <summary>
+    /// 当前是否按时间排序.
+    /// </summary>
+    public bool IsTimeSortSelected => IsVideoSortVisible && SelectedSection.VideoSortMode == UserVideoSortMode.Time;
+
+    /// <summary>
+    /// 当前是否按热度排序.
+    /// </summary>
+    public bool IsHotSortSelected => IsVideoSortVisible && SelectedSection.VideoSortMode == UserVideoSortMode.Hot;
+
+    /// <summary>
+    /// 切换视频排序并刷新列表.
+    /// </summary>
+    /// <param name="mode">排序方式.</param>
+    /// <returns>任务.</returns>
+    public async Task ChangeVideoSortAsync(UserVideoSortMode mode)
+    {
+        if (SelectedSection is null || !SelectedSection.IsVideo())
+        {
+            return;
+        }
+
+        await SelectedSection.ChangeVideoSortAsync(mode);
+        NotifyVideoSortState();
+    }
+
+    private void NotifyVideoSortState()
+    {
+        OnPropertyChanged(nameof(IsVideoSortVisible));
+        OnPropertyChanged(nameof(IsTimeSortSelected));
+        OnPropertyChanged(nameof(IsHotSortSelected));
+    }
+
+    partial void OnIsSearchModeChanged(bool value) => NotifyVideoSortState();
+
+    partial void OnSelectedSectionChanged(UserMomentDetailViewModel value) => NotifyVideoSortState();
 
     [RelayCommand]
     private async Task ToggleFollowAsync()
