@@ -2,6 +2,7 @@
 
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.ViewModels.Components;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -25,6 +26,8 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     private bool _vsrBoundsFailureLogged;
     private bool _isPageLoaded;
     private bool _regionUpdateQueued;
+    private BiliCopilot.UI.Forms.MainWindow? _hookedWindow;
+    private Windows.Foundation.Point? _lastGoodOrigin;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SearchHomePage"/> class.
@@ -46,6 +49,7 @@ public sealed partial class SearchHomePage : SearchHomePageBase
         Loaded += OnPageLoaded;
         Unloaded += OnPageUnloaded;
         SearchBox.SizeChanged += OnSearchBoxSizeChanged;
+        RootGrid.LayoutUpdated += OnRootGridLayoutUpdated;
         RegisterPropertyChangedCallback(VisibilityProperty, OnPageVisibilityChanged);
     }
 
@@ -72,6 +76,7 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     private void OnPageLoaded(object sender, RoutedEventArgs e)
     {
         _isPageLoaded = true;
+        HookWindowEvents();
         // 顺手把没被任何记录引用的残留目录清掉（比如旧版本下的 ThemeCache）.
         BackgroundLibrary.CleanupOrphanCache();
         RefreshBackgroundList();
@@ -81,8 +86,70 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         _isPageLoaded = false;
+        UnhookWindowEvents();
         StopVideo();
     }
+
+    private void HookWindowEvents()
+    {
+        var window = this.Get<BiliCopilot.UI.ViewModels.Core.AppViewModel>()
+            .Windows
+            .OfType<BiliCopilot.UI.Forms.MainWindow>()
+            .FirstOrDefault();
+        if (window is null || ReferenceEquals(window, _hookedWindow))
+        {
+            return;
+        }
+
+        UnhookWindowEvents();
+        _hookedWindow = window;
+        window.Activated += OnMainWindowActivated;
+        window.AppWindow.Changed += OnMainWindowChanged;
+    }
+
+    private void UnhookWindowEvents()
+    {
+        if (_hookedWindow is null)
+        {
+            return;
+        }
+
+        _hookedWindow.Activated -= OnMainWindowActivated;
+        _hookedWindow.AppWindow.Changed -= OnMainWindowChanged;
+        _hookedWindow = null;
+    }
+
+    private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        // 点击窗口/最小化还原/焦点变化后都重新校准一次：mpv 子窗口可能被重建，
+        // 或 XAML 岛在激活瞬间的坐标/尺寸还没跟上。
+        QueueRegionUpdate();
+        _ = QueueRegionAfterDelayAsync();
+    }
+
+    private void OnMainWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidSizeChange || args.DidVisibilityChange || args.DidPresenterChange || args.DidPositionChange)
+        {
+            QueueRegionUpdate();
+            _ = QueueRegionAfterDelayAsync();
+        }
+    }
+
+    private async Task QueueRegionAfterDelayAsync()
+    {
+        try
+        {
+            await Task.Delay(180);
+            QueueRegionUpdate();
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnRootGridLayoutUpdated(object? sender, object e)
+        => QueueRegionUpdate();
 
     private async void StartBackgroundVsr(string videoPath, int generation)
     {
@@ -185,30 +252,56 @@ public sealed partial class SearchHomePage : SearchHomePageBase
     private void UpdateVsrBoundsAndRegion()
     {
         var vsr = _backgroundVsr;
-        if (vsr is null || !vsr.IsValid || XamlRoot is null)
+        if (vsr is null || XamlRoot is null)
         {
             return;
         }
 
         try
         {
+            // 子窗口可能被 mpv 重建：先重新绑定，再重新摆位置/设 region.
+            if (!vsr.RefreshWindow())
+            {
+                return;
+            }
+
             var mainWindow = this.Get<BiliCopilot.UI.ViewModels.Core.AppViewModel>()
                 .Windows
                 .OfType<BiliCopilot.UI.Forms.MainWindow>()
                 .FirstOrDefault();
-            var rootVisual = mainWindow?.Content as UIElement;
+            var rootVisual = mainWindow?.Content as UIElement ?? XamlRoot.Content as UIElement;
+            if (RootGrid.ActualWidth <= 0 || RootGrid.ActualHeight <= 0)
+            {
+                return;
+            }
+
             var origin = new Windows.Foundation.Point();
             if (rootVisual is not null && !ReferenceEquals(rootVisual, RootGrid))
             {
                 origin = RootGrid.TransformToVisual(rootVisual).TransformPoint(new Windows.Foundation.Point());
             }
 
+            // 布局/激活过渡的某一帧里 TransformToVisual 可能暂时回到 (0,0)；
+            // 这时沿用上一次有效原点，避免把 mpv 子窗口摆到 (0,0) 盖住侧栏.
+            if (origin.X <= 0 && origin.Y <= 0 && _lastGoodOrigin is not null)
+            {
+                origin = _lastGoodOrigin.Value;
+            }
+            else if (origin.X > 0 || origin.Y > 0)
+            {
+                _lastGoodOrigin = origin;
+            }
+
             var scale = XamlRoot.RasterizationScale;
+            var rootSize = XamlRoot.Size;
             var pageX = (int)Math.Round(origin.X * scale);
             var pageY = (int)Math.Round(origin.Y * scale);
-            var pageW = Math.Max(1, (int)Math.Round(RootGrid.ActualWidth * scale));
-            var pageH = Math.Max(1, (int)Math.Round(RootGrid.ActualHeight * scale));
+            var maxW = Math.Max(1, (int)Math.Round(rootSize.Width * scale) - pageX);
+            var maxH = Math.Max(1, (int)Math.Round(rootSize.Height * scale) - pageY);
+            var pageW = Math.Min(maxW, Math.Max(1, (int)Math.Round(RootGrid.ActualWidth * scale)));
+            var pageH = Math.Min(maxH, Math.Max(1, (int)Math.Round(RootGrid.ActualHeight * scale)));
             vsr.SetBounds(pageX, pageY, pageW, pageH);
+
             var holes = new List<BackgroundHole>();
             AddHole(SearchBox, 0, 8, scale, holes);
             AddHole(BackgroundButton, 2, 20, scale, holes);

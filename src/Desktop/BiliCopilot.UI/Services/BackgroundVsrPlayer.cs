@@ -52,6 +52,28 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
     public bool IsValid => !_disposed && _mpvWindow != IntPtr.Zero && IsWindow(_mpvWindow);
 
     /// <summary>
+    /// mpv 的 class=mpv 子窗口在窗口形态变化（最大化/还原、点击激活等）后可能被重建；
+    /// 这里重新绑定当前子窗口，避免继续给已经销毁的旧 hwnd 设 region，新窗口则默认铺满父窗口.
+    /// </summary>
+    public bool RefreshWindow()
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        var current = MpvSurfaceService.FindMpvSurface(_parentWindow);
+        if (current != IntPtr.Zero && current != _mpvWindow)
+        {
+            _mpvWindow = current;
+            MpvSurfaceService.EnsureClickThrough(_parentWindow);
+            Serilog.Log.Information("背景超分：mpv 子窗口已重新绑定 hwnd={Hwnd:X}", current.ToInt64());
+        }
+
+        return IsValid;
+    }
+
+    /// <summary>
     /// 启动背景 mpv，并在载入后给滤镜链挂上 VSR.
     /// </summary>
     public async Task<bool> StartAsync()
