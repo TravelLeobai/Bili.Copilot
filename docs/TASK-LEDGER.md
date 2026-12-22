@@ -1940,3 +1940,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：在播放器属性（统计信息）面板里显示当前弹幕引擎、弹幕总数、合并弹幕数量。
 - 实现：`DanmakuRenderViewModel` 在 `Initialize(danmakus)` 时记录 `DanmakuTotalCount`，并通过 `BilibiliDanmakuParser.GetDanmakuList(danmakus, true)` + `GetDuplicateCount` 统计 `DanmakuMergedGroupCount`（有重复合并的组数）和 `DanmakuMergedItemCount`（被合并掉的条数）；`PlayerViewModel.Statistics` 新增 `AppendDanmakuStatistics` 与「弹幕」分组：弹幕引擎按实际路径显示 `Rust 原生 DanmakuEngine + Win2D（Reactor 画布 / CanvasAnimatedControl）`，原生不可用时按设置显示 DirectX/Win2D 旧渲染器回退；弹幕总数显示「N 条」，合并数量显示「M 组（合并掉 K 条）」。
 - 验证：Debug 0 错误；release `dist\cb25808ca5b0` → MSIX 2.3.58.0 注册启动正常。
+
+
+### 合并角标默认使用 micro/small 光学面与 opsz=8（2026-12-22 18:08，2.3.59.0，HEAD ea2f9ea）
+
+- 需求：弹幕合并角标（×N）的字体默认改用 micro/small 光学面，并写入其对应的 opsz。
+- 实现：`OpticalSizeFont` 新增 `SmallOpsz = 8`；`DirectWriteOpsz.TryApplyFontAxes` 支持 `opszOverride`；`DanmakuTextMeasurer.CreateBadgeTextFormat` 默认用 `Segoe UI Variable` 写入固定 opsz=8（不可写轴时回退 `Segoe UI Variable Small` 命名实例），并新增 `MeasureWithBadge` 做正文 + 角标两段布局的合并测量/基线对齐。`NativeDanmakuCanvas` 与 `VideoDanmakuPanel.MeasureDanmakuBatch` 都改为正文（`item.Text`）与角标（` ×N`）分开排版、分开描边/正文绘制，角标走 micro/small 格式，测量与栅格口径一致；`merge-sprite` 日志追加 `badgeFont=Segoe UI Variable Small badgeOpsz=8`。
+- 验证：Debug 0 错误；release `dist\ea2f9eac0156` → MSIX 2.3.59.0 注册启动正常。
