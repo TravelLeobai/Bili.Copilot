@@ -23,6 +23,9 @@ internal static class OpticalSizeFont
     /// <summary>小字光学面（micro）.</summary>
     public const string SmallFamily = "Segoe UI Variable Small";
 
+    /// <summary>小字光学面对应的 opsz 轴值（Segoe UI Variable Small 命名实例为 8）.</summary>
+    public const double SmallOpsz = 8d;
+
     /// <summary>正文光学面.</summary>
     public const string TextFamily = "Segoe UI Variable Text";
 

@@ -1601,6 +1601,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             ViewModel.IsDanmakuBold,
             ViewModel.OutlineSize);
         var formats = new Dictionary<(float Size, ushort Weight), CanvasTextFormat>();
+        var badgeFormats = new Dictionary<(float Size, ushort Weight), CanvasTextFormat>();
         try
         {
             var device = CanvasDevice.GetSharedDevice();
@@ -1642,11 +1643,32 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     formats[key] = format;
                 }
 
-                // requestedWidth/Height 用 0（不撑成 4096 的布局盒），并取 LayoutBounds ∪ DrawBounds + 留边 —
-                // 与画布栅格出的位图尺寸逐像素一致.
-                using var layout = new CanvasTextLayout(device, text, format, 0f, 0f);
+                // 角标单独用 micro/small 光学面（及 opsz 8）排版；正文与角标各建一份布局再合并测量.
+                var showBadge = ViewModel.DanmakuMergeBadge && mergeCount > 1;
+                using var layout = new CanvasTextLayout(device, showBadge ? item.Text : text, format, 0f, 0f);
                 layout.WordWrapping = CanvasWordWrapping.NoWrap;
-                var metrics = DanmakuTextMeasurer.Measure(layout, outline);
+                DanmakuTextMetrics metrics;
+                if (showBadge)
+                {
+                    if (!badgeFormats.TryGetValue(key, out var badgeFormat))
+                    {
+                        badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(
+                            fontSize,
+                            fontWeight,
+                            ViewModel.DanmakuVariationWeight,
+                            ViewModel.DanmakuVariationWidth);
+                        badgeFormats[key] = badgeFormat;
+                    }
+
+                    using var badgeLayout = new CanvasTextLayout(device, $" \u00D7{mergeCount}", badgeFormat, 0f, 0f);
+                    badgeLayout.WordWrapping = CanvasWordWrapping.NoWrap;
+                    metrics = DanmakuTextMeasurer.MeasureWithBadge(layout, badgeLayout, outline, out _, out _);
+                }
+                else
+                {
+                    metrics = DanmakuTextMeasurer.Measure(layout, outline);
+                }
+
                 widths[i] = metrics.Width;
                 heights[i] = metrics.Height;
             }
@@ -1666,6 +1688,11 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             foreach (var format in formats.Values)
             {
                 format.Dispose();
+            }
+
+            foreach (var badgeFormat in badgeFormats.Values)
+            {
+                badgeFormat.Dispose();
             }
         }
 

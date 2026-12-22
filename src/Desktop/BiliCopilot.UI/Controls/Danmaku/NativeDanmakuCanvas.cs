@@ -1176,7 +1176,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         {
             _loggedMergeSprite = true;
             Serilog.Log.Information(
-                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight}",
+                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight} badgeFont=Segoe UI Variable Small badgeOpsz=8",
                 liveCount,
                 item.MergeTotalCount,
                 baseSize,
@@ -1186,7 +1186,9 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
 
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
-        var drawText = item.ShowMergeBadge && item.MergeTotalCount > 1
+        var showBadge = item.ShowMergeBadge && item.MergeTotalCount > 1;
+        var badgeText = showBadge ? $" \u00D7{liveCount}" : string.Empty;
+        var drawText = showBadge
             ? $"{item.Text} \u00D7{liveCount}"
             : item.Text;
         if (!_loggedSpriteStyle)
@@ -1210,7 +1212,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ? Color.FromArgb(255, 255, 255, 255)
             : Color.FromArgb(255, 0, 0, 0);
 
-        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}";
+        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001badge-small-opsz8";
         if (_sprites.TryGetValue(key, out var cached))
         {
             return cached;
@@ -1233,6 +1235,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
         CanvasTextFormat? format = null;
         CanvasTextLayout? layout = null;
+        CanvasTextFormat? badgeFormat = null;
+        CanvasTextLayout? badgeLayout = null;
         try
         {
             if (!_rasterCache.TryGetValue(key, out var raster))
@@ -1244,16 +1248,29 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。
                 // 之前传 4096f：LayoutBounds 是布局盒宽 ≈4096、DrawBounds 宽度也 ≈4096、GetCharacterRegions 并集也偏大，
                 // 三重回归（72 / 105 / 172）同一个根因 —— 都将「一行只能放一张」当成了容量。
-                layout = new CanvasTextLayout(sender, drawText, format, 0f, 0f);
+                layout = new CanvasTextLayout(sender, item.Text, format, 0f, 0f);
                 layout.WordWrapping = CanvasWordWrapping.NoWrap;
                 var bounds = layout.LayoutBounds;
                 var draw = layout.DrawBounds;
+                var badgeOffsetX = 0f;
+                var badgeOffsetY = 0f;
+                DanmakuTextMetrics metrics;
+                if (showBadge)
+                {
+                    badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(size, fontWeight, _variationWeight, _variationWidth);
+                    badgeLayout = new CanvasTextLayout(sender, badgeText, badgeFormat, 0f, 0f);
+                    badgeLayout.WordWrapping = CanvasWordWrapping.NoWrap;
+                    metrics = DanmakuTextMeasurer.MeasureWithBadge(layout, badgeLayout, outline, out badgeOffsetX, out badgeOffsetY);
+                }
+                else
+                {
+                    metrics = DanmakuTextMeasurer.Measure(layout, outline);
+                }
 
                 // 尺寸取 LayoutBounds 与 DrawBounds 的并集，再留「描边宽 + 1 DIP」安全边：
                 // 只用 LayoutBounds 时，个别文本的墨迹（DrawBounds）会超出布局盒 —— 栅格位图按 LayoutBounds 建，
                 // 溢出的半截字形直接被 CanvasRenderTarget 截掉（弹幕一多、图集/栅格缓存紧张后就冒出来）.
-                // 这套计算与 MeasureDanmakuBatch 共用 DanmakuTextMeasurer.Measure.
-                var metrics = DanmakuTextMeasurer.Measure(layout, outline);
+                // 这套计算与 MeasureDanmakuBatch 共用 DanmakuTextMeasurer.Measure（带角标时含角标布局）.
                 var margin = metrics.Margin;
                 var inkX = metrics.InkX;
                 var inkY = metrics.InkY;
@@ -1289,9 +1306,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                         // 这里换回旧引擎的「轮廓描边 + 正文填充」两步.
                         using var glyph = CanvasGeometry.CreateText(layout);
                         rs.DrawGeometry(glyph, rx, ry, outlineColor, outline);
+                        if (badgeLayout is not null)
+                        {
+                            using var badgeGlyph = CanvasGeometry.CreateText(badgeLayout);
+                            rs.DrawGeometry(badgeGlyph, rx + badgeOffsetX, ry + badgeOffsetY, outlineColor, outline);
+                        }
                     }
 
-                    rs.DrawTextLayout(layout, rx, ry, Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B));
+                    var textColor = Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B);
+                    rs.DrawTextLayout(layout, rx, ry, textColor);
+                    if (badgeLayout is not null)
+                    {
+                        rs.DrawTextLayout(badgeLayout, rx + badgeOffsetX, ry + badgeOffsetY, textColor);
+                    }
                 }
 
                 raster = new RasterSprite
@@ -1365,6 +1392,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
         finally
         {
+            badgeLayout?.Dispose();
+            badgeFormat?.Dispose();
             layout?.Dispose();
             format?.Dispose();
         }

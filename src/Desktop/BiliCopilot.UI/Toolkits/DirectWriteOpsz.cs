@@ -314,7 +314,7 @@ internal static class DirectWriteOpsz
     /// wght 取当前字重值 clamp 到该字族 wght 轴范围；opsz 按字号换算 clamp 到 opsz 轴范围.
     /// 两个轴都没有 / 取不到底层对象 / 写入失败时返回 false，调用方回退到固定字重与命名实例.
     /// </summary>
-    public static unsafe bool TryApplyFontAxes(CanvasTextFormat format, string family, float fontSizeDip, int weight, float widthValue = 0f)
+    public static unsafe bool TryApplyFontAxes(CanvasTextFormat format, string family, float fontSizeDip, int weight, float widthValue = 0f, double? opszOverride = null)
     {
         try
         {
@@ -343,7 +343,20 @@ internal static class DirectWriteOpsz
                 };
             }
 
-            var opsz = OpticalSizeFont.ResolveOpsz(family, fontSizeDip);
+            double? opsz = null;
+            if (opszOverride.HasValue)
+            {
+                var opticalRange = GetAxisRange(baseFamily, OpticalSizeTag);
+                if (opticalRange.HasValue)
+                {
+                    opsz = Math.Clamp(opszOverride.Value, opticalRange.Value.Min, opticalRange.Value.Max);
+                }
+            }
+            else
+            {
+                opsz = OpticalSizeFont.ResolveOpsz(family, fontSizeDip);
+            }
+
             if (opsz.HasValue)
             {
                 values[count++] = new DWRITE_FONT_AXIS_VALUE

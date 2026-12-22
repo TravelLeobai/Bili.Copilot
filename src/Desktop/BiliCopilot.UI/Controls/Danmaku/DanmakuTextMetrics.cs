@@ -220,6 +220,88 @@ internal static class DanmakuTextMeasurer
     }
 
     /// <summary>
+    /// 合并角标（×N）专用文本格式：默认使用 micro/small 光学面（Segoe UI Variable Small）
+    /// 并写入该命名实例对应的 opsz（8），不跟随正文的大字号光学尺寸.
+    /// </summary>
+    public static CanvasTextFormat CreateBadgeTextFormat(
+        float fontSize,
+        Windows.UI.Text.FontWeight fontWeight,
+        double variationWeight = 0d,
+        double variationWidth = 0d)
+    {
+        var format = new CanvasTextFormat
+        {
+            FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.DefaultLatinFamily,
+            FontSize = fontSize,
+            FontWeight = fontWeight,
+            WordWrapping = CanvasWordWrapping.NoWrap,
+            HorizontalAlignment = CanvasHorizontalAlignment.Left,
+            VerticalAlignment = CanvasVerticalAlignment.Top,
+            Options = CanvasDrawTextOptions.NoPixelSnap,
+        };
+
+        var effectiveWeight = variationWeight > 0d && double.IsFinite(variationWeight)
+            ? (int)Math.Round(variationWeight)
+            : fontWeight.Weight;
+        var widthValue = variationWidth > 0d && double.IsFinite(variationWidth)
+            ? (float)variationWidth
+            : 0f;
+        var applied = BiliCopilot.UI.Toolkits.DirectWriteOpsz.TryApplyFontAxes(
+            format,
+            BiliCopilot.UI.Toolkits.OpticalSizeFont.DefaultLatinFamily,
+            fontSize,
+            effectiveWeight,
+            widthValue,
+            BiliCopilot.UI.Toolkits.OpticalSizeFont.SmallOpsz);
+        if (!applied)
+        {
+            format.FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.SmallFamily;
+        }
+
+        return format;
+    }
+
+    /// <summary>
+    /// 测量「正文 + 独立角标」两段布局的合并位图框；角标基线对齐到正文基线，
+    /// 返回的 badgeOffsetX/Y 是角标布局原点相对正文布局原点的偏移.
+    /// </summary>
+    public static DanmakuTextMetrics MeasureWithBadge(
+        CanvasTextLayout main,
+        CanvasTextLayout badge,
+        float outline,
+        out float badgeOffsetX,
+        out float badgeOffsetY)
+    {
+        var mainBounds = main.LayoutBounds;
+        var mainDraw = main.DrawBounds;
+        var badgeBounds = badge.LayoutBounds;
+        var badgeDraw = badge.DrawBounds;
+
+        var mainBaseline = main.LineMetrics.Length > 0 ? (float)main.LineMetrics[0].Baseline : 0f;
+        var badgeBaseline = badge.LineMetrics.Length > 0 ? (float)badge.LineMetrics[0].Baseline : 0f;
+        badgeOffsetX = (float)mainBounds.Width;
+        badgeOffsetY = mainBaseline - badgeBaseline;
+
+        var mainMinX = (float)Math.Min(mainBounds.X, mainDraw.X);
+        var mainMinY = (float)Math.Min(mainBounds.Y, mainDraw.Y);
+        var mainMaxX = (float)Math.Max(mainBounds.X + mainBounds.Width, mainDraw.X + mainDraw.Width);
+        var mainMaxY = (float)Math.Max(mainBounds.Y + mainBounds.Height, mainDraw.Y + mainDraw.Height);
+        var badgeMinX = ((float)Math.Min(badgeBounds.X, badgeDraw.X)) + badgeOffsetX;
+        var badgeMinY = ((float)Math.Min(badgeBounds.Y, badgeDraw.Y)) + badgeOffsetY;
+        var badgeMaxX = ((float)Math.Max(badgeBounds.X + badgeBounds.Width, badgeDraw.X + badgeDraw.Width)) + badgeOffsetX;
+        var badgeMaxY = ((float)Math.Max(badgeBounds.Y + badgeBounds.Height, badgeDraw.Y + badgeDraw.Height)) + badgeOffsetY;
+
+        var minX = (float)Math.Min(mainMinX, badgeMinX);
+        var minY = (float)Math.Min(mainMinY, badgeMinY);
+        var maxX = (float)Math.Max(mainMaxX, badgeMaxX);
+        var maxY = (float)Math.Max(mainMaxY, badgeMaxY);
+        var margin = outline + OutlineSafetyMargin;
+        var width = Math.Max(1f, (float)Math.Ceiling(maxX - minX + (2 * margin)));
+        var height = Math.Max(1f, (float)Math.Ceiling(maxY - minY + (2 * margin)));
+        return new DanmakuTextMetrics(width, height, minX, minY, margin);
+    }
+
+    /// <summary>
     /// 按 LayoutBounds 与 DrawBounds 的并集计算位图框，再在四周各留
     /// 「描边宽 + 1 DIP」安全边并向上取整.
     /// </summary>
