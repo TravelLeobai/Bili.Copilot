@@ -1864,3 +1864,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 结果：启动日志 `界面字体：Helvetica Now Var, vivo Sans SC VF`（此前一直是 `Helvetica Now Var Text, vivo Sans SC VF`）；WinUI XAML 自动光学尺寸按字号生效（14 DIP≈10.5pt、12 DIP≈9pt，低于 Text 12 且远离 Micro 4；16 DIP 才到 Text 12）。
 - 验证：Debug 0 错误；release `dist\7cd125825924` → MSIX 2.3.29.0 注册启动，13:01:37 日志归一化 + `my_profile → rust` 正常。
 - 备注：调试期间用 tools\run-app.ps1 -NoBuild 触发其「版本更低→卸载重装」分支，清过一次 Dev 包 LocalState（旧设置/登录态）；当前已重新登录并重设字体。
+
+
+### 重复合并弹幕字号/字重随重复数量缩放（2026-12-22 13:35，2.3.33.0，HEAD c352341）
+
+- 现象：重复合并弹幕（解析阶段同文本去重）只把「×N」拼进 Text，`_nativeDuplicateCounts` 只在「近文本合并」开启时赋值；原生画布收到 `MergeTotalCount=1`，`ResolveMergeFontScale/ResolveMergeFontWeight` 永远走未合并分支，所以字号/字重不随重复数量变化。
+- 修改：`CommonDanmakuParser` 用 `ConditionalWeakTable` 侧表保存每条 `DanmakuItem` 的重复计数，不再直接改写 Text；`VideoDanmakuPanel.SyncNativeEngineBatch` 读取侧表计数并参与测量与下发，合并进 `MergeTotalCount`/`_nativeDuplicateCounts`，同时兼容「近文本合并」的时间桶计数；`PushNativeItemsToCanvas` 统一给原始文本，角标由画布按 `ShowMergeBadge` 追加（避免双层 ×N）；旧渲染器列表通过 `AppendDuplicateBadges` 维持原来的文本角标。
+- 诊断日志：`弹幕重复合并：{Batch} 条中 {Merged} 条带重复计数，最大 ×{Max}，角标={Badge}`；画布首次合并 sprite 记 `DANMAKU | merge-sprite count={Live}/{Total} base=… scale=… size=… weight=…`。
+- 真机验证（测试视频 BV1SzUaz1EgB）：`弹幕重复合并：2613 条中 212 条带重复计数，最大 ×557，角标=true`；`DANMAKU | merge-sprite count=8/9 base=19.8 scale=1.120 size=22.18 weight=800` → 字号 19.8→22.18、字重到 ExtraBold(800) 生效。
+- 验证：Debug 0 错误；release `dist\c3523418b076` → MSIX 2.3.33.0 注册启动，界面字体归一化与 `my_profile → rust` 正常。
