@@ -1175,14 +1175,18 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         if (!_loggedMergeSprite && item.MergeTotalCount > 1)
         {
             _loggedMergeSprite = true;
+            var badgeFont = DanmakuTextMeasurer.ResolveBadgeFont();
             Serilog.Log.Information(
-                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight} badgeFont=Segoe UI Variable Small badgeOpsz=8",
+                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight} badgeFont={BadgeFont} badgeOpsz={BadgeOpsz:F1} badgeFallback={BadgeFallback}",
                 liveCount,
                 item.MergeTotalCount,
                 baseSize,
                 mergeScale,
                 size,
-                fontWeight.Weight);
+                fontWeight.Weight,
+                badgeFont.Family,
+                badgeFont.Opsz,
+                badgeFont.UsesFallback);
         }
 
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);

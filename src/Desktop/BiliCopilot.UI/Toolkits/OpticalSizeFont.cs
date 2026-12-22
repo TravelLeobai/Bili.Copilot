@@ -50,6 +50,27 @@ internal static class OpticalSizeFont
         => DirectWriteOpsz.GetOpticalAxisRange(ResolveBaseFamily(family)).HasValue;
 
     /// <summary>
+    /// 取字族的小字光学档（Micro/Small）对应的 opsz 轴值：默认拉丁族用 Small 命名实例的 8；
+    /// 其它第三方字体若有 opsz 轴，取该轴最小档（通常即 Micro/Small）；没有 opsz 轴返回 null.
+    /// </summary>
+    public static double? ResolveSmallOpsz(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family))
+        {
+            return null;
+        }
+
+        var baseFamily = ResolveBaseFamily(family);
+        if (string.Equals(baseFamily, DefaultLatinFamily, StringComparison.OrdinalIgnoreCase))
+        {
+            return SmallOpsz;
+        }
+
+        var range = DirectWriteOpsz.GetOpticalAxisRange(baseFamily);
+        return range.HasValue ? range.Value.Min : null;
+    }
+
+    /// <summary>
     /// 按字号算应该给 opsz 轴的值：字号 DIP→pt（×0.75），再 clamp 到该字族 DirectWrite 报的 opsz 轴范围；
     /// 没有 opsz 轴的字体返回 null（调用方应原样用族名）.
     /// </summary>

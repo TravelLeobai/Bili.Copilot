@@ -220,8 +220,31 @@ internal static class DanmakuTextMeasurer
     }
 
     /// <summary>
-    /// 合并角标（×N）专用文本格式：默认使用 micro/small 光学面（Segoe UI Variable Small）
-    /// 并写入该命名实例对应的 opsz（8），不跟随正文的大字号光学尺寸.
+    /// 取角标实际应使用的拉丁字族与小字 opsz：优先用界面设置里的自定义拉丁字族（第三方字体有
+    /// opsz 轴取其最小档）；字族没有 opsz 轴或取不到轴时，回退到默认 micro/small 光学面
+    /// （Segoe UI Variable + opsz 8）.
+    /// </summary>
+    public static (string Family, double Opsz, bool UsesFallback) ResolveBadgeFont()
+    {
+        var latin = BiliCopilot.UI.Services.UiFontService.LatinFamily;
+        var opsz = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveSmallOpsz(latin);
+        if (opsz.HasValue)
+        {
+            return (
+                BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveBaseFamily(latin),
+                opsz.Value,
+                false);
+        }
+
+        return (
+            BiliCopilot.UI.Toolkits.OpticalSizeFont.DefaultLatinFamily,
+            BiliCopilot.UI.Toolkits.OpticalSizeFont.SmallOpsz,
+            true);
+    }
+
+    /// <summary>
+    /// 合并角标（×N）专用文本格式：默认使用 micro/small 光学面，但允许界面设置中的自定义拉丁字族
+    /// 替换角标字体；有 opsz 轴的第三方字体写入其小字轴值，没有 opsz 轴则回退默认 micro/small 面.
     /// </summary>
     public static CanvasTextFormat CreateBadgeTextFormat(
         float fontSize,
@@ -229,9 +252,10 @@ internal static class DanmakuTextMeasurer
         double variationWeight = 0d,
         double variationWidth = 0d)
     {
+        var badgeFont = ResolveBadgeFont();
         var format = new CanvasTextFormat
         {
-            FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.DefaultLatinFamily,
+            FontFamily = badgeFont.Family,
             FontSize = fontSize,
             FontWeight = fontWeight,
             WordWrapping = CanvasWordWrapping.NoWrap,
@@ -248,11 +272,11 @@ internal static class DanmakuTextMeasurer
             : 0f;
         var applied = BiliCopilot.UI.Toolkits.DirectWriteOpsz.TryApplyFontAxes(
             format,
-            BiliCopilot.UI.Toolkits.OpticalSizeFont.DefaultLatinFamily,
+            badgeFont.Family,
             fontSize,
             effectiveWeight,
             widthValue,
-            BiliCopilot.UI.Toolkits.OpticalSizeFont.SmallOpsz);
+            badgeFont.Opsz);
         if (!applied)
         {
             format.FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.SmallFamily;
