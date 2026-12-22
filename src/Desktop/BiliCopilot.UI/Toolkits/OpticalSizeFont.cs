@@ -217,31 +217,31 @@ internal static class OpticalSizeFont
             }
 
             using var stream = File.OpenRead(path);
-            using var reader = new BinaryReader(stream);
             if (stream.Length < 12)
             {
                 return false;
             }
 
-            // BinaryReader 按小端读；这里比较的是大端字节序 tag 的小端数值.
-            var signature = reader.ReadUInt32();
-            // 0x00000100 为 TrueType（00 01 00 00），OTTO 为 OpenType/CFF；ttcf 是集合文件，不在这里展开.
-            if (signature is not 0x00000100 and not 0x4F54544F)
+            // OpenType 表头与表目录都是大端；BinaryReader 是小端，不能直接用.
+            stream.Position = 0;
+            var signature = ReadUInt32BigEndian(stream);
+            // 0x00010000 为 TrueType，OTTO 为 OpenType/CFF；ttcf 是集合文件，不在这里展开.
+            if (signature is not 0x00010000 and not 0x4F54544F)
             {
                 return false;
             }
 
             stream.Position = 4;
-            var numTables = reader.ReadUInt16();
+            var numTables = ReadUInt16BigEndian(stream);
             stream.Position = 12;
             long fvarOffset = -1;
             for (var i = 0; i < numTables; i++)
             {
-                var tag = reader.ReadUInt32();
-                _ = reader.ReadUInt32(); // checksum
-                var offset = reader.ReadUInt32();
-                _ = reader.ReadUInt32(); // length
-                if (tag == 0x72617666) // 'fvar'
+                var tag = ReadUInt32BigEndian(stream);
+                _ = ReadUInt32BigEndian(stream); // checksum
+                var offset = ReadUInt32BigEndian(stream);
+                _ = ReadUInt32BigEndian(stream); // length
+                if (tag == 0x66766172) // 'fvar'
                 {
                     fvarOffset = offset;
                     break;
@@ -254,10 +254,10 @@ internal static class OpticalSizeFont
             }
 
             stream.Position = fvarOffset + 4;
-            var axesArrayOffset = reader.ReadUInt16();
-            _ = reader.ReadUInt16(); // reserved
-            var axisCount = reader.ReadUInt16();
-            var axisSize = reader.ReadUInt16();
+            var axesArrayOffset = ReadUInt16BigEndian(stream);
+            _ = ReadUInt16BigEndian(stream); // reserved
+            var axisCount = ReadUInt16BigEndian(stream);
+            var axisSize = ReadUInt16BigEndian(stream);
             if (axisSize < 4 || axesArrayOffset + (axisCount * axisSize) > stream.Length - fvarOffset)
             {
                 return false;
@@ -266,7 +266,7 @@ internal static class OpticalSizeFont
             for (var a = 0; a < axisCount; a++)
             {
                 stream.Position = fvarOffset + axesArrayOffset + (a * axisSize);
-                if (reader.ReadUInt32() == 0x7A73706F) // 'opsz'
+                if (ReadUInt32BigEndian(stream) == 0x6F70737A) // 'opsz'
                 {
                     return true;
                 }
@@ -278,6 +278,20 @@ internal static class OpticalSizeFont
         }
 
         return false;
+    }
+
+    private static ushort ReadUInt16BigEndian(Stream stream)
+    {
+        Span<byte> buffer = stackalloc byte[2];
+        stream.ReadExactly(buffer);
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(buffer);
+    }
+
+    private static uint ReadUInt32BigEndian(Stream stream)
+    {
+        Span<byte> buffer = stackalloc byte[4];
+        stream.ReadExactly(buffer);
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(buffer);
     }
 
     /// <summary>字体链（"Segoe UI Variable, Microsoft YaHei UI"）逐段把光学命名实例归一成基础字族，空段丢弃.</summary>
