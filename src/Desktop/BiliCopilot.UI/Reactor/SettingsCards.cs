@@ -553,19 +553,7 @@ internal static class SettingsCards
                             4,
                             TextBlock("哔哩助理").FontSize(30).SemiBold(),
                             TextBlock("为 Windows 打造的哔哩哔哩客户端。").FontSize(14).Opacity(0.72),
-                            HStack(
-                                    6,
-                                    TextBlock($"版本 {version}").FontSize(12).Opacity(0.72).VAlign(VerticalAlignment.Center),
-                                    Button(
-                                            new XamlHostElement(
-                                                () => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Copy },
-                                                _ => { }),
-                                            () => CopyText(version))
-                                        .AutomationName("复制版本号")
-                                        .SubtleButton()
-                                        .Padding(6)
-                                        .MinWidth(0)
-                                        .MinHeight(0)),
+                            TextBlock($"版本 {version}").FontSize(12).Opacity(0.72),
                             TextBlock("由 DSH / Codex / Antigravity 协力开发").FontSize(12).Opacity(0.72))
                         .VAlign(VerticalAlignment.Center))
                 .Grid(row: 0, column: 0),
@@ -706,13 +694,6 @@ internal static class SettingsCards
                 content.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
                 Rectangle().Fill(Brush("DividerStrokeColorDefaultBrush")).Grid(row: 1, column: 0))
             .Height(44);
-    }
-
-    private static void CopyText(string text)
-    {
-        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-        data.SetText(text);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
     }
 
     private static async Task OpenUriAsync(string url)
