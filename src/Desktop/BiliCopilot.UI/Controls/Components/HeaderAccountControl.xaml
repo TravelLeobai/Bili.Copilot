@@ -13,15 +13,15 @@
 
     <Grid>
         <Button x:Name="AccountButton" Style="{StaticResource AvatarButtonStyle}">
-            <controls:BasicCoverImage
+            <Border
                 x:Name="Avatar"
                 Width="28"
                 Height="28"
-                x:Load="{x:Bind ViewModel.IsInitializing, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 CornerRadius="14"
-                DecodeWidth="56"
-                Source="{x:Bind ViewModel.MyProfile.User.Avatar.Uri, Mode=OneWay}"
-                Visibility="{x:Bind ViewModel.MyProfile, Mode=OneWay, Converter={StaticResource ObjectToVisibilityConverter}}" />
+                Visibility="{x:Bind ViewModel.MyProfile, Mode=OneWay, Converter={StaticResource ObjectToVisibilityConverter}}">
+                <Image x:Name="AvatarImage" Stretch="UniformToFill" />
+            </Border>
             <Button.Flyout>
                 <MenuFlyout
                     Closed="OnFlyoutClosed"

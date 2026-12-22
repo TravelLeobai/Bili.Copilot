@@ -17,14 +17,14 @@
         </Grid.ColumnDefinitions>
 
         <Grid VerticalAlignment="Top">
-            <controls:BasicCoverImage
+            <Border
                 x:Name="Avatar"
                 Width="48"
                 Height="48"
-                x:Load="{x:Bind ViewModel.IsFlyoutOpened, Mode=OneWay}"
-                CornerRadius="24"
-                DecodeWidth="100"
-                Source="{x:Bind ViewModel.MyProfile.User.Avatar.Uri, Mode=OneWay}" />
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                CornerRadius="24">
+                <Image x:Name="AvatarImage" Stretch="UniformToFill" />
+            </Border>
             <Image
                 Width="16"
                 HorizontalAlignment="Right"

@@ -1,5 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System;
+
 using BiliCopilot.UI.ViewModels.Components;
 using Microsoft.UI.Xaml;
 using Richasy.WinUIKernel.Share.Base;
@@ -21,10 +23,16 @@ public sealed partial class HeaderAccountControl : HeaderAccountControlBase
             typeof(HeaderAccountControl),
             new PropertyMetadata(28d, OnAvatarSizeChanged));
 
+    private Uri? _avatarUri;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="HeaderAccountControl"/> class.
     /// </summary>
-    public HeaderAccountControl() => InitializeComponent();
+    public HeaderAccountControl()
+    {
+        InitializeComponent();
+        ViewModel.PropertyChanged += OnAccountPropertyChanged;
+    }
 
     /// <summary>
     /// 头像边长，默认 28，用于和侧边栏图标对齐时改小.
@@ -60,7 +68,45 @@ public sealed partial class HeaderAccountControl : HeaderAccountControlBase
 
     /// <inheritdoc/>
     protected override void OnControlLoaded()
-        => ViewModel.InitializeCommand.Execute(default);
+    {
+        SyncAvatar();
+        ViewModel.InitializeCommand.Execute(default);
+    }
+
+    private void OnAccountPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AccountViewModel.MyProfile) or nameof(AccountViewModel.IsInitializing))
+        {
+            SyncAvatar();
+        }
+    }
+
+    private void SyncAvatar()
+    {
+        if (AvatarImage is null)
+        {
+            return;
+        }
+
+        var uri = ViewModel?.MyProfile?.User?.Avatar?.Uri;
+        if (uri is null)
+        {
+            _avatarUri = null;
+            AvatarImage.Source = null;
+            return;
+        }
+
+        if (Equals(_avatarUri, uri))
+        {
+            return;
+        }
+
+        _avatarUri = uri;
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+        bitmap.DecodePixelWidth = 96;
+        bitmap.UriSource = uri;
+        AvatarImage.Source = bitmap;
+    }
 
     private void OnFlyoutOpened(object sender, object e)
     {
