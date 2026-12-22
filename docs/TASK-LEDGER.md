@@ -1791,3 +1791,20 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 分集（图二）重构：`VideoPartsPanel` 列表改为合集式卡片（封面 120 宽 + 时长角标 + `P{n}` 小标 + 两行标题 + 选中强调色背景；保留「仅显示序号」开关与序号网格）。Rust `VideoPage` 补 `first_frame` 并在 FFI pages 输出；`VideoDetailMapper.MapParts` 用 `first_frame` 作分集封面、旧视频缺失时回退主封面；真实 FFI 核对 BV1SzUaz1EgB 返回 `first_frame` 非空。
 - 构建：Rust 单测 57 passed；`bilicopilot-native` build ok；Debug x64 0 错误；`build-release` → `dist\be7e1885371a`（683 文件/657.5 MB）→ MSIX 2.3.19.0 注册并启动，日志 `video_detail → rust（aid=117805970096466）`、`播放器就绪`、`首帧就绪 15061ms`。
 - 未完成：2.3.19.0 的合集/分集面板截图为播放器窗口（侧栏未自动展开），未对卡片 UI 做逐像素视觉验收；FFI/数据链路已核对。
+
+
+### Rust 内核字段等价性排查与补齐（2026-12-22 09:30，2.3.20.0，HEAD 5b07959）
+
+对照原版 Richasy 映射逐项核对三处 Rust 优先业务，发现并修复以下丢失：
+1. **视频搜索**（`ConvertSearchItem` vs 原版 `SearchClient.ToVideoInformation(SearchVideo)`）：
+   - 补 `upic` → `PublisherProfile.User.Avatar`（此前恒为 null，搜索卡片/作者头像丢失）；Rust `SearchVideoRaw/SearchVideo` 增 `upic`；
+   - 补扩展数据 `MediaType=Video`、`Description`、`TagName=typename`、`TagId=typeid`（此前搜索卡片 TagName 徽标/描述丢失）；Rust 增 `typeid`（字符串宽松解析）。
+2. **热搜榜**（`TryGetHotSearch` vs 原版 `ToHotSearchItem(WebHotSearchItem)`）：
+   - 补 `icon` → `HotSearchItem.Icon`（此前热搜图标/新/热/直播角标丢失，XAML 绑定 `Icon.Uri`）；
+   - 补 `position` → Index、`hot_id` → Id、`show_live_icon` → IsLive、`resource_id` → LiveRoomId；Rust `HotSearchItem` 增字段（宽松解析），FFI JSON 输出。
+3. **视频详情**（`VideoDetailMapper` vs 原版 `VideoPageResponse.ToVideoPlayerView`）：
+   - 相关推荐 `VideoInformation` 补齐 `Cid`、`TagId` 扩展（原版 `VideoPageRelated.ToVideoInformation` 有 Cid/TagId/TagName/Description/MediaType）；Rust `VideoInfo` 增 `cid/tid`，`VideoViewData` 增 `tid`，`RelatedVideoData` 增 `cid/tid`，FFI `video_info_json` 输出 cid/tid；
+   - `VideoStat.favorite` 加 `alias = "fav"`（合集 `arc.stat` 用 `fav`，此前 favorite 恒 0）；
+   - 另核对无丢失：`my_profile`（原版 `MyInfo → UserDetailProfile` 的 Avatar/Name/Introduce/Level/IsVip 均有映射，IsHardcore 原版也 null）、`video_progress`/`video_operation`、`VideoPart.first_frame`、`UgcEpisode` community/pubdate、suggest、AspectRatio（UI 未消费）。
+- 构建：Rust 57 passed；native build ok（`json!` 递归上限提升为 256）；Debug 0 错误；release `dist\5b079591f6a2` → MSIX 2.3.20.0 注册启动：`App version: 2.3.20.0`、`my_profile → rust`、`video_detail → rust（aid=117805970096466）`、`播放器就绪`、`首帧就绪 13228ms`。
+- 未真机验证：搜索卡片头像/TagName 与热搜图标视觉（数据链路/FFI 字段已核对，curl 确认 HOT 接口返回 icon/position/hot_id）。
