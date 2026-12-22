@@ -1905,3 +1905,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 需求：设置 → 空降助手 →「AI 模型」缺少从接口 /models 一键拉取可用模型的按钮，补回。
 - 实现：`SettingsCards.cs` 的 AI 模型卡片在模型输入框右侧加「获取模型」按钮，调用 `DetectAiModelsCommand`；卡片描述显示 `AiModelDetectStatusText`（默认提示）；拉到列表后用 `AiModelOptions.ToArray()` 填 `ComboBox`（Reactor ComboBox 只收 `string[]`，传 ObservableCollection 会让 XAML 编译器报 WMC9999 掩盖 CS 参数错误），新增 `AiModelPickedIndex` 联动 `AiModelPicked` → `AiAdModel`。
 - 验证：Debug 0 错误；本地 mock `/v1/models`（3 个模型）实测点击后显示「查到 3 个模型（11 ms），在下面挑一个，或继续手填」，模型框自动选中 `deepseek-chat`，下方出现可用模型下拉；测完已把接口地址/模型清回空白。release `dist\af42036f2646` → MSIX 2.3.48.0 启动正常。
+
+
+### 空降助手 AI 设置按钮组被截断修复（2026-12-22 16:03，2.3.50.0，HEAD fb34cbb）
+
+- 现象：设置 → 空降助手 →「AI 设置」右侧四个按钮（保存 / 测试 API / 测试模型 / 测试音频分析）一行排不下，首按钮被截掉。
+- 修改：`SettingsCards.cs` 的 AI 设置卡片改为 `VStack(6, HStack(8, 保存, 测试 API), HStack(8, 测试模型, 测试音频分析))` 两行排列。
+- 验证：Debug 0 错误；真机截图确认两行四个按钮均完整显示；release `dist\fb34cbb1537d` → MSIX 2.3.50.0 注册启动正常。
