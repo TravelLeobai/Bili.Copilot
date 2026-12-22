@@ -68,6 +68,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private (bool Merge, double Threshold, bool SameType, bool Badge)? _lastMergeSettings;
     /// <summary>上一次回传给 Rust 的排轨度量所用样式（字体/缩放/粗体/描边；变了要重新测量整批）.</summary>
     private DanmakuTextStyle? _lastMeasuredStyle;
+
+    /// <summary>上次排轨度量使用的可变轴值 + 静态字重；变化后必须重测宽度重建轨道，否则新旧字宽不一致会叠字.</summary>
+    private (double Weight, double Width, int StaticWeight)? _lastMeasuredVariation;
     private DanmakuRenderCommand[] _nativeVisibleBuffer = new DanmakuRenderCommand[256];
 
     /// <summary>
@@ -812,8 +815,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         ResetSpeed();
         SyncNativeEngineConfig();
 
-        // 字体/字号缩放/粗体/描边变了：画布 SetStyle 已作废纹理，排轨度量也得跟着重算，
-        // 否则 Rust 仍用旧宽度排轨、画布按新样式栅格 —— 两边又对不上.
+        // 字体/字号缩放/粗体/描边，或可变字重/字宽/静态字重变了：画布 SetStyle/SetVariation 已作废纹理，
+        // 排轨度量也得跟着重算，否则 Rust 仍用旧宽度排轨、画布按新样式栅格 —— 两边又对不上，文字会叠在一起.
         if (_nativeCanvas is not null && _nativeItems.Count > 0)
         {
             var currentStyle = DanmakuTextStyle.Normalize(
@@ -821,8 +824,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 ViewModel.DanmakuFontFamily,
                 ViewModel.IsDanmakuBold,
                 ViewModel.OutlineSize);
-            if (_lastMeasuredStyle != currentStyle)
+            var currentVariation = (ViewModel.DanmakuVariationWeight, ViewModel.DanmakuVariationWidth, ViewModel.DanmakuStaticWeight);
+            if (_lastMeasuredStyle != currentStyle || _lastMeasuredVariation != currentVariation)
             {
+                Serilog.Log.Information(
+                    "弹幕样式变更：重测排轨宽度 style={StyleChange} variation={Weight:F1}/{Width:F1} static={StaticWeight}",
+                    _lastMeasuredStyle != currentStyle,
+                    currentVariation.Item1,
+                    currentVariation.Item2,
+                    currentVariation.Item3);
                 SyncNativeEngineBatch(_nativeItems, _lastNativeProgressMs);
             }
         }
@@ -1572,8 +1582,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 heights[i] = metrics.Height;
             }
 
-            // 测量成功后才记录样式：测量抛异常（设备失效等）时不写，下一次仍会触发重测.
+            // 测量成功后才记录样式与可变轴/静态字重：测量抛异常（设备失效等）时不写，下一次仍会触发重测.
             _lastMeasuredStyle = style;
+            _lastMeasuredVariation = (ViewModel.DanmakuVariationWeight, ViewModel.DanmakuVariationWidth, ViewModel.DanmakuStaticWeight);
         }
         catch (Exception)
         {

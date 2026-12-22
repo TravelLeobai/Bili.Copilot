@@ -1194,7 +1194,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ? Color.FromArgb(255, 255, 255, 255)
             : Color.FromArgb(255, 0, 0, 0);
 
-        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}";
+        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}";
         if (_sprites.TryGetValue(key, out var cached))
         {
             return cached;
