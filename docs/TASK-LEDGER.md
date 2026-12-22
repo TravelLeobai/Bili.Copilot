@@ -1845,3 +1845,12 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
   - `NativeDanmakuCanvas` sprite key 追加 `{_variationWeight:F1}\u0001{_variationWidth:F1}`。
 - 验证：Debug 0 错误；release `dist\082e2238b821` → MSIX 2.3.24.0 注册启动，11:28 日志 `App version: 2.3.24.0`、`弹幕字重字宽：font=ZevHeiTC-F Dev A10 wght=200（200-900）wdth=100（75-125）static=0`、`DANMAKU | rebuild ... events=2602`。
 - 未真机复现：未通过 UIA 实际拖动 wght/wdth 滑块再截图核对（播放器控制条自动隐藏）；逻辑与缓存路径已修复，待用户复测。
+
+
+### 动态页图片改用内部看图程序（2026-12-22 11:52，2.3.25.0，HEAD 3a511cc）
+
+- 需求：动态页点开图片使用已有的内部看图程序（GalleryWindow，即播放器评论附图用的独立图片窗口），不再走 ImageLightboxDialog 灯箱。
+- 修改：`MomentImageGallery.OnImageTapped` 恢复 `new GalleryWindow(image, images).Activate()`（同一条动态的图片聚成相册列表，窗口内支持 ←/→ 与缩略图条）；`using BiliCopilot.UI.Controls.Dialogs` 改为 `using BiliCopilot.UI.Forms`。
+- 说明：`ImageLightboxDialog` 仍保留给 EmoteTextBlock（评论正文内嵌图片）使用；评论附图原本就走 GalleryWindow。
+- 验证：Debug 0 错误；release `dist\3a511cc64bd8` → MSIX 2.3.25.0 注册启动，11:52:42 日志 `my_profile → rust（mid=177800289，avatar=...，signLen=25，level=6）`。
+- 未真机点开动态九宫格截图复测（需人工点击验证 GalleryWindow 弹出）。
