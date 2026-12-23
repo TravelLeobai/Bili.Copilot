@@ -97,6 +97,24 @@
 
 本阶段**无代码改动**（审计与已有实现一致）；不改 `PlayerViewModel` 结构，不引入新的状态容器或订阅层。已有 Reactor 计量与 `UsePropertySubscription` 证据留在 `docs/perf/reactor-render-budget.md` 与本次日志中。基线播放 GC 数据见任务 1 表（GC 堆 12.09 MB、分配 913.6 KB/s）；未做页面切换/动态滚动的帧时间与 Gen0/Gen1 专项复测。
 
+## 追加：画质解锁首帧路径（提交 `0b97fe7`、`4a9c9a2`、`1b06b3a`）
+
+- 去掉同一次解锁里两份 ui 的串行 `nav` 请求：改为 `BuildUiPairAsync` 只读一次账号资料，并加 2 分钟 `ProfileCache`（按 mid/cookie 键，失败不缓存）。
+- `RegisterAsync` 不再 await 在解锁主请求前，避免服务端登记（约 1.4s）挡住 `bzview2` 请求；登记失败仍由原有 catch 兜底。
+- `ResolveVideoIdsAsync` 用一次 `view` 请求同时拿 bvid/aid，替换原先 `NormalizeBvidAsync` + `GetAidAsync` 的串行两次 view。
+- `RustKernelBridge.TryGetVideoDetail` 解析 composite 时把 aid→bvid 写入进程内缓存，画质解锁优先用缓存，正常起播路径直接跳过 view 请求。
+
+实测（Debug 2.3.68.24 → 2.3.68.27，同一网络时段，单次样本）：
+
+| 时间点 | 改前（2.3.68.25 前） | 改后（2.3.68.27） |
+|---|---|---|
+| 画质解锁开始 → ui 字段 | 53.370 → 56.108（2.74s，两次 nav） | 21.120 → 22.621（1.50s，一次 nav；缓存命中时为 0） |
+| 画质解锁开始 → 成功 | 53.370 → 59.090（5.72s） | 21.120 → 28.365（7.25s，本次服务端较慢；此前 2.3.68.26 为 4.96s） |
+| 解锁 view 请求 | 每次按 aid 进入会打两次 view | 日志 `使用详情缓存 bvid`，0 次 view |
+| 首帧 | elapsed 14182ms（13:00 样本） | elapsed 12837ms（14:21 样本；网络波动，不能当严格对照） |
+
+验证：构建 0 错误，27 个既有警告；日志确认 `使用详情缓存 bvid` 且 `画质解锁 ui 字段` 每次只出现一条；未改画质选择逻辑，未静默降档（日志明确显示 qn=120 → qn=116 的降档提示）。
+
 ## 未完成项 / 风险
 
 1. 任务 4 的 5 次快速切集首帧 P50/P95、并发请求数、线程池队列未系统采样；只在日志里验证了空降查询的首帧保护顺序。
