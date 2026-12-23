@@ -36,6 +36,38 @@ public sealed class MediaRangeCache
     /// </summary>
     public const long DefaultCapacityBytes = 256L * 1024 * 1024;
 
+    /// <summary>
+    /// 按机器物理内存分档给出默认缓存上限：8GB 及以下 64MiB、16GB 及以下 128MiB，更大 256MiB.
+    /// 低内存机器不再默认预留 256MiB 的 64KiB 块缓存.
+    /// </summary>
+    public static long GetRecommendedCapacityBytes()
+    {
+        try
+        {
+            var total = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+            if (total <= 0)
+            {
+                return DefaultCapacityBytes;
+            }
+
+            if (total <= 8L * 1024 * 1024 * 1024)
+            {
+                return 64L * 1024 * 1024;
+            }
+
+            if (total <= 16L * 1024 * 1024 * 1024)
+            {
+                return 128L * 1024 * 1024;
+            }
+
+            return DefaultCapacityBytes;
+        }
+        catch
+        {
+            return DefaultCapacityBytes;
+        }
+    }
+
     private readonly Lock _gate = new();
     private readonly Dictionary<MediaStreamIdentity, MediaRangeCacheEntry> _entries = [];
     private readonly long _capacityBytes;

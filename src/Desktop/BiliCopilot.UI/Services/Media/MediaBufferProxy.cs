@@ -132,7 +132,7 @@ public sealed class MediaProxyOptions
     /// <summary>
     /// 缓存容量上限（字节），默认 256 MiB.
     /// </summary>
-    public long CapacityBytes { get; set; } = MediaRangeCache.DefaultCapacityBytes;
+    public long CapacityBytes { get; set; } = MediaRangeCache.GetRecommendedCapacityBytes();
 
     /// <summary>
     /// 块大小（字节），默认 256 KiB.
@@ -472,6 +472,7 @@ public sealed class MediaBufferProxy : IDisposable
             MaxAutomaticRedirections = 3,
             ConnectTimeout = TimeSpan.FromSeconds(10),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
             MaxConnectionsPerServer = 4,
         };
         _upstream = new HttpClient(handler, disposeHandler: true)
@@ -984,6 +985,18 @@ public sealed class MediaBufferProxy : IDisposable
                     {
                         Release(pair.Key);
                         LogMessage(MediaProxyLogLevel.Debug, $"回收空闲登记 {pair.Key}");
+                    }
+                }
+
+                // 所有登记都已回收（换页/停止播放后再过 RegistrationIdleTimeout）时把块缓存清空，
+                // 不让 64KiB 块在后台长期占着几十到 256MiB；下次播放重新按需填充.
+                if (_registrations.IsEmpty)
+                {
+                    var stats = _cache.GetStatistics();
+                    if (stats.CurrentBytes > 0)
+                    {
+                        _cache.Clear();
+                        LogMessage(MediaProxyLogLevel.Information, $"媒体代理空闲：释放块缓存 {stats.CurrentBytes / 1024} KiB");
                     }
                 }
             }

@@ -751,7 +751,10 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
 
         if (_service is null)
         {
-            _service = new MediaPrefetchService(proxy, new MediaPrefetchOptions())
+            _service = new MediaPrefetchService(proxy, new MediaPrefetchOptions
+            {
+                BudgetBytes = Math.Min(256L * 1024 * 1024, MediaRangeCache.GetRecommendedCapacityBytes()),
+            })
             {
                 Log = LogFromPrefetch,
             };
