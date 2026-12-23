@@ -46,8 +46,12 @@ public sealed partial class PlayerViewModel
         Danmaku.DiagnosticsSessionId = _diagnosticsSessionId;
 
 #if DEBUG
-        StopPlaybackStallWatch();
-        StartPlaybackStallWatch();
+        // 诊断默认关闭：只有显式打开 perf-probe.txt 才启停滞监视，平时不建线程/定时器.
+        if (Services.PerfProbe.IsEnabled)
+        {
+            StopPlaybackStallWatch();
+            StartPlaybackStallWatch();
+        }
 #endif
     }
 

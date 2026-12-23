@@ -47,6 +47,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     private long _mediaInitStartTimestamp;
     private int _firstFrameLoggedGeneration = -1;
     private int _firstPositionLoggedGeneration = -1;
+    private TaskCompletionSource<bool>? _firstFrameWait;
+    private int _sponsorLoadGeneration;
+    private static readonly SemaphoreSlim SponsorSourceGate = new(2, 2);
 
     /// <summary>
     /// 当前这条初始化调用链里，已经因为「拆 surface 连带释放了共用 client」重建过几次 client.
@@ -376,7 +379,53 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _mediaInitStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
         _firstFrameLoggedGeneration = -1;
         _firstPositionLoggedGeneration = -1;
+        // 新一次播放尝试开始：叫醒上一轮还在等首帧的旁路任务，让它按代次直接退出.
+        Volatile.Read(ref _firstFrameWait)?.TrySetResult(false);
+        _isSponsorLoading = false;
+        _sponsorLoadGeneration = generation;
         return (_initCts.Token, generation);
+    }
+
+    /// <summary>
+    /// 等首帧就绪或最多 <paramref name="timeoutMs"/> 毫秒；用于把空降查询这类旁路网络
+    /// 排在起播关键路径之后，超时也放行，避免永远等不到首帧时功能被饿死.
+    /// </summary>
+    private async Task<bool> WaitForFirstFrameWindowAsync(int generation, int timeoutMs)
+    {
+        if (generation != _mediaGeneration || _disposed)
+        {
+            return false;
+        }
+
+        var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var previous = Interlocked.Exchange(ref _firstFrameWait, waiter);
+        previous?.TrySetResult(false);
+        try
+        {
+            await Task.WhenAny(waiter.Task, Task.Delay(timeoutMs)).ConfigureAwait(true);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _firstFrameWait, null, waiter);
+        }
+
+        return generation == _mediaGeneration
+            && !_disposed
+            && !(_initCts?.IsCancellationRequested ?? true);
+    }
+
+    private static async Task<T> RunSponsorSourceAsync<T>(Func<Task<T>> query, CancellationToken token)
+    {
+        await SponsorSourceGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            return await query().ConfigureAwait(false);
+        }
+        finally
+        {
+            SponsorSourceGate.Release();
+        }
     }
 
     private bool IsStaleMediaAttempt(int mediaGeneration, CancellationToken cancellationToken = default)
@@ -1841,18 +1890,32 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
     partial void OnIsControlsVisibleChanged(bool value)
     {
-        Services.PerfProbe.Count("TopBar.IsControlsVisible.Set");
-        Services.PerfProbe.Measure(
-            "TopBar.SetCaptionButtonVisibility",
-            () => Window?.SetCaptionButtonVisibility(value));
+        if (Services.PerfProbe.IsEnabled)
+        {
+            Services.PerfProbe.Count("TopBar.IsControlsVisible.Set");
+            Services.PerfProbe.Measure(
+                "TopBar.SetCaptionButtonVisibility",
+                () => Window?.SetCaptionButtonVisibility(value));
+        }
+        else
+        {
+            Window?.SetCaptionButtonVisibility(value);
+        }
     }
 
     partial void OnIsControlsVisibleChanged(bool oldValue, bool newValue)
     {
-        Services.PerfProbe.Measure(
-            "TopBar.BottomProgressBar",
-            CheckBottomProgressBarVisible);
-        Services.PerfProbe.FlushIfDue();
+        if (Services.PerfProbe.IsEnabled)
+        {
+            Services.PerfProbe.Measure(
+                "TopBar.BottomProgressBar",
+                CheckBottomProgressBarVisible);
+            Services.PerfProbe.FlushIfDue();
+        }
+        else
+        {
+            CheckBottomProgressBarVisible();
+        }
 
         // 窗口 z-order 只在真正变化时同步：每次顶栏显隐都 SetWindowPos 会和 mpv
         // 子窗口的合成互相打扰，这是顶栏路径上唯一跨到非客户区的窗口操作.
@@ -1860,7 +1923,14 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         if (_lastTopMostSynced != topMost)
         {
             _lastTopMostSynced = topMost;
-            Services.PerfProbe.Measure("TopBar.IsTopMost.Sync", () => IsTopMost = topMost);
+            if (Services.PerfProbe.IsEnabled)
+            {
+                Services.PerfProbe.Measure("TopBar.IsTopMost.Sync", () => IsTopMost = topMost);
+            }
+            else
+            {
+                IsTopMost = topMost;
+            }
         }
     }
 
@@ -1882,15 +1952,29 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             return;
         }
 
-        // 快照里给的是 aid（114929466089407），SponsorBlock 要的是 BV 号，先换一下.
-        var videoId = await SponsorBlockService.ResolveBvidAsync(rawId, logger);
-        if (string.IsNullOrEmpty(videoId))
+        var loadGeneration = _mediaGeneration;
+        if (!await WaitForFirstFrameWindowAsync(loadGeneration, 2500).ConfigureAwait(true))
         {
-            logger.LogWarning("拿不到 BV 号，空降助手跳过本次查询");
             return;
         }
 
+        // 首帧窗口已过（或已超时）再开始换 BV / 多源查询，避免和起播抢线程池与带宽.
+        if (_isSponsorLoading)
+        {
+            return;
+        }
+
+        // 快照里给的是 aid（114929466089407），SponsorBlock 要的是 BV 号，先换一下.
+        var videoId = await SponsorBlockService.ResolveBvidAsync(rawId, logger);
+        if (string.IsNullOrEmpty(videoId) || loadGeneration != _mediaGeneration)
+        {
+            logger.LogWarning("拿不到 BV 号或已切走，空降助手跳过本次查询");
+            return;
+        }
+
+        _sponsorLoadGeneration = loadGeneration;
         _isSponsorLoading = true;
+        var sponsorToken = _initCts?.Token ?? _lifetimeCts.Token;
         try
         {
             // 检查过程写进左下角药丸：先报下在查哪个视频、几路来源.
@@ -1926,18 +2010,23 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             // cid 必须一起带上：缓存键与 Bilijump 查询都是按分 P 的，只用 bvid 会在换 P 时命中上一 P 的数据.
             var currentCid = ResolveCurrentCid(snapshot);
             var segments = new List<SponsorSegment>();
-            var sponsorTask = SponsorBlockService.GetSegmentsAsync(videoId, currentCid, logger);
+            // 旁路四路来源共用一个独立闸门（最多 2 路并发），不再和起播抢线程池/带宽.
+            var sponsorTask = RunSponsorSourceAsync(() => SponsorBlockService.GetSegmentsAsync(videoId, currentCid, logger), sponsorToken);
             var cloudTask = AdCloudService.IsEnabled
-                ? AdCloudService.GetSegmentsAsync(videoId, logger)
+                ? RunSponsorSourceAsync(() => AdCloudService.GetSegmentsAsync(videoId, logger), sponsorToken)
                 : Task.FromResult<IReadOnlyList<SponsorSegment>>([]);
             var bilijumpTask = BiliJumpService.IsEnabled
-                ? QueryBiliJumpAsync(videoId, currentCid)
+                ? RunSponsorSourceAsync(() => QueryBiliJumpAsync(videoId, currentCid), sponsorToken)
                 : Task.FromResult<IReadOnlyList<SponsorSegment>>([]);
             var aiTask = AiAdAnalyzer.IsEnabled
-                ? AnalyzeAdsWithAiAsync(videoId, snapshot)
+                ? RunSponsorSourceAsync(() => AnalyzeAdsWithAiAsync(videoId, snapshot), sponsorToken)
                 : Task.FromResult<IReadOnlyList<SponsorSegment>>([]);
 
             await Task.WhenAll(sponsorTask, cloudTask, bilijumpTask, aiTask);
+            if (loadGeneration != _mediaGeneration)
+            {
+                return;
+            }
 
             var sponsorSegments = await sponsorTask;
             segments.AddRange(sponsorSegments);
@@ -2020,7 +2109,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
         finally
         {
-            _isSponsorLoading = false;
+            if (_sponsorLoadGeneration == loadGeneration)
+            {
+                _isSponsorLoading = false;
+            }
         }
     }
 

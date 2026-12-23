@@ -1474,6 +1474,7 @@ public sealed partial class PlayerViewModel
             if (_firstFrameLoggedGeneration != _mediaGeneration)
             {
                 _firstFrameLoggedGeneration = _mediaGeneration;
+                Volatile.Read(ref _firstFrameWait)?.TrySetResult(true);
                 var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
                 Services.PlayerLifecycle.Log("first-frame", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
                 logger.LogInformation("首帧就绪：gen={Gen} elapsed={Elapsed}ms", _mediaGeneration, elapsed);

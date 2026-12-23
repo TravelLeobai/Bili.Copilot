@@ -863,10 +863,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             return;
         }
 
-        // 诊断：端到端从这里起算（含下面的 500ms 延迟与 UI 队列排队）.
-        var requestedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-        var reason = ViewModel.LastRebuildReason;
-        var sessionId = ViewModel.DiagnosticsSessionId;
+        // 诊断默认关闭：只有 perf-probe.txt 打开时才建立计时对象并发重建日志，
+        // 平时不分配 DanmakuRebuildTimings、不格式化那条 Information 日志.
+        var measureTiming = Services.PerfProbe.IsEnabled;
+        var requestedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+        var reason = measureTiming ? ViewModel.LastRebuildReason : null;
+        var sessionId = measureTiming ? ViewModel.DiagnosticsSessionId : null;
         var generation = _rebuildGeneration.Begin();
 
         if (_nativeCanvas is null && (_danmakuRenderer == null || _danmakuMaster == null))
@@ -890,8 +892,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 return;
             }
 
-            var timings = new DanmakuRebuildTimings();
-            var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            var timings = measureTiming ? new DanmakuRebuildTimings() : null;
+            var startedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
             var succeeded = false;
 
             // 注意：这里不 catch —— 渲染层抛异常的行为必须和改动前一致（仍然往上抛）.
@@ -903,7 +905,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     // build：缓存条目 → 渲染器弹幕对象. 仍然按原来的「每个渲染器各转一次」，
                     // 不合并成一份共享列表（渲染层可能改动自己那份，合并就是行为变更）.
                     // t117：原生 Win2D 路径只建**一份**列表 —— 它同时是 Rust 批次的图文来源与画布的文字来源.
-                    var buildStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var buildStartedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                     var masterList = _danmakuMaster is null
                         ? null
                         : BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true);
@@ -918,11 +920,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     BilibiliDanmakuParser.AppendDuplicateBadges(masterList);
                     BilibiliDanmakuParser.AppendDuplicateBadges(rendererList);
                     // 画布条目/引擎批次在 SyncNativeEngineBatch 的同一把锁里一起换（见那里），这里只建列表.
-                    timings.BuildMilliseconds = DanmakuRebuildTimings.Elapsed(buildStartedAt);
-                    timings.Events = masterList?.Count ?? rendererList?.Count ?? nativeList?.Count ?? 0;
+                    if (timings is not null)
+                    {
+                        timings.BuildMilliseconds = DanmakuRebuildTimings.Elapsed(buildStartedAt);
+                        timings.Events = masterList?.Count ?? rendererList?.Count ?? nativeList?.Count ?? 0;
+                    }
 
                     // write：把列表交给渲染层（Win2D 侧会在这一步建池）.
-                    var writeStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var writeStartedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                     if (_danmakuMaster is { } master && masterList is not null)
                     {
                         master.SetDanmakuList(masterList);
@@ -939,36 +944,51 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                         SyncNativeEngineBatch(indexSource, Convert.ToUInt32(Math.Max(0, _lastProgress) * 1000));
                     }
 
-                    timings.WriteMilliseconds = DanmakuRebuildTimings.Elapsed(writeStartedAt);
+                    if (timings is not null)
+                    {
+                        timings.WriteMilliseconds = DanmakuRebuildTimings.Elapsed(writeStartedAt);
+                    }
                 }
 
                 // select：把渲染器时间对准当前进度.
-                var selectStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                var selectStartedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 UpdateDanmakuTime(_lastProgress);
 
                 // 空批次（缓存 0 条/弹幕全被过滤）时上面不会进 SyncNativeEngineBatch：在这里补一次启停同步，
                 // 让 Reactor 画布在无弹幕可画时卸载停 Present，有批次时（SyncNativeEngineBatch 内）恢复.
                 SyncCanvasRunning();
-                timings.SelectMilliseconds = DanmakuRebuildTimings.Elapsed(selectStartedAt);
+                if (timings is not null)
+                {
+                    timings.SelectMilliseconds = DanmakuRebuildTimings.Elapsed(selectStartedAt);
+                }
 
                 // style：套样式.
-                var styleStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                var styleStartedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 ResetDanmakuStyle();
-                timings.StyleMilliseconds = DanmakuRebuildTimings.Elapsed(styleStartedAt);
+                if (timings is not null)
+                {
+                    timings.StyleMilliseconds = DanmakuRebuildTimings.Elapsed(styleStartedAt);
+                }
 
                 if (!ViewModel.IsPaused)
                 {
-                    var resumeStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var resumeStartedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                     _danmakuRenderer?.Resume();
                     _danmakuMaster?.Resume();
-                    timings.ResumeMilliseconds = DanmakuRebuildTimings.Elapsed(resumeStartedAt);
+                    if (timings is not null)
+                    {
+                        timings.ResumeMilliseconds = DanmakuRebuildTimings.Elapsed(resumeStartedAt);
+                    }
                 }
 
                 succeeded = true;
             }
             finally
             {
-                CompleteRebuildTiming(sessionId, reason, generation, requestedAt, startedAt, succeeded, timings);
+                if (timings is not null)
+                {
+                    CompleteRebuildTiming(sessionId, reason, generation, requestedAt, startedAt, succeeded, timings);
+                }
             }
         });
     }
