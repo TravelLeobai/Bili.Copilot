@@ -110,24 +110,49 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
                 try
                 {
                     Suggestion.Clear();
-                    // 统一三层路由：搜索联想词优先走 Rust 内核，失败/不可用回退原版.
+                    // 路由边界（2026-12-23 A/B）：联想词 C# p50 291.5ms / Rust 314.4ms，留在 C#；
+            // Rust 只作失败兜底.
             Richasy.BiliKernel.Models.Search.SearchSuggestItem[] suggests;
-            var suggestCookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
-            var suggestKeyword = Keyword;
-            var rustSuggest = await Task.Run(() =>
+            var legacyHandled = false;
+            try
             {
-                var ok = RustKernelBridge.TryGetSearchSuggest(suggestCookie, suggestKeyword, out var items, out var err);
-                return (ok, items, err);
-            });
-            if (rustSuggest.ok)
-            {
-                suggests = [.. rustSuggest.items];
-                _logger.LogInformation("Kernel 路由：search_suggest → rust（{Count} 条）", suggests.Length);
+                var legacySuggest = await _searchService.GetSearchSuggestsAsync(Keyword, token);
+                if (legacySuggest is not null)
+                {
+                    suggests = [.. legacySuggest];
+                    legacyHandled = true;
+                    _logger.LogInformation("Kernel 路由：search_suggest → legacy（{Count} 条）", suggests.Length);
+                }
+                else
+                {
+                    suggests = [];
+                    _logger.LogInformation("Kernel 路由：search_suggest → legacy 返回空，尝试 rust");
+                }
             }
-            else
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning("Kernel 路由：search_suggest → legacy（rust 不可用：{Reason}）", rustSuggest.err);
-                suggests = [.. await _searchService.GetSearchSuggestsAsync(Keyword, token)];
+                _logger.LogWarning(ex, "Kernel 路由：search_suggest → legacy 失败，回退 rust");
+                suggests = [];
+            }
+
+            if (!legacyHandled)
+            {
+                var suggestCookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+                var suggestKeyword = Keyword;
+                var rustSuggest = await Task.Run(() =>
+                {
+                    var ok = RustKernelBridge.TryGetSearchSuggest(suggestCookie, suggestKeyword, out var items, out var err);
+                    return (ok, items, err);
+                });
+                if (rustSuggest.ok)
+                {
+                    suggests = [.. rustSuggest.items];
+                    _logger.LogInformation("Kernel 路由：search_suggest → rust（{Count} 条）", suggests.Length);
+                }
+                else
+                {
+                    _logger.LogWarning("Kernel 路由：search_suggest → rust 兜底也失败（{Reason}）", rustSuggest.err);
+                }
             }
                     if (IsSuggestRequestStale(cts, token))
                     {
@@ -191,32 +216,48 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
         IsHotSearchLoading = true;
         try
         {
-            // 统一三层路由：Rust BiliKernel 已验收实现（热搜）为默认后端；失败才回退原版 BiliKernel.
-            var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
-            var rustResult = await Task.Run(() =>
+            // 路由边界（2026-12-23 A/B）：热搜 C# p50 264.8ms / Rust 261.1ms，无显著优势；
+            // 留在 C#，Rust 仅作失败兜底.
+            var legacyHandled = false;
+            try
             {
-                var ok = RustKernelBridge.TryGetHotSearch(cookie, 30, out var rustItems, out var rustError);
-                return (ok, rustItems, rustError);
-            });
-            if (rustResult.ok && rustResult.rustItems.Count > 0)
-            {
-                foreach (var item in rustResult.rustItems)
-                {
-                    HotSearchItems.Add(item);
-                }
-
-                _logger.LogInformation("Kernel 路由：hot_search → rust（{Count} 条）", rustResult.rustItems.Count);
-            }
-            else
-            {
-                _logger.LogWarning("Kernel 路由：hot_search → legacy（rust 不可用：{Reason}）", rustResult.rustError);
                 var hotSearches = await _searchService.GetTotalHotSearchAsync(30);
-                if (hotSearches is not null)
+                if (hotSearches is not null && hotSearches.Count > 0)
                 {
                     foreach (var item in hotSearches)
                     {
                         HotSearchItems.Add(item);
                     }
+
+                    legacyHandled = true;
+                    _logger.LogInformation("Kernel 路由：hot_search → legacy（{Count} 条）", hotSearches.Count);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Kernel 路由：hot_search → legacy 失败，回退 rust");
+            }
+
+            if (!legacyHandled)
+            {
+                var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+                var rustResult = await Task.Run(() =>
+                {
+                    var ok = RustKernelBridge.TryGetHotSearch(cookie, 30, out var rustItems, out var rustError);
+                    return (ok, rustItems, rustError);
+                });
+                if (rustResult.ok && rustResult.rustItems.Count > 0)
+                {
+                    foreach (var item in rustResult.rustItems)
+                    {
+                        HotSearchItems.Add(item);
+                    }
+
+                    _logger.LogInformation("Kernel 路由：hot_search → rust（{Count} 条）", rustResult.rustItems.Count);
+                }
+                else
+                {
+                    _logger.LogWarning("Kernel 路由：hot_search → rust 兜底也失败（{Reason}）", rustResult.rustError);
                 }
             }
         }

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>preview</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Richasy.BiliKernel.Services.Search" Version="0.0.2-preview2" />
+    <PackageReference Include="Richasy.BiliKernel.Services.Media" Version="0.0.2-preview2" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll" Condition="Exists('..\..\src\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll')" CopyToOutputDirectory="PreserveNewest" Link="bilicopilot_native.dll" />
+  </ItemGroup>
+</Project>
