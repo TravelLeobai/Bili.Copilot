@@ -13,6 +13,11 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
     public DanmakuRenderViewModel()
     {
         Renderer = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
+
+        // 字体列表是异步加载的；ReloadFontsAsync 回填 DanmakuFontFamily 时会触发
+        // RefreshVariationAxes。若此时 wght/wdth 还是初始 0，就会被改成字体默认值并写回设置，
+        // 所以必须在加载字体前先把已保存的轴值读进来.
+        LoadVariationSettings();
         ReloadFontsCommand.Execute(default);
     }
 
@@ -154,6 +159,9 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
             IsShowDanmaku = false;
         }
 
+        // 读取顺序同构造函数：先轴值、再字体，避免赋值字体时 RefreshVariationAxes
+        // 用初始 0 覆盖掉已保存的 wght/wdth.
+        LoadVariationSettings();
         DanmakuOpacity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuOpacity, 0.8);
         DanmakuFontSize = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuFontSize, 1.2d);
         DanmakuArea = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuArea, 1d);
@@ -171,9 +179,6 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuMergeBadge = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMergeBadge, true);
         DanmakuMaxVisibleDensity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, 0d);
         DanmakuSimilarSameType = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, true);
-        DanmakuVariationWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWeight, 0d);
-        DanmakuVariationWidth = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWidth, 0d);
-        DanmakuStaticWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuStaticWeight, 0);
         RefreshVariationAxes();
         Serilog.Log.Information(
             "弹幕字重字宽：font={Font} wght={Weight}（{WMin}-{WMax}）wdth={Width}（{WdMin}-{WdMax}）static={StaticWeight}",
@@ -213,6 +218,9 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
                 ?? defaultFont;
         }
 
+        // 这里可能早于 ResetOptions 执行；先载入保存的轴值，避免字体回填触发的
+        // RefreshVariationAxes 用初始 0 覆盖设置.
+        LoadVariationSettings();
         DanmakuFontFamily = localFont;
     }
 
@@ -272,6 +280,13 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, value);
 
     private int[] _staticWeights = [];
+
+    private void LoadVariationSettings()
+    {
+        DanmakuVariationWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWeight, 0d);
+        DanmakuVariationWidth = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuVariationWidth, 0d);
+        DanmakuStaticWeight = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuStaticWeight, 0);
+    }
 
     private void RefreshVariationAxes()
     {
