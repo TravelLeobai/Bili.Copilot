@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Richasy.BiliKernel.Models.Search;
@@ -16,6 +17,35 @@ namespace BiliCopilot.UI.Services.Kernel;
 internal static partial class RustKernelBridge
 {
     private const string Dll = "bilicopilot_native";
+    private static readonly ConcurrentDictionary<long, string> CachedBvidByAid = new();
+
+    /// <summary>
+    /// 从已取回的 video_detail 里缓存 aid→bvid，供画质解锁少打一次 view 请求.
+    /// </summary>
+    internal static bool TryGetCachedBvid(long aid, out string bvid)
+    {
+        if (CachedBvidByAid.TryGetValue(aid, out var cached) && !string.IsNullOrEmpty(cached))
+        {
+            bvid = cached;
+            return true;
+        }
+
+        bvid = string.Empty;
+        return false;
+    }
+
+    private static void RememberBvid(long aid, string? bvid)
+    {
+        if (aid > 0 && !string.IsNullOrEmpty(bvid))
+        {
+            if (CachedBvidByAid.Count > 4096)
+            {
+                CachedBvidByAid.Clear();
+            }
+
+            CachedBvidByAid[aid] = bvid;
+        }
+    }
 
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_ping")]
     private static partial int PingNative();
@@ -138,6 +168,17 @@ internal static partial class RustKernelBridge
         try
         {
             using var compositeDoc = JsonDocument.Parse(compositeJson);
+            if (compositeDoc.RootElement.TryGetProperty("view", out var viewEl)
+                && viewEl.ValueKind == JsonValueKind.Object
+                && viewEl.TryGetProperty("bvid", out var bvidEl)
+                && bvidEl.GetString() is { Length: > 0 } detailBvid)
+            {
+                var detailAid = viewEl.TryGetProperty("aid", out var aidEl) && aidEl.TryGetInt64(out var aidValue)
+                    ? aidValue
+                    : aid;
+                RememberBvid(detailAid, detailBvid);
+            }
+
             long cid = compositeDoc.RootElement.TryGetProperty("cid", out var cidEl) && cidEl.ValueKind == JsonValueKind.Number
                 ? cidEl.GetInt64()
                 : 0;

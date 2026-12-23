@@ -627,6 +627,13 @@ internal static class QualityUnlockService
             _ = long.TryParse(digits, out aid);
         }
 
+        if (!isBvid && aid > 0
+            && BiliCopilot.UI.Services.Kernel.RustKernelBridge.TryGetCachedBvid(aid, out var cachedBvid))
+        {
+            logger?.LogInformation("画质解锁：avid={Aid} 使用详情缓存 bvid={Bvid}", aid, cachedBvid);
+            return (cachedBvid, aid);
+        }
+
         var query = isBvid
             ? $"bvid={Uri.EscapeDataString(value)}"
             : (aid > 0 ? $"aid={aid.ToString(CultureInfo.InvariantCulture)}" : null);
