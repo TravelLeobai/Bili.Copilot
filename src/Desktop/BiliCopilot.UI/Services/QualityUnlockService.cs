@@ -48,6 +48,8 @@ internal static class QualityUnlockService
     private static readonly ConcurrentDictionary<string, (QualityUnlockResult Result, long Ticks, TimeSpan Ttl)> UnlockCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, Task<QualityUnlockResult>> UnlockInFlight = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, (int Count, long WindowTicks)> ServerBudget = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (string Name, string Face, bool Vip, int Level, int Money, string Region, long Ticks)> ProfileCache = new(StringComparer.Ordinal);
+    private static readonly TimeSpan ProfileCacheTtl = TimeSpan.FromMinutes(2);
 
     private static bool TryTakeServerBudget(string bvid, string cid, ILogger? logger)
     {
@@ -77,6 +79,7 @@ internal static class QualityUnlockService
         UnlockCache.Clear();
         UnlockInFlight.Clear();
         ServerBudget.Clear();
+        ProfileCache.Clear();
     }
 
     /// <summary>
@@ -466,8 +469,7 @@ internal static class QualityUnlockService
 
         // 服务端要的 ui 结构是照脚本来的：ua/mid/vip/level/money/cookie/csrf/name/face.
         // 少了 name、face 会被判成 invalid（实测返回 {"code":2,"message":"invalid"}）.
-        var ui = await BuildUiAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
-        var richUi = await BuildUiAsync(cookieForServer, csrf, mid, logger, rich: true).ConfigureAwait(false);
+        var (ui, richUi) = await BuildUiPairAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
         var body = $"{{\"ui\":{ui},\"url\":\"{Escape(playUrl)}\"}}";
 
         // 只记字段名，不记值：日志有可能被贴出去，凭证不能跟着走.
@@ -513,8 +515,7 @@ internal static class QualityUnlockService
         ILogger? logger = null)
     {
         var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
-        var ui = await BuildUiAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
-        var richUi = await BuildUiAsync(cookieForServer, csrf, mid, logger, rich: true).ConfigureAwait(false);
+        var (ui, richUi) = await BuildUiPairAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
 
         var query = new List<string>
         {
@@ -551,22 +552,33 @@ internal static class QualityUnlockService
 
         return cookieForServer;
     }
-    private static async Task<string> BuildUiAsync(
+    private static async Task<(string Ui, string RichUi)> BuildUiPairAsync(
         string cookieForServer,
         string csrf,
         string mid,
-        ILogger? logger,
-        bool rich = false)
+        ILogger? logger)
     {
-        var (name, face, vip, level, money, region) = await ReadAccountProfileAsync(cookieForServer, mid, logger).ConfigureAwait(false);
+        // 同一次解锁里的两份 ui 共用一次 nav，避免之前串行两次账号资料请求.
+        var profile = await ReadAccountProfileAsync(cookieForServer, mid, logger).ConfigureAwait(false);
         logger?.LogInformation(
             "画质解锁 ui 字段：mid={Mid} name={Name} face={HasFace} vip={Vip} level={Level}",
             mid,
-            string.IsNullOrEmpty(name) ? "空" : name,
-            string.IsNullOrEmpty(face) ? "无" : "有",
-            vip,
-            level);
+            string.IsNullOrEmpty(profile.Name) ? "空" : profile.Name,
+            string.IsNullOrEmpty(profile.Face) ? "无" : "有",
+            profile.Vip,
+            profile.Level);
+        return (BuildUiFromProfile(profile, cookieForServer, csrf, mid, rich: false),
+            BuildUiFromProfile(profile, cookieForServer, csrf, mid, rich: true));
+    }
 
+    private static string BuildUiFromProfile(
+        (string Name, string Face, bool Vip, int Level, int Money, string Region) profile,
+        string cookieForServer,
+        string csrf,
+        string mid,
+        bool rich)
+    {
+        var (name, face, vip, level, money, region) = profile;
         var sessdata = ExtractCookieValue(cookieForServer, "SESSDATA");
         var biliJct = ExtractCookieValue(cookieForServer, "bili_jct");
         var buvid3Value = ExtractCookieValue(cookieForServer, "buvid3");
@@ -792,9 +804,10 @@ internal static class QualityUnlockService
         try
         {
             // 注册只在普通视频那条链路上做过，番剧接口不带这一步.
+            // 登记失败不影响解锁，服务端会自己取；不要把它挡在起播关键路径上.
             if (!backup && ui is not null && apiPath.Equals("api/bzview2", StringComparison.Ordinal))
             {
-                await RegisterAsync(ui, logger, server, token).ConfigureAwait(false);
+                _ = RegisterAsync(ui, logger, server, token);
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{server}/{apiPath}")
@@ -870,6 +883,27 @@ internal static class QualityUnlockService
     /// 拿不到就退回空串，让服务端自己去判断.
     /// </summary>
     private static async Task<(string Name, string Face, bool Vip, int Level, int Money, string Region)> ReadAccountProfileAsync(
+        string cookie,
+        string mid,
+        ILogger? logger)
+    {
+        var key = string.IsNullOrWhiteSpace(mid) ? cookie : mid;
+        if (ProfileCache.TryGetValue(key, out var cached)
+            && System.Diagnostics.Stopwatch.GetElapsedTime(cached.Ticks) < ProfileCacheTtl)
+        {
+            return (cached.Name, cached.Face, cached.Vip, cached.Level, cached.Money, cached.Region);
+        }
+
+        var profile = await ReadAccountProfileUncachedAsync(cookie, mid, logger).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(profile.Name) || !string.IsNullOrEmpty(profile.Face))
+        {
+            ProfileCache[key] = (profile.Name, profile.Face, profile.Vip, profile.Level, profile.Money, profile.Region, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+
+        return profile;
+    }
+
+    private static async Task<(string Name, string Face, bool Vip, int Level, int Money, string Region)> ReadAccountProfileUncachedAsync(
         string cookie,
         string mid,
         ILogger? logger)
