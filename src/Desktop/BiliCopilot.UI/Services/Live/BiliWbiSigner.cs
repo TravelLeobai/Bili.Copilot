@@ -27,6 +27,13 @@ internal static class BiliWbiSigner
     private static DateTimeOffset _mixinKeyExpire = DateTimeOffset.MinValue;
 
     /// <summary>
+    /// 启动期预热 WBI 密钥：在后台把 nav 的 wbi_img 取回来，避免首次解锁时 SignAsync
+    /// 还要串行等一次 nav.
+    /// </summary>
+    public static Task WarmUpAsync(string cookie, ILogger? logger = null)
+        => GetMixinKeyAsync(cookie, logger);
+
+    /// <summary>
     /// 生成带签名的查询串.
     /// </summary>
     /// <param name="parameters">业务参数（不含 wts / w_rid）.</param>

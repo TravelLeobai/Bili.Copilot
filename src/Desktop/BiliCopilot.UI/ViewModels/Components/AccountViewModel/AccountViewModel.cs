@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.BiliKernel.Bili.User;
 using BiliCopilot.UI.Services.Kernel;
+using BiliCopilot.UI.Services.Live;
 using Richasy.WinUIKernel.Share.ViewModels;
 using Windows.System;
 
@@ -52,6 +53,7 @@ public sealed partial class AccountViewModel : ViewModelBase
         {
             // 统一三层路由：当前用户资料优先走 Rust BiliKernel（myinfo）；失败/未登录回退原版 BiliKernel.
             var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+            _ = BiliWbiSigner.WarmUpAsync(cookie, _logger);
             var rustProfile = await Task.Run(() =>
             {
                 var ok = RustKernelBridge.TryGetMyProfile(cookie, out var p, out var e);
