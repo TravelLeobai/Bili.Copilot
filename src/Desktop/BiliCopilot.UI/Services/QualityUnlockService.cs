@@ -439,8 +439,11 @@ internal static class QualityUnlockService
         // 少一个或多一个都会被服务端判成「不是浏览器请求」，回 {"code":2,"message":"fail"}。
         // 调用方传进来的可能是 avid（纯数字或 av123），而 playurl 需要真正的 BV 号——
         // 之前直接把 avid 塞进 bvid 参数，服务端上游必然 fail（实测日志里 bvid=117585433659167）.
-        bvid = await NormalizeBvidAsync(bvid, cookie, logger).ConfigureAwait(false);
-        var aid = await GetAidAsync(bvid, cookie, logger).ConfigureAwait(false);
+        // 一次 view 请求同时拿 bvid 与 aid：之前按 aid 进来时先 view?aid 再 view?bvid，
+        // 同一份数据串行请求两次，首帧关键路径白等 1~2 秒.
+        var (resolvedBvid, resolvedAid) = await ResolveVideoIdsAsync(bvid, cookie, logger).ConfigureAwait(false);
+        bvid = resolvedBvid;
+        var aid = resolvedAid;
         // 实测：带我们自己签的 w_rid 的 URL 会被服务端上游判成 fail；
         // 去掉 wts/w_rid 的裸 URL（参数不变）返回 code=0 —— 服务端自己补签名.
         // 按需求：signature 一起发。参数集是浏览器抓包那条（qb 112 的形态），
@@ -610,6 +613,67 @@ internal static class QualityUnlockService
     /// <summary>
     /// 把「可能是 avid 的标识」统一成 BV 号；已经是 BV 号就原样返回.
     /// </summary>
+    /// <summary>
+    /// 一次 /x/web-interface/view 同时解析 BV 号与 aid；输入可以是 BV、av123 或纯数字 aid.
+    /// </summary>
+    private static async Task<(string Bvid, long Aid)> ResolveVideoIdsAsync(string input, string cookie, ILogger? logger)
+    {
+        var value = input ?? string.Empty;
+        var isBvid = value.StartsWith("BV", StringComparison.OrdinalIgnoreCase);
+        var aid = 0L;
+        if (!isBvid)
+        {
+            var digits = value.StartsWith("av", StringComparison.OrdinalIgnoreCase) ? value[2..] : value;
+            _ = long.TryParse(digits, out aid);
+        }
+
+        var query = isBvid
+            ? $"bvid={Uri.EscapeDataString(value)}"
+            : (aid > 0 ? $"aid={aid.ToString(CultureInfo.InvariantCulture)}" : null);
+        if (query is null)
+        {
+            return (value, aid);
+        }
+
+        try
+        {
+            using var request = CreateRequest($"https://api.bilibili.com/x/web-interface/view?{query}");
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
+            using var response = await Client.SendAsync(request).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return (value, aid);
+            }
+
+            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+            {
+                var realBvid = data.TryGetProperty("bvid", out var bvidNode) ? bvidNode.GetString() : null;
+                if (!string.IsNullOrEmpty(realBvid))
+                {
+                    if (!isBvid)
+                    {
+                        logger?.LogInformation("画质解锁：avid={Aid} 归一化成 {Bvid}", aid, realBvid);
+                    }
+
+                    value = realBvid;
+                }
+
+                if (data.TryGetProperty("aid", out var aidNode) && aidNode.TryGetInt64(out var apiAid))
+                {
+                    aid = apiAid;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger?.LogDebug(ex, "画质解锁：解析视频 bvid/aid 失败");
+        }
+
+        return (value, aid);
+    }
+
     private static async Task<string> NormalizeBvidAsync(string bvid, string cookie, ILogger? logger)
     {
         if (!string.IsNullOrEmpty(bvid) && bvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
