@@ -9,6 +9,8 @@ using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services.Live;
 using BiliCopilot.UI.Services.Media;
 using BiliCopilot.UI.Toolkits;
+using BiliCopilot.UI.ViewModels.Components;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace BiliCopilot.UI.Services;
@@ -49,6 +51,7 @@ internal static class QualityUnlockService
     private static readonly ConcurrentDictionary<string, Task<QualityUnlockResult>> UnlockInFlight = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, (int Count, long WindowTicks)> ServerBudget = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, (string Name, string Face, bool Vip, int Level, int Money, string Region, long Ticks)> ProfileCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Task<(string Name, string Face, bool Vip, int Level, int Money, string Region)>> ProfileInFlight = new(StringComparer.Ordinal);
     private static readonly TimeSpan ProfileCacheTtl = TimeSpan.FromMinutes(2);
 
     private static bool TryTakeServerBudget(string bvid, string cid, ILogger? logger)
@@ -80,6 +83,7 @@ internal static class QualityUnlockService
         UnlockInFlight.Clear();
         ServerBudget.Clear();
         ProfileCache.Clear();
+        ProfileInFlight.Clear();
     }
 
     /// <summary>
@@ -965,13 +969,89 @@ internal static class QualityUnlockService
             return (cached.Name, cached.Face, cached.Vip, cached.Level, cached.Money, cached.Region);
         }
 
-        var profile = await ReadAccountProfileUncachedAsync(cookie, mid, logger).ConfigureAwait(false);
-        if (!string.IsNullOrEmpty(profile.Name) || !string.IsNullOrEmpty(profile.Face))
+        // 详情加载与解锁可能同时触发资料预取：同一 key 只发一次 nav.
+        var profileTask = ProfileInFlight.GetOrAdd(key, _ => LoadProfileCoreAsync(key, cookie, mid, logger));
+        if (TryGetAppAccountProfile(out var fastProfile))
         {
-            ProfileCache[key] = (profile.Name, profile.Face, profile.Vip, profile.Level, profile.Money, profile.Region, System.Diagnostics.Stopwatch.GetTimestamp());
+            // 账号页已经把 uid/昵称/头像/等级/VIP 拉回来了：先用它，不挡解锁；
+            // nav 仍在后台补齐 money/region，后续请求或备用服务器再用完整值.
+            _ = profileTask;
+            return fastProfile;
         }
 
-        return profile;
+        return await profileTask.ConfigureAwait(false);
+    }
+
+    private static bool TryGetAppAccountProfile(
+        out (string Name, string Face, bool Vip, int Level, int Money, string Region) profile)
+    {
+        try
+        {
+            var account = GlobalDependencies.Kernel.GetRequiredService<AccountViewModel>();
+            var detail = account.MyProfile;
+            if (detail?.User is { Name: { Length: > 0 } name } user)
+            {
+                profile = (name, user.Avatar?.Uri?.ToString() ?? string.Empty, detail.IsVip == true, detail.Level ?? 2, 0, string.Empty);
+                return true;
+            }
+        }
+        catch
+        {
+            // 未登录 / DI 尚未就绪时走 nav 慢路径.
+        }
+
+        profile = default;
+        return false;
+    }
+
+    private static async Task<(string Name, string Face, bool Vip, int Level, int Money, string Region)> LoadProfileCoreAsync(
+        string key,
+        string cookie,
+        string mid,
+        ILogger? logger)
+    {
+        try
+        {
+            var profile = await ReadAccountProfileUncachedAsync(cookie, mid, logger).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(profile.Name) || !string.IsNullOrEmpty(profile.Face))
+            {
+                ProfileCache[key] = (profile.Name, profile.Face, profile.Vip, profile.Level, profile.Money, profile.Region, System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+
+            return profile;
+        }
+        finally
+        {
+            _ = ProfileInFlight.TryRemove(key, out _);
+        }
+    }
+
+    /// <summary>
+    /// 把账号页已加载好的基础资料写入缓存，供解锁立即构造 ui；nav 完整资料仍可后台补齐.
+    /// </summary>
+    internal static void RememberAccountProfile(string mid, string cookie, string name, string face, bool vip, int level)
+    {
+        var key = string.IsNullOrWhiteSpace(mid) ? cookie : mid;
+        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+
+        ProfileCache[key] = (name, face, vip, level, 0, string.Empty, System.Diagnostics.Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>
+    /// 起播前可提前调用：与视频详情请求并行拉取 nav 资料，结果进 2 分钟缓存；
+    /// 后续解锁直接命中，不增加额外线程或定时器.
+    /// </summary>
+    internal static Task PrefetchProfileAsync(string cookie, string mid, ILogger? logger)
+    {
+        if (string.IsNullOrEmpty(cookie) && string.IsNullOrEmpty(mid))
+        {
+            return Task.CompletedTask;
+        }
+
+        return ReadAccountProfileAsync(cookie, mid, logger);
     }
 
     private static async Task<(string Name, string Face, bool Vip, int Level, int Money, string Region)> ReadAccountProfileUncachedAsync(

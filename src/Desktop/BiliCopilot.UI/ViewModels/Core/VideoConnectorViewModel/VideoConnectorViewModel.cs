@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
@@ -183,6 +184,22 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
             if (aid > 0)
             {
                 var cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                // 与 Rust video_detail 并行预热解锁要用的 nav 资料（2 分钟缓存、单飞），
+                // 首次起播可省掉解锁阶段的资料请求.
+                var account = this.Get<AccountViewModel>();
+                var prefetchMid = account.MyProfile?.User.Id ?? string.Empty;
+                if (account.MyProfile?.User is { Name: { Length: > 0 } accountName } accountUser)
+                {
+                    QualityUnlockService.RememberAccountProfile(
+                        prefetchMid,
+                        cookie,
+                        accountName,
+                        accountUser.Avatar?.Uri?.ToString() ?? string.Empty,
+                        account.MyProfile.IsVip == true,
+                        account.MyProfile.Level ?? 2);
+                }
+
+                _ = QualityUnlockService.PrefetchProfileAsync(cookie, prefetchMid, this.Get<ILogger<VideoConnectorViewModel>>());
                 var rustResult = await Task.Run(() =>
                 {
                     var ok = RustKernelBridge.TryGetVideoDetail(cookie, aid, out var rv, out var err);
