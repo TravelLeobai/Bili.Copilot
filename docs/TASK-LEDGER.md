@@ -2072,3 +2072,10 @@ Rust fork 当前已有等价数据源但不是同一个复合接口：
 - 问题：搜索首页的 mpv VSR 背景是子窗口，打开搜索结果页（Overlay）后 SearchHomePage 仍 Visible，背景视频继续压在搜索结果上方，页面被壁纸遮挡。
 - 修复：`SearchHomePage` 订阅 `NavigationViewModel.IsOverlayOpen`；任一浮层打开时 `StopVideo()`，浮层关闭且搜索首页仍可见时 `ApplyCurrentBackground()` 并重新同步 region；页面加载/可见性切换也按浮层状态判断，避免浮层打开时重启背景。
 - 验证：Debug 2.3.68.15 搜索「植物大战僵尸」进入结果页，日志 `背景超分：已停止背景 mpv`，截图确认结果卡片完整无遮挡；返回搜索首页日志重新启动 VSR（`已启动 mpv 背景播放并挂上 @NVvsr`）。Release `dist\0a6658c97cb1` → MSIX 2.3.68.16 注册启动正常，结果页日志同样停止背景。
+
+### 修复弹幕可变字重/字宽每次启动被重置（2026-12-23 08:47，2.3.68.20，HEAD e97d65f）
+
+- 问题：弹幕面板里调整 wght/wdth 后，下次启动又回到字体默认值（如 200/100）。
+- 根因：`DanmakuRenderViewModel` 构造函数异步 `ReloadFontsAsync` 回填 `DanmakuFontFamily` 时，`OnDanmakuFontFamilyChanged → RefreshVariationAxes` 先于 `ResetOptions` 运行；此时 `DanmakuVariationWeight/Width` 还是初始 0，被写成字体默认值并 `WriteLocalSetting` 覆盖了用户保存值。
+- 修复：新增 `LoadVariationSettings()`，在构造函数、`ReloadFontsAsync` 回填字体前以及 `ResetOptions` 赋值字族前统一先读 wght/wdth/静态字重，再让 `RefreshVariationAxes` 基于已加载值校验。
+- 验证：临时 seed 写入 543/112 后日志显示 `wght=543（200-900）wdth=112（75-125）`；移除 seed 重新构建 Debug 2.3.68.19 并重启，日志仍为 543/112（覆盖已被重置的旧值）；Release `dist\e97d65fdf654` → MSIX 2.3.68.20 注册启动正常。当前本地测试值为 543/112，可在面板里改回习惯值，之后会持久保存。
