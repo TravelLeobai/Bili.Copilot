@@ -642,7 +642,20 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         {
             var cookie = cookiesResolver.GetCookieString();
             var csrf = ExtractCookie(cookie, "bili_jct");
-            var mid = this.Get<AccountViewModel>().MyProfile?.User?.Id ?? string.Empty;
+            var account = this.Get<AccountViewModel>();
+            var mid = account.MyProfile?.User?.Id ?? string.Empty;
+            if (account.MyProfile?.User is { Name: { Length: > 0 } profileName } profileUser)
+            {
+                // 这里直接把已加载的账号资料交给解锁，保证首次起播不等待 nav 资料请求.
+                QualityUnlockService.RememberAccountProfile(
+                    mid,
+                    cookie,
+                    profileName,
+                    profileUser.Avatar?.Uri?.ToString() ?? string.Empty,
+                    account.MyProfile.IsVip == true,
+                    account.MyProfile.Level ?? 2);
+            }
+
             var ladder = QualityUnlockService.GetQualityLadder(selectedFormat.Quality);
             LastUnlockRequestedQuality = ladder.Length > 0 ? ladder[0] : selectedFormat.Quality;
             LastUnlockedQuality = 0;

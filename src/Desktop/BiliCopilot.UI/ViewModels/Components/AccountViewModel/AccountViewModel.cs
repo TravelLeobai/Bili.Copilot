@@ -42,7 +42,7 @@ public sealed partial class AccountViewModel : ViewModelBase
     [RelayCommand]
     private async Task InitializeAsync()
     {
-        if (MyProfile is not null)
+        if (MyProfile is not null || IsInitializing)
         {
             return;
         }

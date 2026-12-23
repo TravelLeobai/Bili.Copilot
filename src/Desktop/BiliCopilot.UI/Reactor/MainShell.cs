@@ -146,6 +146,17 @@ public sealed class MainShell : ReactiveComponentBase
         UseFooterItemsStateSubscription(viewModel.FooterItems);
         UsePropertySubscription(account, nameof(AccountViewModel.MyProfile));
         UsePropertySubscription(account, nameof(AccountViewModel.IsInitializing));
+        UseEffect(
+            () =>
+            {
+                // 主壳挂载就把账号资料拉起来：搜索页等没有顶部头像控件的场景也能提前拿到
+                // mid/昵称/头像/VIP，画质解锁省掉一次 nav 等待（InitializeAsync 内有幂等保护）.
+                if (account.MyProfile is null && !account.IsInitializing)
+                {
+                    account.InitializeCommand.Execute(null);
+                }
+            },
+            account);
         _ = viewModel.NavItemsVersion;
 
         var sideMenuItems = viewModel.MenuItems

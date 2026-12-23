@@ -549,8 +549,12 @@ internal static class QualityUnlockService
         try
         {
             // 按需求补 buvid3：B 站对 playurl 会看这个字段，缺了容易走风控.
-            var (buvid3, _) = await BiliWbiSigner.GetBuvidPairAsync(cookie, logger).ConfigureAwait(false);
-            cookieForServer = AppendCookieValue(cookieForServer, "buvid3", buvid3);
+            // 已有 buvid3 时不打 fingerprint/spi：之前为了顺便拿 buvid4 每次都多等约 1 秒.
+            if (string.IsNullOrEmpty(ExtractCookieValue(cookieForServer, "buvid3")))
+            {
+                var (buvid3, _) = await BiliWbiSigner.GetBuvidPairAsync(cookie, logger).ConfigureAwait(false);
+                cookieForServer = AppendCookieValue(cookieForServer, "buvid3", buvid3);
+            }
         }
         catch (Exception ex)
         {
