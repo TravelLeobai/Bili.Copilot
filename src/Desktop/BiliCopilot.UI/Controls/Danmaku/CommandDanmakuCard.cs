@@ -394,9 +394,9 @@ public sealed partial class CommandDanmakuCard : Grid
 
         panel.Children.Add(new TextBlock
         {
-            Text = "METASCORE",
-            FontSize = 10,
-            CharacterSpacing = 200,
+            Text = "评分",
+            FontSize = 11,
+            CharacterSpacing = 100,
             Foreground = SecondaryBrush,
             Margin = new Thickness(0, 0, 0, 6),
         });
@@ -416,7 +416,7 @@ public sealed partial class CommandDanmakuCard : Grid
         });
         textPanel.Children.Add(new TextBlock
         {
-            Text = count > 0 ? $"Based on {count} Ratings" : "No Ratings Yet",
+            Text = count > 0 ? $"基于 {count} 人评分" : "暂无评分",
             FontSize = 12,
             Foreground = SecondaryBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -503,11 +503,11 @@ public sealed partial class CommandDanmakuCard : Grid
     private static string GetMetacriticVerdict(double score)
     {
         var scaled = score * 10d;
-        return scaled >= 81d ? "Universal Acclaim"
-            : scaled >= 61d ? "Generally Favorable"
-            : scaled >= 40d ? "Mixed or Average"
-            : scaled >= 20d ? "Generally Unfavorable"
-            : "Overwhelming Dislike";
+        return scaled >= 81d ? "普遍赞誉"
+            : scaled >= 61d ? "普遍好评"
+            : scaled >= 40d ? "褒贬不一"
+            : scaled >= 20d ? "普遍差评"
+            : "差评如潮";
     }
 
     private static Color GetMetacriticColor(double score)
