@@ -2,12 +2,14 @@
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Media;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Moment;
+using Richasy.BiliKernel.Bili.User;
 using Richasy.BiliKernel.Models.Moment;
 using Richasy.BiliKernel.Models.User;
 using Richasy.WinUIKernel.Share.ViewModels;
@@ -36,7 +38,18 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
     public void SetIsVideo(bool isVideo)
     {
         _isVideo = isVideo;
+        _isSeason = false;
         Title = isVideo ? ResourceToolkit.GetLocalizedString(StringNames.Video) : ResourceToolkit.GetLocalizedString(StringNames.Comprehensive);
+    }
+
+    /// <summary>
+    /// 设置为该 UP 主创建的订阅合集分区.
+    /// </summary>
+    public void SetIsSeason()
+    {
+        _isVideo = false;
+        _isSeason = true;
+        Title = "订阅合集";
     }
 
     /// <summary>
@@ -51,6 +64,13 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
     /// <returns>结果.</returns>
     public bool IsVideo()
         => _isVideo;
+
+    /// <summary>
+    /// 是否为 UP 主创建的合集分区.
+    /// </summary>
+    /// <returns>结果.</returns>
+    public bool IsSeason()
+        => _isSeason;
 
     /// <summary>
     /// 视频页当前排序方式；默认按时间（原动态 feed 逻辑）.
@@ -80,11 +100,26 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
         Clear();
         _videoSortMode = UserVideoSortMode.Time;
         _user = profile;
+        if (_isSeason)
+        {
+            var favoriteService = this.Get<IFavoriteService>();
+            var subscriptionService = this.Get<SeasonSubscriptionService>();
+            SeasonSection = new SubscribedSeasonSectionDetailViewModel(
+                [],
+                favoriteService,
+                () => subscriptionService.GetUserSeasonsAsync(_user.Id));
+        }
     }
 
     [RelayCommand]
     private async Task InitializeAsync()
     {
+        if (_isSeason)
+        {
+            SeasonSection?.TryFirstLoadCommand.Execute(default);
+            return;
+        }
+
         if (Items.Count > 0 || _preventLoadMore)
         {
             return;
@@ -96,6 +131,12 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
     [RelayCommand]
     private async Task RefreshAsync()
     {
+        if (_isSeason)
+        {
+            SeasonSection?.RefreshCommand.Execute(default);
+            return;
+        }
+
         Clear();
         await LoadItemsAsync();
     }

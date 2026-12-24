@@ -22,6 +22,7 @@ namespace BiliCopilot.UI.ViewModels.Components;
 public sealed partial class SubscribedSeasonSectionDetailViewModel : ViewModelBase, IFavoriteSectionDetailViewModel
 {
     private readonly IFavoriteService _service;
+    private readonly Func<Task<IReadOnlyList<VideoFavoriteFolder>>>? _loader;
     private readonly ILogger<SubscribedSeasonSectionDetailViewModel> _logger;
     private IReadOnlyList<VideoFavoriteFolder> _seasons;
 
@@ -30,12 +31,15 @@ public sealed partial class SubscribedSeasonSectionDetailViewModel : ViewModelBa
     /// </summary>
     /// <param name="seasons">已订阅的合集.</param>
     /// <param name="service">收藏服务.</param>
+    /// <param name="loader">可选：自定义合集来源（用户空间展示该 UP 创建的合集时使用）.</param>
     public SubscribedSeasonSectionDetailViewModel(
         IReadOnlyList<VideoFavoriteFolder> seasons,
-        IFavoriteService service)
+        IFavoriteService service,
+        Func<Task<IReadOnlyList<VideoFavoriteFolder>>>? loader = null)
     {
         _seasons = seasons;
         _service = service;
+        _loader = loader;
         _logger = this.Get<ILogger<SubscribedSeasonSectionDetailViewModel>>();
     }
 
@@ -76,13 +80,35 @@ public sealed partial class SubscribedSeasonSectionDetailViewModel : ViewModelBa
     [RelayCommand]
     private async Task TryFirstLoadAsync()
     {
-        if (Items.Count > 0)
+        if (Items.Count > 0 || IsLoading)
         {
             return;
         }
 
-        Fill(_seasons);
-        _ = EnrichUpdateTimesAsync();
+        if (_loader is null)
+        {
+            Fill(_seasons);
+            _ = EnrichUpdateTimesAsync();
+            return;
+        }
+
+        try
+        {
+            IsLoading = true;
+            _seasons = await _loader().ConfigureAwait(true);
+            Items.Clear();
+            Fill(_seasons);
+            _ = EnrichUpdateTimesAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "加载 UP 主创建的合集失败");
+        }
+        finally
+        {
+            IsLoading = false;
+            IsEmpty = Items.Count == 0;
+        }
     }
 
     /// <inheritdoc/>
@@ -92,11 +118,19 @@ public sealed partial class SubscribedSeasonSectionDetailViewModel : ViewModelBa
         try
         {
             IsLoading = true;
-            var (groups, _) = await _service.GetVideoFavoriteGroupsAsync();
-            _seasons = groups
-                .SelectMany(p => p.Folders)
-                .Where(p => p.IsUgcSeason == true)
-                .ToList();
+            if (_loader is not null)
+            {
+                _seasons = await _loader().ConfigureAwait(true);
+            }
+            else
+            {
+                var (groups, _) = await _service.GetVideoFavoriteGroupsAsync();
+                _seasons = groups
+                    .SelectMany(p => p.Folders)
+                    .Where(p => p.IsUgcSeason == true)
+                    .ToList();
+            }
+
             Items.Clear();
             Fill(_seasons);
             _ = EnrichUpdateTimesAsync();

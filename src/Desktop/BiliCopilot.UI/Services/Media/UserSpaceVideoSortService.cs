@@ -93,6 +93,11 @@ internal static class UserSpaceVideoSortService
                     return ([], safePage, false);
                 }
 
+                if (moments.Count > 0)
+                {
+                    await EnrichCommunityAsync(moments, requestCookie, logger, cancellationToken).ConfigureAwait(false);
+                }
+
                 var hasMore = moments.Count > 0 && page * PageSize < count;
                 logger?.LogInformation(
                     "空间视频热度排序：mid={Mid} 第 {Page} 页 → {Count} 条（total={Total}，more={More}）",
@@ -192,8 +197,13 @@ internal static class UserSpaceVideoSortService
         var authorId = ReadString(item, "mid") ?? fallbackMid;
         var created = ReadLong(item, "created") ?? ReadLong(item, "pubdate") ?? 0;
         var duration = ParseDuration(ReadString(item, "length") ?? ReadString(item, "duration"));
-        var play = ReadLong(item, "play");
-        var comment = ReadLong(item, "comment") ?? ReadLong(item, "video_review");
+        var play = ReadLong(item, "play") ?? ReadNestedLong(item, "stat", "view");
+        var danmaku = ReadLong(item, "danmaku") ?? ReadLong(item, "video_review") ?? ReadNestedLong(item, "stat", "danmaku");
+        var like = ReadLong(item, "like") ?? ReadNestedLong(item, "stat", "like");
+        var favorite = ReadLong(item, "favorite") ?? ReadNestedLong(item, "stat", "favorite");
+        var coin = ReadLong(item, "coin") ?? ReadNestedLong(item, "stat", "coin");
+        var share = ReadLong(item, "share") ?? ReadNestedLong(item, "stat", "share");
+        var comment = ReadLong(item, "comment") ?? ReadNestedLong(item, "stat", "reply");
         var publishTime = created > 0 ? DateTimeOffset.FromUnixTimeSeconds(created) : (DateTimeOffset?)null;
 
         var user = new UserProfile(authorId, author, null);
@@ -205,12 +215,12 @@ internal static class UserSpaceVideoSortService
         var community = new VideoCommunityInformation(
             aid > 0 ? aid.ToString(CultureInfo.InvariantCulture) : bvid!,
             play,
-            null,
-            null,
-            null,
-            null,
+            danmaku,
+            like,
+            favorite,
+            coin,
             comment,
-            null,
+            share,
             null);
         var video = new VideoInformation(identifier, publisher, duration, bvid, publishTime, null, community);
         var id = aid > 0 ? aid.ToString(CultureInfo.InvariantCulture) : bvid!;
@@ -252,6 +262,96 @@ internal static class UserSpaceVideoSortService
         }
 
         return total;
+    }
+
+    private static async Task EnrichCommunityAsync(
+        List<MomentInformation> moments,
+        string cookie,
+        ILogger? logger,
+        CancellationToken cancellationToken)
+    {
+        var targets = moments
+            .Select(moment => (Moment: moment, Video: moment.Data as VideoInformation))
+            .Where(pair => pair.Video?.CommunityInformation is { LikeCount: null })
+            .ToList();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        using var gate = new SemaphoreSlim(3, 3);
+        var tasks = targets.Select(async pair =>
+        {
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var video = pair.Video!;
+                var id = video.Identifier.Id;
+                var query = long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                    ? $"aid={Uri.EscapeDataString(id)}"
+                    : $"bvid={Uri.EscapeDataString(video.BvId ?? id)}";
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.bilibili.com/x/web-interface/view?{query}");
+                if (!string.IsNullOrEmpty(cookie))
+                {
+                    request.Headers.TryAddWithoutValidation("Cookie", cookie);
+                }
+
+                request.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
+                request.Headers.TryAddWithoutValidation(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+                using var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return;
+                }
+
+                var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                using var document = JsonDocument.Parse(json);
+                if (!document.RootElement.TryGetProperty("data", out var data)
+                    || !data.TryGetProperty("stat", out var stat))
+                {
+                    return;
+                }
+
+                var community = video.CommunityInformation;
+                if (community is null)
+                {
+                    return;
+                }
+
+                community.PlayCount = ReadLong(stat, "view") ?? community.PlayCount;
+                community.DanmakuCount = ReadLong(stat, "danmaku") ?? community.DanmakuCount;
+                community.LikeCount = ReadLong(stat, "like") ?? community.LikeCount;
+                community.FavoriteCount = ReadLong(stat, "favorite") ?? community.FavoriteCount;
+                community.CoinCount = ReadLong(stat, "coin") ?? community.CoinCount;
+                community.CommentCount = ReadLong(stat, "reply") ?? community.CommentCount;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger?.LogDebug(ex, "补齐空间热度视频统计失败");
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
+    private static long? ReadNestedLong(JsonElement item, string parent, string name)
+    {
+        if (!item.TryGetProperty(parent, out var nested) || nested.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        return ReadLong(nested, name);
     }
 
     private static string? ReadString(JsonElement item, string name)

@@ -18,6 +18,7 @@ public sealed partial class UserMomentDetailViewModel
     private readonly IMomentDiscoveryService _service;
     private readonly ILogger<UserMomentDetailViewModel> _logger;
     private bool _isVideo;
+    private bool _isSeason;
     private bool _preventLoadMore;
     private string? _offset;
     private int _hotPage;
@@ -36,6 +37,12 @@ public sealed partial class UserMomentDetailViewModel
 
     [ObservableProperty]
     public partial ObservableCollection<MomentItemViewModel> Items { get; set; } = new();
+
+    /// <summary>
+    /// 订阅合集分区（用户空间里展示该 UP 创建的合集时使用）.
+    /// </summary>
+    [ObservableProperty]
+    public partial SubscribedSeasonSectionDetailViewModel? SeasonSection { get; set; }
 
     /// <summary>
     /// 列表已完成更新.

@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
@@ -11,11 +11,15 @@ internal sealed partial class MomentSectionTemplateSelector : DataTemplateSelect
 
     public DataTemplate ComprehensiveTemplate { get; set; }
 
+    public DataTemplate SeasonTemplate { get; set; }
+
     protected override DataTemplate SelectTemplateCore(object item, DependencyObject container)
     {
         if (item is UserMomentDetailViewModel momentDetailVM)
         {
-            return momentDetailVM.IsVideo() ? VideoTemplate : ComprehensiveTemplate;
+            return momentDetailVM.IsSeason()
+                ? SeasonTemplate
+                : momentDetailVM.IsVideo() ? VideoTemplate : ComprehensiveTemplate;
         }
 
         if (item is not IMomentSectionDetailViewModel)

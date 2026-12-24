@@ -1,6 +1,9 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using Richasy.BiliKernel.Bili.Authorization;
+using Richasy.BiliKernel.Models.Appearance;
+using Richasy.BiliKernel.Models.Media;
+using Richasy.BiliKernel.Models.User;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -279,6 +282,117 @@ public sealed class SeasonSubscriptionService
             Serilog.Log.Warning(ex, "订阅合集：读订阅状态失败");
             return null;
         }
+    }
+
+    /// <summary>
+    /// 获取一个 UP 主创建的全部合集，映射成收藏页的合集卡片数据.
+    /// </summary>
+    /// <param name="mid">UP 主 mid.</param>
+    /// <returns>合集列表.</returns>
+    public async Task<IReadOnlyList<VideoFavoriteFolder>> GetUserSeasonsAsync(string mid)
+    {
+        if (string.IsNullOrWhiteSpace(mid))
+        {
+            return [];
+        }
+
+        var result = new List<VideoFavoriteFolder>();
+        try
+        {
+            for (var page = 1; page <= 10; page++)
+            {
+                var url = $"https://api.bilibili.com/x/polymer/web-space/seasons_series_list?mid={Uri.EscapeDataString(mid)}&page_num={page}&page_size=20";
+                using var document = await GetJsonAsync(url, $"https://space.bilibili.com/{mid}").ConfigureAwait(false);
+                if (document is null)
+                {
+                    break;
+                }
+
+                var root = document.RootElement;
+                if (!root.TryGetProperty("code", out var code) || code.GetInt32() != 0)
+                {
+                    break;
+                }
+
+                if (!root.TryGetProperty("data", out var data)
+                    || !data.TryGetProperty("items_lists", out var items)
+                    || !items.TryGetProperty("seasons_list", out var seasons)
+                    || seasons.ValueKind != JsonValueKind.Array)
+                {
+                    break;
+                }
+
+                var pageCount = 0;
+                foreach (var season in seasons.EnumerateArray())
+                {
+                    if (!season.TryGetProperty("meta", out var meta))
+                    {
+                        continue;
+                    }
+
+                    var id = ReadId(meta);
+                    if (string.IsNullOrEmpty(id))
+                    {
+                        continue;
+                    }
+
+                    var title = meta.TryGetProperty("title", out var titleNode) ? titleNode.GetString() ?? "未命名合集" : "未命名合集";
+                    var cover = meta.TryGetProperty("cover", out var coverNode) ? coverNode.GetString() : null;
+                    var description = meta.TryGetProperty("description", out var descNode) ? descNode.GetString() ?? string.Empty : string.Empty;
+                    var total = meta.TryGetProperty("total", out var totalNode) && totalNode.ValueKind == JsonValueKind.Number
+                        ? totalNode.GetInt32()
+                        : 0;
+                    var ownerId = meta.TryGetProperty("mid", out var ownerNode) && ownerNode.ValueKind == JsonValueKind.Number
+                        ? ownerNode.GetInt64().ToString(CultureInfo.InvariantCulture)
+                        : mid;
+                    var ownerName = meta.TryGetProperty("name", out var nameNode) ? nameNode.GetString() ?? string.Empty : string.Empty;
+                    BiliImage? image = null;
+                    if (!string.IsNullOrWhiteSpace(cover))
+                    {
+                        var normalized = cover.StartsWith("//", StringComparison.Ordinal) ? "https:" + cover : cover;
+                        if (Uri.TryCreate(normalized, UriKind.Absolute, out var uri))
+                        {
+                            image = new BiliImage(uri);
+                        }
+                    }
+
+                    result.Add(new VideoFavoriteFolder(
+                        id,
+                        title,
+                        image,
+                        new UserProfile(ownerId, ownerName, null),
+                        description,
+                        total)
+                    {
+                        IsUgcSeason = true,
+                    });
+                    pageCount++;
+                }
+
+                var pageInfo = items.TryGetProperty("page", out var pageNode) ? pageNode : default;
+                var totalPages = 1;
+                if (pageInfo.ValueKind == JsonValueKind.Object
+                    && pageInfo.TryGetProperty("total", out var totalSeasons)
+                    && totalSeasons.ValueKind == JsonValueKind.Number
+                    && pageInfo.TryGetProperty("page_size", out var pageSize)
+                    && pageSize.ValueKind == JsonValueKind.Number
+                    && pageSize.GetInt32() > 0)
+                {
+                    totalPages = (int)Math.Ceiling(totalSeasons.GetInt32() / (double)pageSize.GetInt32());
+                }
+
+                if (pageCount == 0 || page >= totalPages)
+                {
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "读取 UP 主创建的合集失败（mid={Mid}）", mid);
+        }
+
+        return result;
     }
 
     private async Task<string> GetSelfMidAsync()

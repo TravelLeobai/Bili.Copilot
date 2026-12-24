@@ -6,6 +6,7 @@
     xmlns:components="using:BiliCopilot.UI.ViewModels.Components"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
+    xmlns:fav="using:BiliCopilot.UI.Controls.Favorites"
     xmlns:local="using:BiliCopilot.UI.Controls.Moment"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -16,9 +17,13 @@
         <DataTemplate x:Key="ComprehensiveTemplate" x:DataType="components:UserMomentDetailViewModel">
             <local:ComprehensiveMomentSpaceControl ViewModel="{x:Bind}" />
         </DataTemplate>
+        <DataTemplate x:Key="SeasonTemplate" x:DataType="components:UserMomentDetailViewModel">
+            <fav:SubscribedSeasonBody ViewModel="{x:Bind SeasonSection, Mode=OneWay}" />
+        </DataTemplate>
         <ext:MomentSectionTemplateSelector
             x:Key="Selector"
             ComprehensiveTemplate="{StaticResource ComprehensiveTemplate}"
+            SeasonTemplate="{StaticResource SeasonTemplate}"
             VideoTemplate="{StaticResource VideoTemplate}" />
     </UserControl.Resources>
 

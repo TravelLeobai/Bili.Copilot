@@ -55,10 +55,12 @@ public sealed partial class UserSpacePageViewModel : ViewModelBase
             {
                 this.Get<UserMomentDetailViewModel>(),
                 this.Get<UserMomentDetailViewModel>(),
+                this.Get<UserMomentDetailViewModel>(),
             };
 
             Sections.ElementAt(0).SetIsVideo(true);
             Sections.ElementAt(1).SetIsVideo(false);
+            Sections.ElementAt(2).SetIsSeason();
         }
 
         foreach (var item in Sections)
@@ -70,7 +72,9 @@ public sealed partial class UserSpacePageViewModel : ViewModelBase
         if (SelectedSection is null)
         {
             var isLastVideoSection = SettingsToolkit.ReadLocalSetting(SettingNames.LastUserSpaceSectionIsVideo, true);
-            var section = isLastVideoSection ? Sections.First() : Sections.Last();
+            var section = isLastVideoSection
+                ? Sections.First()
+                : Sections.FirstOrDefault(p => !p.IsVideo() && !p.IsSeason()) ?? Sections.Last();
             SelectSection(section);
         }
         else
