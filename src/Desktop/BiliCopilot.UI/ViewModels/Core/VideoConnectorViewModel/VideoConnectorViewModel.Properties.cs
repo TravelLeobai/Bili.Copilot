@@ -50,6 +50,12 @@ public sealed partial class VideoConnectorViewModel
     [ObservableProperty]
     public partial Uri? UpAvatar { get; set; }
 
+    /// <summary>
+    /// Gets or sets UP 主粉丝数文本（关注引导卡片副标题用；真实接口取回后填入）.
+    /// </summary>
+    [ObservableProperty]
+    public partial string UpFansText { get; set; } = string.Empty;
+
     [ObservableProperty]
     public partial string? PublishRelativeTime { get; set; }
 

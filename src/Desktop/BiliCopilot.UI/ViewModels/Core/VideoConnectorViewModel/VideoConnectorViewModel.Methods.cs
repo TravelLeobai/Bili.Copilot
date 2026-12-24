@@ -1,5 +1,9 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Components;
@@ -12,6 +16,71 @@ namespace BiliCopilot.UI.ViewModels.Core;
 
 public sealed partial class VideoConnectorViewModel
 {
+    private static readonly HttpClient RelationClient = new(new SocketsHttpHandler
+    {
+        AutomaticDecompression = DecompressionMethods.All,
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(8),
+    };
+
+    private static readonly ConcurrentDictionary<string, long> FansCache = new(StringComparer.Ordinal);
+
+    private async Task LoadUpFansAsync(string upId)
+    {
+        if (FansCache.TryGetValue(upId, out var cached))
+        {
+            if (_view?.Information.Publisher.User.Id == upId)
+            {
+                UpFansText = FormatFansText(cached);
+            }
+
+            return;
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"https://api.bilibili.com/x/relation/stat?vmid={Uri.EscapeDataString(upId)}");
+            request.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
+            request.Headers.TryAddWithoutValidation(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+            var cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString();
+            if (!string.IsNullOrEmpty(cookie))
+            {
+                request.Headers.TryAddWithoutValidation("Cookie", cookie);
+            }
+
+            using var response = await RelationClient.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            if (document.RootElement.TryGetProperty("data", out var data)
+                && data.TryGetProperty("follower", out var follower)
+                && follower.TryGetInt64(out var value)
+                && value >= 0)
+            {
+                FansCache[upId] = value;
+                if (_view?.Information.Publisher.User.Id == upId)
+                {
+                    UpFansText = FormatFansText(value);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "关注引导：获取 UP 主粉丝数失败（mid={UpId}）", upId);
+        }
+    }
+
+    private static string FormatFansText(long fans)
+        => $"粉丝 {fans.ToString("N0", CultureInfo.CurrentCulture)}";
+
     private void InitializeView(VideoPlayerView view)
     {
         if (view is null)
@@ -27,6 +96,12 @@ public sealed partial class VideoConnectorViewModel
         IsMyVideo = _view.Information.Publisher.User.Id == this.Get<IBiliTokenResolver>().GetToken().UserId.ToString();
         UpAvatar = view.Information.Publisher.User.Avatar.Uri;
         UpName = view.Information.Publisher.User.Name;
+        var upId = view.Information.Publisher.User.Id;
+        UpFansText = string.IsNullOrEmpty(upId) ? string.Empty : "粉丝 …";
+        if (!string.IsNullOrEmpty(upId))
+        {
+            _ = LoadUpFansAsync(upId);
+        }
         var relativeTime = DateTimeOffset.Now - view.Information.PublishTime > TimeSpan.FromDays(90) ? view.Information.PublishTime!.Value.ToString("yyyy-MM-dd HH:mm:ss") : view.Information.PublishTime.Humanize(default, new System.Globalization.CultureInfo("zh-CN"));
         PublishRelativeTime = string.Format(ResourceToolkit.GetLocalizedString(StringNames.AuthorPublishTime), relativeTime);
         Description = view.Information.GetExtensionIfNotNull<string>(VideoExtensionDataId.Description);
@@ -150,6 +225,7 @@ public sealed partial class VideoConnectorViewModel
         _part = default;
         Tags = default;
         UpAvatar = default;
+        UpFansText = string.Empty;
         IsFollow = false;
         PlayCount = 0;
         DanmakuCount = 0;

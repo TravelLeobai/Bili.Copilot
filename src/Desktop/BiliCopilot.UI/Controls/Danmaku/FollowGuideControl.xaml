@@ -13,7 +13,7 @@
         Avatar="{x:Bind ViewModel.UpAvatar, Mode=OneWay}"
         IsFollow="{x:Bind ViewModel.IsFollow, Mode=OneWay}"
         IsFollowButtonShown="{x:Bind ViewModel.IsMyVideo, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
-        Subtitle="粉丝数量"
+        Subtitle="{x:Bind ViewModel.UpFansText, Mode=OneWay}"
         ToggleFollowCommand="{x:Bind ViewModel.ToggleFollowCommand, Mode=OneWay}"
         UserName="{x:Bind ViewModel.UpName, Mode=OneWay}" />
 </UserControl>
