@@ -68,6 +68,13 @@
   <ItemGroup>
     <!--  主题包的图标和背景：复制到输出目录，用绝对路径读，不走 PRI  -->
     <Content Update="Assets\Theme\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!--  评分弹幕数字使用的 Bebas Neue（OFL 1.1），随应用内置分发  -->
+    <Content Include="Assets\Fonts\BebasNeue-Regular.ttf">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\Fonts\BebasNeue-OFL.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <Content Remove="Assets\basic-mpv.conf" />

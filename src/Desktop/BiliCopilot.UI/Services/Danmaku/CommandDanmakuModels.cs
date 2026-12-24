@@ -95,7 +95,8 @@ public sealed class CommandDanmakuItem
 
         if (declared is { } value && value > 0)
         {
-            return value;
+            // 评分卡要做数字/颜色/进度条动画，且要留够阅读时间，最少展示 8 秒.
+            return Kind == CommandDanmakuKind.Grade ? Math.Max(value, 8000) : value;
         }
 
         return Kind switch

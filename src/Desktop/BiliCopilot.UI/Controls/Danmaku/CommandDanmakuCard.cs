@@ -1,10 +1,13 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Diagnostics;
+using System.Globalization;
 using BiliCopilot.UI.Controls.Comment;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Danmaku;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -40,6 +43,10 @@ public sealed partial class CommandDanmakuCard : Grid
 {
     // 暗色半透明：压住视频时仍能透出画面，不再用近乎实色的底挡住内容.
     private static readonly SolidColorBrush CardBackground = new(Color.FromArgb(0xA8, 0x18, 0x18, 0x1C));
+    private static readonly SolidColorBrush GradeCardBackground = new(Color.FromArgb(0xE0, 0x18, 0x18, 0x1A));
+    private static readonly Color ScoreRed = Color.FromArgb(0xFF, 0xB0, 0x0C, 0x14);
+    private static readonly Color ScoreYellow = Color.FromArgb(0xFF, 0xD6, 0xA1, 0x00);
+    private static readonly Color ScoreGreen = Color.FromArgb(0xFF, 0x00, 0xCE, 0x7A);
     private static readonly SolidColorBrush CardBorderBrush = new(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush BodyBrush = new(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush SecondaryBrush = new(Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF));
@@ -80,7 +87,7 @@ public sealed partial class CommandDanmakuCard : Grid
         AnchorY = y;
 
         RequestedTheme = ElementTheme.Dark;
-        Background = CardBackground;
+        Background = item.Kind == CommandDanmakuKind.Grade ? GradeCardBackground : CardBackground;
         BorderBrush = null;
         BorderThickness = new Thickness(0);
         CornerRadius = new CornerRadius(8);
@@ -118,8 +125,7 @@ public sealed partial class CommandDanmakuCard : Grid
     public void SetInteractive(bool interactive)
     {
         var actionable = Item.Kind == CommandDanmakuKind.Attention
-            || (Item.Kind == CommandDanmakuKind.Vote && !string.IsNullOrEmpty(Item.Vote?.VoteId))
-            || (Item.Kind == CommandDanmakuKind.Grade && !string.IsNullOrEmpty(Item.Grade?.GradeId));
+            || (Item.Kind == CommandDanmakuKind.Vote && !string.IsNullOrEmpty(Item.Vote?.VoteId));
         var target = interactive && actionable;
         if (IsHitTestVisible == target)
         {
@@ -382,143 +388,169 @@ public sealed partial class CommandDanmakuCard : Grid
 
     private void BuildGradeGuide(StackPanel panel, CommandDanmakuItem item)
     {
+        var grade = item.Grade;
+        var target = Math.Clamp(grade?.AverageScore ?? 0d, 0d, 10d);
+        var count = grade?.Count ?? 0;
+
         panel.Children.Add(new TextBlock
         {
-            Text = "评分",
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = HeaderAccentBrush,
+            Text = "METASCORE",
+            FontSize = 10,
+            CharacterSpacing = 200,
+            Foreground = SecondaryBrush,
+            Margin = new Thickness(0, 0, 0, 6),
         });
 
-        var grade = item.Grade;
-        var (gradePie, updateGradePie) = BuildGradePie();
-        var body = new Grid { ColumnSpacing = 10 };
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var body = new Grid { ColumnSpacing = 12 };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.Children.Add(gradePie);
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var info = new StackPanel { Spacing = 4 };
-        info.Children.Add(new TextBlock
+        var textPanel = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        textPanel.Children.Add(new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(grade?.Message) ? item.Content : grade!.Message!,
-            FontSize = 13,
+            Text = GetMetacriticVerdict(target),
+            FontSize = 17,
+            FontWeight = FontWeights.Bold,
             Foreground = BodyBrush,
             TextWrapping = TextWrapping.Wrap,
-            MaxLines = 3,
-            TextTrimming = TextTrimming.CharacterEllipsis,
         });
-        var summary = new TextBlock
+        textPanel.Children.Add(new TextBlock
         {
-            FontSize = 11,
-            Foreground = SecondaryBrush,
-        };
-        UpdateGradeSummary(summary, grade?.AverageScore, grade?.Count);
-        info.Children.Add(summary);
-        Grid.SetColumn(info, 1);
-        body.Children.Add(info);
-        panel.Children.Add(body);
-        updateGradePie(grade?.AverageScore ?? 0);
-
-        if (grade?.MyScore is > 0)
-        {
-            panel.Children.Add(new TextBlock
-            {
-                Text = $"你已评分：{grade.MyScore} 分",
-                FontSize = 11,
-                Foreground = SecondaryBrush,
-            });
-            return;
-        }
-
-        var gradeId = grade?.GradeId;
-        if (string.IsNullOrWhiteSpace(gradeId))
-        {
-            return;
-        }
-
-        var status = new TextBlock
-        {
-            FontSize = 11,
+            Text = count > 0 ? $"Based on {count} Ratings" : "No Ratings Yet",
+            FontSize = 12,
             Foreground = SecondaryBrush,
             TextWrapping = TextWrapping.Wrap,
-        };
-        var buttons = new List<Button>();
-        var scoreRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        foreach (var score in new[] { 2, 4, 6, 8, 10 })
+        });
+        body.Children.Add(textPanel);
+
+        var scoreBrush = new SolidColorBrush(ScoreRed);
+        var scoreText = new TextBlock
         {
-            var scoreButton = new Button
-            {
-                Content = $"{score} 分",
-                Padding = new Thickness(8, 3, 8, 3),
-                CornerRadius = new CornerRadius(6),
-                Background = OptionBackground,
-                BorderThickness = new Thickness(0),
-                Foreground = BodyBrush,
-            };
-            scoreButton.Click += async (_, _) =>
-            {
-                var aid = VideoConnector?.AvId;
-                var cid = item.Oid;
-                if (string.IsNullOrWhiteSpace(aid) || string.IsNullOrWhiteSpace(cid))
-                {
-                    status.Text = "没有取到视频信息，暂时不能评分。";
-                    return;
-                }
+            Text = "0.0",
+            FontSize = 48,
+            FontFamily = new FontFamily("ms-appx:///Assets/Fonts/BebasNeue-Regular.ttf#Bebas Neue"),
+            Foreground = BodyBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 2, 0, 0),
+        };
+        var scoreBox = new Border
+        {
+            Width = 78,
+            Height = 78,
+            CornerRadius = new CornerRadius(10),
+            Background = scoreBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Child = scoreText,
+        };
+        Grid.SetColumn(scoreBox, 1);
+        body.Children.Add(scoreBox);
+        panel.Children.Add(body);
 
-                foreach (var candidate in buttons)
-                {
-                    candidate.IsEnabled = false;
-                }
+        var fillTransform = new ScaleTransform { ScaleX = 0d };
+        var fill = new Border
+        {
+            Height = 6,
+            CornerRadius = new CornerRadius(3),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            RenderTransformOrigin = new Point(0, 0.5),
+            RenderTransform = fillTransform,
+            Background = CreateGradeGradient(),
+        };
+        var track = new Grid { Height = 6, Margin = new Thickness(0, 10, 0, 0) };
+        track.Children.Add(new Border
+        {
+            Height = 6,
+            CornerRadius = new CornerRadius(3),
+            Background = OptionBackground,
+        });
+        track.Children.Add(fill);
+        panel.Children.Add(track);
 
-                status.Text = "正在提交评分…";
-                try
-                {
-                    var result = await CommandGradeService.Default.SubmitAsync(
-                        aid,
-                        cid,
-                        item.ProgressMs,
-                        gradeId!,
-                        score,
-                        GetCookie());
-                    if (!result.Success)
-                    {
-                        status.Text = result.Message ?? "评分没有提交成功。";
-                        foreach (var candidate in buttons)
-                        {
-                            candidate.IsEnabled = true;
-                        }
-
-                        return;
-                    }
-
-                    var infoResult = await CommandGradeService.Default.GetInfoAsync(gradeId!);
-                    if (infoResult is not null)
-                    {
-                        UpdateGradeSummary(summary, infoResult.TotalScore, infoResult.Count);
-                        updateGradePie(infoResult.TotalScore);
-                    }
-                    else
-                    {
-                        UpdateGradeSummary(summary, grade?.AverageScore, grade?.Count);
-                    }
-
-                    status.Text = $"已评分：{score} 分";
-                }
-                catch (Exception ex)
-                {
-                    status.Text = $"评分失败：{ex.Message}";
-                    foreach (var candidate in buttons)
-                    {
-                        candidate.IsEnabled = true;
-                    }
-                }
-            };
-            buttons.Add(scoreButton);
-            scoreRow.Children.Add(scoreButton);
+        void Apply(double value)
+        {
+            var clamped = Math.Clamp(value, 0d, 10d);
+            scoreText.Text = clamped.ToString("0.0", CultureInfo.InvariantCulture);
+            scoreBrush.Color = GetMetacriticColor(clamped);
+            fillTransform.ScaleX = clamped / 10d;
         }
 
-        panel.Children.Add(scoreRow);
-        panel.Children.Add(status);
+        Apply(0);
+        if (target <= 0d)
+        {
+            return;
+        }
+
+        var timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(16);
+        var started = Stopwatch.GetTimestamp();
+        timer.Tick += (_, _) =>
+        {
+            var elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var progress = Math.Clamp(elapsed / 1100d, 0d, 1d);
+            var eased = 1d - Math.Pow(1d - progress, 3d);
+            Apply(target * eased);
+            if (progress >= 1d)
+            {
+                timer.Stop();
+            }
+        };
+        Unloaded += (_, _) => timer.Stop();
+        timer.Start();
+    }
+
+    private static string GetMetacriticVerdict(double score)
+    {
+        var scaled = score * 10d;
+        return scaled >= 81d ? "Universal Acclaim"
+            : scaled >= 61d ? "Generally Favorable"
+            : scaled >= 40d ? "Mixed or Average"
+            : scaled >= 20d ? "Generally Unfavorable"
+            : "Overwhelming Dislike";
+    }
+
+    private static Color GetMetacriticColor(double score)
+    {
+        if (score <= 4d)
+        {
+            return ScoreRed;
+        }
+
+        if (score <= 6.5d)
+        {
+            return LerpColor(ScoreRed, ScoreYellow, (score - 4d) / 2.5d);
+        }
+
+        if (score <= 8.5d)
+        {
+            return LerpColor(ScoreYellow, ScoreGreen, (score - 6.5d) / 2d);
+        }
+
+        return ScoreGreen;
+    }
+
+    private static Color LerpColor(Color from, Color to, double amount)
+    {
+        var t = Math.Clamp(amount, 0d, 1d);
+        return Color.FromArgb(
+            0xFF,
+            (byte)Math.Round(from.R + ((to.R - from.R) * t)),
+            (byte)Math.Round(from.G + ((to.G - from.G) * t)),
+            (byte)Math.Round(from.B + ((to.B - from.B) * t)));
+    }
+
+    private static Brush CreateGradeGradient()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0),
+        };
+        brush.GradientStops.Add(new GradientStop { Color = ScoreGreen, Offset = 0d });
+        brush.GradientStops.Add(new GradientStop { Color = ScoreYellow, Offset = 0.45d });
+        brush.GradientStops.Add(new GradientStop { Color = ScoreRed, Offset = 1d });
+        return brush;
     }
 
     private static (Grid Host, Action<double> Update) BuildGradePie()
