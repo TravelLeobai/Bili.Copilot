@@ -34,7 +34,22 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
 
     public async Task InitializeAsync(MediaSnapshot snapshot, IMpvMediaSourceResolver sourceResolver)
     {
+        var isSameVideoPartSwitch = _view is not null
+            && snapshot.Video is not null
+            && !string.IsNullOrEmpty(_view.Information.Identifier.Id)
+            && _view.Information.Identifier.Id == snapshot.Video.Identifier.Id
+            && _view.Parts?.Count > 1;
         _snapshot = snapshot;
+        if (isSameVideoPartSwitch)
+        {
+            // 同一个视频切分 P：详情、分 P 列表、UP 主信息都已经是现成的，没必要重新走一遍
+            // video_detail（Rust 请求）+ 平台章节（单次最长 12 秒）再开始取播放地址；
+            // 那会让切集卡十几秒，看起来像点击没反应。这里只换当前分 P 并重建轻量分区，
+            // 播放地址由后面的 resolver 立即解析.
+            await InitializePartSwitchAsync(snapshot);
+            return;
+        }
+
         ClearView();
         IsLoading = true;
         // 性能探针：详情面板首次加载从这一刻开始计时（探针关闭时是空操作）.
@@ -46,6 +61,34 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
         var nextName = next is VideoPart part2 ? part2.Identifier.Title : next is VideoInformation video2 ? video2.Identifier.Title : default;
         var initArgs = new PlaylistInitializedEventArgs(prev != null, next != null, prevName, nextName);
         PlaylistInitialized?.Invoke(this, initArgs);
+        IsLoading = false;
+    }
+
+    private async Task InitializePartSwitchAsync(MediaSnapshot snapshot)
+    {
+        IsLoading = true;
+        _part = FindInitialPart(snapshot.PreferPart?.Identifier.Id);
+        if (_part is null || _view is null)
+        {
+            // 列表里找不到目标分 P（数据异常）：退回完整加载，别让播放器停在旧状态.
+            ClearView();
+            await LoadItemDetailAsync();
+            IsLoading = false;
+            return;
+        }
+
+        UpdateProperties();
+        InitializeView(_view);
+        _comments?.Initialize(_view.Information.Identifier.Id, Richasy.BiliKernel.Models.CommentTargetType.Video, Richasy.BiliKernel.Models.CommentSortType.Hot);
+        Sections?.Clear();
+        SelectedSection = default;
+        ChapterSection = default;
+        InitializeSections();
+        var prev = FindPrevVideo();
+        var next = FindNextVideo();
+        var prevName = prev is VideoPart part ? part.Identifier.Title : prev is VideoInformation video ? video.Identifier.Title : default;
+        var nextName = next is VideoPart part2 ? part2.Identifier.Title : next is VideoInformation video2 ? video2.Identifier.Title : default;
+        PlaylistInitialized?.Invoke(this, new PlaylistInitializedEventArgs(prev != null, next != null, prevName, nextName));
         IsLoading = false;
     }
 
