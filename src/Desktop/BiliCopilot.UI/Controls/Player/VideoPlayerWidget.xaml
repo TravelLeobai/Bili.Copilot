@@ -83,6 +83,7 @@
 
                 <!--  第二行：粗体标题，20 字以内，超出补省略号  -->
                 <TextBlock
+                    x:Name="TitleBlock"
                     Grid.Row="1"
                     Margin="0,6,0,0"
                     FontSize="18"

@@ -44,8 +44,53 @@ internal static class UiFontService
             : $"{latin}, {chinese}";
     }
 
+    /// <summary>字体设置变更事件（界面字体或回退链更新后触发）.</summary>
+    public static event EventHandler? FontChanged;
+
     /// <summary>启动时把保存的字体设置写进应用资源.</summary>
     public static void ApplyFromSettings() => Apply(CurrentFamilyString);
+
+    /// <summary>
+    /// 播放器左下角标题用的显示级字族：默认拉丁字族选 Segoe UI Variable Display（opsz 36 档），
+    /// 其它带 opsz 轴的可变字体用基族并补中文回退；静态/无 opsz 轴字体回退到当前界面字体链，
+    /// 保证非动态字体也能正常显示而不落到缺省字体.
+    /// </summary>
+    public static string ResolveDisplayFamilyString()
+    {
+        var latin = Normalize(
+            SettingsToolkit.ReadLocalSetting(SettingNames.UiLatinFontFamily, DefaultLatinFamily),
+            DefaultLatinFamily);
+        var chinese = Normalize(
+            SettingsToolkit.ReadLocalSetting(SettingNames.UiChineseFontFamily, DefaultChineseFamily),
+            DefaultChineseFamily);
+        var baseLatin = OpticalSizeFont.ResolveBaseFamily(latin);
+        var baseChinese = OpticalSizeFont.ResolveBaseFamily(chinese);
+
+        if (!string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase)
+            && !DirectWriteOpsz.GetOpticalAxisRange(baseLatin).HasValue)
+        {
+            // 非动态/静态字族：没有 opsz 轴，直接用当前界面字体回退链，保持原字体外观.
+            return BuildFamilyString(latin, chinese);
+        }
+
+        var displayLatin = string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase)
+            ? OpticalSizeFont.DisplayFamily
+            : baseLatin;
+        var fallbacks = new List<string> { displayLatin };
+        if (string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase))
+        {
+            // Display 命名实例缺失（旧系统）时退回基础可变族，再退回 Segoe UI 静态字体.
+            fallbacks.Add(OpticalSizeFont.DefaultLatinFamily);
+            fallbacks.Add("Segoe UI");
+        }
+
+        if (!fallbacks.Contains(baseChinese, StringComparer.OrdinalIgnoreCase))
+        {
+            fallbacks.Add(baseChinese);
+        }
+
+        return string.Join(", ", fallbacks);
+    }
 
     public static void Apply(string familyString)
     {
@@ -62,6 +107,7 @@ internal static class UiFontService
             }
 
             Serilog.Log.Information("界面字体：{Family}", familyString);
+            FontChanged?.Invoke(null, EventArgs.Empty);
         }
         catch (Exception ex)
         {
