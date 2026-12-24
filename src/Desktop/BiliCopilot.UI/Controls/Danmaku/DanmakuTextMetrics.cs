@@ -103,7 +103,7 @@ internal static class DanmakuTextMeasurer
         => hasOutline && style.OutlineSize > 0f ? style.OutlineSize : 0f;
 
     /// <summary>
-    /// pakku 合并弹幕的字号轻微放大系数：按 <c>log2(count)</c> 缓慢增长，封顶 <c>1.18</c>（+18%）.
+    /// pakku 合并弹幕的字号放大系数：按 <c>log2(count)</c> 增长，封顶 <c>1.24</c>（+24%）.
     /// <c>count &lt;= 1</c> 时严格返回 <c>1.0</c>.
     /// </summary>
     public static float ResolveMergeFontScale(uint count)
@@ -113,38 +113,36 @@ internal static class DanmakuTextMeasurer
             return 1f;
         }
 
-        return 1f + Math.Min(0.18f, 0.04f * MathF.Log2(count));
+        return 1f + Math.Min(0.24f, 0.06f * MathF.Log2(count));
     }
 
     /// <summary>
-    /// pakku 合并弹幕的字重微调：随重复计数轻轻加粗，封顶 Bold / ExtraBold，避免过于突兀.
+    /// pakku 合并弹幕的字重：以当前实际字重（含用户 wght 轴）为基准，
+    /// 随重复计数继续加粗；2-3 +150 / 4-7 +250 / 8-15 +350 / 16+ +450，上限 999.
+    /// 不再被用户静态 wght 覆盖回固定值.
     /// </summary>
     public static Windows.UI.Text.FontWeight ResolveMergeFontWeight(bool bold, uint count)
+        => ResolveMergeFontWeight(bold ? 700 : 400, count);
+
+    /// <summary>
+    /// 基于指定基准字重（如用户设置的 wght 轴值）按重复计数加粗.
+    /// </summary>
+    public static Windows.UI.Text.FontWeight ResolveMergeFontWeight(int baseWeight, uint count)
     {
+        var baseClamped = Math.Clamp(baseWeight, 1, 999);
         if (count <= 1)
         {
-            return bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
+            return new Windows.UI.Text.FontWeight { Weight = (ushort)baseClamped };
         }
 
-        // 重复越多字重越重：2-3 SemiBold(600) / 4-7 Bold(700) / 8-15 ExtraBold(800) / 16+ Black(900)；
-        // 用户本就把弹幕设为粗体时整体上移一档：Bold / ExtraBold / Black / Black.
-        if (bold)
+        var boost = count switch
         {
-            return count switch
-            {
-                <= 3 => Microsoft.UI.Text.FontWeights.Bold,
-                <= 7 => Microsoft.UI.Text.FontWeights.ExtraBold,
-                _ => Microsoft.UI.Text.FontWeights.Black,
-            };
-        }
-
-        return count switch
-        {
-            <= 3 => Microsoft.UI.Text.FontWeights.SemiBold,
-            <= 7 => Microsoft.UI.Text.FontWeights.Bold,
-            <= 15 => Microsoft.UI.Text.FontWeights.ExtraBold,
-            _ => Microsoft.UI.Text.FontWeights.Black,
+            <= 3 => 150,
+            <= 7 => 250,
+            <= 15 => 350,
+            _ => 450,
         };
+        return new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp(baseClamped + boost, 1, 999) };
     }
 
     /// <summary>
@@ -196,9 +194,12 @@ internal static class DanmakuTextMeasurer
         };
 
         // 优先用 IDWriteTextFormat3::SetFontAxisValues 写 wght + opsz 轴（可变字体直接按轴调字重与光学尺寸）.
-        var effectiveWeight = variationWeight > 0d && double.IsFinite(variationWeight)
-            ? (int)Math.Round(variationWeight)
-            : fontWeight.Weight;
+        // 合并弹幕的 fontWeight 已经按重复数加粗；用户自定义 wght 只能抬高基准，不能把它压回固定值.
+        var effectiveWeight = (int)fontWeight.Weight;
+        if (variationWeight > 0d && double.IsFinite(variationWeight))
+        {
+            effectiveWeight = Math.Max(effectiveWeight, (int)Math.Round(variationWeight));
+        }
         var widthValue = variationWidth > 0d && double.IsFinite(variationWidth)
             ? (float)variationWidth
             : 0f;
@@ -220,42 +221,19 @@ internal static class DanmakuTextMeasurer
     }
 
     /// <summary>
-    /// 取角标实际应使用的拉丁字族与小字 opsz：优先用界面设置里的自定义拉丁字族（第三方字体有
-    /// opsz 轴取其最小档）；字族没有 opsz 轴或取不到轴时，回退到默认 micro/small 光学面
-    /// （Segoe UI Variable + opsz 8）.
-    /// </summary>
-    public static (string Family, double Opsz, bool UsesFallback) ResolveBadgeFont()
-    {
-        var latin = BiliCopilot.UI.Services.UiFontService.LatinFamily;
-        var opsz = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveSmallOpsz(latin);
-        if (opsz.HasValue)
-        {
-            return (
-                BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveBaseFamily(latin),
-                opsz.Value,
-                false);
-        }
-
-        return (
-            BiliCopilot.UI.Toolkits.OpticalSizeFont.DefaultLatinFamily,
-            BiliCopilot.UI.Toolkits.OpticalSizeFont.SmallOpsz,
-            true);
-    }
-
-    /// <summary>
-    /// 合并角标（×N）专用文本格式：默认使用 micro/small 光学面，但允许界面设置中的自定义拉丁字族
-    /// 替换角标字体；有 opsz 轴的第三方字体写入其小字轴值，没有 opsz 轴则回退默认 micro/small 面.
+    /// 合并角标（×N）专用文本格式：不再写死拉丁小字面/opsz 8，和正文共用弹幕字体族、
+    /// 字号、字体轴与合并后的字重，保证数字跟着弹幕字体和重复数量一起变.
     /// </summary>
     public static CanvasTextFormat CreateBadgeTextFormat(
+        DanmakuTextStyle style,
         float fontSize,
         Windows.UI.Text.FontWeight fontWeight,
         double variationWeight = 0d,
         double variationWidth = 0d)
     {
-        var badgeFont = ResolveBadgeFont();
         var format = new CanvasTextFormat
         {
-            FontFamily = badgeFont.Family,
+            FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveBaseFamily(style.FontFamily),
             FontSize = fontSize,
             FontWeight = fontWeight,
             WordWrapping = CanvasWordWrapping.NoWrap,
@@ -264,22 +242,24 @@ internal static class DanmakuTextMeasurer
             Options = CanvasDrawTextOptions.NoPixelSnap,
         };
 
-        var effectiveWeight = variationWeight > 0d && double.IsFinite(variationWeight)
-            ? (int)Math.Round(variationWeight)
-            : fontWeight.Weight;
+        var effectiveWeight = (int)fontWeight.Weight;
+        if (variationWeight > 0d && double.IsFinite(variationWeight))
+        {
+            effectiveWeight = Math.Max(effectiveWeight, (int)Math.Round(variationWeight));
+        }
+
         var widthValue = variationWidth > 0d && double.IsFinite(variationWidth)
             ? (float)variationWidth
             : 0f;
         var applied = BiliCopilot.UI.Toolkits.DirectWriteOpsz.TryApplyFontAxes(
             format,
-            badgeFont.Family,
+            style.FontFamily,
             fontSize,
             effectiveWeight,
-            widthValue,
-            badgeFont.Opsz);
+            widthValue);
         if (!applied)
         {
-            format.FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.SmallFamily;
+            format.FontFamily = BiliCopilot.UI.Toolkits.OpticalSizeFont.ResolveFamily(style.FontFamily, fontSize);
         }
 
         return format;

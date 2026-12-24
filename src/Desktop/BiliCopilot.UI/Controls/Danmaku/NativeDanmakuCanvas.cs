@@ -1162,31 +1162,27 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         var mergeScale = item.MergeTotalCount > 1 ? DanmakuTextMeasurer.ResolveMergeFontScale(liveCount) : 1f;
         var size = baseSize * mergeScale;
         var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
+        var baseWeight = _staticWeight > 0
+            ? (int)Math.Round(Math.Clamp((double)_staticWeight, 1d, 999d))
+            : (bold ? 700 : 400);
         var fontWeight = item.MergeTotalCount > 1
             ? DanmakuTextMeasurer.ResolveAvailableFontWeight(
                 _fontFamily,
-                DanmakuTextMeasurer.ResolveMergeFontWeight(bold, liveCount))
-            : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
-        if (_staticWeight > 0)
-        {
-            fontWeight = new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp(_staticWeight, 1, 999) };
-        }
+                DanmakuTextMeasurer.ResolveMergeFontWeight(baseWeight, liveCount))
+            : new Windows.UI.Text.FontWeight { Weight = (ushort)baseWeight };
 
         if (!_loggedMergeSprite && item.MergeTotalCount > 1)
         {
             _loggedMergeSprite = true;
-            var badgeFont = DanmakuTextMeasurer.ResolveBadgeFont();
             Serilog.Log.Information(
-                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight} badgeFont={BadgeFont} badgeOpsz={BadgeOpsz:F1} badgeFallback={BadgeFallback}",
+                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight} font={Font}",
                 liveCount,
                 item.MergeTotalCount,
                 baseSize,
                 mergeScale,
                 size,
                 fontWeight.Weight,
-                badgeFont.Family,
-                badgeFont.Opsz,
-                badgeFont.UsesFallback);
+                _fontFamily);
         }
 
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
@@ -1216,7 +1212,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ? Color.FromArgb(255, 255, 255, 255)
             : Color.FromArgb(255, 0, 0, 0);
 
-        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001badge-small-opsz8";
+        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001badge-follow-font";
         if (_sprites.TryGetValue(key, out var cached))
         {
             return cached;
@@ -1261,7 +1257,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 DanmakuTextMetrics metrics;
                 if (showBadge)
                 {
-                    badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(size, fontWeight, _variationWeight, _variationWidth);
+                    badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(style, size, fontWeight, _variationWeight, _variationWidth);
                     badgeLayout = new CanvasTextLayout(sender, badgeText, badgeFormat, 0f, 0f);
                     badgeLayout.WordWrapping = CanvasWordWrapping.NoWrap;
                     metrics = DanmakuTextMeasurer.MeasureWithBadge(layout, badgeLayout, outline, out badgeOffsetX, out badgeOffsetY);

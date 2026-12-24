@@ -1640,16 +1640,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 var fontSize = DanmakuTextMeasurer.ResolveFontSize(style, item.BaseFontSize, item.KeepDefinedFontSize)
                     * DanmakuTextMeasurer.ResolveMergeFontScale(mergeCount);
                 var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
+                var staticWeight = ViewModel.DanmakuStaticWeight;
+                var baseWeight = staticWeight > 0
+                    ? (int)Math.Round(Math.Clamp((double)staticWeight, 1d, 999d))
+                    : (bold ? 700 : 400);
                 var fontWeight = mergeCount > 1
                     ? DanmakuTextMeasurer.ResolveAvailableFontWeight(
                         style.FontFamily,
-                        DanmakuTextMeasurer.ResolveMergeFontWeight(bold, mergeCount))
-                    : (bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal);
-                var staticWeight = ViewModel.DanmakuStaticWeight;
-                if (staticWeight > 0)
-                {
-                    fontWeight = new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp(staticWeight, 1, 999) };
-                }
+                        DanmakuTextMeasurer.ResolveMergeFontWeight(baseWeight, mergeCount))
+                    : new Windows.UI.Text.FontWeight { Weight = (ushort)baseWeight };
                 var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
                 var key = (fontSize, fontWeight.Weight);
                 if (!formats.TryGetValue(key, out var format))
@@ -1673,6 +1672,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     if (!badgeFormats.TryGetValue(key, out var badgeFormat))
                     {
                         badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(
+                            style,
                             fontSize,
                             fontWeight,
                             ViewModel.DanmakuVariationWeight,

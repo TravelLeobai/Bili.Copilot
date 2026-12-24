@@ -266,6 +266,8 @@ struct DanmakuStore {
     flags: Vec<u8>,
     filter_flags: Vec<u8>,
     track_index: Vec<i32>,
+    /// 顶部弹幕因顶部区满而改放到屏幕底部中心时为 1（track_index 此时是底部自底向上的槽号）.
+    fixed_bottom: Vec<u8>,
     advanced_params: FastHashMap<u32, AdvancedDanmakuParams>,
 }
 
@@ -287,6 +289,7 @@ impl DanmakuStore {
         self.flags.clear();
         self.filter_flags.clear();
         self.track_index.clear();
+        self.fixed_bottom.clear();
         self.advanced_params.clear();
     }
 
@@ -308,6 +311,7 @@ impl DanmakuStore {
         self.flags.reserve(cap);
         self.filter_flags.reserve(cap);
         self.track_index.reserve(cap);
+        self.fixed_bottom.reserve(cap);
     }
 
     #[inline]
@@ -333,6 +337,7 @@ impl DanmakuStore {
         self.flags.push(item.flags);
         self.filter_flags.push(FILTER_NONE);
         self.track_index.push(-1);
+        self.fixed_bottom.push(0);
     }
 }
 
@@ -602,6 +607,9 @@ impl BiliDanmakuEngine {
         for i in 0..n {
             self.store.track_index[i] = -1;
             self.store.filter_flags[i] &= !FILTER_DENSITY;
+            if i < self.store.fixed_bottom.len() {
+                self.store.fixed_bottom[i] = 0;
+            }
         }
 
         let viewport_w = self.config.viewport_width.max(1.0);
@@ -615,12 +623,10 @@ impl BiliDanmakuEngine {
         } else {
             ((total_lanes as f32 * ratio).ceil() as usize).clamp(1, total_lanes)
         };
-        // 旧引擎各层的 Y 槽长度（DanmakuRender.RenderLayer.UpdateYSlotManagerLength）：
-        //   滚动 / 逆向滚动 = 视口高 × ratio；
-        //   顶部 = 视口高 × min(ratio, 0.75)；
-        //   底部 = 视口高 × 0.5。
-        // 原来顶部/底部跟滚动共用 ratio 份轨道（area=100% 时铺满全屏），与旧引擎不一致。
-        let top_lane_count = ((total_lanes as f32 * ratio.min(0.75)).ceil() as usize).clamp(1, total_lanes);
+        // 顶部只占上半区，避免顶部固定弹幕被一路挤到屏幕下半区与底部/滚动重叠；
+        // 顶部区满时在 MODE_TOP 分支回落到屏幕底部中心（自底向上找空轨道）.
+        // 底部仍为视口高 × 0.5。
+        let top_lane_count = ((total_lanes as f32 * ratio.min(0.5)).ceil() as usize).clamp(1, total_lanes);
         let bottom_lane_count = ((total_lanes as f32 * 0.5).ceil() as usize).clamp(1, total_lanes);
         // 允许一定程度上的竖向排版：滚动弹幕在默认滚动区域放不下时，可以向下占用到整屏 75% 的轨道，
         // 避免要么重叠、要么直接丢弹幕（底部 25% 留给底部弹幕）.
@@ -786,22 +792,38 @@ impl BiliDanmakuEngine {
                     }
                 }
                 MODE_TOP => {
-                    // 顶部弹幕占「自顶向下」的 0..top_lane_count 号轨道，与滚动共用同一张占用表：
-                    // 只挑「上一条已完全离场（exit_ms <= start_ms）」的轨道 —— 否则滚动弹幕
-                    // 穿过这条轨道时会和固定在中途的顶部弹幕叠在一起.
-                    let mut chosen = None;
+                    // 顶部弹幕先占上半区（自顶向下）；如果上半区已满，不再继续往下挤，
+                    // 改放到屏幕底部中心（自底向上找空轨道），避免和底部/滚动弹幕重叠.
+                    let mut chosen: Option<(usize, bool)> = None;
                     for lane_idx in 0..top_lane_count.min(self.lanes.len()) {
                         if self.lanes[lane_idx].exit_ms <= start_ms {
-                            chosen = Some(lane_idx);
+                            chosen = Some((lane_idx, false));
                             break;
                         }
                     }
-                    if let Some(lane_idx) = chosen {
-                        self.lanes[lane_idx] = RollingLaneState {
+                    if chosen.is_none() {
+                        for lane_idx in 0..bottom_lane_count.min(self.lanes.len()) {
+                            let top_idx = self.lanes.len() - 1 - lane_idx;
+                            if self.lanes[top_idx].exit_ms <= start_ms {
+                                chosen = Some((lane_idx, true));
+                                break;
+                            }
+                        }
+                    }
+                    if let Some((lane_idx, on_bottom)) = chosen {
+                        let top_idx = if on_bottom {
+                            self.lanes.len() - 1 - lane_idx
+                        } else {
+                            lane_idx
+                        };
+                        self.lanes[top_idx] = RollingLaneState {
                             tail_entered_ms: end_ms,
                             exit_ms: end_ms,
                         };
                         self.store.track_index[i] = lane_idx as i32;
+                        if on_bottom && i < self.store.fixed_bottom.len() {
+                            self.store.fixed_bottom[i] = 1;
+                        }
                         assigned_count += 1;
                     } else {
                         self.store.filter_flags[i] |= FILTER_DENSITY;
@@ -894,7 +916,12 @@ impl BiliDanmakuEngine {
                 }
                 MODE_TOP => {
                     let x = (viewport_w - w) * 0.5;
-                    let y = track as f32 * lane_h;
+                    let on_bottom = self.store.fixed_bottom.get(i).copied().unwrap_or(0) != 0;
+                    let y = if on_bottom {
+                        (viewport_h - (track + 1) as f32 * lane_h).max(0.0)
+                    } else {
+                        track as f32 * lane_h
+                    };
                     (x, y, opacity, 1u8)
                 }
                 MODE_BOTTOM => {
