@@ -78,10 +78,12 @@ public sealed partial class CommandDanmakuCard : Grid
     /// </summary>
     /// <param name="item">要展示的互动弹幕.</param>
     /// <param name="videoConnector">视频信息面板的视图模型；关注/三连引导复用其控件.</param>
-    public CommandDanmakuCard(CommandDanmakuItem item, VideoConnectorViewModel? videoConnector = null)
+    /// <param name="danmaku">弹幕视图模型；评分卡用它统计同时间段的纯数字弹幕.</param>
+    public CommandDanmakuCard(CommandDanmakuItem item, VideoConnectorViewModel? videoConnector = null, DanmakuRenderViewModel? danmaku = null)
     {
         Item = item;
         VideoConnector = videoConnector;
+        Danmaku = danmaku;
         var (x, y) = item.GetAnchor();
         AnchorX = x;
         AnchorY = y;
@@ -102,6 +104,11 @@ public sealed partial class CommandDanmakuCard : Grid
     /// Gets 视频信息面板的视图模型（关注、三连按钮复用）.
     /// </summary>
     public VideoConnectorViewModel? VideoConnector { get; }
+
+    /// <summary>
+    /// Gets 弹幕视图模型（评分卡统计同时段纯数字弹幕）.
+    /// </summary>
+    public DanmakuRenderViewModel? Danmaku { get; }
 
     /// <summary>
     /// 选项被**真实点击**（参数是选项下标）。
@@ -448,32 +455,75 @@ public sealed partial class CommandDanmakuCard : Grid
         body.Children.Add(scoreBox);
         panel.Children.Add(body);
 
-        var fillTransform = new ScaleTransform { ScaleX = 0d };
-        var fill = new Border
+        var distribution = GetGradeDistribution(item, target);
+        var greenBar = new Border
         {
             Height = 6,
             CornerRadius = new CornerRadius(3),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            RenderTransformOrigin = new Point(0, 0.5),
-            RenderTransform = fillTransform,
-            Background = CreateGradeGradient(),
+            Background = new SolidColorBrush(ScoreGreen),
+            Width = 0,
+            Visibility = distribution.High > 0.001d ? Visibility.Visible : Visibility.Collapsed,
         };
-        var track = new Grid { Height = 6, Margin = new Thickness(0, 10, 0, 0) };
-        track.Children.Add(new Border
+        var yellowBar = new Border
         {
             Height = 6,
             CornerRadius = new CornerRadius(3),
-            Background = OptionBackground,
-        });
-        track.Children.Add(fill);
-        panel.Children.Add(track);
+            Background = new SolidColorBrush(ScoreYellow),
+            Width = 0,
+            Visibility = distribution.Medium > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+        };
+        var redBar = new Border
+        {
+            Height = 6,
+            CornerRadius = new CornerRadius(3),
+            Background = new SolidColorBrush(ScoreRed),
+            Width = 0,
+            Visibility = distribution.Low > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+        };
+        var bar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Margin = new Thickness(0, 10, 0, 0),
+            Height = 6,
+        };
+        bar.Children.Add(greenBar);
+        bar.Children.Add(yellowBar);
+        bar.Children.Add(redBar);
+        panel.Children.Add(bar);
+
+        var barWidth = 0d;
+        var lastValue = 0d;
+        void UpdateBar(double value)
+        {
+            if (barWidth <= 0d)
+            {
+                return;
+            }
+
+            var visibleSegments = (distribution.High > 0.001d ? 1 : 0)
+                + (distribution.Medium > 0.001d ? 1 : 0)
+                + (distribution.Low > 0.001d ? 1 : 0);
+            var usable = Math.Max(0d, barWidth - (Math.Max(0, visibleSegments - 1) * 4d));
+            var scale = Math.Clamp(value / 10d, 0d, 1d);
+            greenBar.Width = usable * distribution.High * scale;
+            yellowBar.Width = usable * distribution.Medium * scale;
+            redBar.Width = usable * distribution.Low * scale;
+        }
+
+        bar.SizeChanged += (_, e) =>
+        {
+            barWidth = e.NewSize.Width;
+            UpdateBar(lastValue);
+        };
 
         void Apply(double value)
         {
             var clamped = Math.Clamp(value, 0d, 10d);
+            lastValue = clamped;
             scoreText.Text = clamped.ToString("0.0", CultureInfo.InvariantCulture);
             scoreBrush.Color = GetMetacriticColor(clamped);
-            fillTransform.ScaleX = clamped / 10d;
+            UpdateBar(clamped);
         }
 
         Apply(0);
@@ -528,6 +578,69 @@ public sealed partial class CommandDanmakuCard : Grid
         }
 
         return ScoreGreen;
+    }
+
+    private (double High, double Medium, double Low) GetGradeDistribution(CommandDanmakuItem item, double fallbackScore)
+    {
+        var startMs = item.ProgressMs;
+        var durationMs = item.Grade?.DurationMs is > 0 ? item.Grade.DurationMs.Value : 5000;
+        // 评分弹幕出现前后各留 3 秒：纯数字评分弹幕常在评分提示出现前后几百毫秒内发出.
+        var windowStartMs = Math.Max(0, startMs - 3000);
+        var windowEndMs = startMs + Math.Max(1000, durationMs) + 3000;
+        var high = 0;
+        var medium = 0;
+        var low = 0;
+        var danmakus = Danmaku?.GetCachedDanmakus();
+        if (danmakus is { Count: > 0 })
+        {
+            foreach (var danmaku in danmakus)
+            {
+                var timeMs = danmaku.StartPosition * 1000d;
+                if (timeMs < windowStartMs || timeMs > windowEndMs)
+                {
+                    continue;
+                }
+
+                var text = danmaku.Content?.Trim();
+                if (string.IsNullOrEmpty(text)
+                    || !int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var score)
+                    || score < 0
+                    || score > 10)
+                {
+                    continue;
+                }
+
+                if (score >= 8)
+                {
+                    high++;
+                }
+                else if (score >= 4)
+                {
+                    medium++;
+                }
+                else
+                {
+                    low++;
+                }
+            }
+        }
+
+        var total = high + medium + low;
+        if (total > 0)
+        {
+            return ((double)high / total, (double)medium / total, (double)low / total);
+        }
+
+        return EstimateGradeDistribution(fallbackScore);
+    }
+
+    private static (double High, double Medium, double Low) EstimateGradeDistribution(double score)
+    {
+        var high = Math.Clamp((score - 4d) / 6d, 0d, 1d);
+        var low = Math.Clamp((6d - score) / 6d, 0d, 1d);
+        var medium = Math.Clamp(1d - high - low, 0d, 1d);
+        var total = high + medium + low;
+        return total <= 0d ? (0d, 0d, 1d) : (high / total, medium / total, low / total);
     }
 
     private static Color LerpColor(Color from, Color to, double amount)

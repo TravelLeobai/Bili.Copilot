@@ -26,6 +26,11 @@ public sealed partial class CommandDanmakuPanel : Panel
     public VideoConnectorViewModel? VideoConnector { get; set; }
 
     /// <summary>
+    /// Gets or sets 弹幕视图模型：评分卡需要从同时间段的普通弹幕里统计纯数字评分.
+    /// </summary>
+    public DanmakuRenderViewModel? Danmaku { get; set; }
+
+    /// <summary>
     /// 用户点了某个投票选项（只由真实点击触发）.
     /// </summary>
     public event EventHandler<VoteOptionClickedEventArgs>? VoteOptionClicked;
@@ -78,7 +83,7 @@ public sealed partial class CommandDanmakuPanel : Panel
                 continue;
             }
 
-            var card = new CommandDanmakuCard(item, VideoConnector);
+            var card = new CommandDanmakuCard(item, VideoConnector, Danmaku);
             card.OptionClicked += OnCardOptionClicked;
             _cards.Add(card);
             Children.Add(card);

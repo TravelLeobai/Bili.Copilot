@@ -26,7 +26,7 @@ internal static class CommandDanmakuPlacement
     internal const double PercentScale = 100;
 
     /// <summary>卡片常规最大宽度.</summary>
-    internal const double CardMaxWidth = 300;
+    internal const double CardMaxWidth = 420;
 
     /// <summary>卡片最小宽度，再小就放不下两行字.</summary>
     internal const double CardMinWidth = 248;
