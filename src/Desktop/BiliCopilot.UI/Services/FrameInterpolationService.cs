@@ -64,6 +64,11 @@ internal static class FrameInterpolationService
 
     private static readonly FrozenDictionary<FrameInterpolationModel, int> RifeModelIds = new Dictionary<FrameInterpolationModel, int>
     {
+        [FrameInterpolationModel.LiteFp16] = 70,
+        [FrameInterpolationModel.LiteFp16Flow] = 70,
+        [FrameInterpolationModel.LiteFp32] = 70,
+        [FrameInterpolationModel.QualityFp16] = 68,
+        [FrameInterpolationModel.QualityFp32] = 68,
         [FrameInterpolationModel.Lite] = 70,
         [FrameInterpolationModel.Fast] = 19,
         [FrameInterpolationModel.Quality] = 68,
@@ -719,10 +724,19 @@ internal static class FrameInterpolationService
         var lite = Path.Combine(dir, "rife_lite.onnx");
         var qualityFp16 = Path.Combine(dir, "rife_fp16.onnx");
         var quality = Path.Combine(dir, "rife.onnx");
-        var preferLite = model is FrameInterpolationModel.Lite or FrameInterpolationModel.Fast;
-        string[] candidates = preferLite
-            ? (preferHybridFlow ? [liteFlow, liteFp16, lite, qualityFp16, quality] : [liteFp16, lite, qualityFp16, quality])
-            : [qualityFp16, quality, liteFp16, lite];
+        // 每个可选档位都对应具体文件；文件缺失时按「同档其他精度 → 轻量 FP16 → 其他」回退，
+        // 但默认永远先走 LiteFp16（rife_lite_fp16.onnx）. preferHybridFlow 仅为旧调用保留.
+        string[] candidates = model switch
+        {
+            FrameInterpolationModel.LiteFp16Flow => [liteFlow, liteFp16, lite, qualityFp16, quality],
+            FrameInterpolationModel.LiteFp32 => [lite, liteFp16, liteFlow, qualityFp16, quality],
+            FrameInterpolationModel.QualityFp16 => [qualityFp16, quality, liteFp16, lite],
+            FrameInterpolationModel.QualityFp32 => [quality, qualityFp16, liteFp16, lite],
+            FrameInterpolationModel.Quality => [qualityFp16, quality, liteFp16, lite],
+            _ => preferHybridFlow
+                ? [liteFp16, liteFlow, lite, qualityFp16, quality]
+                : [liteFp16, lite, liteFlow, qualityFp16, quality],
+        };
         foreach (var candidate in candidates)
         {
             if (File.Exists(candidate))
@@ -731,7 +745,9 @@ internal static class FrameInterpolationService
             }
         }
 
-        return preferLite ? lite : quality;
+        return model is FrameInterpolationModel.QualityFp16 or FrameInterpolationModel.QualityFp32 or FrameInterpolationModel.Quality
+            ? quality
+            : lite;
     }
 
     /// <summary>

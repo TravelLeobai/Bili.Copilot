@@ -192,20 +192,32 @@
                         Click="OnFrameInterpolationModelItemClick"
                         GroupName="FrameInterpolationModelGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
-                        Tag="Lite"
-                        Text="轻量 v4.25-lite（原生 rife_lite / VS 70）" />
+                        Tag="LiteFp16"
+                        Text="轻量 FP16（rife_lite_fp16.onnx，默认推荐）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationModelItemClick"
                         GroupName="FrameInterpolationModelGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
-                        Tag="Fast"
-                        Text="快速 v4.4-fast（VS 19；原生同 Lite）" />
+                        Tag="LiteFp16Flow"
+                        Text="轻量 FP16 Flow（rife_lite_fp16_flow.onnx，较慢）" />
                     <RadioMenuFlyoutItem
                         Click="OnFrameInterpolationModelItemClick"
                         GroupName="FrameInterpolationModelGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
-                        Tag="Quality"
-                        Text="高质量标准模型（原生 rife.onnx）" />
+                        Tag="LiteFp32"
+                        Text="轻量 FP32（rife_lite.onnx）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationModelItemClick"
+                        GroupName="FrameInterpolationModelGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="QualityFp16"
+                        Text="标准 FP16（rife_fp16.onnx，画质优先）" />
+                    <RadioMenuFlyoutItem
+                        Click="OnFrameInterpolationModelItemClick"
+                        GroupName="FrameInterpolationModelGroup"
+                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
+                        Tag="QualityFp32"
+                        Text="标准 FP32（rife.onnx，最慢）" />
                 </MenuFlyoutSubItem>
                 <MenuFlyoutSubItem
                     x:Name="FrameInterpolationFactorItem"

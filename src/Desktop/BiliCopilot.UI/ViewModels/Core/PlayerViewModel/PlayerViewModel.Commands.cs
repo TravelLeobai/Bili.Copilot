@@ -872,8 +872,11 @@ public sealed partial class PlayerViewModel
     [RelayCommand]
     private async Task ChangeFrameInterpolationModelAsync(FrameInterpolationModel model)
     {
+        model = NormalizeFrameInterpolationModel(model);
         FrameInterpolationModel = model;
         PersistEnhancement(SettingNames.FrameInterpolationModel, model);
+        // 菜单里显式选模型时清掉遗留的自定义 ONNX 路径，否则自定义路径会盖过菜单选择.
+        SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationOnnxModel, string.Empty);
 
         // 换模型只在 RIFE 档下才需要重挂滤镜（内置补帧与模型无关）.
         if (FrameInterpolation == FrameInterpolationMode.Rife)
@@ -1380,6 +1383,15 @@ public sealed partial class PlayerViewModel
         var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
         return !string.IsNullOrEmpty(raw) && Enum.TryParse<T>(raw, true, out var value) ? value : defaultValue;
     }
+
+    /// <summary>旧设置兼容：把旧的 Lite/Fast/Quality 归一到新的 FP16 显式档位.</summary>
+    private static FrameInterpolationModel NormalizeFrameInterpolationModel(FrameInterpolationModel model)
+        => model switch
+        {
+            FrameInterpolationModel.Lite or FrameInterpolationModel.Fast => FrameInterpolationModel.LiteFp16,
+            FrameInterpolationModel.Quality => FrameInterpolationModel.QualityFp16,
+            _ => model,
+        };
 
     [RelayCommand]
     private async Task ClearShadersAsync()

@@ -181,7 +181,7 @@ public enum SettingNames
     FrameInterpolationFactor,
 
     /// <summary>
-    /// RIFE 模型档位（FrameInterpolationModel：Lite=70 / Fast=19 / Quality=68）
+    /// RIFE 模型档位（FrameInterpolationModel；LiteFp16 默认，另可选 LiteFp16Flow / LiteFp32 / QualityFp16 / QualityFp32）
     /// </summary>
     FrameInterpolationModel,
 
