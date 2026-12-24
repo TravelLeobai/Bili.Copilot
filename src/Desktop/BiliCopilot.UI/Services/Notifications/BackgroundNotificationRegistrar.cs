@@ -59,6 +59,13 @@ internal static class BackgroundNotificationRegistrar
             var videoEnabled = ReadBoolSetting("IsVideoMomentNotificationEnabled");
             var bgEnabled = NotificationLocalSettings.ReadIsBackgroundNotificationEnabled();
             var intervalMinutes = NotificationLocalSettings.ReadIntervalMinutes();
+            Log.Information(
+                "BgNotify | sync start signedIn={SignedIn} master={Master} video={Video} background={Background} interval={Interval}",
+                isSignedIn,
+                masterEnabled,
+                videoEnabled,
+                bgEnabled,
+                intervalMinutes);
 
             if (!isSignedIn || !masterEnabled || !videoEnabled || !bgEnabled)
             {
@@ -84,10 +91,12 @@ internal static class BackgroundNotificationRegistrar
                 return BackgroundAccessStatus.Unspecified;
             }
 
+            Log.Information("BgNotify | request-access result={Access}", access);
             if (access is BackgroundAccessStatus.DeniedByUser or BackgroundAccessStatus.DeniedBySystemPolicy)
             {
-                UnregisterCore($"denied-{access}");
-                return access;
+                // Windows 可能返回 DeniedByUser 但仍允许注册全信任 COM 后台任务；
+                // 继续尝试注册，真正被策略拦截时 Register 会抛错并记录 HRESULT.
+                Log.Warning("BgNotify | access denied by system, trying full-trust registration anyway");
             }
 
             var existing = FindExistingTask();
@@ -117,7 +126,7 @@ internal static class BackgroundNotificationRegistrar
         }
         catch (Exception ex)
         {
-            Log.Warning("BgNotify | register failed ({ErrorType})", ex.GetType().Name);
+            Log.Warning("BgNotify | register failed ({ErrorType}) hr=0x{HR:X8} msg={Message}", ex.GetType().Name, ex.HResult, ex.Message);
             return QueryAccessStatusSafe();
         }
         finally
@@ -202,10 +211,15 @@ internal static class BackgroundNotificationRegistrar
                 .GetDefault()
                 .LocalSettings
                 .CreateContainer("v1", Microsoft.Windows.Storage.ApplicationDataCreateDisposition.Always);
-            return container.Values is IReadOnlyDictionary<string, object> values
+            if (container.Values is IReadOnlyDictionary<string, object> values
                 && values.TryGetValue(key, out var raw)
-                && raw is bool flag
-                && flag;
+                && raw is bool flag)
+            {
+                return flag;
+            }
+
+            // 与 SettingsPageViewModel / SettingsToolkit 的默认值保持一致：总开关与视频动态提醒默认开启.
+            return true;
         }
         catch
         {

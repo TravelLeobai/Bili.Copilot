@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Models.Media;
 using Richasy.BiliKernel.Models.Moment;
+using Richasy.WinUIKernel.Share;
 using System.Security;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
@@ -30,8 +31,10 @@ public sealed partial class NotificationViewModel
         try
         {
             // 去重 / 冷启动 / 一次最多三条 全在引擎和纯策略里，这里只负责「调一次 + 刷磁贴」.
+            // 动态列表走 Web 接口，避免后台/前台共用 gRPC 动态服务时无谓的超时.
+            var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
             var outcome = await VideoMomentNotificationEngine.CheckAndNotifyAsync(
-                _momentService,
+                token => VideoMomentWebFetcher.FetchAsync(cookie, token),
                 ensureManagerRegistered: false,
                 CancellationToken.None);
 

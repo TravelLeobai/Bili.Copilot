@@ -59,16 +59,24 @@ internal static class CredentialRuntime
     {
         try
         {
-            return Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+            // 后台 COM 宿主没有 XAML，但 WinAppSDK 的 ApplicationData 仍能拿到与前台一致的 LocalState.
+            return Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalFolder.Path;
         }
         catch (Exception ex)
         {
-            // 非打包环境没有应用数据容器。退到同一语义的目录，避免整条登录链路直接崩掉。
-            Log($"应用数据容器不可用（{ex.GetType().Name}），回落到用户目录");
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "BiliCopilot",
-                "LocalState");
+            try
+            {
+                return Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+            }
+            catch
+            {
+                // 非打包环境没有应用数据容器。退到同一语义的目录，避免整条登录链路直接崩掉。
+                Log($"应用数据容器不可用（{ex.GetType().Name}），回落到用户目录");
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "BiliCopilot",
+                    "LocalState");
+            }
         }
     }
 

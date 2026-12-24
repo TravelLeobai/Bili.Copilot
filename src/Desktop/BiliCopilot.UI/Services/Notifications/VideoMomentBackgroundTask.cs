@@ -1,7 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Diagnostics;
-using System.Globalization;
+using BiliCopilot.UI.Services.Security;
 using Windows.ApplicationModel.Background;
 using Windows.System.Power;
 
@@ -106,18 +106,20 @@ public sealed partial class VideoMomentBackgroundTask : IBackgroundTask
                     return;
                 }
 
-                if (!BackgroundCredentialGate.AllowsCredentialAccess)
+                var cookie = new DpapiCookiesResolver(CredentialRuntime.Store).GetCookieString();
+                if (string.IsNullOrWhiteSpace(cookie))
                 {
-                    // 闸门关着时的唯一动作：写一行可解释的日志，然后正常结束.
-                    // TODO(凭据迁移): 等 BiliKernel 的令牌/ Cookie 改成 DPAPI（或凭据代理服务）之后，
-                    // 把这里换成「向主进程/凭据代理要一个短期只读令牌」再调用
-                    // VideoMomentNotificationEngine.CheckAndNotifyAsync(...)。
-                    // 现在明文令牌躺在 LocalSettings 里，让系统唤起的后台进程去读它，
-                    // 等于把一个长期凭据的读取面从「用户主动启动的进程」扩到「任何能触发任务的路径」。
                     BgNotifyLog.Write(
-                        $"run result=skip reason={BackgroundCredentialGate.BlockedReason} interval={interval} ms={stopwatch.ElapsedMilliseconds}");
+                        $"run result=skip reason=no-cookie interval={interval} ms={stopwatch.ElapsedMilliseconds}");
                     return;
                 }
+
+                var outcome = await VideoMomentNotificationEngine.CheckAndNotifyAsync(
+                    token => VideoMomentWebFetcher.FetchAsync(cookie, token),
+                    ensureManagerRegistered: true,
+                    cts.Token).ConfigureAwait(false);
+                BgNotifyLog.Write(
+                    $"run result={outcome.Reason} notified={outcome.NotifiedCount} seen={outcome.SeenCount} seed={outcome.WasColdSeed} interval={interval} ms={stopwatch.ElapsedMilliseconds}");
             }
         }
         catch (OperationCanceledException)
@@ -165,10 +167,12 @@ public sealed partial class VideoMomentBackgroundTask : IBackgroundTask
         }
         catch
         {
-            // 没有包身份/设置容器坏了：当作关着，后台宁可不动.
+            // 没有包身份/设置容器坏了：按默认开启处理会误跑，这里保守当作关着.
+            return false;
         }
 
-        return false;
+        // 设置容器里没有写过的键按默认开启：与设置页和 SettingsToolkit 的默认值一致.
+        return true;
     }
 
     private static bool IsPrimaryUiRunning()
@@ -213,30 +217,4 @@ public sealed partial class VideoMomentBackgroundTask : IBackgroundTask
         }
     }
 
-    /// <summary>
-    /// 凭据闸门：后台进程能不能碰账号凭据.
-    /// </summary>
-    internal static class BackgroundCredentialGate
-    {
-        /// <summary>
-        /// 本仓当前**不允许**：登录凭据是明文的（BiliKernel 的 WinUIToken 解析器把
-        /// <c>access_token</c>/<c>refresh_token</c> 直接序列化成 JSON 写进 LocalSettings，
-        /// 仓库里搜不到 <c>ProtectedData</c>/DPAPI 的任何使用）.
-        /// 一旦迁移到 DPAPI 或改成「主进程签发的短期只读令牌」，把这里改成 <c>true</c> 即可.
-        /// </summary>
-        public const bool AllowsCredentialAccess = false;
-
-        /// <summary>
-        /// 闸门关着时写进日志的原因.
-        /// </summary>
-        public const string BlockedReason = "credentials-not-encrypted";
-
-        /// <summary>
-        /// 给设置页/报告用的一句话说明.
-        /// </summary>
-        public static string Describe()
-            => string.Create(
-                CultureInfo.InvariantCulture,
-                $"后台任务不读账号凭据（{BlockedReason}）：凭据迁移到 DPAPI 或凭据代理后再启用后台拉取");
-    }
 }

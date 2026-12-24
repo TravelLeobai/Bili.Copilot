@@ -23,11 +23,20 @@ public static class AppStateStore
         {
             try
             {
-                return Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "app-state.json");
+                // WinAppSDK 的 ApplicationData 在后台 COM 宿主里也能拿到与前台相同的 LocalState；
+                // Windows.Storage.ApplicationData.Current 在无 XAML 的后台进程里可能不可用.
+                return Path.Combine(Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalFolder.Path, "app-state.json");
             }
             catch
             {
-                return Path.Combine(AppContext.BaseDirectory, "app-state.json");
+                try
+                {
+                    return Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "app-state.json");
+                }
+                catch
+                {
+                    return Path.Combine(AppContext.BaseDirectory, "app-state.json");
+                }
             }
         }
     }

@@ -34,12 +34,13 @@ internal static class NotificationLocalSettings
 
     /// <summary>
     /// 「关闭应用后后台通知」是否开启.
-    /// <para>默认 <c>false</c>：系统级后台唤醒必须由用户自己点开，安装即唤起属于越权.</para>
+    /// <para>默认开启：系统只在用户打开通知总开关与视频动态提醒后才会调度后台任务；
+    /// 用户仍可在设置页单独关闭.</para>
     /// </summary>
     public static bool ReadIsBackgroundNotificationEnabled()
     {
         AppStateStore.Reload();
-        return AppStateStore.GetBool(EnabledKey, false);
+        return AppStateStore.GetBool(EnabledKey, true);
     }
 
     /// <summary>

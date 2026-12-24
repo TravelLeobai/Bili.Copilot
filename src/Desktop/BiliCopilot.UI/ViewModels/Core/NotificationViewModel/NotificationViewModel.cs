@@ -4,7 +4,6 @@ using BiliCopilot.UI.Services.Notifications;
 using BiliCopilot.UI.Toolkits;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
-using Richasy.BiliKernel.Bili.Moment;
 using Richasy.WinUIKernel.Share.ViewModels;
 using Windows.UI.Notifications;
 using Windows.UI.StartScreen;
@@ -19,11 +18,8 @@ public sealed partial class NotificationViewModel : ViewModelBase
     /// <summary>
     /// Initializes a new instance of the <see cref="NotificationViewModel"/> class.
     /// </summary>
-    public NotificationViewModel(
-        IMomentDiscoveryService momentService,
-        ILogger<NotificationViewModel> logger)
+    public NotificationViewModel(ILogger<NotificationViewModel> logger)
     {
-        _momentService = momentService;
         _logger = logger;
     }
 

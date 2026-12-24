@@ -53,8 +53,31 @@ internal static class VideoMomentNotificationEngine
     /// <param name="ensureManagerRegistered">是否自己补一次 <c>AppNotificationManager.Default.Register()</c>.</param>
     /// <param name="cancellationToken">取消.</param>
     /// <returns>检查结果.</returns>
-    public static async Task<VideoMomentCheckOutcome> CheckAndNotifyAsync(
+    public static Task<VideoMomentCheckOutcome> CheckAndNotifyAsync(
         IMomentDiscoveryService momentService,
+        bool ensureManagerRegistered,
+        CancellationToken cancellationToken)
+        => RunAsync(
+            async token =>
+            {
+                var response = await momentService.GetVideoMomentsAsync(default, default, token).ConfigureAwait(false);
+                var moments = response?.Moments ?? [];
+                return (ConvertCandidates(moments), moments);
+            },
+            ensureManagerRegistered,
+            cancellationToken);
+
+    public static Task<VideoMomentCheckOutcome> CheckAndNotifyAsync(
+        Func<CancellationToken, Task<IReadOnlyList<VideoMomentCandidate>>> fetchCandidates,
+        bool ensureManagerRegistered,
+        CancellationToken cancellationToken)
+        => RunAsync(
+            async token => (await fetchCandidates(token).ConfigureAwait(false), []),
+            ensureManagerRegistered,
+            cancellationToken);
+
+    private static async Task<VideoMomentCheckOutcome> RunAsync(
+        Func<CancellationToken, Task<(IReadOnlyList<VideoMomentCandidate> Candidates, IReadOnlyList<MomentInformation> Latest)>> fetch,
         bool ensureManagerRegistered,
         CancellationToken cancellationToken)
     {
@@ -80,20 +103,19 @@ internal static class VideoMomentNotificationEngine
             using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             fetchCts.CancelAfter(FetchTimeout);
 
-            var response = await momentService.GetVideoMomentsAsync(default, default, fetchCts.Token).ConfigureAwait(false);
-            if (response is null || response.Moments.Count == 0)
+            var (candidates, latestMoments) = await fetch(fetchCts.Token).ConfigureAwait(false);
+            if (candidates.Count == 0)
             {
-                return new VideoMomentCheckOutcome(true, 0, 0, false, "no-moments", []);
+                return new VideoMomentCheckOutcome(true, 0, 0, false, "no-moments", latestMoments);
             }
 
-            var candidates = ConvertCandidates(response.Moments);
             var seenIds = NotificationLocalSettings.ReadSeenMomentIds();
             var selection = NotificationPolicy.SelectNotifications(candidates, seenIds);
 
             if (selection.IsColdSeed)
             {
                 NotificationLocalSettings.WriteSeenMomentIds(selection.NextSeenIds);
-                return new VideoMomentCheckOutcome(true, 0, selection.NextSeenIds.Count, true, "cold-seed", response.Moments);
+                return new VideoMomentCheckOutcome(true, 0, selection.NextSeenIds.Count, true, "cold-seed", latestMoments);
             }
 
             var notified = 0;
@@ -125,7 +147,7 @@ internal static class VideoMomentNotificationEngine
                 selection.NextSeenIds.Count,
                 false,
                 notified > 0 ? "notified" : "up-to-date",
-                response.Moments);
+                latestMoments);
         }
         finally
         {
