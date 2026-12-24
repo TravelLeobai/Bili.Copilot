@@ -10,7 +10,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
 using Richasy.BiliKernel.Bili.Authorization;
+using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
 using RichasyKernel;
 using Windows.UI;
 
@@ -97,7 +100,8 @@ public sealed partial class CommandDanmakuCard : Grid
     public void SetInteractive(bool interactive)
     {
         var actionable = Item.Kind == CommandDanmakuKind.Attention
-            || (Item.Kind == CommandDanmakuKind.Vote && !string.IsNullOrEmpty(Item.Vote?.VoteId));
+            || (Item.Kind == CommandDanmakuKind.Vote && !string.IsNullOrEmpty(Item.Vote?.VoteId))
+            || (Item.Kind == CommandDanmakuKind.Grade && !string.IsNullOrEmpty(Item.Grade?.GradeId));
         var target = interactive && actionable;
         if (IsHitTestVisible == target)
         {
@@ -140,6 +144,12 @@ public sealed partial class CommandDanmakuCard : Grid
         if (item.Kind == CommandDanmakuKind.Vote)
         {
             BuildVoteGuide(panel, item);
+            return panel;
+        }
+
+        if (item.Kind == CommandDanmakuKind.Grade)
+        {
+            BuildGradeGuide(panel, item);
             return panel;
         }
 
@@ -327,20 +337,46 @@ public sealed partial class CommandDanmakuCard : Grid
 
     private void BuildVoteGuide(StackPanel panel, CommandDanmakuItem item)
     {
+        var vote = item.Vote;
+        var voteId = vote?.VoteId;
+        if (string.IsNullOrWhiteSpace(voteId))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = item.Content,
+                FontSize = 13,
+                Foreground = BodyBrush,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 3,
+            });
+            return;
+        }
+
+        var title = !string.IsNullOrWhiteSpace(vote?.Question) ? vote!.Question! : item.Content;
+        panel.Children.Add(new CommentVoteEntryControl
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            ViewModel = new CommentVoteViewModel(
+                new CommentVoteRef(voteId!, title, vote?.ParticipantCount),
+                CommentVoteService.Default,
+                GetCookie),
+        });
+    }
+
+    private void BuildGradeGuide(StackPanel panel, CommandDanmakuItem item)
+    {
         panel.Children.Add(new TextBlock
         {
-            Text = "投票",
+            Text = "评分",
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = AccentBrush,
         });
 
-        var vote = item.Vote;
-        var voteId = vote?.VoteId;
-        var title = !string.IsNullOrWhiteSpace(vote?.Question) ? vote!.Question! : item.Content;
+        var grade = item.Grade;
         panel.Children.Add(new TextBlock
         {
-            Text = title,
+            Text = string.IsNullOrWhiteSpace(grade?.Message) ? item.Content : grade!.Message!,
             FontSize = 13,
             Foreground = BodyBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -348,24 +384,34 @@ public sealed partial class CommandDanmakuCard : Grid
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
 
-        if (string.IsNullOrWhiteSpace(voteId))
+        var summary = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = SecondaryBrush,
+        };
+        UpdateGradeSummary(summary, grade?.AverageScore, grade?.Count);
+        panel.Children.Add(summary);
+
+        if (grade?.MyScore is > 0)
         {
             panel.Children.Add(new TextBlock
             {
-                Text = "投票信息不可用",
+                Text = $"你已评分：{grade.MyScore} 分",
                 FontSize = 11,
                 Foreground = SecondaryBrush,
             });
             return;
         }
 
-        var voteViewModel = new CommentVoteViewModel(
-            new CommentVoteRef(voteId!, title, vote?.ParticipantCount),
-            CommentVoteService.Default,
-            GetCookie);
+        var gradeId = grade?.GradeId;
+        if (string.IsNullOrWhiteSpace(gradeId))
+        {
+            return;
+        }
+
         var button = new Button
         {
-            Content = "参与投票",
+            Content = "参与评分",
             HorizontalAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(12, 5, 12, 5),
             CornerRadius = new CornerRadius(6),
@@ -374,18 +420,222 @@ public sealed partial class CommandDanmakuCard : Grid
             BorderThickness = new Thickness(1),
             Foreground = BodyBrush,
         };
-        button.Flyout = new Flyout
+        button.Flyout = BuildGradeFlyout(item, gradeId!, summary);
+        panel.Children.Add(button);
+    }
+
+    private Flyout BuildGradeFlyout(CommandDanmakuItem item, string gradeId, TextBlock cardSummary)
+    {
+        var panel = new StackPanel { Spacing = 10, MinWidth = 280 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "给这条内容打个分",
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+        });
+        var (gradePie, updateGradePie) = BuildGradePie();
+        panel.Children.Add(gradePie);
+        var summary = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = SecondaryBrush,
+        };
+        UpdateGradeSummary(summary, item.Grade?.AverageScore, item.Grade?.Count);
+        updateGradePie(item.Grade?.AverageScore ?? 0);
+        panel.Children.Add(summary);
+        var status = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = SecondaryBrush,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var buttons = new List<Button>();
+        var scoreRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        foreach (var score in new[] { 2, 4, 6, 8, 10 })
+        {
+            var scoreButton = new Button
+            {
+                Content = $"{score} 分",
+                Padding = new Thickness(10, 4, 10, 4),
+                CornerRadius = new CornerRadius(6),
+                Background = OptionBackground,
+                BorderBrush = CardBorderBrush,
+                BorderThickness = new Thickness(1),
+                Foreground = BodyBrush,
+            };
+            scoreButton.Click += async (_, _) =>
+            {
+                var aid = VideoConnector?.AvId;
+                var cid = item.Oid;
+                if (string.IsNullOrWhiteSpace(aid) || string.IsNullOrWhiteSpace(cid))
+                {
+                    status.Text = "没有取到视频信息，暂时不能评分。";
+                    return;
+                }
+
+                foreach (var candidate in buttons)
+                {
+                    candidate.IsEnabled = false;
+                }
+
+                status.Text = "正在提交评分…";
+                try
+                {
+                    var result = await CommandGradeService.Default.SubmitAsync(
+                        aid,
+                        cid,
+                        item.ProgressMs,
+                        gradeId,
+                        score,
+                        GetCookie());
+                    if (!result.Success)
+                    {
+                        status.Text = result.Message ?? "评分没有提交成功。";
+                        foreach (var candidate in buttons)
+                        {
+                            candidate.IsEnabled = true;
+                        }
+
+                        return;
+                    }
+
+                    var info = await CommandGradeService.Default.GetInfoAsync(gradeId);
+                    if (info is not null)
+                    {
+                        UpdateGradeSummary(summary, info.TotalScore, info.Count);
+                        UpdateGradeSummary(cardSummary, info.TotalScore, info.Count);
+                        updateGradePie(info.TotalScore);
+                    }
+                    else
+                    {
+                        UpdateGradeSummary(summary, item.Grade?.AverageScore, item.Grade?.Count);
+                    }
+
+                    status.Text = $"已评分：{score} 分";
+                }
+                catch (Exception ex)
+                {
+                    status.Text = $"评分失败：{ex.Message}";
+                    foreach (var candidate in buttons)
+                    {
+                        candidate.IsEnabled = true;
+                    }
+                }
+            };
+            buttons.Add(scoreButton);
+            scoreRow.Children.Add(scoreButton);
+        }
+
+        panel.Children.Add(scoreRow);
+        panel.Children.Add(status);
+        return new Flyout
         {
             Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
             ShouldConstrainToRootBounds = false,
-            Content = new CommentVotePanel
-            {
-                Width = 340,
-                MaxHeight = 420,
-                ViewModel = voteViewModel,
-            },
+            Content = panel,
         };
-        panel.Children.Add(button);
+    }
+
+    private static (Grid Host, Action<double> Update) BuildGradePie()
+    {
+        var slice = new XamlPath
+        {
+            Width = 120,
+            Height = 120,
+            Fill = AccentBrush,
+        };
+        var host = new Grid
+        {
+            Width = 120,
+            Height = 120,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        host.Children.Add(new Ellipse
+        {
+            Width = 120,
+            Height = 120,
+            Fill = OptionBackground,
+        });
+        host.Children.Add(slice);
+        host.Children.Add(new Ellipse
+        {
+            Width = 68,
+            Height = 68,
+            Fill = CardBackground,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var centerScore = new TextBlock
+        {
+            FontSize = 22,
+            FontWeight = FontWeights.Bold,
+            Foreground = BodyBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, -6, 0, 0),
+        };
+        var centerLabel = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = SecondaryBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 26, 0, 0),
+        };
+        host.Children.Add(centerScore);
+        host.Children.Add(centerLabel);
+
+        void Update(double average)
+        {
+            var fraction = Math.Clamp(average / 10d, 0d, 1d);
+            slice.Data = fraction <= 0d
+                ? null
+                : fraction >= 0.999d
+                    ? new EllipseGeometry { Center = new Point(60, 60), RadiusX = 60, RadiusY = 60 }
+                    : CreatePieGeometry(fraction);
+            centerScore.Text = average > 0d ? average.ToString("0.0") : "--";
+            centerLabel.Text = "分";
+        }
+
+        Update(0);
+        return (host, Update);
+    }
+
+    private static Geometry CreatePieGeometry(double fraction)
+    {
+        var angle = ((fraction * 360d) - 90d) * Math.PI / 180d;
+        var figure = new PathFigure
+        {
+            StartPoint = new Point(60, 60),
+            IsClosed = true,
+        };
+        figure.Segments.Add(new LineSegment { Point = new Point(60, 0) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = new Point(60 + (60 * Math.Cos(angle)), 60 + (60 * Math.Sin(angle))),
+            Size = new Size(60, 60),
+            SweepDirection = SweepDirection.Clockwise,
+            IsLargeArc = fraction > 0.5d,
+        });
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return geometry;
+    }
+
+    private static void UpdateGradeSummary(TextBlock block, double? average, long? count)
+    {
+        if (average is { } value && count is > 0)
+        {
+            block.Text = $"平均 {value:0.0} 分 · {count} 人评分";
+        }
+        else if (count is > 0)
+        {
+            block.Text = $"{count} 人评分";
+        }
+        else
+        {
+            block.Text = "还没有人评分";
+        }
     }
 
     private static string GetCookie()

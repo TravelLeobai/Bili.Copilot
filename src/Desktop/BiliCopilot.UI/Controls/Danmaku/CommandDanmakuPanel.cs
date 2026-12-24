@@ -100,8 +100,9 @@ public sealed partial class CommandDanmakuPanel : Panel
     {
         foreach (var card in _cards)
         {
-            var isAttention = card.Item.Kind == CommandDanmakuKind.Attention;
-            card.SetInteractive(isAttention
+            var alwaysInteractive = card.Item.Kind == CommandDanmakuKind.Attention
+                || (card.Item.Kind == CommandDanmakuKind.Grade && !string.IsNullOrEmpty(card.Item.Grade?.GradeId));
+            card.SetInteractive(alwaysInteractive
                 || (interactiveItem is not null && ReferenceEquals(card.Item, interactiveItem)));
         }
     }
