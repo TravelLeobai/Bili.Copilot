@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Services.Danmaku;
+using BiliCopilot.UI.ViewModels.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
@@ -18,6 +19,11 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 public sealed partial class CommandDanmakuPanel : Panel
 {
     private readonly List<CommandDanmakuCard> _cards = [];
+
+    /// <summary>
+    /// Gets or sets 视频信息面板的视图模型：关注/三连引导卡片复用其中的 UP 区与三连按钮.
+    /// </summary>
+    public VideoConnectorViewModel? VideoConnector { get; set; }
 
     /// <summary>
     /// 用户点了某个投票选项（只由真实点击触发）.
@@ -72,7 +78,7 @@ public sealed partial class CommandDanmakuPanel : Panel
                 continue;
             }
 
-            var card = new CommandDanmakuCard(item);
+            var card = new CommandDanmakuCard(item, VideoConnector);
             card.OptionClicked += OnCardOptionClicked;
             _cards.Add(card);
             Children.Add(card);
@@ -94,7 +100,9 @@ public sealed partial class CommandDanmakuPanel : Panel
     {
         foreach (var card in _cards)
         {
-            card.SetInteractive(interactiveItem is not null && ReferenceEquals(card.Item, interactiveItem));
+            var isAttention = card.Item.Kind == CommandDanmakuKind.Attention;
+            card.SetInteractive(isAttention
+                || (interactiveItem is not null && ReferenceEquals(card.Item, interactiveItem)));
         }
     }
 

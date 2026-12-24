@@ -1,10 +1,17 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Controls.Comment;
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Danmaku;
+using BiliCopilot.UI.ViewModels.Core;
+using BiliCopilot.UI.ViewModels.Items;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Richasy.BiliKernel.Bili.Authorization;
+using RichasyKernel;
 using Windows.UI;
 
 namespace BiliCopilot.UI.Controls.Danmaku;
@@ -28,10 +35,11 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 /// </summary>
 public sealed partial class CommandDanmakuCard : Grid
 {
-    private static readonly SolidColorBrush CardBackground = new(Color.FromArgb(0xE6, 0x1B, 0x1B, 0x1F));
-    private static readonly SolidColorBrush CardBorderBrush = new(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush BodyBrush = new(Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush SecondaryBrush = new(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF));
+    // 暗色半透明：压住视频时仍能透出画面，不再用近乎实色的底挡住内容.
+    private static readonly SolidColorBrush CardBackground = new(Color.FromArgb(0xA8, 0x18, 0x18, 0x1C));
+    private static readonly SolidColorBrush CardBorderBrush = new(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush BodyBrush = new(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush SecondaryBrush = new(Color.FromArgb(0xC0, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush AccentBrush = new(Color.FromArgb(0xFF, 0x00, 0xAE, 0xEC));
     private static readonly SolidColorBrush OptionBackground = new(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
 
@@ -41,13 +49,16 @@ public sealed partial class CommandDanmakuCard : Grid
     /// Initializes a new instance of the <see cref="CommandDanmakuCard"/> class.
     /// </summary>
     /// <param name="item">要展示的互动弹幕.</param>
-    public CommandDanmakuCard(CommandDanmakuItem item)
+    /// <param name="videoConnector">视频信息面板的视图模型；关注/三连引导复用其控件.</param>
+    public CommandDanmakuCard(CommandDanmakuItem item, VideoConnectorViewModel? videoConnector = null)
     {
         Item = item;
+        VideoConnector = videoConnector;
         var (x, y) = item.GetAnchor();
         AnchorX = x;
         AnchorY = y;
 
+        RequestedTheme = ElementTheme.Dark;
         Background = CardBackground;
         BorderBrush = CardBorderBrush;
         BorderThickness = new Thickness(1);
@@ -58,6 +69,11 @@ public sealed partial class CommandDanmakuCard : Grid
 
         Children.Add(BuildContent(item, index => OptionClicked?.Invoke(this, index)));
     }
+
+    /// <summary>
+    /// Gets 视频信息面板的视图模型（关注、三连按钮复用）.
+    /// </summary>
+    public VideoConnectorViewModel? VideoConnector { get; }
 
     /// <summary>
     /// 选项被**真实点击**（参数是选项下标）。
@@ -80,7 +96,9 @@ public sealed partial class CommandDanmakuCard : Grid
     /// <param name="interactive">是否可交互.</param>
     public void SetInteractive(bool interactive)
     {
-        var target = interactive && Item.Kind == CommandDanmakuKind.Vote && Item.Vote?.Options.Count > 0;
+        var actionable = Item.Kind == CommandDanmakuKind.Attention
+            || (Item.Kind == CommandDanmakuKind.Vote && !string.IsNullOrEmpty(Item.Vote?.VoteId));
+        var target = interactive && actionable;
         if (IsHitTestVisible == target)
         {
             return;
@@ -111,7 +129,19 @@ public sealed partial class CommandDanmakuCard : Grid
 
     private UIElement BuildContent(CommandDanmakuItem item, Action<int> onOptionClick)
     {
-        var panel = new StackPanel { Spacing = 3 };
+        var panel = new StackPanel { Spacing = 6 };
+
+        if (item.Kind == CommandDanmakuKind.Attention)
+        {
+            BuildAttentionGuide(panel, item);
+            return panel;
+        }
+
+        if (item.Kind == CommandDanmakuKind.Vote)
+        {
+            BuildVoteGuide(panel, item);
+            return panel;
+        }
 
         if (GetHeader(item) is { } header)
         {
@@ -245,6 +275,123 @@ public sealed partial class CommandDanmakuCard : Grid
 
         return grid;
     }
+
+    private void BuildAttentionGuide(StackPanel panel, CommandDanmakuItem item)
+    {
+        if (VideoConnector is null)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = item.Content,
+                FontSize = 13,
+                Foreground = BodyBrush,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 3,
+            });
+            return;
+        }
+
+        var type = item.Attention?.AttentionType ?? 0;
+        if (type is 0 or 2)
+        {
+            panel.Children.Add(new FollowGuideControl { ViewModel = VideoConnector });
+        }
+
+        if (type is 1 or 2)
+        {
+            if (panel.Children.Count > 0)
+            {
+                panel.Children.Add(new Border
+                {
+                    Height = 1,
+                    Margin = new Thickness(0, 2, 0, 2),
+                    Background = CardBorderBrush,
+                });
+            }
+
+            panel.Children.Add(new TripleGuideControl { ViewModel = VideoConnector });
+        }
+
+        if (panel.Children.Count == 0)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = item.Content,
+                FontSize = 13,
+                Foreground = BodyBrush,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 3,
+            });
+        }
+    }
+
+    private void BuildVoteGuide(StackPanel panel, CommandDanmakuItem item)
+    {
+        panel.Children.Add(new TextBlock
+        {
+            Text = "投票",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = AccentBrush,
+        });
+
+        var vote = item.Vote;
+        var voteId = vote?.VoteId;
+        var title = !string.IsNullOrWhiteSpace(vote?.Question) ? vote!.Question! : item.Content;
+        panel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13,
+            Foreground = BodyBrush,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 4,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+
+        if (string.IsNullOrWhiteSpace(voteId))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = "投票信息不可用",
+                FontSize = 11,
+                Foreground = SecondaryBrush,
+            });
+            return;
+        }
+
+        var voteViewModel = new CommentVoteViewModel(
+            new CommentVoteRef(voteId!, title, vote?.ParticipantCount),
+            CommentVoteService.Default,
+            GetCookie);
+        var button = new Button
+        {
+            Content = "参与投票",
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(12, 5, 12, 5),
+            CornerRadius = new CornerRadius(6),
+            Background = OptionBackground,
+            BorderBrush = CardBorderBrush,
+            BorderThickness = new Thickness(1),
+            Foreground = BodyBrush,
+        };
+        button.Flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            ShouldConstrainToRootBounds = false,
+            Content = new CommentVotePanel
+            {
+                Width = 340,
+                MaxHeight = 420,
+                ViewModel = voteViewModel,
+            },
+        };
+        panel.Children.Add(button);
+    }
+
+    private static string GetCookie()
+        => BiliCopilot.UI.GlobalDependencies.Kernel is { } kernel
+            ? kernel.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty
+            : string.Empty;
 
     private static string? GetHeader(CommandDanmakuItem item) => item.Kind switch
     {

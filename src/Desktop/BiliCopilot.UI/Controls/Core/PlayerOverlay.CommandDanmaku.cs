@@ -56,7 +56,11 @@ public sealed partial class PlayerOverlay
         _commandDanmakus = [];
         _activeCommandDanmakus.Clear();
         _commandDanmakuLoadedKey = string.Empty;
-        CommandDanmakuLayer?.SetItems(_activeCommandDanmakus);
+        if (CommandDanmakuLayer is { } commandLayer)
+        {
+            commandLayer.VideoConnector = viewModel?.Connector as VideoConnectorViewModel;
+            commandLayer.SetItems(_activeCommandDanmakus);
+        }
 
         if (viewModel?.Danmaku is not { } danmaku)
         {
