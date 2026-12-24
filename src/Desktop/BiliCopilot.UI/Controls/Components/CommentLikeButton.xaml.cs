@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Items;
 using Richasy.WinUIKernel.Share.Base;
@@ -13,7 +13,11 @@ public sealed partial class CommentLikeButton : CommentLikeButtonBase
     /// <summary>
     /// Initializes a new instance of the <see cref="CommentLikeButton"/> class.
     /// </summary>
-    public CommentLikeButton() => InitializeComponent();
+    public CommentLikeButton()
+    {
+        InitializeComponent();
+        LikeButtonWeightAnimator.Attach(LikeButton, LikeCountBlock);
+    }
 }
 
 /// <summary>

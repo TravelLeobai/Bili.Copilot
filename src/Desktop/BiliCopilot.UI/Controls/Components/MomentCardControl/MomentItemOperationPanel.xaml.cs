@@ -16,6 +16,7 @@ public sealed partial class MomentItemOperationPanel : MomentItemOperationPanelB
     public MomentItemOperationPanel()
     {
         InitializeComponent();
+        LikeButtonWeightAnimator.Attach(LikeButton, LikeCountBlock);
     }
 }
 

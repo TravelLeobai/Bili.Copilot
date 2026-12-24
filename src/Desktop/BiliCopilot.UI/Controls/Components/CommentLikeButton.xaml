@@ -21,6 +21,7 @@
                 IconVariant="{x:Bind ViewModel.IsLiked, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
                 Symbol="ThumbLike" />
             <TextBlock
+                x:Name="LikeCountBlock"
                 VerticalAlignment="Center"
                 FontSize="12"
                 Text="{x:Bind ViewModel.LikeCount, Mode=OneWay, Converter={StaticResource CountConverter}}" />
