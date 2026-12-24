@@ -923,8 +923,8 @@ internal struct DanmakuEngineConfig
     public byte EnableReverse;
     public byte EnableAdvanced;
     public byte FilterColorful;
-    private byte _pad0;
-    private byte _pad1;
+    public byte TopToBottom;
+    public byte TopToRolling;
 
     internal static DanmakuEngineConfig CreateDefault() => new()
     {
@@ -944,6 +944,8 @@ internal struct DanmakuEngineConfig
         EnableReverse = 1,
         EnableAdvanced = 1,
         FilterColorful = 0,
+        TopToBottom = 1,
+        TopToRolling = 1,
     };
 }
 

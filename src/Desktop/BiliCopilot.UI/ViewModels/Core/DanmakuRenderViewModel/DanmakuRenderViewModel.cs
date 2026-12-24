@@ -169,7 +169,8 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuFontFamily = SettingsToolkit.ReadLocalSetting(
             Models.Constants.SettingNames.DanmakuFontFamily,
             BiliCopilot.UI.Services.UiFontService.LatinFamily);
-        IsDanmakuBold = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsDanmakuBold, true);
+        // 弹幕加粗开关已移除：字重统一由可变 wght 轴 / 静态字重下拉决定，旧保存值不再生效.
+        IsDanmakuBold = false;
         OutlineSize = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuOutlineSize, 1d);
         IsRollingEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsRollingDanmakuEnabled, true);
         IsTopEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsTopDanmakuEnabled, true);
@@ -179,6 +180,8 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
         DanmakuMergeBadge = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMergeBadge, true);
         DanmakuMaxVisibleDensity = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, 0d);
         DanmakuSimilarSameType = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSimilarSameType, true);
+        DanmakuTopToBottom = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuTopToBottom, true);
+        DanmakuTopToRolling = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuTopToRolling, true);
         RefreshVariationAxes();
         Serilog.Log.Information(
             "弹幕字重字宽：font={Font} wght={Weight}（{WMin}-{WMax}）wdth={Width}（{WdMin}-{WdMax}）static={StaticWeight}",
@@ -278,6 +281,12 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
 
     partial void OnDanmakuMaxVisibleDensityChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuMaxVisibleDensity, value);
+
+    partial void OnDanmakuTopToBottomChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuTopToBottom, value);
+
+    partial void OnDanmakuTopToRollingChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuTopToRolling, value);
 
     private int[] _staticWeights = [];
 

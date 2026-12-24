@@ -630,19 +630,18 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 和游戏线程的 Update 回调同一把锁：时钟 / Rust 引擎 / 可见缓冲都不是线程安全的（见 _nativeGate）.
         lock (_nativeGate)
         {
-            var paused = ViewModel?.IsPaused ?? false;
+            if (ViewModel?.IsPaused == true)
+            {
+                // 暂停期间 mpv 仍可能补发位置事件 / 字幕刷新通知：完全不推进弹幕时钟与渲染窗口，
+                // 也不预查更靠后的时间点；点播放后由新的 progress 锚点一次性恢复.
+                return;
+            }
+
             var jumped = _clock.Anchor(e * 1000d, ViewModel?.ExtraSpeed ?? 1d);
             if (jumped)
             {
                 // Seek / 换集：让 native 窗口走 Seek 分支，别按旧窗口插值.
                 _lastNativeProgressMs = 0;
-            }
-
-            if (paused && !jumped)
-            {
-                // 视频暂停期间 mpv 仍可能补发位置事件：只记锚点，不推进渲染窗口，
-                // 否则会继续把更靠后时间点的弹幕查出来刷到画面上（暂停时弹幕应定格）.
-                return;
             }
 
             UpdateDanmakuTimeLocked(e);
@@ -1110,6 +1109,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             EnableReverse = ViewModel.IsRollingEnabled ? (byte)1 : (byte)0,
             EnableAdvanced = 1,
             FilterColorful = 0,
+            TopToBottom = ViewModel.DanmakuTopToBottom ? (byte)1 : (byte)0,
+            TopToRolling = ViewModel.DanmakuTopToRolling ? (byte)1 : (byte)0,
         };
 
         lock (_nativeGate)
@@ -1152,7 +1153,9 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             && a.EnableBottom == b.EnableBottom
             && a.EnableReverse == b.EnableReverse
             && a.EnableAdvanced == b.EnableAdvanced
-            && a.FilterColorful == b.FilterColorful;
+            && a.FilterColorful == b.FilterColorful
+            && a.TopToBottom == b.TopToBottom
+            && a.TopToRolling == b.TopToRolling;
 
     private void SyncNativeEngineBatch(IReadOnlyList<DanmakuItem> items, uint seekMs)
     {

@@ -70,6 +70,14 @@ public sealed partial class DanmakuRenderViewModel
     [ObservableProperty]
     public partial bool DanmakuSimilarSameType { get; set; }
 
+    /// <summary>顶部固定弹幕顶部区放不下时转为底部中心固定弹幕（默认开启）.</summary>
+    [ObservableProperty]
+    public partial bool DanmakuTopToBottom { get; set; } = true;
+
+    /// <summary>顶部固定弹幕顶部区放不下时转为顶部滚动弹幕（默认开启）.</summary>
+    [ObservableProperty]
+    public partial bool DanmakuTopToRolling { get; set; } = true;
+
     /// <summary>弹幕可变字重（wght 轴值，0=自动）.</summary>
     [ObservableProperty]
     public partial double DanmakuVariationWeight { get; set; }

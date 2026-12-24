@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <local:DanmakuControlBase
     x:Class="BiliCopilot.UI.Controls.Danmaku.DanmakuDisplayOptions"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -135,7 +135,8 @@
                 </ToggleButton>
             </Grid>
         </StackPanel>
-        <ToggleSwitch Header="{ext:Locale Name=DanmakuBold}" IsOn="{x:Bind ViewModel.IsDanmakuBold, Mode=TwoWay}" />
+        <ToggleSwitch Header="顶部固定弹幕过多时转到底部中心" IsOn="{x:Bind ViewModel.DanmakuTopToBottom, Mode=TwoWay}" />
+        <ToggleSwitch Header="顶部固定弹幕过多时转为顶部滚动" IsOn="{x:Bind ViewModel.DanmakuTopToRolling, Mode=TwoWay}" />
 
         <StackPanel
             Padding="12,8"

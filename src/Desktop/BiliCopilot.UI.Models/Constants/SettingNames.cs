@@ -64,6 +64,8 @@ public enum SettingNames
         DanmakuMergeBadge,
         DanmakuMaxVisibleDensity,
         DanmakuSimilarSameType,
+        DanmakuTopToBottom,
+        DanmakuTopToRolling,
 
     /// <summary>弹幕可变字重（wght 轴值，0=跟随默认字重/合并档位）.</summary>
     DanmakuVariationWeight,

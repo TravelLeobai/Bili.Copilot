@@ -164,7 +164,10 @@ pub struct DanmakuEngineConfig {
     pub enable_reverse: u8,
     pub enable_advanced: u8,
     pub filter_colorful: u8,
-    pub _pad: [u8; 2],
+    /// 顶部固定弹幕顶部区放不下时是否改放到底部中心.
+    pub top_to_bottom: u8,
+    /// 顶部固定弹幕顶部区放不下时是否转为顶部滚动弹幕.
+    pub top_to_rolling: u8,
 }
 
 impl Default for DanmakuEngineConfig {
@@ -186,7 +189,8 @@ impl Default for DanmakuEngineConfig {
             enable_reverse: 1,
             enable_advanced: 1,
             filter_colorful: 0,
-            _pad: [0; 2],
+            top_to_bottom: 1,
+            top_to_rolling: 1,
         }
     }
 }
@@ -268,6 +272,8 @@ struct DanmakuStore {
     track_index: Vec<i32>,
     /// 顶部弹幕因顶部区满而改放到屏幕底部中心时为 1（track_index 此时是底部自底向上的槽号）.
     fixed_bottom: Vec<u8>,
+    /// 轨道分配时被转换为其它模式后的渲染模式（0 = 仍用 mode）；当前用于顶部固定转滚动.
+    display_mode: Vec<u8>,
     advanced_params: FastHashMap<u32, AdvancedDanmakuParams>,
 }
 
@@ -290,6 +296,7 @@ impl DanmakuStore {
         self.filter_flags.clear();
         self.track_index.clear();
         self.fixed_bottom.clear();
+        self.display_mode.clear();
         self.advanced_params.clear();
     }
 
@@ -312,6 +319,7 @@ impl DanmakuStore {
         self.filter_flags.reserve(cap);
         self.track_index.reserve(cap);
         self.fixed_bottom.reserve(cap);
+        self.display_mode.reserve(cap);
     }
 
     #[inline]
@@ -338,6 +346,7 @@ impl DanmakuStore {
         self.filter_flags.push(FILTER_NONE);
         self.track_index.push(-1);
         self.fixed_bottom.push(0);
+        self.display_mode.push(0);
     }
 }
 
@@ -610,6 +619,9 @@ impl BiliDanmakuEngine {
             if i < self.store.fixed_bottom.len() {
                 self.store.fixed_bottom[i] = 0;
             }
+            if i < self.store.display_mode.len() {
+                self.store.display_mode[i] = 0;
+            }
         }
 
         let viewport_w = self.config.viewport_width.max(1.0);
@@ -623,10 +635,10 @@ impl BiliDanmakuEngine {
         } else {
             ((total_lanes as f32 * ratio).ceil() as usize).clamp(1, total_lanes)
         };
-        // 顶部只占上半区，避免顶部固定弹幕被一路挤到屏幕下半区与底部/滚动重叠；
-        // 顶部区满时在 MODE_TOP 分支回落到屏幕底部中心（自底向上找空轨道）.
+        // 顶部固定弹幕只占顶部约 1/3 区域；放不下时按开关回落到屏幕底部中心或转为顶部滚动，
+        // 不再让顶部弹幕一路向下挤到屏幕中部造成重叠.
         // 底部仍为视口高 × 0.5。
-        let top_lane_count = ((total_lanes as f32 * ratio.min(0.5)).ceil() as usize).clamp(1, total_lanes);
+        let top_lane_count = ((total_lanes as f32 * ratio.min(0.35)).ceil() as usize).clamp(1, total_lanes);
         let bottom_lane_count = ((total_lanes as f32 * 0.5).ceil() as usize).clamp(1, total_lanes);
         // 允许一定程度上的竖向排版：滚动弹幕在默认滚动区域放不下时，可以向下占用到整屏 75% 的轨道，
         // 避免要么重叠、要么直接丢弹幕（底部 25% 留给底部弹幕）.
@@ -652,6 +664,8 @@ impl BiliDanmakuEngine {
         let mut assigned_count = 0usize;
         // 旧引擎的释放条件 X < CanvasWidth - Width - 48（物理像素）；150% 缩放下约 32 DIP。
         const HORIZONTAL_GAP_PX: f32 = 32.0;
+        // 固定弹幕同轨复用留 80ms 安全间隔：避免上一帧还没销毁、下一帧就复用同一轨造成瞬态重叠.
+        const FIXED_LANE_GAP_MS: u32 = 80;
 
         for i in start_idx..n {
             if self.store.end_ms[i] <= seek_ms {
@@ -792,37 +806,109 @@ impl BiliDanmakuEngine {
                     }
                 }
                 MODE_TOP => {
-                    // 顶部弹幕先占上半区（自顶向下）；如果上半区已满，不再继续往下挤，
-                    // 改放到屏幕底部中心（自底向上找空轨道），避免和底部/滚动弹幕重叠.
-                    let mut chosen: Option<(usize, bool)> = None;
+                    // 顶部弹幕先占顶部 1/3 区域（自顶向下）；顶部区满后不再继续往下挤，
+                    // 按两个独立开关的判定放到屏幕底部中心，或转为顶部滚动弹幕.
+                    let mut chosen_top: Option<usize> = None;
                     for lane_idx in 0..top_lane_count.min(self.lanes.len()) {
-                        if self.lanes[lane_idx].exit_ms <= start_ms {
-                            chosen = Some((lane_idx, false));
+                        if self.lanes[lane_idx].exit_ms.saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
+                            chosen_top = Some(lane_idx);
                             break;
                         }
                     }
-                    if chosen.is_none() {
+                    if let Some(lane_idx) = chosen_top {
+                        self.lanes[lane_idx] = RollingLaneState {
+                            tail_entered_ms: end_ms,
+                            exit_ms: end_ms,
+                        };
+                        self.store.track_index[i] = lane_idx as i32;
+                        assigned_count += 1;
+                        continue;
+                    }
+
+                    let has_bottom = self.config.top_to_bottom != 0;
+                    let has_rolling = self.config.top_to_rolling != 0
+                        && self.config.enable_rolling != 0
+                        && rolling_lane_count > 0;
+                    let mut bottom_choice: Option<usize> = None;
+                    if has_bottom {
                         for lane_idx in 0..bottom_lane_count.min(self.lanes.len()) {
                             let top_idx = self.lanes.len() - 1 - lane_idx;
-                            if self.lanes[top_idx].exit_ms <= start_ms {
-                                chosen = Some((lane_idx, true));
+                            if self.lanes[top_idx].exit_ms.saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
+                                bottom_choice = Some(lane_idx);
                                 break;
                             }
                         }
                     }
-                    if let Some((lane_idx, on_bottom)) = chosen {
-                        let top_idx = if on_bottom {
-                            self.lanes.len() - 1 - lane_idx
+
+                    let mut rolling_choice: Option<(usize, u32, u32)> = None;
+                    if has_rolling {
+                        let w = self.effective_width(i);
+                        let w_with_gap = w + HORIZONTAL_GAP_PX;
+                        let base_speed = if self.config.rolling_speed > 0.0 {
+                            self.config.rolling_speed * 0.02
+                        } else if self.config.rolling_duration_ms > 0 {
+                            viewport_w / self.config.rolling_duration_ms as f32
                         } else {
-                            lane_idx
+                            0.12
                         };
+                        let width_factor = (w * 0.0015).min(0.2) + 1.0;
+                        let new_dur = (((viewport_w + w) / (base_speed * width_factor)).round() as u32).max(500);
+                        let transit_only_ms = ((new_dur as f64) * (viewport_w as f64)
+                            / ((viewport_w + w) as f64))
+                            .round() as u32;
+                        let tail_enter_offset_ms = ((new_dur as f64) * (w_with_gap as f64)
+                            / ((viewport_w + w) as f64))
+                            .round() as u32;
+                        for lane_idx in 0..rolling_lane_count.min(self.lanes.len()) {
+                            let lane = self.lanes[lane_idx];
+                            if start_ms >= lane.tail_entered_ms
+                                && start_ms.saturating_add(transit_only_ms) >= lane.exit_ms
+                            {
+                                rolling_choice = Some((lane_idx, new_dur, tail_enter_offset_ms));
+                                break;
+                            }
+                        }
+                    }
+
+                    let use_bottom = match (bottom_choice, rolling_choice) {
+                        (Some(_), None) => true,
+                        (None, Some(_)) => false,
+                        (Some(_), Some(_)) => i % 2 == 0,
+                        (None, None) => {
+                            self.store.filter_flags[i] |= FILTER_DENSITY;
+                            continue;
+                        }
+                    };
+
+                    if use_bottom {
+                        let Some(lane_idx) = bottom_choice else {
+                            self.store.filter_flags[i] |= FILTER_DENSITY;
+                            continue;
+                        };
+                        let top_idx = self.lanes.len() - 1 - lane_idx;
                         self.lanes[top_idx] = RollingLaneState {
                             tail_entered_ms: end_ms,
                             exit_ms: end_ms,
                         };
                         self.store.track_index[i] = lane_idx as i32;
-                        if on_bottom && i < self.store.fixed_bottom.len() {
+                        if i < self.store.fixed_bottom.len() {
                             self.store.fixed_bottom[i] = 1;
+                        }
+                        assigned_count += 1;
+                    } else if let Some((lane_idx, new_dur, tail_enter_offset_ms)) = rolling_choice {
+                        let new_end = start_ms.saturating_add(new_dur);
+                        self.store.effective_duration_ms[i] = new_dur;
+                        self.store.end_ms[i] = new_end;
+                        if new_dur > self.max_duration_ms {
+                            self.max_duration_ms = new_dur;
+                        }
+                        self.lanes[lane_idx] = RollingLaneState {
+                            tail_entered_ms: start_ms.saturating_add(tail_enter_offset_ms),
+                            exit_ms: new_end,
+                        };
+                        self.store.track_index[i] = lane_idx as i32;
+                        if i < self.store.display_mode.len() {
+                            self.store.display_mode[i] = MODE_ROLLING;
                         }
                         assigned_count += 1;
                     } else {
@@ -834,7 +920,7 @@ impl BiliDanmakuEngine {
                     let mut chosen = None;
                     for lane_idx in 0..bottom_lane_count.min(self.lanes.len()) {
                         let top_idx = self.lanes.len() - 1 - lane_idx;
-                        if self.lanes[top_idx].exit_ms <= start_ms {
+                        if self.lanes[top_idx].exit_ms.saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
                             chosen = Some(lane_idx);
                             break;
                         }
@@ -901,7 +987,11 @@ impl BiliDanmakuEngine {
             let progress = (elapsed_ms / dur_ms as f32).clamp(0.0, 1.0);
             let w = self.effective_width(i);
             let h = self.effective_height(i);
-            let mode = self.store.mode[i];
+            let mode = if self.store.display_mode.get(i).copied().unwrap_or(0) != 0 {
+                self.store.display_mode[i]
+            } else {
+                self.store.mode[i]
+            };
 
             let (x, y, alpha, visible) = match mode {
                 MODE_ROLLING => {

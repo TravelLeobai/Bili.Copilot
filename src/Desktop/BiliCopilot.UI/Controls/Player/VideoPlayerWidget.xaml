@@ -12,7 +12,7 @@
     mc:Ignorable="d">
 
     <local:VideoPlayerControlBase.Resources>
-        <converters:TruncateTextConverter x:Key="TitleTruncateConverter" MaxLength="20" />
+        <converters:TruncateTextConverter x:Key="TitleTruncateConverter" MaxLength="60" />
     </local:VideoPlayerControlBase.Resources>
 
     <!--  外层不加底色，鼠标悬浮时由 Button 自己那层 hover 背景露出来  -->
@@ -89,7 +89,7 @@
                     FontSize="18"
                     FontWeight="Bold"
                     MaxLines="1"
-                    Text="{x:Bind ViewModel.Title, Mode=OneWay, Converter={StaticResource TitleTruncateConverter}, ConverterParameter=20}"
+                    Text="{x:Bind ViewModel.Title, Mode=OneWay, Converter={StaticResource TitleTruncateConverter}, ConverterParameter=60}"
                     TextTrimming="CharacterEllipsis" />
             </Grid>
         </Button>
