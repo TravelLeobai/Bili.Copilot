@@ -1,73 +1,164 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services;
 using Microsoft.Extensions.Logging;
 using Richasy.MpvKernel.Core;
 
 namespace BiliCopilot.UI.ViewModels.Core;
 
 /// <summary>
-/// 播放器视图模型：VSR 与 RIFE 的滤镜链顺序约束.
+/// 播放器视图模型：RIFE 与 VSR、分辨率变化时的滤镜链协调.
 /// <para>
-/// 事实（反编译 Richasy.MpvKernel.Core 0.0.2-preview2 的 <c>MpvClient.SetNvidiaVsrAsync</c>）：
-/// 它先发 <c>vf remove @NVvsr</c>、再发 <c>vf append @NVvsr:d3d11vpp=format=nv12:scale=N:scaling-mode=nvidia</c>。
-/// <c>vf append</c> 是追加到链尾，所以在 mpv 里一条滤镜「谁后挂谁在链尾」。
-/// RIFE 那侧同样是 remove + add（追加），两条路径各自独立、互相不知道对方。
+/// 2026-12-25 实测纠正：此前把 VSR 推到 RIFE 链尾的做法有三个硬伤：
+/// 1) RIFE 先挂时若 VSR 还在链首，RIFE 按放大后的帧（x2 即 4 倍像素）建会话；把 VSR
+///    remove + append 后输入尺寸从 2880x1620 突变成 1920x1080，vf_rife 不支持 reinit，
+///    直接永久退回 passthrough，并逐帧打印同一条警告（一次播放刷出 1.9 万行）；
+/// 2) RIFE 输出的是 BGRA/RGB0，VSR 只吃 NV12，排在 RIFE 后面每帧都 bypass；
+/// 3) 1.5× 的旧脚本把 framestep=2 留在 RIFE 后面：RIFE passthrough 时它还把原帧再砍半，
+///    画面只剩 0.5× 帧率，表现为整屏乱闪.
 /// </para>
 /// <para>
-/// 正确顺序必须是 <b>RIFE 在前、VSR 在后</b>：RIFE 的推理耗时跟输入像素数成正比，
-/// 一旦 VSR 排在它前面，RIFE 拿到的是放大后的帧（x2 就是 4 倍像素），推理耗时暴涨、
-/// 跟不上源帧率就开始丢帧——用户看到的是「同时开超分，补帧变得很卡甚至像没开」。
-/// VSR 在链尾则只处理 RIFE 输出，代价恒定。
-/// </para>
-/// <para>
-/// 因此只要 RIFE 被挂上/重挂（换片、改档位、改模型、改 GPU、重连），就要把正在生效的 VSR
-/// 重新推到链尾。做法是复用内核现成的 <c>SetNvidiaVsrAsync</c>（它天然带 remove + append），
-/// 不新写一套 vf 命令，也不动内核 dll。
+/// 因此 RIFE 运行期间先移除 VSR（RIF 拿到原生分辨率、按真实 scale 推理，性能才正常），
+/// 关闭/回退 RIFE 后再恢复 VSR；同时监听 vf_rife 的输入尺寸变化（切画质等），
+/// 按新尺寸重挂一次滤镜.
 /// </para>
 /// </summary>
 public sealed partial class PlayerViewModel
 {
+    private bool _vsrSuppressedForRife;
+    private int _rifeResizeRecoverAttempts;
+    private int _rifeResizeRecoverQueued;
+    private long _lastRifeResizeRecoverTick;
+
     /// <summary>
-    /// 把正在生效的 <c>@NVvsr</c> 重新推到滤镜链尾，保持「RIFE → VSR」.
+    /// RIFE 挂载前移除正在生效的 @NVvsr，并记下「这是为 RIFE 临时让路」.
     /// </summary>
-    /// <param name="reason">调用来源，仅用于日志.</param>
-    private async Task PushVsrBehindRifeAsync(string reason)
+    /// <param name="reason">调用来源.</param>
+    private async Task SuppressVsrForRifeAsync(string reason)
     {
-        // 没挂 VSR / client 已换代：什么都不用做（client 为空时由 TryInvokeClientAsync 自己短路）.
-        if (Client is null || !_vsrFilterLive || _appliedVsrScale == VsrScale.None)
+        _vsrSuppressedForRife = true;
+        if (Client is null || (!_vsrFilterLive && _appliedVsrScale == VsrScale.None))
         {
             return;
         }
 
-        var scaleNumber = _appliedVsrScale switch
-        {
-            VsrScale.x1_5 => 1.5,
-            VsrScale.x2_0 => 2.0,
-            VsrScale.x3_0 => 3.0,
-            VsrScale.x4_0 => 4.0,
-            _ => 1.0,
-        };
-
-        // 内核这条命令是 remove + append：append 会把 @NVvsr 挪回链尾，正好落在 RIFE 后面.
+        var previous = _appliedVsrScale;
         var ok = await TryInvokeClientAsync(
-            c => c.SetNvidiaVsrAsync(true, scaleNumber),
+            c => c.SetNvidiaVsrAsync(false),
             nameof(MpvClient.SetNvidiaVsrAsync));
 
-        if (ok)
+        // 不管命令是否被吞，都把本地状态复位：下一次恢复走 ApplyVsrAsync 重新挂.
+        _vsrFilterLive = false;
+        _appliedVsrScale = VsrScale.None;
+        logger.LogInformation(
+            "滤镜顺序：{Reason} 前移除 @NVvsr（原 {Previous}，命令={Ok}）；RIFE 运行期间暂不挂 VSR（VSR 只吃 NV12，排在 RIFE 后会被 bypass）",
+            reason,
+            previous,
+            ok);
+
+        // 等 mpv 把滤镜链重建到下一帧，避免 RIFE 仍按 VSR 放大后的尺寸建会话.
+        await Task.Delay(250);
+    }
+
+    /// <summary>
+    /// RIFE 关闭/回退后恢复 VSR.
+    /// </summary>
+    /// <param name="reason">调用来源.</param>
+    private async Task RestoreVsrAfterRifeAsync(string reason)
+    {
+        if (!_vsrSuppressedForRife)
         {
-            _vsrFilterLive = true;
-            _vsrMountedTick = Environment.TickCount64;
-            logger.LogInformation(
-                "滤镜顺序：{Reason} 之后已把 @NVvsr 推回链尾（{Scale}），保持 RIFE → VSR",
-                reason,
-                _appliedVsrScale);
             return;
         }
 
-        // 推不回去就别假装还挂着：否则下一次载入会按「已在生效」跳过重放，用户开了超分却看不到效果.
-        _vsrFilterLive = false;
-        _appliedVsrScale = VsrScale.None;
-        logger.LogWarning("滤镜顺序：{Reason} 之后重推 @NVvsr 失败（client 已释放或调用失败），超分状态复位", reason);
+        _vsrSuppressedForRife = false;
+        if (FrameInterpolation == FrameInterpolationMode.Rife)
+        {
+            return;
+        }
+
+        if (VsrScale == VsrScale.None || !HasNvidiaGpu || _vsrSuspendedForSession)
+        {
+            return;
+        }
+
+        logger.LogInformation("滤镜顺序：{Reason} 后恢复 @NVvsr（{Scale}）", reason, VsrScale);
+        await ApplyVsrAsync(VsrScale);
+    }
+
+    /// <summary>
+    /// MpvLogWatcher 回调：vf_rife 报告输入尺寸变化（切画质/超分/分辨率变化）.
+    /// 在 mpv 日志线程触发，只做去重和调度，真正重挂在 UI 线程执行.
+    /// </summary>
+    /// <param name="message">mpv 日志原文.</param>
+    private void OnRifeResizeLog(string message)
+    {
+        if (FrameInterpolation != FrameInterpolationMode.Rife || Client is null)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _rifeResizeRecoverQueued, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var now = Environment.TickCount64;
+            if (now - Interlocked.Read(ref _lastRifeResizeRecoverTick) < 1200
+                || Volatile.Read(ref _rifeResizeRecoverAttempts) >= 3)
+            {
+                Interlocked.Exchange(ref _rifeResizeRecoverQueued, 0);
+                return;
+            }
+
+            Interlocked.Exchange(ref _lastRifeResizeRecoverTick, now);
+            if (!queue.TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => _ = RecoverRifeAfterResizeAsync()))
+            {
+                Interlocked.Exchange(ref _rifeResizeRecoverQueued, 0);
+            }
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _rifeResizeRecoverQueued, 0);
+        }
+    }
+
+    private async Task RecoverRifeAfterResizeAsync()
+    {
+        try
+        {
+            if (FrameInterpolation != FrameInterpolationMode.Rife || Client is null)
+            {
+                return;
+            }
+
+            var attempt = Interlocked.Increment(ref _rifeResizeRecoverAttempts);
+            if (attempt > 3)
+            {
+                return;
+            }
+
+            logger.LogWarning(
+                "帧插值：RIFE 输入分辨率变化（第 {Attempt}/3 次），按新分辨率重挂滤镜",
+                attempt);
+            FrameInterpolationService.Note("RIFE 输入尺寸变化，正在按新分辨率重挂");
+
+            // 签名不变会被「参数未变」守卫直接跳过；清掉让它真正重下 Lua.
+            _lastInterpolationSignature = null;
+            await ApplyFrameInterpolationAsync(FrameInterpolationMode.Rife);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "帧插值：输入尺寸变化后重挂 RIFE 失败");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _rifeResizeRecoverQueued, 0);
+        }
     }
 }

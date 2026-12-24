@@ -11,8 +11,22 @@ namespace BiliCopilot.UI.Services;
 /// 为什么不在 mpv 的事件里判断：mpv 设备丢失（DXGI_ERROR_DEVICE_RESET）在它的 API 里
 /// 只体现为一条 error 级日志，事件通道收不到，所以只能从日志这一层捞.
 /// </summary>
-internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : ILogger
+internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect, Action<string>? onRifeResize = null) : ILogger
 {
+    /// <summary>
+    /// vf_rife 在输入分辨率变化时会永久退回 passthrough，并且每个输出帧都会重打一遍同一行警告
+    /// （实测一次 19,066 行）. 这些行不再逐条写日志，只交给回调触发一次重挂，同时防日志刷屏.
+    /// </summary>
+    private static readonly SearchValues<string> RifeResizeValues = SearchValues.Create(
+    [
+        "RIFE: input size changed",
+        "RIFE zc-out: input size changed",
+        "RIFE zc-out: ring size mismatch",
+    ],
+    StringComparison.OrdinalIgnoreCase);
+
+    private long _lastRifeResizeNotifyTick;
+
     private static readonly SearchValues<string> SuspectValues = SearchValues.Create(
     [
         "Device lost",
@@ -74,18 +88,34 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect) : I
         Exception? exception,
         Func<TState, Exception?, string> formatter)
     {
-        inner.Log(logLevel, eventId, state, exception, formatter);
-
         // mpv 内部这些 error 是以 Information 级别转出来的（日志里就是 [INF] [MPV] Log message: error - Device lost!），
         // 按 Warning 以上过滤会把它们全漏掉——之前就是因为这个，设备丢失一直没触发恢复.
         if (logLevel < LogLevel.Information)
         {
+            inner.Log(logLevel, eventId, state, exception, formatter);
             return;
         }
 
         try
         {
             var text = formatter(state, exception);
+
+            // RIFE 输入尺寸变化：原日志每个输出帧打一遍（曾一次刷出 1.9 万行）。
+            // 这里只抽一条给回调触发重挂，不再写入 Serilog；否则重挂前的几百毫秒会把日志淹没.
+            if (!string.IsNullOrEmpty(text) && text.AsSpan().ContainsAny(RifeResizeValues))
+            {
+                var now = Environment.TickCount64;
+                if (onRifeResize is not null && now - _lastRifeResizeNotifyTick >= 500)
+                {
+                    _lastRifeResizeNotifyTick = now;
+                    onRifeResize(text);
+                }
+
+                inner.Log(LogLevel.Debug, eventId, state, exception, formatter);
+                return;
+            }
+
+            inner.Log(logLevel, eventId, state, exception, formatter);
             if (string.IsNullOrEmpty(text))
             {
                 return;

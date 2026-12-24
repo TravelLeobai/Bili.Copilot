@@ -162,6 +162,13 @@ internal static class FrameInterpolationService
             return;
         }
 
+        if (message.Contains("input size changed", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("ring size mismatch", StringComparison.OrdinalIgnoreCase))
+        {
+            RuntimeState = "输入分辨率变化，正在按新尺寸重挂 RIFE…";
+            return;
+        }
+
         if (message.Contains("Disabling filter bili-rife", StringComparison.OrdinalIgnoreCase))
         {
             RuntimeState = "滤镜被判死（已从链上摘除，画面回落到原帧率）";
@@ -185,6 +192,33 @@ internal static class FrameInterpolationService
             Directory.CreateDirectory(dir);
             return dir;
         }
+    }
+
+    /// <summary>
+    /// 只摘掉 RIFE 滤镜（作废旧世代），不改 video-sync / interpolation.
+    /// <para>
+    /// 用于「复用 mpv 重载媒体前」的清理：此时不能走 ApplyAsync(Off)，因为 Off 还会把
+    /// video-sync 从 display-resample 切回 audio，播放中触发输出链重建，和 vf_rife 的
+    /// D3D11/D3D12 共享纹理一起非常容易撞 DXGI_ERROR_DEVICE_RESET.
+    /// </para>
+    /// </summary>
+    public static async Task DetachAsync(MpvClient client, ILogger? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        var generation = Interlocked.Increment(ref _generation);
+        var lua = $$"""
+            -- Bili.Copilot 帧插值：只摘滤镜，供重载媒体前清理
+            local mp = require 'mp'
+            mp.set_property('user-data/bili-rife-gen', tostring({{generation}}))
+            pcall(function() mp.commandv('vf', 'remove', '@bili-rife-step') end)
+            pcall(function() mp.commandv('vf', 'remove', '@bili-rife') end)
+            """;
+        var path = Path.Combine(ScriptDirectory, string.Create(
+            CultureInfo.InvariantCulture,
+            $"bili-detach-{DateTime.UtcNow.Ticks}.lua"));
+        await File.WriteAllTextAsync(path, lua, Encoding.UTF8).ConfigureAwait(false);
+        await client.LoadScriptAsync(path).ConfigureAwait(false);
+        logger?.LogInformation("帧插值：已摘除 RIFE 滤镜（保留 video-sync，gen={Gen}）", generation);
     }
 
     /// <summary>
@@ -265,7 +299,7 @@ internal static class FrameInterpolationService
 
         if (mode == FrameInterpolationMode.Rife && LastUsedNative)
         {
-            var receipt = await WaitForReceiptAsync(statusPath, TimeSpan.FromSeconds(14), logger).ConfigureAwait(false);
+            var receipt = await WaitForReceiptAsync(statusPath, TimeSpan.FromSeconds(14), generation, logger).ConfigureAwait(false);
             if (receipt is null || !receipt.Ok)
             {
                 // 有更新的应用进来了：本次结果作废，别去动别人刚建立的链路和状态.
@@ -305,7 +339,7 @@ internal static class FrameInterpolationService
                 await File.WriteAllTextAsync(retryPath, retryLua, Encoding.UTF8).ConfigureAwait(false);
                 await client.LoadScriptAsync(retryPath).ConfigureAwait(false);
 
-                var retryReceipt = await WaitForReceiptAsync(retryStatus, TimeSpan.FromSeconds(14), logger).ConfigureAwait(false);
+                var retryReceipt = await WaitForReceiptAsync(retryStatus, TimeSpan.FromSeconds(14), retryGeneration, logger).ConfigureAwait(false);
                 if (retryReceipt is { Ok: true })
                 {
                     receipt = retryReceipt;
@@ -520,17 +554,20 @@ internal static class FrameInterpolationService
         var multiplier = ToMultiplier(factor);
 
         // 原生路径：libmpv 内置 vf_rife（ONNX/DirectML + 混合原生着色器）。
-        // 当选择 1.5× 时，原生 vf_rife 以 multiplier=3 配合 lavfi=[framestep=2] 抽掉一半中间帧实现真实 1.5×。
+        // 1.5× 不再走 multiplier=3 + framestep=2：vf_rife 的 ×3 要为每对源帧跑两次推理，
+        // 再把一半结果丢掉，成本比 ×2 还高，跟不上源帧率时会大面积丢帧/乱闪。
+        // 现在按 ×2 只跑一次推理，再用 lavfi fps=<源帧率×1.5> 重采样到 1.5×（丢/补帧），
+        // 既保住 1.5× 的平均帧率，又把推理量压到 ×2 的水平。
         var onnx = ResolveModelPath(model, preScaleHeight);
         if (NativeRifeSupport.IsAvailable && !string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
         {
             LastUsedNative = true;
             var isOnePointFive = factor == FrameInterpolationFactor.X1_5;
-            var nativeMult = isOnePointFive ? 3 : (int)multiplier;
+            var nativeMult = isOnePointFive ? 2 : (int)multiplier;
             LastEngine = isOnePointFive
-                ? "原生 vf_rife（ONNX/DirectML + 1.5× 抽帧）"
+                ? "原生 vf_rife（ONNX/DirectML + ×2→1.5× 重采样）"
                 : "原生 vf_rife（ONNX/DirectML）";
-            logger?.LogInformation("帧插值：走原生 vf_rife 路径（{Mode}，D3D11 帧直通）", isOnePointFive ? "×3+framestep=2=×1.5" : $"×{nativeMult}");
+            logger?.LogInformation("帧插值：走原生 vf_rife 路径（{Mode}，D3D11 帧直通）", isOnePointFive ? "×2+fps=1.5×" : $"×{nativeMult}");
             Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier:0.##}");
             return BuildNativeRifeScript(onnx, nativeMult, isOnePointFive, gpuId, preScaleHeight, generation, statusPath, logger);
         }
@@ -551,7 +588,7 @@ internal static class FrameInterpolationService
     /// </summary>
 
 
-    private static async Task<Receipt?> WaitForReceiptAsync(string statusPath, TimeSpan timeout, ILogger? logger)
+    private static async Task<Receipt?> WaitForReceiptAsync(string statusPath, TimeSpan timeout, int generation, ILogger? logger)
     {
         var deadline = DateTime.UtcNow + timeout;
         try
@@ -569,6 +606,13 @@ internal static class FrameInterpolationService
         while (DateTime.UtcNow < deadline)
         {
             await Task.Delay(200).ConfigureAwait(false);
+
+            // 期间有更新的 ApplyAsync（例如重载媒体先摘滤镜）进来：本次回执已经作废，别等满 14 秒.
+            if (Volatile.Read(ref _generation) != generation)
+            {
+                return null;
+            }
+
             try
             {
                 if (!File.Exists(statusPath))
@@ -644,7 +688,15 @@ internal static class FrameInterpolationService
         return scale.ToString("F2", CultureInfo.InvariantCulture);
     }
 
-    /// <summary>按档位与缩放策略选模型文件：预处理缩放（如 720p）时优先走 5 通道 Flow+Mask 混合管线模型（由原生着色器在源分辨率帧上扭曲混合）.</summary>
+    /// <summary>
+    /// 按档位选模型文件.
+    /// <para>
+    /// 2026-12-25 实测（1920x1080 源、scale=0.667、RIFE ×2）：5 通道 Flow+Mask 混合模型
+    /// 只能跑到 ~12.8 对/秒（等效 ~78ms/对），而标准 FP16 轻量模型 ~31.6 对/秒（22.7ms/对），
+    /// 差 2.5 倍；所以预处理缩放时不再自动优先 Flow 模型，只有用户显式配置
+    /// <see cref="Models.Constants.SettingNames.FrameInterpolationOnnxModel"/> 时才用它.
+    /// </para>
+    /// </summary>
     private static string ResolveModelPath(FrameInterpolationModel model, int preScaleHeight = 0)
     {
         var configured = BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(
@@ -656,7 +708,8 @@ internal static class FrameInterpolationService
         }
 
         var dir = Path.Combine(AppContext.BaseDirectory, "Assets", "libmpv", "x64", "models");
-        return ResolveModelPathFromDirectory(model, dir, preferHybridFlow: preScaleHeight > 0);
+        _ = preScaleHeight;
+        return ResolveModelPathFromDirectory(model, dir, preferHybridFlow: false);
     }
 
     internal static string ResolveModelPathFromDirectory(FrameInterpolationModel model, string dir, bool preferHybridFlow = false)
@@ -827,6 +880,10 @@ internal static class FrameInterpolationService
             local IS_1_5 = {{(isOnePointFive ? "true" : "false")}}
             local DISPLAY_MULT = '{{displayMult}}'
             local MODEL = '{{staged}}'
+            -- 1.5× 的真实目标帧率：源帧率 × 1.5（由 lavfi fps 过滤器从 ×2 帧流重采样）.
+            local SRC_FPS = tonumber(mp.get_property_number('container-fps') or 0)
+            if SRC_FPS <= 1 or SRC_FPS >= 60 then SRC_FPS = 30 end
+            local TARGET_15_FPS = SRC_FPS * 1.5
 
             -- 世代令牌：切模式/切 GPU/切模型/关播放器后，旧脚本的定时器靠它认出自己过期.
             mp.set_property('user-data/bili-rife-gen', tostring(GEN))
@@ -881,9 +938,11 @@ internal static class FrameInterpolationService
             end
 
             -- 推理缩放按「目标高度 / 源高度」算，4K 源和 720p 源都能得到正确比例.
-            -- zerocopy 三件套必须一起开：nv12-input 的前提是 use_zc + use_pack_shader，
+            -- zerocopy 三件套必须一起开：nv12-input 的前提是 use_zc + use_pack_shader + zerocopy-output，
             -- 少了它们滤镜只会静默退回 GPU→CPU→GPU 的拷贝路径（实测 58ms/对 vs 41ms）.
-            -- 1.5× 时后面要接 lavfi=[framestep=2]，因此输出关闭 zerocopy-output 以便与 CPU 滤镜衔接.
+            -- 1.5× 与 ×2 共用同一套零拷贝规格：libmpv 的 lavfi 桥会以 d3d11va 互操作直接吃
+            -- D3D11 BGRA 帧（本地实测 hw_fps 场景下 fps 滤镜 + 零拷贝/解包着色器同时可用）.
+            -- 即使解包着色器初始化失败，前面的 zc_out_init 也已经建好 d3d11_dev5，NV12 输入仍有效.
             local function buildSpec(zc)
                 local h = mp.get_property_number('video-params/h') or 0
                 local scale = 1.0
@@ -902,9 +961,9 @@ internal static class FrameInterpolationService
                 if zc then
                     spec = spec
                         .. ':zerocopy=yes'
-                        .. ':zerocopy-output=' .. (IS_1_5 and 'no' or 'yes')
+                        .. ':zerocopy-output=yes'
                         .. ':pack-shader=yes'
-                        .. ':unpack-shader=' .. (IS_1_5 and 'no' or 'yes')
+                        .. ':unpack-shader=yes'
                 end
                 return spec
             end
@@ -924,12 +983,27 @@ internal static class FrameInterpolationService
                 -- 前两次试零拷贝，挂不上就退回保守规格，避免整条链路起不来.
                 pcall(function() mp.commandv('vf', 'add', buildSpec(attempts <= 2)) end)
                 if IS_1_5 then
-                    pcall(function() mp.commandv('vf', 'add', '@bili-rife-step:lavfi=[framestep=2]') end)
+                    -- 只从 vf_rife 的 ×2 输出重采样到 1.5×（丢 1/4 / 补帧），不再用 framestep=2：
+                    -- framestep 会把 ×2 再砍半成 1×；RIFE 一旦 passthrough 更会砍成 0.5× 导致整屏乱闪.
+                    pcall(function()
+                        mp.commandv('vf', 'add', '@bili-rife-step:lavfi=[fps='
+                            .. string.format('%.3f', TARGET_15_FPS) .. ']')
+                    end)
                 end
                 mp.add_timeout(2.0, function()
                     if not alive() then return end
                     local md = mp.get_property_native('vf-metadata/bili-rife')
                     if md then
+                        if IS_1_5 then
+                            local vfs = mp.get_property_native('vf') or {}
+                            local hasStep = false
+                            for _, v in ipairs(vfs) do
+                                if v.label == 'bili-rife-step' then hasStep = true end
+                            end
+                            if not hasStep then
+                                mp.log('warn', 'bili-rife: 1.5x fps 重采样滤镜未挂上，输出保持 ×2')
+                            end
+                        end
                         write(snapshot('first'))
                         -- 刚挂上还没吃到帧时 source/output-fps 是 0，3 秒后再补一份真实吞吐.
                         mp.add_timeout(3.0, function()

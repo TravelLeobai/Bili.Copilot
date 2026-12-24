@@ -146,7 +146,7 @@ public sealed partial class PlayerViewModel
             var clientWatch = Services.PlayerLifecycle.Begin($"PlayerVM#{LifecycleId}", "create-mpv-client");
             // 性能探针（三级）：检查点，进 PERFWM3:layout 的 detail 时间线（client 创建之前的同步活到此为止）.
             Services.PerfWidgetMountTrace.Mark("mpv-client-create-start");
-            Client = await MpvClient.CreateAsync(mpvPath, options, logger: new MpvLogWatcher(logger, OnMpvSuspectLog));
+            Client = await MpvClient.CreateAsync(mpvPath, options, logger: new MpvLogWatcher(logger, OnMpvSuspectLog, OnRifeResizeLog));
 
             // 新 client = 新一代：旧的（已排队/在飞的）调用全部失效，新的调用用新代号.
             BumpClientGeneration("新建 mpv client");
@@ -264,7 +264,8 @@ public sealed partial class PlayerViewModel
                     decodeType,
                     _clientGeneration);
             }
-            else if (ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None) != VsrScale.None)
+            else if (ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None) != VsrScale.None
+                && ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off) != FrameInterpolationMode.Rife)
             {
                 logger.LogWarning(
                     "超分开着，但当前解码模式是 {Decode}（超分只吃 d3d11va，且 D3D12/NVDEC/Vulkan/软解是用户显式选择，不强行改写）；本实例不预置超分解码，运行期也不会改",
@@ -632,6 +633,14 @@ public sealed partial class PlayerViewModel
             return false;
         }
 
+        // RIFE 运行期间 VSR 会被摘掉；这时若仍按「VSR 开着」预置 d3d11va，
+        // 实测会和 RIFE 的 zc-out 在 4K 源上打架（Device lost / 0x887a0005），
+        // 所以补帧开着时走普通 hwdec=auto，让 RIFE 自己选 d3d11va 解码.
+        if (ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off) == FrameInterpolationMode.Rife)
+        {
+            return false;
+        }
+
         var scale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
         return scale != VsrScale.None && HasNvidiaGpu;
     }
@@ -666,8 +675,20 @@ public sealed partial class PlayerViewModel
             logger.LogError(ex, "读取播放增强设置失败（重挂路径），本次按默认值继续");
         }
 
-        if (FrameInterpolation != FrameInterpolationMode.Off)
+        Interlocked.Exchange(ref _rifeResizeRecoverAttempts, 0);
+
+        // RIFE 必须等这次媒体真的出帧/起播再挂：重载后源打不开（CDN 失败/音频失败）时
+        // 立刻挂 vf_rife 会在没有帧流的链上初始化 D3D12/D3D11 共享纹理，实测几秒后 Device lost.
+        var mediaReady = _firstFrameLoggedGeneration == _mediaGeneration
+            || _firstPositionLoggedGeneration == _mediaGeneration;
+        if (FrameInterpolation == FrameInterpolationMode.Rife && !mediaReady)
         {
+            _pendingRifeFirstFrame = true;
+            logger.LogInformation("帧插值：媒体尚未真正起播，等首帧/首个 position 后再挂 RIFE（gen={Gen}）", _mediaGeneration);
+        }
+        else if (FrameInterpolation != FrameInterpolationMode.Off)
+        {
+            _pendingRifeFirstFrame = false;
             await ApplyFrameInterpolationAsync(FrameInterpolation);
         }
 
@@ -681,7 +702,15 @@ public sealed partial class PlayerViewModel
 
             CheckClearShaderEnabled();
 
-            if (VsrScale != VsrScale.None)
+            if (VsrScale != VsrScale.None && FrameInterpolation == FrameInterpolationMode.Rife)
+            {
+                // RIFE 生效时暂不挂 VSR；ApplyFrameInterpolationAsync 已移除旧 VSR 并置了让路标记.
+                _vsrSuppressedForRife = true;
+                logger.LogInformation(
+                    "载入后重放：RIFE 补帧生效中，暂不挂载 @NVvsr（{Vsr}）；关闭补帧后恢复",
+                    VsrScale);
+            }
+            else if (VsrScale != VsrScale.None)
             {
                 // 本场已经因为「被 mpv 判死」重挂过一次：每次载入都再挂一遍，等于每次载入
                 // 都往输出链里加删一次滤镜，只会更快把设备搞挂，而且结果还是被判死。
@@ -1212,6 +1241,24 @@ public sealed partial class PlayerViewModel
         }
     }
 
+    private void TryApplyPendingRife()
+    {
+        if (!_pendingRifeFirstFrame)
+        {
+            return;
+        }
+
+        if (FrameInterpolation != FrameInterpolationMode.Rife || Client is null)
+        {
+            _pendingRifeFirstFrame = false;
+            return;
+        }
+
+        _pendingRifeFirstFrame = false;
+        logger.LogInformation("帧插值：媒体已真正起播，开始挂载 RIFE（gen={Gen}）", _mediaGeneration);
+        _ = ApplyFrameInterpolationAsync(FrameInterpolationMode.Rife);
+    }
+
     private async void OnPlayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         // async void 里漏出去的异常没有任何人接，直接杀掉进程——而 mpv 是独立线程/HWND，
@@ -1290,6 +1337,7 @@ public sealed partial class PlayerViewModel
                 var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
                 Services.PlayerLifecycle.Log("first-position", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
                 logger.LogInformation("首个有效 position：gen={Gen} elapsed={Elapsed}ms position={Position:F2}", _mediaGeneration, elapsed, position);
+                TryApplyPendingRife();
             }
             IsPreviewProgressChanging = false;
             var wholeSecond = (int)position;
@@ -1478,6 +1526,7 @@ public sealed partial class PlayerViewModel
                 var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
                 Services.PlayerLifecycle.Log("first-frame", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
                 logger.LogInformation("首帧就绪：gen={Gen} elapsed={Elapsed}ms", _mediaGeneration, elapsed);
+                TryApplyPendingRife();
             }
 
             ErrorMessage = default;

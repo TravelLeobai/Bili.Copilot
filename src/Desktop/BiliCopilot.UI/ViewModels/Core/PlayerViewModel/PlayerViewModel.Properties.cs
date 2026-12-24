@@ -38,6 +38,7 @@ public sealed partial class PlayerViewModel
     /// 用来挡掉「初始化恢复 + 载入后重挂」这种同参数重复挂载。
     /// </summary>
     private string? _lastInterpolationSignature;
+    private bool _pendingRifeFirstFrame;
     private MediaSnapshot? _lastCdnResetSnapshot;
     private double? _continuePosition;
     private Windows.Media.Playback.MediaPlayer? _nativeMp;

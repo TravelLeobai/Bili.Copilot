@@ -902,6 +902,7 @@ public sealed partial class PlayerViewModel
 
         FrameInterpolationFactor = factor;
         PersistEnhancement(SettingNames.FrameInterpolationFactor, factor);
+        Interlocked.Exchange(ref _rifeResizeRecoverAttempts, 0);
 
         // 倍数只对 RIFE 有意义；当前不是 RIFE 时只记状态，等切到 RIFE 再下发.
         if (FrameInterpolation == FrameInterpolationMode.Rife)
@@ -915,8 +916,11 @@ public sealed partial class PlayerViewModel
     {
         FrameInterpolation = mode;
         PersistEnhancement(SettingNames.FrameInterpolation, mode);
+        Interlocked.Exchange(ref _rifeResizeRecoverAttempts, 0);
         await ApplyFrameInterpolationAsync(mode, persistApplied: true);
     }
+
+    private int _frameInterpolationApplyVersion;
 
     /// <summary>
     /// 应用补帧模式.
@@ -934,6 +938,12 @@ public sealed partial class PlayerViewModel
     /// <returns>任务.</returns>
     private async Task ApplyFrameInterpolationAsync(FrameInterpolationMode mode, bool persistApplied = false)
     {
+        var applyVersion = Interlocked.Increment(ref _frameInterpolationApplyVersion);
+        if (mode != FrameInterpolationMode.Rife)
+        {
+            _pendingRifeFirstFrame = false;
+        }
+
         if (Client is null)
         {
             // 客户端还没建好（初始化早期）：只记状态，等 Reapply 时真正下发.
@@ -959,12 +969,25 @@ public sealed partial class PlayerViewModel
                     FrameInterpolationPreScale,
                     logger);
                 FrameInterpolation = FrameInterpolationMode.Off;
+                await RestoreVsrAfterRifeAsync("高帧率自动关闭补帧");
                 return;
             }
         }
 
+        // 媒体还没真正起播（首次加载/重载后源打不开或尚未出帧）时不挂 RIFE：
+        // 空链/死链上初始化 vf_rife 的 D3D12/D3D11 共享纹理，几秒后容易 Device lost.
+        if (mode == FrameInterpolationMode.Rife
+            && Player is not null
+            && _firstFrameLoggedGeneration != _mediaGeneration
+            && _firstPositionLoggedGeneration != _mediaGeneration)
+        {
+            _pendingRifeFirstFrame = true;
+            logger.LogInformation("帧插值：媒体尚未起播，暂缓挂载 RIFE（gen={Gen}）", _mediaGeneration);
+            return;
+        }
+
         // 同一次播放里，「初始化恢复」和「媒体载入后重挂」会各调一次：参数没变就别重挂.
-        // 每次重挂都是重建一遍 VapourSynth 实例 + 重载模型，表现就是「一换片先卡几秒」.
+        // 每次重挂都是重建一遍滤镜链 + 重载模型，表现就是「一换片先卡几秒」.
         var signature = string.Create(
             System.Globalization.CultureInfo.InvariantCulture,
             $"{mode}|{FrameInterpolationFactor}|{FrameInterpolationModel}|{FrameInterpolationGpu}|{FrameInterpolationPreScale}|{_snapshot?.Video?.Identifier.Id}");
@@ -975,43 +998,65 @@ public sealed partial class PlayerViewModel
             return;
         }
 
+        if (persistApplied)
+        {
+            Interlocked.Exchange(ref _rifeResizeRecoverAttempts, 0);
+        }
+
         try
         {
+            // RIFE 运行期间先移除 VSR：否则 VSR 在链首时 RIFE 按放大后的帧建会话，
+            // 重排链又会触发 vf_rife 输入尺寸变化而永久 passthrough（详见 FilterOrder 注释）.
+            if (mode == FrameInterpolationMode.Rife)
+            {
+                await SuppressVsrForRifeAsync("RIFE 挂载/重挂");
+            }
+
+            if (applyVersion != Volatile.Read(ref _frameInterpolationApplyVersion))
+            {
+                logger.LogInformation("帧插值：应用 {Mode} 的结果已过期（有更新的应用），忽略", mode);
+                return;
+            }
+
             var applied = await Services.FrameInterpolationService.ApplyAsync(Client, mode, FrameInterpolationFactor, FrameInterpolationModel, FrameInterpolationGpu, FrameInterpolationPreScale, logger);
-                FrameInterpolation = applied;
-                if (persistApplied || applied != mode)
-                {
-                    PersistEnhancement(SettingNames.FrameInterpolation, applied);
-                }
+            if (applyVersion != Volatile.Read(ref _frameInterpolationApplyVersion))
+            {
+                logger.LogInformation("帧插值：应用 {Mode} 完成时已过期（有更新的应用），忽略", mode);
+                return;
+            }
 
-                if (applied == mode)
-                {
-                    // 只有真挂上才记账：失败时不写签名，否则下次点同一个档位会被
-                    // 「参数未变」直接跳过 —— 那就是按了没反应的假开关.
-                    _lastInterpolationSignature = signature;
+            FrameInterpolation = applied;
+            if (persistApplied || applied != mode)
+            {
+                PersistEnhancement(SettingNames.FrameInterpolation, applied);
+            }
 
-                    // RIFE 的 vf add 是「追加」，所以它刚挂上时位于链尾；如果此时 VSR 正在生效，
-                    // 顺序就变成了 VSR → RIFE，RIFE 要吃放大后的帧（x2 = 4 倍像素），推理耗时暴涨并丢帧.
-                    // 这里复用内核的 SetNvidiaVsrAsync（remove + append）把 VSR 顶回链尾.
-                    if (applied == FrameInterpolationMode.Rife)
-                    {
-                        await PushVsrBehindRifeAsync("RIFE 挂载/重挂");
-                    }
-                }
-                else
-                {
-                    _lastInterpolationSignature = null;
-                    var tip = mode == FrameInterpolationMode.Rife
-                        ? "RIFE 没挂上（" + Services.FrameInterpolationService.RuntimeState + "），已退回关闭"
-                        : "补帧链路不可用，已退回关闭";
-                    logger.LogWarning("帧插值：{Mode} 未生效，实际 {Applied}（{State}）", mode, applied, Services.FrameInterpolationService.RuntimeState);
-                    Window?.ShowTip(tip, InfoType.Warning);
-                }
+            if (applied == mode)
+            {
+                // 只有真挂上才记账：失败时不写签名，否则下次点同一个档位会被
+                // 「参数未变」直接跳过 —— 那就是按了没反应的假开关.
+                _lastInterpolationSignature = signature;
+            }
+            else
+            {
+                _lastInterpolationSignature = null;
+                var tip = mode == FrameInterpolationMode.Rife
+                    ? "RIFE 没挂上（" + Services.FrameInterpolationService.RuntimeState + "），已退回关闭"
+                    : "补帧链路不可用，已退回关闭";
+                logger.LogWarning("帧插值：{Mode} 未生效，实际 {Applied}（{State}）", mode, applied, Services.FrameInterpolationService.RuntimeState);
+                Window?.ShowTip(tip, InfoType.Warning);
+            }
+
+            if (applied != FrameInterpolationMode.Rife)
+            {
+                await RestoreVsrAfterRifeAsync("补帧关闭/回退");
+            }
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "帧插值：应用 {Mode} 失败", mode);
             FrameInterpolation = FrameInterpolationMode.Off;
+            await RestoreVsrAfterRifeAsync("补帧应用失败");
         }
     }
 
@@ -1040,6 +1085,19 @@ public sealed partial class PlayerViewModel
 
         VsrScale = scale;
         PersistEnhancement(SettingNames.NvidiaVsrScale, scale);
+
+        // RIFE 运行期间不挂 VSR：VSR 在 RIFE 前会把输入放大 2~4 倍导致推理暴涨，
+        // 在 RIFE 后又因 BGRA 输入被 bypass；只记住偏好，等补帧关闭后恢复.
+        if (scale != VsrScale.None && FrameInterpolation == FrameInterpolationMode.Rife)
+        {
+            _vsrSuppressedForRife = true;
+            _vsrFilterLive = false;
+            _appliedVsrScale = VsrScale.None;
+            logger.LogInformation(
+                "超分滤镜：RIFE 补帧进行中，暂不挂载 @NVvsr（{Scale}）；关闭补帧后自动恢复",
+                scale);
+            return;
+        }
 
         if (scale != VsrScale.None && !HasNvidiaGpu)
         {

@@ -366,6 +366,36 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         await InitializeCoreAsync(snapshot, reusePlayer: true, attemptToken, 0, mediaGeneration);
     }
 
+    /// <summary>
+    /// 复用 mpv 重载媒体前先摘掉 RIFE：旧滤镜的 D3D11/D3D12 共享纹理跨 loadfile/分辨率变化
+    /// 现场重建容易触发 DXGI_ERROR_DEVICE_RESET（实测 01:08、01:15 自动重载时发生）.
+    /// 同时作废旧 Lua 世代，避免上一次 ApplyAsync 还在等回执时与新一次并发挂链.
+    /// </summary>
+    private async Task DetachRifeBeforeReloadAsync(string reason)
+    {
+        if (Client is null || !(FrameInterpolation == FrameInterpolationMode.Rife || _lastInterpolationSignature is not null))
+        {
+            _lastInterpolationSignature = null;
+            return;
+        }
+
+        _lastInterpolationSignature = null;
+
+        try
+        {
+            // 作废还在等回执的旧 ApplyFrameInterpolationAsync，避免它把状态写回 Off/覆盖新结果.
+            Interlocked.Increment(ref _frameInterpolationApplyVersion);
+            logger.LogInformation("{Reason}：先摘除 RIFE 滤镜，载入完成后再按新源重挂", reason);
+            await Services.FrameInterpolationService.DetachAsync(Client, logger);
+            // 给 Lua 的 vf remove 留执行时间，别让 loadfile 和摘滤镜抢在同一帧.
+            await Task.Delay(250);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "{Reason}：摘除 RIFE 滤镜失败，继续重载", reason);
+        }
+    }
+
     private (CancellationToken Token, int Generation) BeginMediaAttempt()
     {
         if (_initCts is not null)
@@ -379,6 +409,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _mediaInitStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
         _firstFrameLoggedGeneration = -1;
         _firstPositionLoggedGeneration = -1;
+        _pendingRifeFirstFrame = false;
         // 新一次播放尝试开始：叫醒上一轮还在等首帧的旁路任务，让它按代次直接退出.
         Volatile.Read(ref _firstFrameWait)?.TrySetResult(false);
         _isSponsorLoading = false;
@@ -864,6 +895,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             // 收尾时换视频（结束页点推荐）走这条路：不重建 mpv，只把解析器换成新视频的，
             // 后面再让现有播放器重新加载媒体。重建实例就是白屏卡死的根源，重播按钮能稳
             // 也是因为它全程没碰播放器实例.
+            await DetachRifeBeforeReloadAsync("复用现有 mpv 重载");
             logger.LogInformation("初始化：复用现有 mpv（不重建实例）");
             Services.PlayerLifecycle.Log("reuse", $"PlayerVM#{LifecycleId}", $"mpv stays, surface regenerated? no, id={Player?.GetHashCode():X}");
             Player.Mpv.UpdateResolvers(_sourceResolver, _historyResolver);
@@ -991,7 +1023,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 Client!,
                 _sourceResolver,
                 _historyResolver,
-                logger: new MpvLogWatcher(logger, OnMpvSuspectLog)));
+                logger: new MpvLogWatcher(logger, OnMpvSuspectLog, OnRifeResizeLog)));
             Player.PropertyChanged += OnPlayerPropertyChanged;
             Player.Mpv!.UpdateResolvers(_sourceResolver, _historyResolver);
             Services.PerfWidgetMountTrace.Mark("surface-ctor-end");
@@ -1806,6 +1838,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         _continuePosition = Player?.Position;
         _snapshot.PreferQuality = selected.Data.Quality;
+        // 换清晰度 = 输入分辨率变化；清掉补帧签名，载入后的 Reapply 会按新尺寸重挂 RIFE，
+        // 避免 vf_rife 因「input size changed」永久退回 passthrough.
+        _lastInterpolationSignature = null;
         videoResolver.ResetSnapshot(_snapshot);
 
         try
