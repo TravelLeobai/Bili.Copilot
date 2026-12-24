@@ -172,14 +172,19 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
         // 序号模式下用小方块铺开，等价于 XAML 里的 UniformGridLayout.
         const int columns = 8;
         var cells = new List<Element>();
+        var cellIndex = 0;
         foreach (var part in viewModel.Parts)
         {
             var isCurrent = viewModel.SelectedPart is not null
                 && viewModel.SelectedPart.Identifier.Id == part.Identifier.Id;
             var partId = part.Identifier.Id;
+            var row = cellIndex / columns;
+            var column = cellIndex % columns;
+            cellIndex++;
 
             // 与列表模式同理：选中变化只重建受影响的两格.
-            cells.Add(Memo((partId, part.Index, isCurrent, colorScheme), () =>
+            // Grid 不会替子元素自动排流，必须显式指定 row/column，否则所有按钮都叠在 (0,0).
+            cells.Add(Memo((partId, part.Index, row, column, isCurrent, colorScheme), () =>
             {
                 var text = TextBlock(part.Index.ToString())
                     .FontSize(14)
@@ -197,6 +202,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
                     .CornerRadius(4)
                     .Height(40)
                     .Margin(0, 0, 8, 8)
+                    .Grid(row: row, column: column)
                     .WithKey("idx-" + part.Index);
                 element.OnMountAdd(el => AttachClick(el, () => viewModel.SelectPartCommand.Execute(part)));
                 return element;

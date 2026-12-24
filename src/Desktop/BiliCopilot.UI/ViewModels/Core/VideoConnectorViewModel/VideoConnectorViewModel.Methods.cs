@@ -198,6 +198,7 @@ public sealed partial class VideoConnectorViewModel
             {
                 // 和上一集/下一集一样另起快照：不能就地改 _snapshot.PreferPart，
                 // 否则 PlayerViewModel 会当成同一个视频复用旧 mpv，换 cid 后无法起播.
+                Serilog.Log.Information("分P切换：{Title} cid={Cid}", p.Identifier.Title, p.Identifier.Id);
                 Parent.InitializeCommand.Execute(CreateSnapshotForPart(p));
             }));
         }
