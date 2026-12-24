@@ -46,6 +46,24 @@ public sealed partial class CommandDanmakuCard : Grid
     private static readonly SolidColorBrush AccentBrush = new(Color.FromArgb(0xFF, 0x00, 0xAE, 0xEC));
     private static readonly SolidColorBrush OptionBackground = new(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
 
+    /// <summary>
+    /// 卡片左上角标题色：优先用系统强调色对应的主题资源，取不到时回退到固定青色.
+    /// </summary>
+    private static Brush HeaderAccentBrush
+    {
+        get
+        {
+            if (Application.Current?.Resources is { } resources
+                && resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var value)
+                && value is Brush brush)
+            {
+                return brush;
+            }
+
+            return AccentBrush;
+        }
+    }
+
     private readonly List<Button> _optionButtons = [];
 
     /// <summary>
@@ -63,8 +81,8 @@ public sealed partial class CommandDanmakuCard : Grid
 
         RequestedTheme = ElementTheme.Dark;
         Background = CardBackground;
-        BorderBrush = CardBorderBrush;
-        BorderThickness = new Thickness(1);
+        BorderBrush = null;
+        BorderThickness = new Thickness(0);
         CornerRadius = new CornerRadius(8);
         Padding = new Thickness(10, 8, 10, 8);
         MaxWidth = CommandDanmakuPlacement.CardMaxWidth;
@@ -110,7 +128,6 @@ public sealed partial class CommandDanmakuCard : Grid
 
         IsHitTestVisible = target;
         Opacity = target ? 1d : 0.92d;
-        BorderBrush = target ? AccentBrush : CardBorderBrush;
     }
 
     /// <summary>
@@ -160,7 +177,7 @@ public sealed partial class CommandDanmakuCard : Grid
                 Text = header,
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = AccentBrush,
+                Foreground = HeaderAccentBrush,
             });
         }
 
@@ -370,27 +387,37 @@ public sealed partial class CommandDanmakuCard : Grid
             Text = "评分",
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            Foreground = AccentBrush,
+            Foreground = HeaderAccentBrush,
         });
 
         var grade = item.Grade;
-        panel.Children.Add(new TextBlock
+        var (gradePie, updateGradePie) = BuildGradePie();
+        var body = new Grid { ColumnSpacing = 10 };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.Children.Add(gradePie);
+
+        var info = new StackPanel { Spacing = 4 };
+        info.Children.Add(new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(grade?.Message) ? item.Content : grade!.Message!,
             FontSize = 13,
             Foreground = BodyBrush,
             TextWrapping = TextWrapping.Wrap,
-            MaxLines = 4,
+            MaxLines = 3,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
-
         var summary = new TextBlock
         {
             FontSize = 11,
             Foreground = SecondaryBrush,
         };
         UpdateGradeSummary(summary, grade?.AverageScore, grade?.Count);
-        panel.Children.Add(summary);
+        info.Children.Add(summary);
+        Grid.SetColumn(info, 1);
+        body.Children.Add(info);
+        panel.Children.Add(body);
+        updateGradePie(grade?.AverageScore ?? 0);
 
         if (grade?.MyScore is > 0)
         {
@@ -409,43 +436,9 @@ public sealed partial class CommandDanmakuCard : Grid
             return;
         }
 
-        var button = new Button
-        {
-            Content = "参与评分",
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(12, 5, 12, 5),
-            CornerRadius = new CornerRadius(6),
-            Background = OptionBackground,
-            BorderBrush = CardBorderBrush,
-            BorderThickness = new Thickness(1),
-            Foreground = BodyBrush,
-        };
-        button.Flyout = BuildGradeFlyout(item, gradeId!, summary);
-        panel.Children.Add(button);
-    }
-
-    private Flyout BuildGradeFlyout(CommandDanmakuItem item, string gradeId, TextBlock cardSummary)
-    {
-        var panel = new StackPanel { Spacing = 10, MinWidth = 280 };
-        panel.Children.Add(new TextBlock
-        {
-            Text = "给这条内容打个分",
-            FontSize = 14,
-            FontWeight = FontWeights.SemiBold,
-        });
-        var (gradePie, updateGradePie) = BuildGradePie();
-        panel.Children.Add(gradePie);
-        var summary = new TextBlock
-        {
-            FontSize = 12,
-            Foreground = SecondaryBrush,
-        };
-        UpdateGradeSummary(summary, item.Grade?.AverageScore, item.Grade?.Count);
-        updateGradePie(item.Grade?.AverageScore ?? 0);
-        panel.Children.Add(summary);
         var status = new TextBlock
         {
-            FontSize = 12,
+            FontSize = 11,
             Foreground = SecondaryBrush,
             TextWrapping = TextWrapping.Wrap,
         };
@@ -456,11 +449,10 @@ public sealed partial class CommandDanmakuCard : Grid
             var scoreButton = new Button
             {
                 Content = $"{score} 分",
-                Padding = new Thickness(10, 4, 10, 4),
+                Padding = new Thickness(8, 3, 8, 3),
                 CornerRadius = new CornerRadius(6),
                 Background = OptionBackground,
-                BorderBrush = CardBorderBrush,
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 Foreground = BodyBrush,
             };
             scoreButton.Click += async (_, _) =>
@@ -485,7 +477,7 @@ public sealed partial class CommandDanmakuCard : Grid
                         aid,
                         cid,
                         item.ProgressMs,
-                        gradeId,
+                        gradeId!,
                         score,
                         GetCookie());
                     if (!result.Success)
@@ -499,16 +491,15 @@ public sealed partial class CommandDanmakuCard : Grid
                         return;
                     }
 
-                    var info = await CommandGradeService.Default.GetInfoAsync(gradeId);
-                    if (info is not null)
+                    var infoResult = await CommandGradeService.Default.GetInfoAsync(gradeId!);
+                    if (infoResult is not null)
                     {
-                        UpdateGradeSummary(summary, info.TotalScore, info.Count);
-                        UpdateGradeSummary(cardSummary, info.TotalScore, info.Count);
-                        updateGradePie(info.TotalScore);
+                        UpdateGradeSummary(summary, infoResult.TotalScore, infoResult.Count);
+                        updateGradePie(infoResult.TotalScore);
                     }
                     else
                     {
-                        UpdateGradeSummary(summary, item.Grade?.AverageScore, item.Grade?.Count);
+                        UpdateGradeSummary(summary, grade?.AverageScore, grade?.Count);
                     }
 
                     status.Text = $"已评分：{score} 分";
@@ -528,51 +519,45 @@ public sealed partial class CommandDanmakuCard : Grid
 
         panel.Children.Add(scoreRow);
         panel.Children.Add(status);
-        return new Flyout
-        {
-            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
-            ShouldConstrainToRootBounds = false,
-            Content = panel,
-        };
     }
 
     private static (Grid Host, Action<double> Update) BuildGradePie()
     {
         var slice = new XamlPath
         {
-            Width = 120,
-            Height = 120,
+            Width = 84,
+            Height = 84,
             Fill = AccentBrush,
         };
         var host = new Grid
         {
-            Width = 120,
-            Height = 120,
+            Width = 84,
+            Height = 84,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         host.Children.Add(new Ellipse
         {
-            Width = 120,
-            Height = 120,
+            Width = 84,
+            Height = 84,
             Fill = OptionBackground,
         });
         host.Children.Add(slice);
         host.Children.Add(new Ellipse
         {
-            Width = 68,
-            Height = 68,
+            Width = 48,
+            Height = 48,
             Fill = CardBackground,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         });
         var centerScore = new TextBlock
         {
-            FontSize = 22,
+            FontSize = 16,
             FontWeight = FontWeights.Bold,
             Foreground = BodyBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, -6, 0, 0),
+            Margin = new Thickness(0, -4, 0, 0),
         };
         var centerLabel = new TextBlock
         {
@@ -580,7 +565,7 @@ public sealed partial class CommandDanmakuCard : Grid
             Foreground = SecondaryBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 26, 0, 0),
+            Margin = new Thickness(0, 18, 0, 0),
         };
         host.Children.Add(centerScore);
         host.Children.Add(centerLabel);
@@ -591,7 +576,7 @@ public sealed partial class CommandDanmakuCard : Grid
             slice.Data = fraction <= 0d
                 ? null
                 : fraction >= 0.999d
-                    ? new EllipseGeometry { Center = new Point(60, 60), RadiusX = 60, RadiusY = 60 }
+                    ? new EllipseGeometry { Center = new Point(42, 42), RadiusX = 42, RadiusY = 42 }
                     : CreatePieGeometry(fraction);
             centerScore.Text = average > 0d ? average.ToString("0.0") : "--";
             centerLabel.Text = "分";
@@ -606,14 +591,14 @@ public sealed partial class CommandDanmakuCard : Grid
         var angle = ((fraction * 360d) - 90d) * Math.PI / 180d;
         var figure = new PathFigure
         {
-            StartPoint = new Point(60, 60),
+            StartPoint = new Point(42, 42),
             IsClosed = true,
         };
-        figure.Segments.Add(new LineSegment { Point = new Point(60, 0) });
+        figure.Segments.Add(new LineSegment { Point = new Point(42, 0) });
         figure.Segments.Add(new ArcSegment
         {
-            Point = new Point(60 + (60 * Math.Cos(angle)), 60 + (60 * Math.Sin(angle))),
-            Size = new Size(60, 60),
+            Point = new Point(42 + (42 * Math.Cos(angle)), 42 + (42 * Math.Sin(angle))),
+            Size = new Size(42, 42),
             SweepDirection = SweepDirection.Clockwise,
             IsLargeArc = fraction > 0.5d,
         });
