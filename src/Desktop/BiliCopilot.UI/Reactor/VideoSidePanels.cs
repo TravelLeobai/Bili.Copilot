@@ -147,7 +147,12 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
                     coverGrid.Grid(row: 0, column: 0),
                     info.Grid(row: 0, column: 1));
                 var element = (Element)Border(content)
-                    .Background(ResolveBrush(isCurrent ? "AccentFillColorDefaultBrush" : "CardBackgroundFillColorDefaultBrush"))
+                    .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
+                    .WithBorder(
+                        isCurrent
+                            ? ResolveBrush("AccentFillColorDefaultBrush")
+                            : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                        2)
                     .CornerRadius(4)
                     .Height(86)
                     .Margin(0, 0, 0, 8)
@@ -183,7 +188,12 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
                     .VAlign(VerticalAlignment.Center);
 
                 var element = (Element)Border(text)
-                    .Background(ResolveBrush(isCurrent ? "AccentFillColorDefaultBrush" : "CardBackgroundFillColorDefaultBrush"))
+                    .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
+                    .WithBorder(
+                        isCurrent
+                            ? ResolveBrush("AccentFillColorDefaultBrush")
+                            : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                        2)
                     .CornerRadius(4)
                     .Height(40)
                     .Margin(0, 0, 8, 8)

@@ -196,9 +196,9 @@ public sealed partial class VideoConnectorViewModel
         {
             sections.Add(new VideoPlayerPartSectionDetailViewModel(_view.Parts, _part.Identifier.Id, p =>
             {
-                _snapshot.PreferPart = p;
-                _snapshot.StartPosition = 0;
-                Parent.InitializeCommand.Execute(_snapshot);
+                // 和上一集/下一集一样另起快照：不能就地改 _snapshot.PreferPart，
+                // 否则 PlayerViewModel 会当成同一个视频复用旧 mpv，换 cid 后无法起播.
+                Parent.InitializeCommand.Execute(CreateSnapshotForPart(p));
             }));
         }
 
