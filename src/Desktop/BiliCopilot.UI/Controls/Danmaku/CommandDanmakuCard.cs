@@ -94,7 +94,9 @@ public sealed partial class CommandDanmakuCard : Grid
         BorderBrush = null;
         BorderThickness = new Thickness(0);
         CornerRadius = new CornerRadius(8);
-        Padding = new Thickness(10, 8, 10, 8);
+        Padding = item.Kind == CommandDanmakuKind.Attention
+            ? new Thickness(10, 8, 10, 14)
+            : new Thickness(10, 8, 10, 8);
         MaxWidth = CommandDanmakuPlacement.CardMaxWidth;
         IsHitTestVisible = false;
 
@@ -464,6 +466,7 @@ public sealed partial class CommandDanmakuCard : Grid
         var greenBar = new Border
         {
             Height = 6,
+            VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(3),
             Background = new SolidColorBrush(ScoreGreen),
             Width = 0,
@@ -472,6 +475,7 @@ public sealed partial class CommandDanmakuCard : Grid
         var yellowBar = new Border
         {
             Height = 6,
+            VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(3),
             Background = new SolidColorBrush(ScoreYellow),
             Width = 0,
@@ -480,6 +484,7 @@ public sealed partial class CommandDanmakuCard : Grid
         var redBar = new Border
         {
             Height = 6,
+            VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(3),
             Background = new SolidColorBrush(ScoreRed),
             Width = 0,
@@ -491,6 +496,7 @@ public sealed partial class CommandDanmakuCard : Grid
             Spacing = 4,
             Margin = new Thickness(0, 10, 0, 0),
             Height = 6,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         bar.Children.Add(greenBar);
         bar.Children.Add(yellowBar);
