@@ -27,7 +27,6 @@ public static class DynamicShareService
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
-        ConnectCallback = IpV4Connector.ConnectAsync,
     })
     {
         Timeout = TimeSpan.FromSeconds(20),
@@ -545,6 +544,7 @@ public static class DynamicShareService
         return string.Empty;
     }
 }
+
 
 
 

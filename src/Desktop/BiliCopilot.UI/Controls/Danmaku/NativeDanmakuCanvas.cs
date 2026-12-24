@@ -158,8 +158,20 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>按 source_index 记录当前播放时刻的合并计数（1..MergeTotalCount）.</summary>
     private uint[] _liveMergeCounts = [];
 
+    /// <summary>按 source_index 的连续显示计数：重复数增加时从旧值平滑过渡到新值，供 wght/opsz/字号逐帧插值.</summary>
+    private float[] _mergeDisplayCounts = [];
+    private float[] _mergeAnimFrom = [];
+    private float[] _mergeAnimTo = [];
+    private long[] _mergeAnimStart = [];
+
     /// <summary>按 source_index 记录 <see cref="_spriteByItem"/> 对应的合并计数（用于判断何时换精灵）.</summary>
     private uint[] _spriteMergeCounts = [];
+
+    /// <summary>按 source_index 记录精灵栅格时用的连续显示计数.</summary>
+    private float[] _spriteMergeDisplayCounts = [];
+
+    /// <summary>重复弹幕计数增加时，字号/字重/opsz 从旧计数过渡到新计数的时长（毫秒）.</summary>
+    private const double MergeCountAnimationMs = 420d;
 
     /// <summary>按 source_index 锁定首次上屏时的垂直中心 Y（无论滚动或固定，上屏后不再上下跳动）.</summary>
     private float[] _lockedCenterY = [];
@@ -365,10 +377,18 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _spriteByItem = new SpriteEntry?[_items.Length];
             _skippedByItem = new bool[_items.Length];
             _liveMergeCounts = new uint[_items.Length];
+            _mergeDisplayCounts = new float[_items.Length];
+            _mergeAnimFrom = new float[_items.Length];
+            _mergeAnimTo = new float[_items.Length];
+            _mergeAnimStart = new long[_items.Length];
             _spriteMergeCounts = new uint[_items.Length];
+            _spriteMergeDisplayCounts = new float[_items.Length];
             _lockedCenterY = new float[_items.Length];
             _visibleNow = new bool[_items.Length];
             Array.Fill(_liveMergeCounts, 1u);
+            Array.Fill(_mergeDisplayCounts, 1f);
+            Array.Fill(_mergeAnimFrom, 1f);
+            Array.Fill(_mergeAnimTo, 1f);
             Array.Fill(_lockedCenterY, float.NaN);
             _lockedIndices.Clear();
         }
@@ -384,15 +404,74 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 return;
             }
 
-            if (_liveMergeCounts[itemIndex] != count)
+            var previous = _liveMergeCounts[itemIndex];
+            if (previous == count)
             {
-                _liveMergeCounts[itemIndex] = count;
-                if ((uint)itemIndex < (uint)_skippedByItem.Length)
-                {
-                    _skippedByItem[itemIndex] = false;
-                }
+                return;
             }
+
+            _liveMergeCounts[itemIndex] = count;
+            if ((uint)itemIndex < (uint)_skippedByItem.Length)
+            {
+                _skippedByItem[itemIndex] = false;
+            }
+
+            var now = Stopwatch.GetTimestamp();
+            if (count <= previous || (uint)itemIndex >= (uint)_mergeAnimStart.Length)
+            {
+                // 回退（seek/清屏）或初始批量设置：直接落到目标，不播增长动画.
+                _mergeDisplayCounts[itemIndex] = count;
+                _mergeAnimFrom[itemIndex] = count;
+                _mergeAnimTo[itemIndex] = count;
+                _mergeAnimStart[itemIndex] = 0;
+                return;
+            }
+
+            // 新重复弹幕到达：从当前显示值（可能正处在上一段动画中）平滑过渡到新计数.
+            var current = GetMergeDisplayCountLocked(itemIndex, now);
+            StartMergeAnimationLocked(itemIndex, current, count, now);
         }
+    }
+
+    private void StartMergeAnimationLocked(int itemIndex, float from, float to, long now)
+    {
+        _mergeDisplayCounts[itemIndex] = from;
+        _mergeAnimFrom[itemIndex] = from;
+        _mergeAnimTo[itemIndex] = to;
+        _mergeAnimStart[itemIndex] = now;
+    }
+
+    /// <summary>
+    /// 取某条弹幕当前用于计算字号/wght/opsz 的连续重复计数；没有新重复时不产生任何动画.
+    /// </summary>
+    private float GetMergeDisplayCountLocked(int itemIndex, long now)
+    {
+        if ((uint)itemIndex >= (uint)_mergeDisplayCounts.Length)
+        {
+            return 1f;
+        }
+
+        var start = _mergeAnimStart.Length > itemIndex ? _mergeAnimStart[itemIndex] : 0;
+        if (start <= 0)
+        {
+            var settled = _mergeDisplayCounts[itemIndex];
+            return settled > 0f ? settled : _liveMergeCounts[itemIndex];
+        }
+
+        var elapsedMs = (now - start) * 1000d / Stopwatch.Frequency;
+        var progress = Math.Clamp(elapsedMs / MergeCountAnimationMs, 0d, 1d);
+        var eased = progress * progress * (3d - 2d * progress);
+        var value = _mergeAnimFrom[itemIndex]
+            + ((_mergeAnimTo[itemIndex] - _mergeAnimFrom[itemIndex]) * (float)eased);
+        _mergeDisplayCounts[itemIndex] = value;
+        if (progress >= 1d)
+        {
+            _mergeDisplayCounts[itemIndex] = _mergeAnimTo[itemIndex];
+            _mergeAnimStart[itemIndex] = 0;
+            return _mergeDisplayCounts[itemIndex];
+        }
+
+        return value;
     }
 
     /// <summary>一帧要画的指令（Rust <c>query_visible</c> 的输出），按可见窗口覆盖写入.</summary>
@@ -446,7 +525,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ReleaseSpritesLocked();
             _items = [];
             _liveMergeCounts = [];
+            _mergeDisplayCounts = [];
+            _mergeAnimFrom = [];
+            _mergeAnimTo = [];
+            _mergeAnimStart = [];
             _spriteMergeCounts = [];
+            _spriteMergeDisplayCounts = [];
             _lockedCenterY = [];
             _visibleNow = [];
             _lockedIndices.Clear();
@@ -973,6 +1057,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             _frame++;
             _pending.Clear();
+            var nowTicks = Stopwatch.GetTimestamp();
 
             var items = _items;
             DanmakuRenderCommand[] commands;
@@ -1017,10 +1102,16 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 var liveCount = item.MergeTotalCount > 1 && (uint)itemIndex < (uint)_liveMergeCounts.Length
                     ? Math.Clamp(_liveMergeCounts[itemIndex], 1u, item.MergeTotalCount)
                     : 1u;
+                var displayCount = item.MergeTotalCount > 1 && (uint)itemIndex < (uint)_mergeDisplayCounts.Length
+                    ? GetMergeDisplayCountLocked(itemIndex, nowTicks)
+                    : 1f;
+                var sameDisplay = (uint)itemIndex < (uint)_spriteMergeDisplayCounts.Length
+                    && Math.Abs(_spriteMergeDisplayCounts[itemIndex] - displayCount) <= 0.0005f;
 
                 if ((uint)itemIndex < (uint)_skippedByItem.Length
                     && _skippedByItem[itemIndex]
-                    && _spriteMergeCounts[itemIndex] == liveCount)
+                    && _spriteMergeCounts[itemIndex] == liveCount
+                    && sameDisplay)
                 {
                     // 本批这条已经命过图集满：本帧直接跳过（不再每帧重建 layout）.
                     continue;
@@ -1028,17 +1119,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
                 SpriteEntry? sprite = (uint)itemIndex < (uint)_spriteByItem.Length
                     && _spriteMergeCounts[itemIndex] == liveCount
+                    && sameDisplay
                     ? _spriteByItem[itemIndex]
                     : null;
                 if (sprite is null)
                 {
-                    sprite = GetOrCreateSpriteLocked(sender, item, liveCount, dpi);
+                    sprite = GetOrCreateSpriteLocked(sender, item, liveCount, displayCount, dpi);
                     if (sprite is null)
                     {
                         if ((uint)itemIndex < (uint)_skippedByItem.Length)
                         {
                             _skippedByItem[itemIndex] = true;
                             _spriteMergeCounts[itemIndex] = liveCount;
+                            _spriteMergeDisplayCounts[itemIndex] = displayCount;
                         }
 
                         continue;
@@ -1048,6 +1141,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     {
                         _spriteByItem[itemIndex] = sprite;
                         _spriteMergeCounts[itemIndex] = liveCount;
+                        _spriteMergeDisplayCounts[itemIndex] = displayCount;
                     }
                 }
 
@@ -1153,35 +1247,47 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>
     /// 取或建一条文字的纹理：key = 文本 + 字体 + 字号 + 字重 + 描边宽 + 文字色 + 描边色 + DPI.
     /// </summary>
-    private SpriteEntry? GetOrCreateSpriteLocked(ICanvasResourceCreator sender, NativeDanmakuDrawItem item, uint liveCount, float dpi)
+    private SpriteEntry? GetOrCreateSpriteLocked(ICanvasResourceCreator sender, NativeDanmakuDrawItem item, uint liveCount, float displayCount, float dpi)
     {
         // 排轨度量（VideoDanmakuPanel.MeasureDanmakuBatch）走同一套字号/粗体/描边口径，
         // 这里不再自己算：否则 Rust 按一套尺寸排轨、画布按另一套尺寸栅格 → 叠轨/裁字.
         var style = new DanmakuTextStyle(_fontFamily, _fontScale, _isBold, _outlineSize);
         var baseSize = DanmakuTextMeasurer.ResolveFontSize(style, item.FontSize, item.KeepDefinedFontSize);
-        var mergeScale = item.MergeTotalCount > 1 ? DanmakuTextMeasurer.ResolveMergeFontScale(liveCount) : 1f;
+        var mergeScale = item.MergeTotalCount > 1 ? DanmakuTextMeasurer.ResolveMergeFontScale(displayCount) : 1f;
         var size = baseSize * mergeScale;
         var bold = DanmakuTextMeasurer.ResolveBold(style, item.IsBold);
         var baseWeight = _staticWeight > 0
             ? (int)Math.Round(Math.Clamp((double)_staticWeight, 1d, 999d))
             : (bold ? 700 : 400);
+        var desiredWeight = item.MergeTotalCount > 1
+            ? DanmakuTextMeasurer.ResolveMergeWeight(baseWeight, displayCount)
+            : baseWeight;
+        var hasWeightAxis = BiliCopilot.UI.Toolkits.DirectWriteOpsz.HasWeightAxis(_fontFamily);
+        // 可变字体走连续 wght 轴；静态多字重字体退回最接近的已装字重（逐档变化）；
+        // 单字重字体没有别的字重可用，保持该唯一字重，只继续放大字号/opsz.
         var fontWeight = item.MergeTotalCount > 1
             ? DanmakuTextMeasurer.ResolveAvailableFontWeight(
                 _fontFamily,
-                DanmakuTextMeasurer.ResolveMergeFontWeight(baseWeight, liveCount))
+                new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp((int)Math.Round(desiredWeight), 1, 999) })
             : new Windows.UI.Text.FontWeight { Weight = (ushort)baseWeight };
+        var axisWeight = hasWeightAxis ? desiredWeight : 0f;
+        var syntheticBold = item.MergeTotalCount > 1
+            ? DanmakuTextMeasurer.ResolveSyntheticBold(_fontFamily, baseWeight, desiredWeight)
+            : 0f;
 
         if (!_loggedMergeSprite && item.MergeTotalCount > 1)
         {
             _loggedMergeSprite = true;
             Serilog.Log.Information(
-                "DANMAKU | merge-sprite count={Live}/{Total} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight} font={Font}",
+                "DANMAKU | merge-sprite count={Live}/{Total} display={Display:F2} base={Base:F1} scale={Scale:F3} size={Size:F2} weight={Weight:F1} fallback={Fallback} font={Font}",
                 liveCount,
                 item.MergeTotalCount,
+                displayCount,
                 baseSize,
                 mergeScale,
                 size,
-                fontWeight.Weight,
+                desiredWeight,
+                !hasWeightAxis,
                 _fontFamily);
         }
 
@@ -1212,7 +1318,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ? Color.FromArgb(255, 255, 255, 255)
             : Color.FromArgb(255, 0, 0, 0);
 
-        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001badge-follow-font";
+        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{axisWeight:F2}\u0001{syntheticBold:F2}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001badge-follow-font";
         if (_sprites.TryGetValue(key, out var cached))
         {
             return cached;
@@ -1242,7 +1348,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             if (!_rasterCache.TryGetValue(key, out var raster))
             {
                 // t208：文本样式化/测量只做一次 —— 结果缓存成小位图；超容量档页被回收后重建 sprite 只 blit.
-                format = DanmakuTextMeasurer.CreateTextFormat(style, size, fontWeight, _variationWeight, _variationWidth);
+                format = DanmakuTextMeasurer.CreateTextFormat(style, size, fontWeight, _variationWeight, _variationWidth, axisWeight);
 
                 // requestedWidth/Height 用 0（NoWrap + requestedWidth 0 是 Win2D 官方口径的测量写法）：
                 // 布局盒不再被撑到请求宽，LayoutBounds 就是文字本身大小。
@@ -1257,7 +1363,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 DanmakuTextMetrics metrics;
                 if (showBadge)
                 {
-                    badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(style, size, fontWeight, _variationWeight, _variationWidth);
+                    badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(style, size, fontWeight, _variationWeight, _variationWidth, axisWeight);
                     badgeLayout = new CanvasTextLayout(sender, badgeText, badgeFormat, 0f, 0f);
                     badgeLayout.WordWrapping = CanvasWordWrapping.NoWrap;
                     metrics = DanmakuTextMeasurer.MeasureWithBadge(layout, badgeLayout, outline, out badgeOffsetX, out badgeOffsetY);
@@ -1271,11 +1377,11 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 // 只用 LayoutBounds 时，个别文本的墨迹（DrawBounds）会超出布局盒 —— 栅格位图按 LayoutBounds 建，
                 // 溢出的半截字形直接被 CanvasRenderTarget 截掉（弹幕一多、图集/栅格缓存紧张后就冒出来）.
                 // 这套计算与 MeasureDanmakuBatch 共用 DanmakuTextMeasurer.Measure（带角标时含角标布局）.
-                var margin = metrics.Margin;
+                var margin = metrics.Margin + syntheticBold;
                 var inkX = metrics.InkX;
                 var inkY = metrics.InkY;
-                var width = metrics.Width;
-                var height = metrics.Height;
+                var width = metrics.Width + (syntheticBold * 2f);
+                var height = metrics.Height + (syntheticBold * 2f);
 
                 if (draw.X < bounds.X - 0.5f || draw.Y < bounds.Y - 0.5f
                     || draw.X + draw.Width > bounds.X + bounds.Width + 0.5f
@@ -1314,6 +1420,18 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     }
 
                     var textColor = Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B);
+                    if (syntheticBold > 0f)
+                    {
+                        // 单一字重静态字体的后备加粗：用同色轮廓描边把字形按目标字重差外扩.
+                        using var boldGlyph = CanvasGeometry.CreateText(layout);
+                        rs.DrawGeometry(boldGlyph, rx, ry, textColor, syntheticBold);
+                        if (badgeLayout is not null)
+                        {
+                            using var boldBadgeGlyph = CanvasGeometry.CreateText(badgeLayout);
+                            rs.DrawGeometry(boldBadgeGlyph, rx + badgeOffsetX, ry + badgeOffsetY, textColor, syntheticBold);
+                        }
+                    }
+
                     rs.DrawTextLayout(layout, rx, ry, textColor);
                     if (badgeLayout is not null)
                     {

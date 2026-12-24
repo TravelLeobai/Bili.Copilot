@@ -95,7 +95,6 @@ internal static class QualityUnlockService
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
-        ConnectCallback = IpV4Connector.ConnectAsync,
     })
     {
         // 解析服务器要拿 cookie 自己去 B 站取 playurl，实测一次 12~21 秒，
@@ -906,7 +905,8 @@ internal static class QualityUnlockService
                 logger?.LogWarning("画质解锁请求失败：HTTP {Status}", (int)response.StatusCode);
                 return QualityUnlockResult.Failed(
                     $"HTTP {(int)response.StatusCode}",
-                    $"{context} · 卡在=服务器响应 · 返回={Shorten(text, 120)}");
+                    $"{context} · 卡在=服务器响应 · 返回={Shorten(text, 120)}",
+                    server);
             }
 
             using var document = JsonDocument.Parse(text);
@@ -923,7 +923,8 @@ internal static class QualityUnlockService
                 logger?.LogWarning("画质解锁被拒绝：code={Code} message={Message}", code, message);
                 return QualityUnlockResult.Failed(
                     message,
-                    $"{context} · 卡在=服务端替我们取 playurl · code={code} · 服务器返回={Shorten(text, 120)}");
+                    $"{context} · 卡在=服务端替我们取 playurl · code={code} · 服务器返回={Shorten(text, 120)}",
+                    server);
             }
 
             var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(text, root);
@@ -932,7 +933,8 @@ internal static class QualityUnlockService
                 logger?.LogWarning("画质解锁返回里没有 dash 地址");
                 return QualityUnlockResult.Failed(
                     "返回数据里没有可用地址",
-                    $"{context} · 卡在=解析返回（code=0 但没有 dash）");
+                    $"{context} · 卡在=解析返回（code=0 但没有 dash）",
+                    server);
             }
 
             logger?.LogInformation("画质解锁成功：qn={Quality}", quality);
@@ -946,6 +948,7 @@ internal static class QualityUnlockService
                 Height = height,
                 Bandwidth = bandwidth,
                 Codecs = codecs,
+                Server = server,
             };
         }
         catch (Exception ex)
@@ -953,7 +956,8 @@ internal static class QualityUnlockService
             logger?.LogWarning(ex, "画质解锁请求异常");
             return QualityUnlockResult.Failed(
                 ex.Message,
-                $"{context} · 卡在=请求服务器（{ex.GetType().Name}）");
+                $"{context} · 卡在=请求服务器（{ex.GetType().Name}）",
+                server);
         }
     }
 
@@ -1381,8 +1385,13 @@ internal sealed class QualityUnlockResult
     /// </summary>
     public string? Diagnostic { get; init; }
 
-    public static QualityUnlockResult Failed(string message, string? diagnostic = null)
-        => new() { Success = false, Message = message, Diagnostic = diagnostic };
+    /// <summary>
+    /// 本次请求实际使用的解锁服务器（主服务器或 bilihelper 备用服务器）.
+    /// </summary>
+    public string? Server { get; init; }
+
+    public static QualityUnlockResult Failed(string message, string? diagnostic = null, string? server = null)
+        => new() { Success = false, Message = message, Diagnostic = diagnostic, Server = server };
 }
 
 /// <summary>
@@ -1398,6 +1407,7 @@ internal sealed class QualityUnlockSyncResult
 
     public bool Success => !string.IsNullOrEmpty(Server);
 }
+
 
 
 

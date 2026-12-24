@@ -289,31 +289,6 @@ internal static class PlayUrlOptimizer
         return null;
     }
 
-    private static readonly ConcurrentDictionary<string, bool> HostIpv6Cache = new();
-
-    private static async Task<bool> HasIpv6RecordAsync(string host)
-    {
-        if (HostIpv6Cache.TryGetValue(host, out var known))
-        {
-            return known;
-        }
-
-        var result = false;
-        try
-        {
-            var addresses = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
-            result = addresses.Any(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6);
-        }
-        catch (Exception)
-        {
-            // 解析失败不作为「有 IPv6」的结论，交给后面的探活去判.
-            result = false;
-        }
-
-        HostIpv6Cache[host] = result;
-        return result;
-    }
-
     private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer, bool useCache = true)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -326,19 +301,6 @@ internal static class PlayUrlOptimizer
         // 合成地址随后在代理里 403（mcdn 签名换 upos 主机就是这个下场）.
         if (useCache && HostProbeCache.TryGetValue(uri.Host, out var cached) && !cached)
         {
-            return false;
-        }
-
-        // 本机 IPv6 出口不通（见 IpV4Connector / App.xaml.cs 的 DisableIPv6）：.NET 探测强制走 IPv4 会
-        // 判成「可用」，但 mpv/libcurl 会先试 AAAA，直接 SSL connect error（curl 35）且不回退 IPv4，
-        // 结果播放地址「验活通过、播放失败」。所以有 AAAA 记录的主机在这里直接判死，让上层换到纯 IPv4 镜像.
-        if (await HasIpv6RecordAsync(uri.Host).ConfigureAwait(false))
-        {
-            if (useCache)
-            {
-                HostProbeCache[uri.Host] = false;
-            }
-
             return false;
         }
 

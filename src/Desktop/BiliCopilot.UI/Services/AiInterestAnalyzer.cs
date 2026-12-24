@@ -52,7 +52,6 @@ internal static class AiInterestAnalyzer
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
-        ConnectCallback = IpV4Connector.ConnectAsync,
     })
     {
         Timeout = TimeSpan.FromSeconds(60),
@@ -513,6 +512,7 @@ internal static class AiInterestAnalyzer
 /// <param name="CoverUrl">封面地址.</param>
 /// <param name="Id">视频 bvid（用来抓字幕，可空）.</param>
 public sealed record InterestSample(string Title, string Author, string Description, string CoverUrl, string? Id = null);
+
 
 
 

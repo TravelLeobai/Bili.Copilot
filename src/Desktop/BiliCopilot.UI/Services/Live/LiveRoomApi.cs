@@ -427,7 +427,7 @@ public static class LiveRoomApi
 
     private static HttpClient CreateClient()
     {
-        var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, ConnectCallback = IpV4Connector.ConnectAsync };
+        var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
 }
@@ -536,3 +536,4 @@ public sealed class LiveGiftBagItem
     /// </summary>
     public string NumberText => Number.ToString();
 }
+

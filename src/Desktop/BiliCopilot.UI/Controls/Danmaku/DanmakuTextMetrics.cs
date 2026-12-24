@@ -107,8 +107,15 @@ internal static class DanmakuTextMeasurer
     /// <c>count &lt;= 1</c> 时严格返回 <c>1.0</c>.
     /// </summary>
     public static float ResolveMergeFontScale(uint count)
+        => ResolveMergeFontScale((float)count);
+
+    /// <summary>
+    /// 合并弹幕的连续字号系数：按实时重复计数 <c>log2(count)</c> 连续增长，
+    /// 封顶 <c>1.24</c>；计数动画期间传入小数计数即可得到连续字号.
+    /// </summary>
+    public static float ResolveMergeFontScale(float count)
     {
-        if (count <= 1)
+        if (count <= 1f)
         {
             return 1f;
         }
@@ -118,31 +125,59 @@ internal static class DanmakuTextMeasurer
 
     /// <summary>
     /// pakku 合并弹幕的字重：以当前实际字重（含用户 wght 轴）为基准，
-    /// 随重复计数继续加粗；2-3 +150 / 4-7 +250 / 8-15 +350 / 16+ +450，上限 999.
+    /// 随重复计数连续加粗；2 条约 +150，之后按 log2 增长，封顶 +450 / 999.
     /// 不再被用户静态 wght 覆盖回固定值.
     /// </summary>
     public static Windows.UI.Text.FontWeight ResolveMergeFontWeight(bool bold, uint count)
-        => ResolveMergeFontWeight(bold ? 700 : 400, count);
+        => ResolveMergeFontWeight(bold ? 700 : 400, (float)count);
 
     /// <summary>
-    /// 基于指定基准字重（如用户设置的 wght 轴值）按重复计数加粗.
+    /// 基于指定基准字重（如用户设置的 wght 轴值）按重复计数加粗（离散计数入口）.
     /// </summary>
     public static Windows.UI.Text.FontWeight ResolveMergeFontWeight(int baseWeight, uint count)
+        => ResolveMergeFontWeight(baseWeight, (float)count);
+
+    /// <summary>
+    /// 基于基准字重的连续合并字重：计数可变小数，wght 轴可逐帧插值.
+    /// </summary>
+    public static Windows.UI.Text.FontWeight ResolveMergeFontWeight(int baseWeight, float count)
+        => new() { Weight = (ushort)Math.Clamp(MathF.Round(ResolveMergeWeight(baseWeight, count)), 1f, 999f) };
+
+    /// <summary>
+    /// 连续的合并字重数值（保留小数，供可变字体 wght 轴使用）.
+    /// </summary>
+    public static float ResolveMergeWeight(int baseWeight, float count)
     {
-        var baseClamped = Math.Clamp(baseWeight, 1, 999);
-        if (count <= 1)
+        var baseClamped = Math.Clamp((float)baseWeight, 1f, 999f);
+        if (count <= 1f)
         {
-            return new Windows.UI.Text.FontWeight { Weight = (ushort)baseClamped };
+            return baseClamped;
         }
 
-        var boost = count switch
+        // log2 曲线：count 2 → +150，4 → +300，8 → +450，之后封顶 450.
+        var boost = Math.Min(450f, 150f * MathF.Log2(count));
+        return Math.Clamp(baseClamped + boost, 1f, 999f);
+    }
+
+    /// <summary>
+    /// 静态/单一字重字体的后备加粗：字体没有 wght 轴、而且只有一个已装字重时，
+    /// 用「同色轮廓描边」按目标字重差轻微外扩字形；多字重静态字体则走已装字重档位，不需要这一层.
+    /// </summary>
+    public static float ResolveSyntheticBold(string? family, int baseWeight, float desiredWeight)
+    {
+        if (desiredWeight <= baseWeight
+            || BiliCopilot.UI.Toolkits.DirectWriteOpsz.HasWeightAxis(family))
         {
-            <= 3 => 150,
-            <= 7 => 250,
-            <= 15 => 350,
-            _ => 450,
-        };
-        return new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp(baseClamped + boost, 1, 999) };
+            return 0f;
+        }
+
+        var available = BiliCopilot.UI.Toolkits.DirectWriteOpsz.GetAvailableWeights(family);
+        if (available.Length > 1)
+        {
+            return 0f;
+        }
+
+        return Math.Clamp((desiredWeight - baseWeight) * 0.003f, 0f, 1.2f);
     }
 
     /// <summary>
@@ -179,7 +214,8 @@ internal static class DanmakuTextMeasurer
         float fontSize,
         Windows.UI.Text.FontWeight fontWeight,
         double variationWeight = 0d,
-        double variationWidth = 0d)
+        double variationWidth = 0d,
+        float axisWeight = 0f)
     {
         var format = new CanvasTextFormat
         {
@@ -194,11 +230,11 @@ internal static class DanmakuTextMeasurer
         };
 
         // 优先用 IDWriteTextFormat3::SetFontAxisValues 写 wght + opsz 轴（可变字体直接按轴调字重与光学尺寸）.
-        // 合并弹幕的 fontWeight 已经按重复数加粗；用户自定义 wght 只能抬高基准，不能把它压回固定值.
-        var effectiveWeight = (int)fontWeight.Weight;
+        // axisWeight 是连续的合并字重（可带小数）；static/单字重字体没有 wght 轴，则退回 fontWeight 选静态面.
+        var effectiveWeight = axisWeight > 0f ? axisWeight : (float)fontWeight.Weight;
         if (variationWeight > 0d && double.IsFinite(variationWeight))
         {
-            effectiveWeight = Math.Max(effectiveWeight, (int)Math.Round(variationWeight));
+            effectiveWeight = Math.Max(effectiveWeight, (float)variationWeight);
         }
         var widthValue = variationWidth > 0d && double.IsFinite(variationWidth)
             ? (float)variationWidth
@@ -229,7 +265,8 @@ internal static class DanmakuTextMeasurer
         float fontSize,
         Windows.UI.Text.FontWeight fontWeight,
         double variationWeight = 0d,
-        double variationWidth = 0d)
+        double variationWidth = 0d,
+        float axisWeight = 0f)
     {
         var format = new CanvasTextFormat
         {
@@ -242,10 +279,10 @@ internal static class DanmakuTextMeasurer
             Options = CanvasDrawTextOptions.NoPixelSnap,
         };
 
-        var effectiveWeight = (int)fontWeight.Weight;
+        var effectiveWeight = axisWeight > 0f ? axisWeight : (float)fontWeight.Weight;
         if (variationWeight > 0d && double.IsFinite(variationWeight))
         {
-            effectiveWeight = Math.Max(effectiveWeight, (int)Math.Round(variationWeight));
+            effectiveWeight = Math.Max(effectiveWeight, (float)variationWeight);
         }
 
         var widthValue = variationWidth > 0d && double.IsFinite(variationWidth)

@@ -46,7 +46,6 @@ internal static class CdnPoolService
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
-        ConnectCallback = IpV4Connector.ConnectAsync,
     })
     {
         Timeout = TimeSpan.FromSeconds(20),

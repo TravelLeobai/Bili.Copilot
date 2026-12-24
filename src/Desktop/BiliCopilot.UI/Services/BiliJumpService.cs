@@ -27,7 +27,7 @@ internal static class BiliJumpService
     private const string Sql = "SELECT data FROM bilijump WHERE cid = ? LIMIT 1;";
 
     private static readonly HttpClient Client = new(
-        new SocketsHttpHandler { ConnectCallback = IpV4Connector.ConnectAsync })
+        new SocketsHttpHandler())
     {
         Timeout = TimeSpan.FromSeconds(8),
     };
@@ -259,5 +259,6 @@ internal static class BiliJumpService
         }
     }
 }
+
 
 

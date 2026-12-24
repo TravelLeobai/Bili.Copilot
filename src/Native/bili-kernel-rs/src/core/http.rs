@@ -37,8 +37,7 @@ fn shared_client() -> Client {
     SHARED_CLIENT
         .get_or_init(|| {
             Client::builder()
-                .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
-            .user_agent(USER_AGENT)
+                .user_agent(USER_AGENT)
                 .connect_timeout(CONNECT_TIMEOUT)
                 .timeout(REQUEST_TIMEOUT)
                 .pool_idle_timeout(Duration::from_secs(90))

@@ -33,6 +33,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     private string? _stagedAudioUrl;
     private string _lastUnlockSummary = "未尝试";
     private string _lastUnlockDiagnostic = string.Empty;
+    private string _lastUnlockServer = string.Empty;
     private VideoPart _part;
     private TaskCompletionSource<bool>? _initTask;
     private CancellationTokenSource? _initCts;
@@ -89,6 +90,15 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     {
         get => _lastUnlockSummary;
         private set => _lastUnlockSummary = value;
+    }
+
+    /// <summary>
+    /// 本次画质解锁实际使用的服务器（主服务器或备用服务器），给属性面板显示.
+    /// </summary>
+    internal string LastUnlockServer
+    {
+        get => _lastUnlockServer;
+        private set => _lastUnlockServer = value;
     }
 
     /// <summary>
@@ -551,6 +561,11 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             $"{video?.MimeType}; codecs=\"{video?.Codecs}\", {audio?.MimeType}; codecs=\"{audio?.Codecs}\""));
         items.Add(new("播放内核", "mpv"));
         items.Add(new("高画质解锁", LastUnlockSummary));
+        items.Add(new(
+            "解锁服务器",
+            string.IsNullOrEmpty(LastUnlockServer)
+                ? $"未使用（当前配置：{QualityUnlockService.Server}）"
+                : LastUnlockServer));
         if (!string.IsNullOrEmpty(LastUnlockDiagnostic))
         {
             items.Add(new("解锁失败原因", LastUnlockDiagnostic));
@@ -633,6 +648,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
         // 启用了画质解锁且未走「只取普通源」重试时，先试可选的第三方解锁（默认因凭证隔离直接本地失败）.
         LastUnlockSummary = QualityUnlockService.IsEnabled ? "未尝试" : "否（设置里没开画质解锁）";
+        LastUnlockServer = string.Empty;
         _unlockedQuality = 0;
         _unlockedWidth = 0;
         _unlockedHeight = 0;
@@ -688,6 +704,11 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     {
                         break;
                     }
+                }
+
+                if (!string.IsNullOrEmpty(unlocked.Server))
+                {
+                    LastUnlockServer = unlocked.Server;
                 }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
@@ -820,6 +841,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                         _unlockedBandwidth = unlocked.Bandwidth;
                         _unlockedCodecs = unlocked.Codecs;
                         LastUnlockDiagnostic = string.Empty;
+                        LastUnlockServer = unlocked.Server ?? QualityUnlockService.Server;
                         return (unlockedVideo, unlockedAudio);
                     }
                 }

@@ -23,7 +23,7 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
     private const int OperationAuthReply = 8;
     private const int MaxNestDepth = 8;
 
-    private readonly HttpClient _httpClient = new(new SocketsHttpHandler { ConnectCallback = IpV4Connector.ConnectAsync }) { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _httpClient = new(new SocketsHttpHandler()) { Timeout = TimeSpan.FromSeconds(15) };
     private int _loggedPackets;
     private ClientWebSocket? _socket;
     private CancellationTokenSource? _cts;
@@ -552,3 +552,4 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
         data[offset + 1] = (byte)value;
     }
 }
+

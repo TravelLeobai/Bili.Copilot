@@ -1644,11 +1644,19 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 var baseWeight = staticWeight > 0
                     ? (int)Math.Round(Math.Clamp((double)staticWeight, 1d, 999d))
                     : (bold ? 700 : 400);
+                var desiredWeight = mergeCount > 1
+                    ? DanmakuTextMeasurer.ResolveMergeWeight(baseWeight, mergeCount)
+                    : baseWeight;
+                var hasWeightAxis = BiliCopilot.UI.Toolkits.DirectWriteOpsz.HasWeightAxis(style.FontFamily);
                 var fontWeight = mergeCount > 1
                     ? DanmakuTextMeasurer.ResolveAvailableFontWeight(
                         style.FontFamily,
-                        DanmakuTextMeasurer.ResolveMergeFontWeight(baseWeight, mergeCount))
+                        new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Clamp((int)Math.Round(desiredWeight), 1, 999) })
                     : new Windows.UI.Text.FontWeight { Weight = (ushort)baseWeight };
+                var axisWeight = hasWeightAxis ? desiredWeight : 0f;
+                var syntheticBold = mergeCount > 1
+                    ? DanmakuTextMeasurer.ResolveSyntheticBold(style.FontFamily, baseWeight, desiredWeight)
+                    : 0f;
                 var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
                 var key = (fontSize, fontWeight.Weight);
                 if (!formats.TryGetValue(key, out var format))
@@ -1658,11 +1666,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                         fontSize,
                         fontWeight,
                         ViewModel.DanmakuVariationWeight,
-                        ViewModel.DanmakuVariationWidth);
+                        ViewModel.DanmakuVariationWidth,
+                        axisWeight);
                     formats[key] = format;
                 }
 
-                // 角标单独用 micro/small 光学面（及 opsz 8）排版；正文与角标各建一份布局再合并测量.
+                // 角标跟正文共用弹幕字体族/字号/字重/opsz；正文与角标各建一份布局再合并测量.
                 var showBadge = ViewModel.DanmakuMergeBadge && mergeCount > 1;
                 using var layout = new CanvasTextLayout(device, showBadge ? item.Text : text, format, 0f, 0f);
                 layout.WordWrapping = CanvasWordWrapping.NoWrap;
@@ -1676,7 +1685,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                             fontSize,
                             fontWeight,
                             ViewModel.DanmakuVariationWeight,
-                            ViewModel.DanmakuVariationWidth);
+                            ViewModel.DanmakuVariationWidth,
+                            axisWeight);
                         badgeFormats[key] = badgeFormat;
                     }
 
@@ -1689,8 +1699,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     metrics = DanmakuTextMeasurer.Measure(layout, outline);
                 }
 
-                widths[i] = metrics.Width;
-                heights[i] = metrics.Height;
+                widths[i] = metrics.Width + (syntheticBold * 2f);
+                heights[i] = metrics.Height + (syntheticBold * 2f);
             }
 
             // 测量成功后才记录样式与可变轴/静态字重：测量抛异常（设备失效等）时不写，下一次仍会触发重测.

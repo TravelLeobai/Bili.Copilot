@@ -36,9 +36,6 @@ public partial class App : Application
     /// </summary>
     public App()
     {
-        // 本机 IPv6 出口不通，.NET 默认优先 AAAA 会一直挂到超时；关掉 IPv6 优先，走 IPv4.
-        AppContext.SetSwitch("System.Net.DisableIPv6", true);
-
         // 崩溃取证：未处理异常先落盘再让进程死，否则只能去事件查看器里看到一行 combase 码.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogFatal("AppDomain.UnhandledException", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) =>

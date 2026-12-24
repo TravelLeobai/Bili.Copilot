@@ -146,34 +146,6 @@ internal static class GlobalDependencies
 
         Kernel = builder.Build();
 
-        // BiliKernel 自带的 BiliHttpClient 用的是默认 SocketsHttpHandler（没有 IpV4Connector）。
-        // 本机 IPv6 出口不通，.NET 会先试 AAAA 一直挂到 30s 超时，直播 / 动态 / 消息这些走 Kernel
-        // 的接口都会失败；这里把它的私有 HttpClient 换成强制 IPv4 的（字段是 readonly，只能反射换）.
-        try
-        {
-            var biliHttp = Kernel.Get<Richasy.BiliKernel.Http.BiliHttpClient>();
-            var clientField = typeof(Richasy.BiliKernel.Http.BiliHttpClient).GetField(
-                "_client",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            if (clientField is not null)
-            {
-                clientField.SetValue(
-                    biliHttp,
-                    new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler
-                    {
-                        ConnectCallback = BiliCopilot.UI.Services.Live.IpV4Connector.ConnectAsync,
-                        AutomaticDecompression = System.Net.DecompressionMethods.All,
-                    })
-                    {
-                        Timeout = TimeSpan.FromSeconds(30),
-                    });
-            }
-        }
-        catch (Exception ex)
-        {
-            Kernel.Get<ILogger<App>>().LogWarning(ex, "替换 BiliKernel HttpClient 失败，播放之外的接口可能仍走 IPv6");
-        }
-
         // 到这里 Kernel 才有值，才能安全读设置。补应用用户在设置页保存的「应用日志级别」。
         // 读失败一律退回默认 Information —— 设置项读不出来绝不能阻断启动。
         try

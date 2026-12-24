@@ -22,7 +22,7 @@ internal static class BiliWbiSigner
         36, 20, 34, 44, 52,
     ];
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler { ConnectCallback = IpV4Connector.ConnectAsync }) { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Client = new(new SocketsHttpHandler()) { Timeout = TimeSpan.FromSeconds(10) };
     private static string _mixinKey = string.Empty;
     private static DateTimeOffset _mixinKeyExpire = DateTimeOffset.MinValue;
 

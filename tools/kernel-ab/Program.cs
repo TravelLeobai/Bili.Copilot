@@ -25,12 +25,6 @@ if (clientField is not null)
     var handler = new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
-        ConnectCallback = async (ctx, ct) =>
-        {
-            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            await socket.ConnectAsync(ctx.DnsEndPoint, ct).ConfigureAwait(false);
-            return new NetworkStream(socket, ownsSocket: true);
-        },
     };
     clientField.SetValue(http, new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) });
 }
