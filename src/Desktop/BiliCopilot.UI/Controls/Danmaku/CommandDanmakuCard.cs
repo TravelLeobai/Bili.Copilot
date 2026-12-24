@@ -397,7 +397,8 @@ public sealed partial class CommandDanmakuCard : Grid
     private void BuildGradeGuide(StackPanel panel, CommandDanmakuItem item)
     {
         var grade = item.Grade;
-        var target = Math.Clamp(grade?.AverageScore ?? 0d, 0d, 10d);
+        // B 站评分接口按 10 分制返回，这里统一换算成 5 分制展示与分段.
+        var target = Math.Clamp((grade?.AverageScore ?? 0d) / 2d, 0d, 5d);
         var count = grade?.Count ?? 0;
 
         panel.Children.Add(new TextBlock
@@ -509,7 +510,7 @@ public sealed partial class CommandDanmakuCard : Grid
                 + (mediumShare > 0.001d ? 1 : 0)
                 + (lowShare > 0.001d ? 1 : 0);
             var usable = Math.Max(0d, barWidth - (Math.Max(0, visibleSegments - 1) * 4d));
-            var scale = Math.Clamp(value / 10d, 0d, 1d);
+            var scale = Math.Clamp(value / 5d, 0d, 1d);
             greenBar.Width = usable * highShare * scale;
             yellowBar.Width = usable * mediumShare * scale;
             redBar.Width = usable * lowShare * scale;
@@ -534,7 +535,7 @@ public sealed partial class CommandDanmakuCard : Grid
 
         void Apply(double value)
         {
-            var clamped = Math.Clamp(value, 0d, 10d);
+            var clamped = Math.Clamp(value, 0d, 5d);
             lastValue = clamped;
             scoreText.Text = clamped.ToString("0.0", CultureInfo.InvariantCulture);
             scoreBrush.Color = GetMetacriticColor(clamped);
@@ -571,7 +572,7 @@ public sealed partial class CommandDanmakuCard : Grid
 
     private static string GetMetacriticVerdict(double score)
     {
-        var scaled = score * 10d;
+        var scaled = score * 20d;
         return scaled >= 81d ? "普遍赞誉"
             : scaled >= 61d ? "普遍好评"
             : scaled >= 40d ? "褒贬不一"
@@ -581,19 +582,19 @@ public sealed partial class CommandDanmakuCard : Grid
 
     private static Color GetMetacriticColor(double score)
     {
-        if (score <= 4d)
+        if (score <= 2d)
         {
             return ScoreRed;
         }
 
-        if (score <= 6.5d)
+        if (score <= 3.5d)
         {
-            return LerpColor(ScoreRed, ScoreYellow, (score - 4d) / 2.5d);
+            return LerpColor(ScoreRed, ScoreYellow, (score - 2d) / 1.5d);
         }
 
-        if (score <= 8.5d)
+        if (score <= 4.5d)
         {
-            return LerpColor(ScoreYellow, ScoreGreen, (score - 6.5d) / 2d);
+            return LerpColor(ScoreYellow, ScoreGreen, (score - 3.5d) / 1d);
         }
 
         return ScoreGreen;
@@ -702,11 +703,18 @@ public sealed partial class CommandDanmakuCard : Grid
                 continue;
             }
 
-            if (score >= 8)
+            // 5 分制直接取 0-5；兼容历史 10 分制纯数字弹幕，大于 5 时折半.
+            var score5 = score > 5 ? score / 2d : score;
+            if (score5 > 5d)
+            {
+                continue;
+            }
+
+            if (score5 >= 4d)
             {
                 high++;
             }
-            else if (score >= 4)
+            else if (score5 >= 2d)
             {
                 medium++;
             }
@@ -721,8 +729,8 @@ public sealed partial class CommandDanmakuCard : Grid
 
     private static (double High, double Medium, double Low) EstimateGradeDistribution(double score)
     {
-        var high = Math.Clamp((score - 4d) / 6d, 0d, 1d);
-        var low = Math.Clamp((6d - score) / 6d, 0d, 1d);
+        var high = Math.Clamp((score - 2d) / 3d, 0d, 1d);
+        var low = Math.Clamp((3d - score) / 3d, 0d, 1d);
         var medium = Math.Clamp(1d - high - low, 0d, 1d);
         var total = high + medium + low;
         return total <= 0d ? (0d, 0d, 1d) : (high / total, medium / total, low / total);
