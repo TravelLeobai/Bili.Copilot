@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Richasy.BiliKernel.Bili.Authorization;
+using Richasy.BiliKernel.Models.Danmaku;
 using XamlPath = Microsoft.UI.Xaml.Shapes.Path;
 using RichasyKernel;
 using Windows.UI;
@@ -456,13 +457,16 @@ public sealed partial class CommandDanmakuCard : Grid
         panel.Children.Add(body);
 
         var distribution = GetGradeDistribution(item, target);
+        var highShare = distribution.High;
+        var mediumShare = distribution.Medium;
+        var lowShare = distribution.Low;
         var greenBar = new Border
         {
             Height = 6,
             CornerRadius = new CornerRadius(3),
             Background = new SolidColorBrush(ScoreGreen),
             Width = 0,
-            Visibility = distribution.High > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+            Visibility = highShare > 0.001d ? Visibility.Visible : Visibility.Collapsed,
         };
         var yellowBar = new Border
         {
@@ -470,7 +474,7 @@ public sealed partial class CommandDanmakuCard : Grid
             CornerRadius = new CornerRadius(3),
             Background = new SolidColorBrush(ScoreYellow),
             Width = 0,
-            Visibility = distribution.Medium > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+            Visibility = mediumShare > 0.001d ? Visibility.Visible : Visibility.Collapsed,
         };
         var redBar = new Border
         {
@@ -478,7 +482,7 @@ public sealed partial class CommandDanmakuCard : Grid
             CornerRadius = new CornerRadius(3),
             Background = new SolidColorBrush(ScoreRed),
             Width = 0,
-            Visibility = distribution.Low > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+            Visibility = lowShare > 0.001d ? Visibility.Visible : Visibility.Collapsed,
         };
         var bar = new StackPanel
         {
@@ -501,14 +505,25 @@ public sealed partial class CommandDanmakuCard : Grid
                 return;
             }
 
-            var visibleSegments = (distribution.High > 0.001d ? 1 : 0)
-                + (distribution.Medium > 0.001d ? 1 : 0)
-                + (distribution.Low > 0.001d ? 1 : 0);
+            var visibleSegments = (highShare > 0.001d ? 1 : 0)
+                + (mediumShare > 0.001d ? 1 : 0)
+                + (lowShare > 0.001d ? 1 : 0);
             var usable = Math.Max(0d, barWidth - (Math.Max(0, visibleSegments - 1) * 4d));
             var scale = Math.Clamp(value / 10d, 0d, 1d);
-            greenBar.Width = usable * distribution.High * scale;
-            yellowBar.Width = usable * distribution.Medium * scale;
-            redBar.Width = usable * distribution.Low * scale;
+            greenBar.Width = usable * highShare * scale;
+            yellowBar.Width = usable * mediumShare * scale;
+            redBar.Width = usable * lowShare * scale;
+        }
+
+        void ApplyDistribution(double high, double medium, double low)
+        {
+            highShare = high;
+            mediumShare = medium;
+            lowShare = low;
+            greenBar.Visibility = highShare > 0.001d ? Visibility.Visible : Visibility.Collapsed;
+            yellowBar.Visibility = mediumShare > 0.001d ? Visibility.Visible : Visibility.Collapsed;
+            redBar.Visibility = lowShare > 0.001d ? Visibility.Visible : Visibility.Collapsed;
+            UpdateBar(lastValue);
         }
 
         bar.SizeChanged += (_, e) =>
@@ -527,6 +542,10 @@ public sealed partial class CommandDanmakuCard : Grid
         }
 
         Apply(0);
+        if (!distribution.HasNumeric)
+        {
+            _ = LoadGradeDistributionAsync(item, ApplyDistribution);
+        }
         if (target <= 0d)
         {
             return;
@@ -580,58 +599,124 @@ public sealed partial class CommandDanmakuCard : Grid
         return ScoreGreen;
     }
 
-    private (double High, double Medium, double Low) GetGradeDistribution(CommandDanmakuItem item, double fallbackScore)
+    private (double High, double Medium, double Low, bool HasNumeric) GetGradeDistribution(CommandDanmakuItem item, double fallbackScore)
+    {
+        var window = GetGradeWindow(item);
+        var danmakus = Danmaku?.GetCachedDanmakus();
+        var counts = danmakus is { Count: > 0 }
+            ? CountNumericDanmaku(danmakus, window.StartMs, window.EndMs)
+            : (High: 0, Medium: 0, Low: 0);
+        var total = counts.High + counts.Medium + counts.Low;
+        if (total > 0)
+        {
+            return ((double)counts.High / total, (double)counts.Medium / total, (double)counts.Low / total, true);
+        }
+
+        var estimated = EstimateGradeDistribution(fallbackScore);
+        return (estimated.High, estimated.Medium, estimated.Low, false);
+    }
+
+    private async Task LoadGradeDistributionAsync(CommandDanmakuItem item, Action<double, double, double> apply)
+    {
+        var aid = VideoConnector?.AvId;
+        var cid = item.Oid;
+        if (string.IsNullOrWhiteSpace(aid) || string.IsNullOrWhiteSpace(cid))
+        {
+            return;
+        }
+
+        var window = GetGradeWindow(item);
+        var high = 0;
+        var medium = 0;
+        var low = 0;
+        try
+        {
+            for (var segment = window.FirstSegment; segment <= window.LastSegment; segment++)
+            {
+                var danmakus = await DanmakuSegmentNativeLoader.TryGetAsync(
+                    aid,
+                    cid,
+                    segment,
+                    GetCookie(),
+                    CancellationToken.None);
+                if (danmakus is null)
+                {
+                    continue;
+                }
+
+                var counts = CountNumericDanmaku(danmakus, window.StartMs, window.EndMs);
+                high += counts.High;
+                medium += counts.Medium;
+                low += counts.Low;
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "评分弹幕：抓取同时间段弹幕统计分段失败");
+            return;
+        }
+
+        var total = high + medium + low;
+        if (total <= 0 || !IsLoaded)
+        {
+            return;
+        }
+
+        apply((double)high / total, (double)medium / total, (double)low / total);
+    }
+
+    private static (double StartMs, double EndMs, int FirstSegment, int LastSegment) GetGradeWindow(CommandDanmakuItem item)
     {
         var startMs = item.ProgressMs;
         var durationMs = item.Grade?.DurationMs is > 0 ? item.Grade.DurationMs.Value : 5000;
         // 评分弹幕出现前后各留 3 秒：纯数字评分弹幕常在评分提示出现前后几百毫秒内发出.
         var windowStartMs = Math.Max(0, startMs - 3000);
         var windowEndMs = startMs + Math.Max(1000, durationMs) + 3000;
+        var firstSegment = ((int)(windowStartMs / 360000d)) + 1;
+        var lastSegment = ((int)(windowEndMs / 360000d)) + 1;
+        return (windowStartMs, windowEndMs, firstSegment, Math.Max(firstSegment, lastSegment));
+    }
+
+    private static (int High, int Medium, int Low) CountNumericDanmaku(
+        IEnumerable<DanmakuInformation> danmakus,
+        double startMs,
+        double endMs)
+    {
         var high = 0;
         var medium = 0;
         var low = 0;
-        var danmakus = Danmaku?.GetCachedDanmakus();
-        if (danmakus is { Count: > 0 })
+        foreach (var danmaku in danmakus)
         {
-            foreach (var danmaku in danmakus)
+            var timeMs = danmaku.StartPosition * 1000d;
+            if (timeMs < startMs || timeMs > endMs)
             {
-                var timeMs = danmaku.StartPosition * 1000d;
-                if (timeMs < windowStartMs || timeMs > windowEndMs)
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                var text = danmaku.Content?.Trim();
-                if (string.IsNullOrEmpty(text)
-                    || !int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var score)
-                    || score < 0
-                    || score > 10)
-                {
-                    continue;
-                }
+            var text = danmaku.Content?.Trim();
+            if (string.IsNullOrEmpty(text)
+                || !int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var score)
+                || score < 0
+                || score > 10)
+            {
+                continue;
+            }
 
-                if (score >= 8)
-                {
-                    high++;
-                }
-                else if (score >= 4)
-                {
-                    medium++;
-                }
-                else
-                {
-                    low++;
-                }
+            if (score >= 8)
+            {
+                high++;
+            }
+            else if (score >= 4)
+            {
+                medium++;
+            }
+            else
+            {
+                low++;
             }
         }
 
-        var total = high + medium + low;
-        if (total > 0)
-        {
-            return ((double)high / total, (double)medium / total, (double)low / total);
-        }
-
-        return EstimateGradeDistribution(fallbackScore);
+        return (high, medium, low);
     }
 
     private static (double High, double Medium, double Low) EstimateGradeDistribution(double score)
