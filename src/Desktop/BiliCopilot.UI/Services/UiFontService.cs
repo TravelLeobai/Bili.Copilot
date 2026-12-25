@@ -92,6 +92,45 @@ internal static class UiFontService
         return string.Join(", ", fallbacks);
     }
 
+    /// <summary>
+    /// 来源名称等小字用的光学字族：默认拉丁字族选 Segoe UI Variable Small（opsz 8，接近 micro/small）；
+    /// 其它带 opsz 轴的可变字体用基族；静态/无 opsz 轴字体回退到当前界面字体链，避免落到缺省字体.
+    /// </summary>
+    public static string ResolveSmallFamilyString()
+    {
+        var latin = Normalize(
+            SettingsToolkit.ReadLocalSetting(SettingNames.UiLatinFontFamily, DefaultLatinFamily),
+            DefaultLatinFamily);
+        var chinese = Normalize(
+            SettingsToolkit.ReadLocalSetting(SettingNames.UiChineseFontFamily, DefaultChineseFamily),
+            DefaultChineseFamily);
+        var baseLatin = OpticalSizeFont.ResolveBaseFamily(latin);
+        var baseChinese = OpticalSizeFont.ResolveBaseFamily(chinese);
+
+        if (!string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase)
+            && !DirectWriteOpsz.GetOpticalAxisRange(baseLatin).HasValue)
+        {
+            return BuildFamilyString(latin, chinese);
+        }
+
+        var smallLatin = string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase)
+            ? OpticalSizeFont.SmallFamily
+            : baseLatin;
+        var fallbacks = new List<string> { smallLatin };
+        if (string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase))
+        {
+            fallbacks.Add(OpticalSizeFont.DefaultLatinFamily);
+            fallbacks.Add("Segoe UI");
+        }
+
+        if (!fallbacks.Contains(baseChinese, StringComparer.OrdinalIgnoreCase))
+        {
+            fallbacks.Add(baseChinese);
+        }
+
+        return string.Join(", ", fallbacks);
+    }
+
     public static void Apply(string familyString)
     {
         try

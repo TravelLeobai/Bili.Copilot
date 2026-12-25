@@ -38,10 +38,30 @@ internal sealed class QualityUnlockQuotaCard : Component
                 dispatcher.TryEnqueue(() => setVersion(++_version));
             }
 
+            void OnFontChanged(object? sender, EventArgs e)
+            {
+                if (dispatcher is null)
+                {
+                    setVersion(++_version);
+                    return;
+                }
+
+                dispatcher.TryEnqueue(() => setVersion(++_version));
+            }
+
             QualityUnlockService.QuotaChanged += OnQuotaChanged;
+            UiFontService.FontChanged += OnFontChanged;
             _ = QualityUnlockService.RefreshQuotaAsync();
-            return () => QualityUnlockService.QuotaChanged -= OnQuotaChanged;
+            return () =>
+            {
+                QualityUnlockService.QuotaChanged -= OnQuotaChanged;
+                UiFontService.FontChanged -= OnFontChanged;
+            };
         }, []);
+
+        var bodyFamily = UiFontService.CurrentFamilyString;
+        var sourceFamily = UiFontService.ResolveSmallFamilyString();
+        var displayFamily = UiFontService.ResolveDisplayFamilyString();
 
         return Grid(
                 columns: [GridSize.Auto, GridSize.Star()],
@@ -55,7 +75,7 @@ internal sealed class QualityUnlockQuotaCard : Component
                 Grid(
                         columns: [GridSize.Star(), GridSize.Auto],
                         rows: [GridSize.Auto],
-                        TextBlock("画质解锁额度").FontSize(14).SemiBold().Grid(row: 0, column: 0),
+                        TextBlock("画质解锁额度").FontSize(14).SemiBold().FontFamily(bodyFamily).Grid(row: 0, column: 0),
                         BuildRefreshButton().Grid(row: 0, column: 1))
                     .Grid(row: 0, column: 1)
                     .VAlign(VerticalAlignment.Center),
@@ -69,7 +89,10 @@ internal sealed class QualityUnlockQuotaCard : Component
                                 QualityUnlockService.QuotaUnlimited,
                                 QualityUnlockService.QuotaUpdatedAt,
                                 available: true,
-                                QualityUnlockService.QuotaCoinResetAvailable)
+                                QualityUnlockService.QuotaCoinResetAvailable,
+                                sourceFamily,
+                                displayFamily,
+                                bodyFamily)
                             .Margin(0, 0, 16, 0)
                             .Grid(row: 0, column: 0),
                         BuildSourceColumn(
@@ -79,7 +102,10 @@ internal sealed class QualityUnlockQuotaCard : Component
                                 QualityUnlockService.BackupQuotaUnlimited,
                                 QualityUnlockService.BackupQuotaUpdatedAt,
                                 QualityUnlockService.BackupQuotaAvailable,
-                                coinResetAvailable: false)
+                                coinResetAvailable: false,
+                                sourceFamily,
+                                displayFamily,
+                                bodyFamily)
                             .Grid(row: 0, column: 1))
                     .Grid(row: 1, column: 1)
                     .Margin(0, 8, 0, 0))
@@ -96,15 +122,18 @@ internal sealed class QualityUnlockQuotaCard : Component
         bool unlimited,
         DateTimeOffset updated,
         bool available,
-        bool coinResetAvailable)
+        bool coinResetAvailable,
+        string sourceFamily,
+        string displayFamily,
+        string bodyFamily)
     {
         if (!available)
         {
             return VStack(
                 4,
-                TextBlock(source).FontSize(13).SemiBold().Opacity(0.72),
-                TextBlock("尚未查询").FontSize(20).SemiBold().Opacity(0.7),
-                TextBlock("点击右上角刷新获取该来源额度").FontSize(12).Opacity(0.55));
+                TextBlock(source).FontSize(13).SemiBold().Opacity(0.72).FontFamily(sourceFamily),
+                TextBlock("尚未查询").FontSize(20).SemiBold().Opacity(0.7).FontFamily(displayFamily),
+                TextBlock("点击右上角刷新获取该来源额度").FontSize(12).Opacity(0.55).FontFamily(bodyFamily));
         }
 
         var safeTotal = Math.Max(1, total);
@@ -120,17 +149,18 @@ internal sealed class QualityUnlockQuotaCard : Component
 
         return VStack(
             4,
-            TextBlock(source).FontSize(13).SemiBold().Opacity(0.72),
-            TextBlock(title).FontSize(20).SemiBold(),
+            TextBlock(source).FontSize(13).SemiBold().Opacity(0.72).FontFamily(sourceFamily),
+            TextBlock(title).FontSize(20).SemiBold().FontFamily(displayFamily),
             BuildBar(percent, !unlimited),
             Grid(
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Auto],
-                TextBlock(usedText).FontSize(12).Opacity(0.72).Grid(row: 0, column: 0),
-                TextBlock(remainText).FontSize(12).Opacity(0.72).Grid(row: 0, column: 1)),
+                TextBlock(usedText).FontSize(12).Opacity(0.72).FontFamily(bodyFamily).Grid(row: 0, column: 0),
+                TextBlock(remainText).FontSize(12).Opacity(0.72).FontFamily(bodyFamily).Grid(row: 0, column: 1)),
             TextBlock(updatedText + (coinResetAvailable && !unlimited ? " · 用完后投币可重置" : string.Empty))
                 .FontSize(11)
-                .Opacity(0.52));
+                .Opacity(0.52)
+                .FontFamily(bodyFamily));
     }
 
     private static Element BuildBar(double percent, bool visible)
