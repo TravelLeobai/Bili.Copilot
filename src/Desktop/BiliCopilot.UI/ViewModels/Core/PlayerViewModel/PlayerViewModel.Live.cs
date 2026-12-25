@@ -208,6 +208,9 @@ public sealed partial class PlayerViewModel
         Toolkits.SettingsToolkit.WriteLocalSetting(
             Models.Constants.SettingNames.LiveDanmakuLevelFilter,
             value);
+        Toolkits.SettingsToolkit.WriteLocalSetting(
+            Models.Constants.SettingNames.BlockLowLevelUsers,
+            value);
         OnPropertyChanged(nameof(IsLiveDanmakuFilterActive));
     }
 

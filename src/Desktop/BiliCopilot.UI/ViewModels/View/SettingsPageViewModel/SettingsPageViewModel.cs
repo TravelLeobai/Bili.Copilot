@@ -66,7 +66,8 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         DanmakuJumpPromptDurationSeconds = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuJumpPromptDurationSeconds, 12d), 3d, 30d);
         // 这行之前漏了：值只在 OnBlockLowLevelUsersChanged 里写回，启动时从不读，
         // 于是每次重启都回落到 false —— 用户看到的就是「开关留不住」.
-        BlockLowLevelUsers = SettingsToolkit.ReadLocalSetting(SettingNames.BlockLowLevelUsers, false);
+        BlockLowLevelUsers = SettingsToolkit.ReadLocalSetting(SettingNames.BlockLowLevelUsers, false)
+            || SettingsToolkit.ReadLocalSetting(SettingNames.LiveDanmakuLevelFilter, false);
         HideWhenCloseWindow = SettingsToolkit.ReadLocalSetting(SettingNames.HideWhenCloseWindow, false);
         IsNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsNotificationEnabled, true);
         IsVideoMomentNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsVideoMomentNotificationEnabled, true);
@@ -627,7 +628,11 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuJumpPromptDurationSeconds, Math.Clamp(double.IsNaN(value) ? 12d : value, 3d, 30d));
 
     partial void OnBlockLowLevelUsersChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.BlockLowLevelUsers, value);
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.BlockLowLevelUsers, value);
+        SettingsToolkit.WriteLocalSetting(SettingNames.LiveDanmakuLevelFilter, value);
+        LiveDanmakuLevelFilter = value;
+    }
 
     partial void OnStepBackwardSecondChanged(double value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.StepBackwardSecond, value);
@@ -1807,7 +1812,11 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuMaxVisibleDensity, Math.Clamp(value, 0d, 200d));
 
     partial void OnLiveDanmakuLevelFilterChanged(bool value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.LiveDanmakuLevelFilter, value);
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.LiveDanmakuLevelFilter, value);
+        SettingsToolkit.WriteLocalSetting(SettingNames.BlockLowLevelUsers, value);
+        BlockLowLevelUsers = value;
+    }
 
     partial void OnLiveDanmakuMedalFilterChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.LiveDanmakuMedalFilter, value);

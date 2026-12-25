@@ -318,8 +318,7 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.Stop, L(StringNames.StopWhenEndOfPlaylist), L(StringNames.StopWhenEndOfPlaylistDescription), vm.EndWithPlaylist, v => vm.EndWithPlaylist = v),
             Toggle(FluentIcons.Common.Symbol.Filter, L(StringNames.NoP2P), L(StringNames.NoP2PDescription), vm.NoP2P, v => vm.NoP2P = v),
             Toggle(FluentIcons.Common.Symbol.Globe, "使用网页播放器", "改用 WebView2 网页播放器播放（参考 BiliLite 的 Shaka/Mpegts 方案）。网页模式不支持着色器、超分辨率与 mpv 字幕", vm.PreferWebEngine, v => vm.PreferWebEngine = v),
-            Toggle(FluentIcons.Common.Symbol.Add, "播放失败自动回落", "mpv 初始化或播放失败时，自动切到网页播放器（Shaka）并从当前进度继续", vm.AutoFallbackToWeb, v => vm.AutoFallbackToWeb = v),
-            Toggle(FluentIcons.Common.Symbol.PresenceBlocked, "屏蔽低等级用户的评论与弹幕", "等级低于 3 的用户发的评论与直播弹幕不再显示。等级未知的内容不受影响；点播弹幕接口不返回发送者等级，暂不受此开关控制", vm.BlockLowLevelUsers, v => vm.BlockLowLevelUsers = v));
+            Toggle(FluentIcons.Common.Symbol.Add, "播放失败自动回落", "mpv 初始化或播放失败时，自动切到网页播放器（Shaka）并从当前进度继续", vm.AutoFallbackToWeb, v => vm.AutoFallbackToWeb = v));
 
     public static Element DecodeRenderPage(SettingsPageViewModel vm)
     {
@@ -553,10 +552,10 @@ internal static class SettingsCards
             BuildDanmakuFilterRuleList(vm),
             Toggle(
                 FluentIcons.Common.Symbol.PresenceBlocked,
-                "直播屏蔽低等级弹幕",
-                "在直播互动栏隐藏等级低于 3 的观众弹幕（等级未知的不受影响）",
-                vm.LiveDanmakuLevelFilter,
-                v => vm.LiveDanmakuLevelFilter = v),
+                "屏蔽低等级用户（等级 < 3）",
+                "统一隐藏等级低于 3 的评论（含置顶）与直播弹幕（互动栏 + 浮层）；等级未知的内容与不含发送者等级的点播弹幕不受影响",
+                vm.BlockLowLevelUsers,
+                v => vm.BlockLowLevelUsers = v),
             Toggle(
                 FluentIcons.Common.Symbol.Ribbon,
                 "直播屏蔽无粉丝牌弹幕",
