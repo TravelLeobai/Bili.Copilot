@@ -178,7 +178,7 @@ internal sealed partial class AppToolkit : SharedAppToolkit
     public static string GetWebDavServer(string server, string path)
         => $"{server.TrimEnd('/')}/{path.TrimStart('/')}";
 
-    [GeneratedRegex(@"(mcdn\.bilivideo\.(cn|com|net)|szbdyd\.com|mountaintoys\.cn|nexusedgeio\.com|ahdohpiechei\.com)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(mcdn\.bilivideo\.(cn|com|net)|szbdyd\.com|nexusedgeio\.com|ahdohpiechei\.com)", RegexOptions.IgnoreCase)]
     private static partial Regex P2PRegex();
 
     public static async Task OpenAndSelectFileInExplorerAsync(string path, bool isDirectory)

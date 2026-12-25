@@ -198,7 +198,9 @@ internal static class PlayUrlOptimizer
         }
 
         return uri.Host.Contains("bilivideo.com", StringComparison.OrdinalIgnoreCase)
-            || uri.Host.Contains("akamaized.net", StringComparison.OrdinalIgnoreCase);
+            || uri.Host.Contains("akamaized.net", StringComparison.OrdinalIgnoreCase)
+            // mountaintoys 是 B 站 PCDN 节点域，用户明确要求允许在播放中使用，不要被 P2P 过滤掉.
+            || uri.Host.EndsWith(".mountaintoys.cn", StringComparison.OrdinalIgnoreCase);
     }
 
     private static List<string> GetCdnHosts()
@@ -382,7 +384,7 @@ internal static class PlayUrlOptimizer
             return false;
         }
 
-        string[] suffixes = ["bilivideo.com", "bilivideo.cn", "bilibili.com", "hdslb.com", "szbdyd.com"];
+        string[] suffixes = ["bilivideo.com", "bilivideo.cn", "bilibili.com", "hdslb.com", "szbdyd.com", "mountaintoys.cn"];
         foreach (var suffix in suffixes)
         {
             if (host.Equals(suffix, StringComparison.OrdinalIgnoreCase)
