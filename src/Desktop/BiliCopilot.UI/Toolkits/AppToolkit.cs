@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using Microsoft.Extensions.Logging;
@@ -178,7 +178,7 @@ internal sealed partial class AppToolkit : SharedAppToolkit
     public static string GetWebDavServer(string server, string path)
         => $"{server.TrimEnd('/')}/{path.TrimStart('/')}";
 
-    [GeneratedRegex(@"(mcdn.bilivideo.(cn|com)|szbdyd.com)")]
+    [GeneratedRegex(@"(mcdn\.bilivideo\.(cn|com|net)|szbdyd\.com|mountaintoys\.cn|nexusedgeio\.com|ahdohpiechei\.com)", RegexOptions.IgnoreCase)]
     private static partial Regex P2PRegex();
 
     public static async Task OpenAndSelectFileInExplorerAsync(string path, bool isDirectory)

@@ -830,12 +830,34 @@ internal static class QualityUnlockService
     });
 
     private static bool IsMediaUrl(string? value, bool backup)
-        => Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttps || (!backup && uri.Scheme == Uri.UriSchemeHttp))
-            && !string.IsNullOrEmpty(uri.Host)
-            && uri.UserInfo.Length == 0
-            && (!backup || uri.IdnHost.EndsWith(".bilivideo.com", StringComparison.OrdinalIgnoreCase)
-                || uri.IdnHost.EndsWith(".bilivideo.cn", StringComparison.OrdinalIgnoreCase));
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && (backup || uri.Scheme != Uri.UriSchemeHttp))
+            || string.IsNullOrEmpty(uri.Host)
+            || uri.UserInfo.Length > 0)
+        {
+            return false;
+        }
+
+        if (!backup)
+        {
+            return true;
+        }
+
+        // bilihelper 的返回和浏览器 playurl 一样，会带 B 站自己的 PCDN/mcdn 节点
+        // （*.mountaintoys.cn / *.szbdyd.com / *.nexusedgeio.com 等），这些地址签名绑在节点上，
+        // 不能换 host，但完全能直接播放；之前只允许 bilivideo.com/cn，把整份有效 dash 判成了
+        // 「code=0 但没有 dash」.
+        var host = uri.IdnHost;
+        return host.EndsWith(".bilivideo.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".bilivideo.cn", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".bilivideo.net", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".szbdyd.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".mountaintoys.cn", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".nexusedgeio.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".ahdohpiechei.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".akamaized.net", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static async Task<QualityUnlockResult> SendToServerAsync(
         string apiPath, string ui, string body, string target, string context, ILogger? logger, string? richUi = null)
@@ -930,14 +952,22 @@ internal static class QualityUnlockService
             var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(text, root);
             if (!IsMediaUrl(video, backup) || (!string.IsNullOrEmpty(audio) && !IsMediaUrl(audio, backup)))
             {
-                logger?.LogWarning("画质解锁返回里没有 dash 地址");
+                logger?.LogWarning(
+                    "画质解锁返回里没有 dash 地址：server={Server} HTTP={Status} body={Body}",
+                    server,
+                    (int)response.StatusCode,
+                    Shorten(text, 1200));
                 return QualityUnlockResult.Failed(
                     "返回数据里没有可用地址",
                     $"{context} · 卡在=解析返回（code=0 但没有 dash）",
                     server);
             }
 
-            logger?.LogInformation("画质解锁成功：qn={Quality}", quality);
+            logger?.LogInformation(
+                "画质解锁成功：qn={Quality} video={VideoHost} audio={AudioHost}",
+                quality,
+                Uri.TryCreate(video, UriKind.Absolute, out var videoUri) ? videoUri.Host : "?",
+                Uri.TryCreate(audio, UriKind.Absolute, out var audioUri) ? audioUri.Host : "?");
             return new QualityUnlockResult
             {
                 Success = true,
@@ -1197,6 +1227,42 @@ internal static class QualityUnlockService
         return (video, audio, quality, width, height, bandwidth, codecs);
     }
 
+    /// <summary>
+    /// 从 dash 的一个流条目里选 URL：baseUrl 可能是 PCDN/mcdn 节点，backupUrl 里往往带
+    /// bilivideo 官方镜像。优先用 bilivideo 备份，避免本机解析不了 PCDN 域名时整条解锁被丢弃.
+    /// </summary>
+    private static string? PickMediaUrl(JsonElement item)
+    {
+        var urls = new List<string>(4);
+        foreach (var name in new[] { "baseUrl", "base_url" })
+        {
+            if (item.TryGetProperty(name, out var node) && node.ValueKind == JsonValueKind.String
+                && node.GetString() is { Length: > 0 } value)
+            {
+                urls.Add(value);
+            }
+        }
+
+        foreach (var name in new[] { "backupUrl", "backup_url" })
+        {
+            if (item.TryGetProperty(name, out var node) && node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var backup in node.EnumerateArray())
+                {
+                    if (backup.ValueKind == JsonValueKind.String && backup.GetString() is { Length: > 0 } value)
+                    {
+                        urls.Add(value);
+                    }
+                }
+            }
+        }
+
+        return urls.FirstOrDefault(static url => Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                && (uri.IdnHost.EndsWith(".bilivideo.com", StringComparison.OrdinalIgnoreCase)
+                    || uri.IdnHost.EndsWith(".bilivideo.cn", StringComparison.OrdinalIgnoreCase)))
+            ?? urls.FirstOrDefault();
+    }
+
     private static (string? Video, string? Audio, int Quality, int Width, int Height, long Bandwidth, string? Codecs) ParseDash(JsonElement root)
     {
         // 服务器直接把 playurl 的 JSON 返回回来，结构同 B 站：data.dash.video[] / data.dash.audio[].
@@ -1236,8 +1302,7 @@ internal static class QualityUnlockService
             foreach (var item in videoArray.EnumerateArray()
                 .OrderByDescending(p => p.TryGetProperty("id", out var vid) ? vid.GetInt32() : 0))
             {
-                var url = item.TryGetProperty("baseUrl", out var u1) ? u1.GetString()
-                    : item.TryGetProperty("base_url", out var u2) ? u2.GetString() : null;
+                var url = PickMediaUrl(item);
                 if (string.IsNullOrEmpty(url))
                 {
                     continue;
@@ -1257,8 +1322,7 @@ internal static class QualityUnlockService
         {
             audio = audioArray.EnumerateArray()
                 .OrderByDescending(p => p.TryGetProperty("bandwidth", out var bw) ? bw.GetInt64() : 0)
-                .Select(p => p.TryGetProperty("baseUrl", out var url) ? url.GetString()
-                    : p.TryGetProperty("base_url", out var url2) ? url2.GetString() : null)
+                .Select(PickMediaUrl)
                 .FirstOrDefault(p => !string.IsNullOrEmpty(p));
         }
 
