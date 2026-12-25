@@ -166,9 +166,9 @@ internal sealed class QualityUnlockQuotaCard : Component
 
     private static Element BuildBar(double percent, bool visible, bool isFull = false)
     {
-        var fillColor = isFull
-            ? Windows.UI.Color.FromArgb(255, 209, 52, 56)
-            : Windows.UI.Color.FromArgb(255, 180, 76, 70);
+        var fillBrush = isFull
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56))
+            : ResolveAccentFillBrush();
         return Grid(
                 columns:
                 [
@@ -177,7 +177,7 @@ internal sealed class QualityUnlockQuotaCard : Component
                 ],
                 rows: [GridSize.Px(16)],
                 Rectangle()
-                    .Fill(new SolidColorBrush(fillColor))
+                    .Fill(fillBrush)
                     .Height(16)
                     .Grid(row: 0, column: 0),
                 Rectangle()
@@ -225,4 +225,21 @@ internal sealed class QualityUnlockQuotaCard : Component
             && value is Brush brush
             ? brush
             : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 180, 76, 70));
+
+    private static Brush ResolveAccentFillBrush()
+    {
+        if (Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var fill)
+            && fill is Brush fillBrush)
+        {
+            return fillBrush;
+        }
+
+        if (Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var text)
+            && text is Brush textBrush)
+        {
+            return textBrush;
+        }
+
+        return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 120, 212));
+    }
 }

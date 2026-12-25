@@ -257,7 +257,12 @@ internal sealed class SearchBackgroundSettingsSection : Component
         }
 
         var dismissIcon = new XamlHostElement(
-            () => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Dismiss, FontSize = 11 },
+            () => new FluentIcons.WinUI.SymbolIcon
+            {
+                Symbol = FluentIcons.Common.Symbol.Dismiss,
+                FontSize = 11,
+                Foreground = ResolveBrush("TextFillColorPrimaryBrush"),
+            },
             _ => { });
         var deleteButton = Button(dismissIcon, () => delete(entry.Id))
             .AutomationName($"删除背景：{entry.Name}")
@@ -270,7 +275,8 @@ internal sealed class SearchBackgroundSettingsSection : Component
             .HorizontalContentAlignment(HorizontalAlignment.Center)
             .VerticalContentAlignment(VerticalAlignment.Center)
             .CornerRadius(13)
-            .Background(new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(0xB0, 0, 0, 0)))
+            .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
+            .WithBorder(ResolveBrush("ControlStrokeColorDefaultBrush"), 1)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Top)
             .Margin(0, 8, 8, 0);
