@@ -12,7 +12,7 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
 {
     public DanmakuRenderViewModel()
     {
-        Renderer = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
+        Renderer = DanmakuRendererType.Win2D;
 
         // 字体列表是异步加载的；ReloadFontsAsync 回填 DanmakuFontFamily 时会触发
         // RefreshVariationAxes。若此时 wght/wdth 还是初始 0，就会被改成字体默认值并写回设置，
@@ -390,7 +390,4 @@ public sealed partial class DanmakuRenderViewModel : ViewModelBase
 
     partial void OnOutlineSizeChanged(double value)
         => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuOutlineSize, value);
-
-    partial void OnRendererChanged(DanmakuRendererType value)
-        => SettingsToolkit.WriteLocalSetting(Models.Constants.SettingNames.DanmakuRenderer, value);
 }

@@ -11,14 +11,6 @@
     mc:Ignorable="d">
 
     <StackPanel Padding="8,4" Spacing="12">
-        <ComboBox
-            x:Name="RendererComboBox"
-            HorizontalAlignment="Stretch"
-            Header="{ext:Locale Name=DanmakuRenderer}"
-            SelectionChanged="OnRendererChanged">
-            <ComboBoxItem Content="DirectX" />
-            <ComboBoxItem Content="Win2D" />
-        </ComboBox>
         <Slider
             x:Name="OpacitySlider"
             Header="{ext:Locale Name=DanmakuOpacity}"

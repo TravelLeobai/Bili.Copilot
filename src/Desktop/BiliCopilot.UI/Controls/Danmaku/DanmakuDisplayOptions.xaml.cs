@@ -37,8 +37,6 @@ public sealed partial class DanmakuDisplayOptions : DanmakuControlBase
     /// <inheritdoc/>
     protected override void OnControlLoaded()
     {
-        var renderer = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
-        RendererComboBox.SelectedIndex = renderer == DanmakuRendererType.DirectX ? 0 : 1;
         DanmakuFontComboBox.SelectedItem = ViewModel?.Fonts.FirstOrDefault(p => p.LocalName == ViewModel.DanmakuFontFamily);
         AttachViewModel(ViewModel);
         // 先铺 Min/Max 再回填 Value：Slider 默认 Max=100，先填 Value 会被夹到 100 并 TwoWay 写回 ViewModel，
@@ -166,21 +164,6 @@ public sealed partial class DanmakuDisplayOptions : DanmakuControlBase
         finally
         {
             _isSyncingStaticWeight = false;
-        }
-    }
-
-    private void OnRendererChanged(object sender, SelectionChangedEventArgs e)
-    {
-        var index = RendererComboBox.SelectedIndex;
-        if (index < 0)
-        {
-            return;
-        }
-
-        var renderer = index == 0 ? DanmakuRendererType.DirectX : DanmakuRendererType.Win2D;
-        if (ViewModel.Renderer != renderer)
-        {
-            ViewModel.Renderer = renderer;
         }
     }
 

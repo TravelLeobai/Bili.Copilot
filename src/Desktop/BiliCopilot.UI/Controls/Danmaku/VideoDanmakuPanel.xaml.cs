@@ -28,7 +28,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 {
     private int _lastProgress;
     private DanmakuFrostMaster? _danmakuMaster;
-    private DanmakuRenderer? _danmakuRenderer;
     private NativeDanmakuEngine? _nativeEngine;
 
     /// <summary>上次成功下发给 Rust 的配置（重复下发去重；引擎换了要重下）.</summary>
@@ -176,18 +175,10 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         _danmakuCanvas = null;
-        var type = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
 
-        // t126：生产路径只剩「Rust 计算 + Win2D 只画」。旧的 DirectX 渲染器（Danmaku.Legacy 的 DanmakuRenderer）
-        // 与 DanmakuFrostMaster 降级为**回退**：只有原生引擎不可用（DLL 缺失 / ABI 不符 /
-        // BILICOPILOT_DISABLE_NATIVE_ACCELERATION=1）时才走，设置里的 DanmakuRenderer 不再能把它换回来.
+        // 生产路径只剩「Rust 计算 + Win2D 只画」；旧的 DirectX 渲染器已移除，仅保留 Win2D DanmakuFrostMaster 作为原生不可用时的回退.
         if (NativeDanmakuEngine.Available)
         {
-            if (type != DanmakuRendererType.Win2D)
-            {
-                Serilog.Log.Information("弹幕渲染器：原生引擎可用，旧渲染器仅作回退，忽略 DanmakuRenderer={Renderer} 设置", type);
-            }
-
             if (_nativeCanvas == null)
             {
                 // t117：Win2D 路径由 Rust 引擎接管「排序/过滤/时间索引/轨道分配/碰撞检测」，
@@ -208,11 +199,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 SyncDanmakuFrameRate(announce: true);
             }
         }
-        else if (type == DanmakuRendererType.DirectX && _danmakuRenderer == null)
-        {
-            _danmakuRenderer = new DanmakuRenderer(RootGrid, this.Get<ILogger<DanmakuRenderer>>());
-        }
-        else if (type == DanmakuRendererType.Win2D && _danmakuMaster == null && _nativeCanvas == null)
+        else if (_danmakuMaster == null && _nativeCanvas == null)
         {
             _danmakuMaster = new DanmakuFrostMaster(RootGrid);
 
@@ -251,7 +238,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         _danmakuMaster?.Close();
-        _danmakuRenderer?.Dispose();
 
         // 关闭前先排空（t126）：游戏线程可能正在 OnDanmakuCanvasUpdate 里调 Rust 引擎（TryQueryVisible）。
         // 拿住 _nativeGate 再解挂 Update 并销毁画布/引擎 —— 等那次 Update 走完才释放，否则就是
@@ -321,55 +307,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         if (e.PropertyName is nameof(DanmakuRenderViewModel.IsShowDanmaku) or nameof(DanmakuRenderViewModel.IsPaused))
         {
             SyncCanvasRunning();
-        }
-
-        if (e.PropertyName == nameof(ViewModel.Renderer))
-        {
-            if (NativeDanmakuEngine.Available)
-            {
-                // 原生引擎接管后，渲染器选项只是「回退开关」：不再为切换它拆掉原生画布、也不建旧渲染器（t126）.
-                Serilog.Log.Information(
-                    "弹幕渲染器：原生引擎可用，忽略 Renderer={Renderer} 切换（旧渲染器仅作回退）",
-                    ViewModel.Renderer);
-                return;
-            }
-
-            // 在 UI 线程上异步执行渲染器切换,避免重入问题
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-            {
-                if (!IsLoaded || ViewModel is null)
-                {
-                    return;
-                }
-
-                if (ViewModel.Renderer == DanmakuRendererType.DirectX && _danmakuMaster != null)
-                {
-                    _danmakuMaster.Close();
-                    _danmakuMaster = null;
-                    RootGrid.Children.Clear();
-                    ReloadRenderer();
-                    ResetDanmakuStyle();
-                    ViewModel.Redraw("renderer");
-                }
-                else if (ViewModel.Renderer == DanmakuRendererType.DirectX && _nativeCanvas != null)
-                {
-                    _nativeCanvas.Dispose();
-                    _nativeCanvas = null;
-                    RootGrid.Children.Clear();
-                    ReloadRenderer();
-                    ResetDanmakuStyle();
-                    ViewModel.Redraw("renderer");
-                }
-                else if (ViewModel.Renderer == DanmakuRendererType.Win2D && _danmakuRenderer != null)
-                {
-                    _danmakuRenderer.Dispose();
-                    _danmakuRenderer = null;
-                    RootGrid.Children.Clear();
-                    ReloadRenderer();
-                    ResetDanmakuStyle();
-                    ViewModel.Redraw("renderer");
-                }
-            });
         }
     }
 
@@ -588,7 +525,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         _danmakuMaster?.AddRealtimeDanmaku(model, true);
-        _danmakuRenderer?.AddRealtimeDanmaku(model, true);
     }
 
     private void OnRequestClearDanmaku(object? sender, EventArgs e)
@@ -599,7 +535,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         _danmakuMaster?.Clear();
-        _danmakuRenderer?.Clear();
         lock (_nativeGate)
         {
             _nativeCanvas?.Clear();
@@ -746,14 +681,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void OnResumeDanmaku(object? sender, EventArgs e)
     {
-        _danmakuRenderer?.Resume();
         _danmakuMaster?.Resume();
         SyncCanvasRunning();
     }
 
     private void OnPauseDanmaku(object? sender, EventArgs e)
     {
-        _danmakuRenderer?.Pause();
         _danmakuMaster?.Pause();
         SyncCanvasRunning();
     }
@@ -770,7 +703,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         if (!ViewModel.IsShowDanmaku)
         {
-            _danmakuRenderer?.Pause();
             _danmakuMaster?.Pause();
             SyncCanvasRunning();
         }
@@ -796,20 +728,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             Colors.Gray);
         _nativeCanvas?.SetVariation(ViewModel.DanmakuVariationWeight, ViewModel.DanmakuVariationWidth);
         _nativeCanvas?.SetStaticWeight(ViewModel.DanmakuStaticWeight);
-
-        if (_danmakuRenderer != null)
-        {
-            var config = DanmakuConfiguration.CreateDefault();
-            config.TextOpacity = ViewModel.DanmakuOpacity;
-            config.FontSizeScale = ViewModel.DanmakuFontSize;
-            config.RollingAreaRatio = (float)ViewModel.DanmakuArea;
-            config.FontFamilyName = ViewModel.DanmakuFontFamily ?? BiliCopilot.UI.Services.UiFontService.LatinFamily;
-            config.IsTextBold = ViewModel.IsDanmakuBold;
-            config.OutlineSize = ViewModel.OutlineSize;
-
-            _danmakuRenderer.SetDanmakuEnabledType(ViewModel.IsRollingEnabled, ViewModel.IsTopEnabled, ViewModel.IsBottomEnabled);
-            _danmakuRenderer.UpdateConfiguration(config);
-        }
 
         ResetSpeed();
         SyncNativeEngineConfig();
@@ -851,7 +769,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     {
         var finalSpeed = ViewModel.DanmakuSpeed * 5 * ViewModel.ExtraSpeed;
         _danmakuMaster?.SetRollingSpeed(finalSpeed);
-        _danmakuRenderer?.UpdateConfiguration(new DanmakuConfiguration { RollingSpeedBase = (float)finalSpeed });
         SyncNativeEngineConfig();
     }
 
@@ -870,7 +787,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         var sessionId = measureTiming ? ViewModel.DiagnosticsSessionId : null;
         var generation = _rebuildGeneration.Begin();
 
-        if (_nativeCanvas is null && (_danmakuRenderer == null || _danmakuMaster == null))
+        if (_nativeCanvas is null && _danmakuMaster == null)
         {
             // 旧渲染器路径保留原来的 500ms 等待；原生路径没有这个依赖（原判断在原生路径下
             // 两个渲染器都 null → 每次重建白等 500ms，首帧延迟里占了大头）.
@@ -908,21 +825,17 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     var masterList = _danmakuMaster is null
                         ? null
                         : BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true);
-                    var rendererList = _danmakuRenderer is null
-                        ? null
-                        : BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true);
                     var nativeList = _nativeCanvas is null
                         ? null
                         : (synthetic ?? BilibiliDanmakuParser.GetDanmakuList(ViewModel.GetCachedDanmakus(), true));
 
                     // 旧渲染器不认侧表里的重复计数，角标仍旧拼进文本；原生画布保留原始文本.
                     BilibiliDanmakuParser.AppendDuplicateBadges(masterList);
-                    BilibiliDanmakuParser.AppendDuplicateBadges(rendererList);
                     // 画布条目/引擎批次在 SyncNativeEngineBatch 的同一把锁里一起换（见那里），这里只建列表.
                     if (timings is not null)
                     {
                         timings.BuildMilliseconds = DanmakuRebuildTimings.Elapsed(buildStartedAt);
-                        timings.Events = masterList?.Count ?? rendererList?.Count ?? nativeList?.Count ?? 0;
+                        timings.Events = masterList?.Count ?? nativeList?.Count ?? 0;
                     }
 
                     // write：把列表交给渲染层（Win2D 侧会在这一步建池）.
@@ -932,12 +845,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                         master.SetDanmakuList(masterList);
                     }
 
-                    if (_danmakuRenderer is { } renderer && rendererList is not null)
-                    {
-                        renderer.SetDanmakuList(rendererList);
-                    }
-
-                    var indexSource = masterList ?? rendererList ?? nativeList;
+                    var indexSource = masterList ?? nativeList;
                     if (indexSource is not null)
                     {
                         SyncNativeEngineBatch(indexSource, Convert.ToUInt32(Math.Max(0, _lastProgress) * 1000));
@@ -972,7 +880,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 if (!ViewModel.IsPaused)
                 {
                     var resumeStartedAt = measureTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
-                    _danmakuRenderer?.Resume();
                     _danmakuMaster?.Resume();
                     if (timings is not null)
                     {
@@ -1071,7 +978,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // t117：原生画布在跑时，旧渲染器**不再 UpdateTime** —— 时间索引/轨道/碰撞只由 Rust 算一次.
         if (_nativeCanvas is null)
         {
-            _danmakuRenderer?.UpdateTime(posMs);
             _danmakuMaster?.UpdateTime(posMs);
         }
     }

@@ -565,10 +565,7 @@ public sealed partial class PlayerViewModel
                 : "Rust 原生 DanmakuEngine + Win2D（CanvasAnimatedControl）";
         }
 
-        var renderer = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuRenderer, DanmakuRendererType.Win2D);
-        return renderer == DanmakuRendererType.DirectX
-            ? "DirectX 旧渲染器（原生引擎不可用，回退）"
-            : "Win2D 旧渲染器（原生引擎不可用，回退）";
+        return "Win2D 旧渲染器（原生引擎不可用，回退）";
     }
 
     /// <summary>
