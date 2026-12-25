@@ -3,16 +3,21 @@
 using System.Diagnostics;
 using System.Globalization;
 using BiliCopilot.UI.Controls.Comment;
+using BiliCopilot.UI.Controls.Components;
+using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Danmaku;
+using BiliCopilot.UI.Services.Kernel;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
+using Richasy.BiliKernel.Models.Media;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Richasy.BiliKernel.Bili.Authorization;
@@ -100,6 +105,24 @@ public sealed partial class CommandDanmakuCard : Grid
         MaxWidth = CommandDanmakuPlacement.CardMaxWidth;
         IsHitTestVisible = false;
 
+        if (item.Kind == CommandDanmakuKind.Link)
+        {
+            // 关联视频直接复用视频信息面板的 PlayerRecommendVideoCardStyle：
+            // 左封面 + 右信息（UP / 标题 / 播放量 / 弹幕数），不再画成一坨纯文字.
+            Background = null;
+            Padding = new Thickness(0);
+            CornerRadius = new CornerRadius(0);
+            var host = new ContentControl
+            {
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                Content = BuildLinkPlaceholder(item),
+            };
+            Children.Add(host);
+            _ = LoadRelatedVideoCardAsync(item, host);
+            return;
+        }
+
         Children.Add(BuildContent(item, index => OptionClicked?.Invoke(this, index)));
     }
 
@@ -161,6 +184,136 @@ public sealed partial class CommandDanmakuCard : Grid
 
             button.IsEnabled = tag.Index == optionIndex;
             button.Background = tag.Index == optionIndex ? AccentBrush : OptionBackground;
+        }
+    }
+
+    private static UIElement BuildLinkPlaceholder(CommandDanmakuItem item)
+    {
+        var link = item.Link;
+        var title = !string.IsNullOrWhiteSpace(link?.Title) ? link!.Title! : item.Content;
+        var root = new Grid
+        {
+            Height = 104,
+            Background = CardBackground,
+            CornerRadius = new CornerRadius(8),
+            ColumnSpacing = 0,
+        };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var coverHost = new Border
+        {
+            Margin = new Thickness(6),
+            CornerRadius = new CornerRadius(4),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+        };
+        var rawIcon = link?.IconUrl;
+        if (!string.IsNullOrWhiteSpace(rawIcon)
+            && Uri.TryCreate(rawIcon.StartsWith("//", StringComparison.Ordinal) ? "https:" + rawIcon : rawIcon, UriKind.Absolute, out var iconUri))
+        {
+            coverHost.Child = new Image
+            {
+                Source = new BitmapImage(iconUri),
+                Stretch = Stretch.UniformToFill,
+            };
+        }
+
+        root.Children.Add(coverHost);
+
+        var info = new StackPanel
+        {
+            Padding = new Thickness(2, 10, 10, 8),
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        info.Children.Add(new TextBlock
+        {
+            Text = "关联视频",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = HeaderAccentBrush,
+        });
+        info.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 14,
+            Foreground = BodyBrush,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        if (!string.IsNullOrWhiteSpace(link?.Bvid))
+        {
+            info.Children.Add(new TextBlock
+            {
+                Text = link!.Bvid!,
+                FontSize = 11,
+                Foreground = SecondaryBrush,
+                MaxLines = 1,
+            });
+        }
+
+        Grid.SetColumn(info, 1);
+        root.Children.Add(info);
+        return root;
+    }
+
+    private async Task LoadRelatedVideoCardAsync(CommandDanmakuItem item, ContentControl host)
+    {
+        try
+        {
+            var link = item.Link;
+            if (link is null
+                || string.IsNullOrWhiteSpace(link.Aid)
+                || !long.TryParse(link.Aid, out var aid)
+                || aid <= 0)
+            {
+                return;
+            }
+
+            var cookie = GetCookie();
+            var result = await Task.Run(() =>
+            {
+                var ok = RustKernelBridge.TryGetVideoDetail(cookie, aid, out var view, out var err);
+                return (ok, view, err);
+            });
+
+            if (!result.ok || result.view is null)
+            {
+                Serilog.Log.Information(
+                    "关联视频卡：详情获取失败 aid={Aid} bvid={Bvid} 原因={Reason}",
+                    aid,
+                    link.Bvid,
+                    result.err);
+                return;
+            }
+
+            var information = result.view.Information;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    if (Application.Current.Resources.TryGetValue("PlayerRecommendVideoCardStyle", out var styleObject)
+                        && styleObject is Style style)
+                    {
+                        var vm = new VideoItemViewModel(information, VideoCardStyle.PlayerRecommend);
+                        host.Content = new VideoCardControl
+                        {
+                            Style = style,
+                            ViewModel = vm,
+                            IsHitTestVisible = false,
+                        };
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "关联视频卡：应用视频卡片样式失败 aid={Aid}", aid);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "关联视频卡：加载详情异常 aid={Aid}", item.Link?.Aid);
         }
     }
 
