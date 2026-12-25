@@ -28,6 +28,9 @@ public sealed partial class DanmakuListItemViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsBlocked { get; set; }
 
+    [ObservableProperty]
+    public partial string SenderTag { get; set; } = string.Empty;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="DanmakuListItemViewModel"/> class.
     /// </summary>
@@ -36,7 +39,17 @@ public sealed partial class DanmakuListItemViewModel : ObservableObject
         Uid = uid;
         Content = content;
         PositionSeconds = positionSeconds;
-        UserName = uid;
+        UserName = FormatUnresolvedName(uid);
+    }
+
+    private static string FormatUnresolvedName(string? midHash)
+    {
+        if (string.IsNullOrWhiteSpace(midHash) || midHash == "0")
+        {
+            return "匿名用户";
+        }
+
+        return $"匿名 · {midHash.Trim()}";
     }
 
     /// <summary>

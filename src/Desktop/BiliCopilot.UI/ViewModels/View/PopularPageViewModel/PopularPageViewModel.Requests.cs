@@ -19,6 +19,11 @@ public sealed partial class PopularPageViewModel
         {
             var (videos, nextOffset) = await _service.GetRecommendVideoListAsync(_recommendOffset);
             _recommendOffset = nextOffset;
+            if (videos is not null && Services.AiVideoFilterService.IsEnabled)
+            {
+                videos = await Services.AiVideoFilterService.FilterAsync(videos, _logger);
+            }
+
             TryAddVideos(videos, VideoCardStyle.Recommend);
         }
         catch (Exception ex)

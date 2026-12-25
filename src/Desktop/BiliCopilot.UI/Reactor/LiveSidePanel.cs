@@ -357,15 +357,15 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                     LiveItemKey,
                     (item, index) => Memo((LiveItemKey(item), colorScheme), () => BuildLiveCell(item, index))))
                 .Padding(12, 0, 12, 8)
-            : VStack(0,
-                [
-                    TextBlock(vm.LivePanelTab switch
+            : BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard(
+                    vm.LivePanelTab switch
                     {
                         1 => "还没有榜单数据",
                         2 => "还没有大航海数据",
                         _ => "等一条弹幕…",
-                    }).FontSize(12).Opacity(0.6).HAlign(HorizontalAlignment.Center).Margin(0, 24, 0, 0),
-                ]).Padding(12, 0, 12, 8);
+                    },
+                    $"live-tab-{vm.LivePanelTab}")
+                .Margin(12, 24, 12, 8);
 
         // 列表条数只在变化时记一条（全量打日志会淹掉文件）；行现在是按需 realize，不再有「整列重建毫秒」.
         if (items.Length != _lastLoggedRowCount)

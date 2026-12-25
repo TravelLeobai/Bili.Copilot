@@ -91,6 +91,39 @@ public abstract class ReactiveComponentBase : Microsoft.UI.Reactor.Core.Componen
     }
 
     /// <summary>
+    /// 订阅界面自定义字体变更，并返回当前正文、小字（micro/small opsz）与标题（display opsz）字体链.
+    /// </summary>
+    protected (string BodyFamily, string SmallFamily, string DisplayFamily) UseUiFonts()
+    {
+        var (version, setVersion) = UseState(0);
+        _ = version;
+        UseEffect(
+            () =>
+            {
+                var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+                void OnFontChanged(object? sender, EventArgs e)
+                {
+                    if (dispatcher is null || dispatcher.HasThreadAccess)
+                    {
+                        setVersion(++_subscriptionVersion);
+                        return;
+                    }
+
+                    dispatcher.TryEnqueue(() => setVersion(++_subscriptionVersion));
+                }
+
+                Services.UiFontService.FontChanged += OnFontChanged;
+                return () => Services.UiFontService.FontChanged -= OnFontChanged;
+            },
+            Array.Empty<object>());
+
+        return (
+            Services.UiFontService.CurrentFamilyString,
+            Services.UiFontService.ResolveSmallFamilyString(),
+            Services.UiFontService.ResolveDisplayFamilyString());
+    }
+
+    /// <summary>
     /// 手动触发一次组件重渲染（供外部事件钩子调用）.
     /// </summary>
     /// <param name="setVersion">状态更新委托.</param>

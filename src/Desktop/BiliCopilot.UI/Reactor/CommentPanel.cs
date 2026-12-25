@@ -85,6 +85,7 @@ public sealed class CommentPanel : ReactiveComponentBase
 
         // 细粒度订阅替代 UseObservableTree：只认主面板真正读到的标量属性.
         UsePropertySubscription(viewModel, MainProperties);
+        var (bodyFamily, smallFamily, _) = UseUiFonts();
         var (version, setVersion) = UseState(0);
         _ = version;
 
@@ -158,10 +159,27 @@ public sealed class CommentPanel : ReactiveComponentBase
                 replyItems.Add(reply);
             }
 
+            var hasDetailStatus = detail.IsLoading || detail.IsEmpty;
+            var detailRowCount = replyItems.Count + (hasDetailStatus ? 1 : 0);
+            var detailStatusKey = detail.IsLoading ? "detail-status-loading" : "detail-status-empty";
+
             var detailList = VirtualList(
-                replyItems.Count,
+                detailRowCount,
                 index =>
                 {
+                    // 把加载态/空态作为最后一行放进 VirtualList，保证永远排在主评论卡片下方，不重叠遮挡。
+                    if (index == replyItems.Count && hasDetailStatus)
+                    {
+                        return detail.IsLoading
+                            ? LoadingView.Create()
+                                .Margin(12, 16, 12, 16)
+                                .WithKey(detailStatusKey)
+                            : BiliCopilot.UI.Controls.EmptyStateThemeHelper
+                                .BuildReactorCard("还没有回复", "reply-empty", fontFamily: bodyFamily)
+                                .Margin(12, 20, 12, 16)
+                                .WithKey(detailStatusKey);
+                    }
+
                     // 越界保护：VirtualList 的 item 数是渲染时的计数，集合在 realize 前变短时旧索引不能直接取 .
                     if (index < 0 || index >= replyItems.Count)
                     {
@@ -174,29 +192,26 @@ public sealed class CommentPanel : ReactiveComponentBase
                     // Memo(key, factory)：VirtualList 容器回收时按 key 命中 LRU 缓存的旧元素，
                     // 跳过整张卡片的重新构建与 diff（REACTOR 文档的 keyed row cache）.
                     // 修饰符必须写在 factory 返回值上，不能挂在 Memo 外层，否则缓存失效.
-                    return Memo(key, () => CreateCard(item, null, false, key, refresh)
+                    var memoKey = $"{key}|{bodyFamily}|{smallFamily}";
+                    return Memo(memoKey, () => CreateCard(item, null, false, key, refresh, bodyFamily, smallFamily)
                         .Margin(12, index == 0 ? 14 : 4, 12, 4));
                 },
-                index => index == 0 ? "detail-main"
+                index => index == replyItems.Count && hasDetailStatus
+                    ? detailStatusKey
+                    : index == 0 ? "detail-main"
                     : index > 0 && index < replyItems.Count ? $"reply-{replyItems[index].Data.Id}"
                     : $"reply-out-{index}",
                 estimatedItemHeight: 132,
                 spacing: 0,
                 onVisibleRangeChanged: (_, last) =>
                 {
-                    // 快到底部时取下一页回复
-                    if (last >= replyItems.Count - 3)
+                    // 快到底部时取下一页回复（不把末尾状态占位行算作评论）
+                    var dataLast = Math.Min(last, replyItems.Count - 1);
+                    if (!detail.IsLoading && dataLast >= replyItems.Count - 3)
                     {
                         detail.LoadItemsCommand.Execute(default);
                     }
                 });
-
-            // 同上：空闲时别留空 TextBlock，否则第一条回复会被顶下去一截.
-            var detailStatus = detail.IsLoading
-                ? LoadingView.Create()
-                : detail.IsEmpty
-                    ? TextBlock("还没有回复").FontSize(13).Opacity(0.6).HAlign(HorizontalAlignment.Center)
-                    : TextBlock(string.Empty).Height(0);
 
             var detailInput = new XamlHostElement(
                 () => new CommentTextBox(),
@@ -226,7 +241,6 @@ public sealed class CommentPanel : ReactiveComponentBase
                 // 下边距 7：让"返回按钮 → 第一条回复"的间距和主列表"标题 → 第一条评论"完全一致（实测都是 50px）.
                 backButton.Grid(row: 0, column: 0).Margin(12, 12, 0, 7).HAlign(HorizontalAlignment.Left),
                 detailList.WithKey("detail-list").Grid(row: 1, column: 0),
-                detailStatus.Grid(row: 1, column: 0),
                 detailInput.WithKey("detail-input").Grid(row: 2, column: 0))
                 .Padding(0, 6, 0, 12)
                 .WithKey("panel-detail");
@@ -241,6 +255,7 @@ public sealed class CommentPanel : ReactiveComponentBase
             columns: new[] { GridSize.Star(), GridSize.Auto },
             rows: new[] { GridSize.Auto },
             TextBlock(viewModel.Title)
+                .FontFamily(bodyFamily)
                 .FontSize(16)
                 .SemiBold()
                 .VAlign(VerticalAlignment.Center)
@@ -299,7 +314,8 @@ public sealed class CommentPanel : ReactiveComponentBase
                 // （面板顶 padding 12 + 顶栏自身 2 = 14；这边是顶栏底 padding 2 + 卡片 12）.
                 // Memo(key, factory) 让滚出再滚回的卡片直接复用上次构建的元素，不重建 XAML 宿主.
                 var key = KeyOf(index);
-                return Memo(key, () => CreateCard(item.Data, item.ShowMore, true, key, refresh)
+                var memoKey = $"{key}|{bodyFamily}|{smallFamily}";
+                return Memo(memoKey, () => CreateCard(item.Data, item.ShowMore, true, key, refresh, bodyFamily, smallFamily)
                     .Margin(12, index == 0 ? 14 : 4, 12, 4));
             },
             KeyOf,
@@ -320,7 +336,7 @@ public sealed class CommentPanel : ReactiveComponentBase
         Element status = viewModel.IsLoading
             ? LoadingView.Create()
             : viewModel.IsEmpty
-                ? TextBlock("还没有评论").FontSize(13).Opacity(0.6).Margin(0, 24, 0, 0).HAlign(HorizontalAlignment.Center)
+                ? BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard("还没有评论", "comment-empty", fontFamily: bodyFamily)
                 : TextBlock(string.Empty).Height(0);
 
         var input = new XamlHostElement(
@@ -384,7 +400,7 @@ public sealed class CommentPanel : ReactiveComponentBase
     private static string GetSortName(CommentSortType sortType)
         => sortType == CommentSortType.Time ? "最新评论" : "最热评论";
 
-    private static Element CreateCard(CommentItemViewModel comment, ICommand? showMore, bool isMoreEnabled, string key, Action refresh)
+    private static Element CreateCard(CommentItemViewModel comment, ICommand? showMore, bool isMoreEnabled, string key, Action refresh, string bodyFamily, string smallFamily)
     {
         // 40 口径头像按 80 像素解码，同一个地址走缓存不重复解码.
         var avatarUrl = comment.Avatar?.ToString();
@@ -403,6 +419,7 @@ public sealed class CommentPanel : ReactiveComponentBase
         Element topBadge = comment.IsTop
             ? Border(
                 TextBlock("置顶")
+                    .FontFamily(smallFamily)
                     .FontSize(10)
                     .TextAlignment(TextAlignment.Center)
                     .VAlign(VerticalAlignment.Center)
@@ -416,16 +433,18 @@ public sealed class CommentPanel : ReactiveComponentBase
             columns: new[] { GridSize.Star(), GridSize.Auto },
             rows: new[] { GridSize.Auto },
             TextBlock(comment.UserName)
+                .FontFamily(bodyFamily)
                 .FontSize(14)
                 .SemiBold()
                 .Grid(row: 0, column: 0),
             TextBlock(comment.RelativeTime)
+                .FontFamily(smallFamily)
                 .FontSize(11)
                 .Opacity(0.6)
                 .Margin(8, 0, 0, 0)
                 .Grid(row: 0, column: 1));
 
-        Element content = BuildCommentContent(comment.DisplayContent?.Text ?? string.Empty);
+        Element content = BuildCommentContent(comment.DisplayContent?.Text ?? string.Empty, bodyFamily);
 
         // 评论附图：数据来自 x/v2/reply 的 content.pictures（见 CommentPictureStore），
         // 内核模型里没有这个字段，所以只能按评论 id 查缓存.
@@ -524,13 +543,18 @@ public sealed class CommentPanel : ReactiveComponentBase
         => new XamlHostElement(
             () =>
             {
+                var animatedIcon = new Microsoft.UI.Xaml.Controls.AnimatedIcon
+                {
+                    Width = 16,
+                    Height = 16,
+                    Source = new Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedBackVisualSource(),
+                    FallbackIconSource = new SymbolIconSource { Symbol = Symbol.Back },
+                };
+                Microsoft.UI.Xaml.Controls.AnimatedIcon.SetState(animatedIcon, "Normal");
+
                 var button = new Button
                 {
-                    Content = new FluentIcons.WinUI.SymbolIcon
-                    {
-                        Symbol = FluentIcons.Common.Symbol.ArrowLeft,
-                        FontSize = 16,
-                    },
+                    Content = animatedIcon,
                     Width = 40,
                     Height = 40,
                     Padding = new Thickness(0),
@@ -540,6 +564,7 @@ public sealed class CommentPanel : ReactiveComponentBase
                     HorizontalContentAlignment = HorizontalAlignment.Center,
                     VerticalContentAlignment = VerticalAlignment.Center,
                 };
+                AnimatedIconHelper.SetTargetIcon(button, animatedIcon);
                 ToolTipService.SetToolTip(button, "返回上一级");
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "返回上一级");
                 button.Click += (_, _) => viewModel.BackToMainCommand.Execute(default);
@@ -779,27 +804,29 @@ public sealed class CommentPanel : ReactiveComponentBase
         }
     }
 
-    private static Element BuildCommentContent(string text)
+    private static Element BuildCommentContent(string text, string bodyFamily)
     {
         if (string.IsNullOrEmpty(text) || !text.Contains('['))
         {
-            return TextBlock(text).FontSize(13).TextWrapping(TextWrapping.Wrap);
+            return TextBlock(text).FontFamily(bodyFamily).FontSize(13).TextWrapping(TextWrapping.Wrap);
         }
 
         return new XamlHostElement(
-            () => CreateRichText(text),
+            () => CreateRichText(text, bodyFamily),
             element =>
             {
                 var block = (RichTextBlock)element;
+                block.FontFamily = new FontFamily(bodyFamily);
                 block.Blocks.Clear();
                 block.Blocks.Add(BuildParagraph(text));
             });
     }
 
-    private static RichTextBlock CreateRichText(string text)
+    private static RichTextBlock CreateRichText(string text, string bodyFamily)
     {
         var block = new RichTextBlock
         {
+            FontFamily = new FontFamily(bodyFamily),
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,

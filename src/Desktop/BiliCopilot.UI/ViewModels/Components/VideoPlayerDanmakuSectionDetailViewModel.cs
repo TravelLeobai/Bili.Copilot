@@ -1,6 +1,8 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
@@ -18,13 +20,13 @@ namespace BiliCopilot.UI.ViewModels.Components;
 public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModelBase, IPlayerSectionDetailViewModel
 {
     private const int MaxItems = 400;
-    private const int MaxResolvedUsers = 40;
+    private static readonly uint[] Crc32Table = BuildCrc32Table();
 
     private readonly string _aid;
     private readonly string _cid;
     private readonly DanmakuListLoader _loader = new();
     private readonly HashSet<string> _blockedContents = [];
-    private readonly Dictionary<string, (string Name, Uri? Avatar, int Level)> _userCache = [];
+    private readonly Dictionary<string, ResolvedSenderInfo> _userCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _isInitialized;
 
     [ObservableProperty]
@@ -146,62 +148,235 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
 
     private async Task ResolveUsersAsync()
     {
-        // B 站弹幕接口返回的 UID 已做过哈希处理，只有纯数字的才可能是真实 UID.
-        var pending = Items
-            .Where(p => p.IsUserResolved == false)
-            .GroupBy(p => p.Uid)
-            .Select(p => p.Key)
-            .Where(p => !string.IsNullOrEmpty(p) && p != "0" && p.All(char.IsDigit))
-            .Take(MaxResolvedUsers)
-            .ToList();
-
-        if (pending.Count == 0)
+        // B 站弹幕 XML 的 p 属性第 6 段是 midHash（UID 十进制字符串的 IEEE CRC32 十六进制值），
+        // 并非原始 UID。直接把纯数字 midHash 当作 UID 去查会命错随机陌生人，因此这里只对
+        // 已知参与方（视频 UP 主、当前登录用户）做本地 CRC32 精确比对，避免误认他人与批量风控。
+        var knownByHash = BuildKnownSendersByHash();
+        if (knownByHash.Count == 0 || Items.Count == 0)
         {
             return;
         }
 
-        var userService = this.Get<IUserService>();
-        var semaphore = new SemaphoreSlim(4, 4);
-        var tasks = pending.Select(async uid =>
+        var matchedUsers = new Dictionary<string, ResolvedSenderInfo>(StringComparer.OrdinalIgnoreCase);
+        var updated = false;
+
+        foreach (var item in Items)
         {
-            await semaphore.WaitAsync();
-            try
+            if (item.IsUserResolved || !TryParseMidHash(item.Uid, out var hash))
             {
-                if (!_userCache.TryGetValue(uid, out var info))
+                continue;
+            }
+
+            if (!knownByHash.TryGetValue(hash, out var known))
+            {
+                continue;
+            }
+
+            if (!matchedUsers.ContainsKey(known.Uid))
+            {
+                matchedUsers[known.Uid] = known;
+            }
+
+            ApplyResolvedInfo(item, known);
+            updated = true;
+        }
+
+        if (!updated)
+        {
+            return;
+        }
+
+        // 仅对本视频弹幕里确实命中的已知用户补全一次缺失信息（例如 UP 主等级）。
+        IUserService? userService = null;
+        try
+        {
+            userService = this.Get<IUserService>();
+        }
+        catch (Exception ex)
+        {
+            this.Get<ILogger<VideoPlayerDanmakuSectionDetailViewModel>>().LogDebug(ex, "弹幕发送者：获取 IUserService 失败");
+        }
+
+        if (userService is not null)
+        {
+            foreach (var (uid, initial) in matchedUsers)
+            {
+                if (initial.Level > 0 && initial.Avatar is not null)
                 {
-                    var card = await userService.GetUserInformationAsync(uid);
-                    if (card?.Profile?.User is null)
+                    continue;
+                }
+
+                try
+                {
+                    if (!_userCache.TryGetValue(uid, out var enriched))
                     {
-                        return;
+                        var card = await userService.GetUserInformationAsync(uid);
+                        if (card?.Profile?.User is null)
+                        {
+                            continue;
+                        }
+
+                        enriched = new ResolvedSenderInfo(
+                            uid,
+                            string.IsNullOrWhiteSpace(card.Profile.User.Name) ? initial.Name : card.Profile.User.Name,
+                            NormalizeAvatarUri(card.Profile.User.Avatar?.Uri) ?? initial.Avatar,
+                            card.Profile.Level ?? initial.Level,
+                            initial.Tag);
+                        _userCache[uid] = enriched;
+                    }
+                    else
+                    {
+                        enriched = enriched with { Tag = initial.Tag };
                     }
 
-                    info = (card.Profile.User.Name, card.Profile.User.Avatar?.Uri, card.Profile.Level ?? 0);
-                    _userCache[uid] = info;
+                    var targetHash = ComputeMidHash(uid);
+                    foreach (var item in Items)
+                    {
+                        if (TryParseMidHash(item.Uid, out var itemHash) && itemHash == targetHash)
+                        {
+                            ApplyResolvedInfo(item, enriched);
+                        }
+                    }
                 }
-
-                var items = Items.Where(p => p.Uid == uid).ToList();
-                foreach (var item in items)
+                catch (Exception ex)
                 {
-                    item.UserName = info.Name;
-                    item.Avatar = info.Avatar;
-                    item.Level = info.Level;
-                    item.IsUserResolved = true;
+                    this.Get<ILogger<VideoPlayerDanmakuSectionDetailViewModel>>().LogDebug(ex, "弹幕发送者：补全已知用户信息失败（uid={Uid}）", uid);
                 }
             }
-            catch (Exception ex)
-            {
-                // 单个用户解析失败不影响列表.
-                _ = ex;
-            }
-            finally
-            {
-                semaphore.Release();
-            }
-        });
+        }
 
-        await Task.WhenAll(tasks);
         UsersResolved?.Invoke(this, EventArgs.Empty);
-
-        // 没抓到昵称/头像的，直接显示 UID（构造函数里已把 UserName 初始化为 UID）.
     }
+
+    private Dictionary<uint, ResolvedSenderInfo> BuildKnownSendersByHash()
+    {
+        var map = new Dictionary<uint, ResolvedSenderInfo>();
+
+        var publisher = Page?._view?.Information?.Publisher?.User;
+        if (publisher is not null && !string.IsNullOrWhiteSpace(publisher.Id))
+        {
+            var upId = publisher.Id.Trim();
+            var upName = string.IsNullOrWhiteSpace(publisher.Name) ? Page?.UpName : publisher.Name;
+            var upAvatar = NormalizeAvatarUri(publisher.Avatar?.Uri ?? Page?.UpAvatar);
+            if (!string.IsNullOrWhiteSpace(upName))
+            {
+                map[ComputeMidHash(upId)] = new ResolvedSenderInfo(upId, upName, upAvatar, 0, "UP");
+            }
+        }
+
+        try
+        {
+            var myProfile = this.Get<AccountViewModel>()?.MyProfile;
+            var myUser = myProfile?.User;
+            if (myUser is not null && !string.IsNullOrWhiteSpace(myUser.Id) && !string.IsNullOrWhiteSpace(myUser.Name))
+            {
+                var myId = myUser.Id.Trim();
+                var myHash = ComputeMidHash(myId);
+                var myAvatar = NormalizeAvatarUri(myUser.Avatar?.Uri);
+                var myLevel = myProfile?.Level ?? 0;
+                if (map.TryGetValue(myHash, out var existing) && existing.Uid == myId)
+                {
+                    map[myHash] = existing with
+                    {
+                        Avatar = existing.Avatar ?? myAvatar,
+                        Level = myLevel > 0 ? myLevel : existing.Level,
+                    };
+                }
+                else
+                {
+                    map[myHash] = new ResolvedSenderInfo(myId, myUser.Name, myAvatar, myLevel, "我");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            this.Get<ILogger<VideoPlayerDanmakuSectionDetailViewModel>>().LogDebug(ex, "弹幕发送者：读取当前登录用户信息失败");
+        }
+
+        return map;
+    }
+
+    private static void ApplyResolvedInfo(DanmakuListItemViewModel item, ResolvedSenderInfo info)
+    {
+        item.UserName = info.Name;
+        item.Avatar = info.Avatar;
+        item.Level = info.Level;
+        item.SenderTag = info.Tag;
+        item.IsUserResolved = true;
+    }
+
+    private static Uri? NormalizeAvatarUri(Uri? uri)
+    {
+        if (uri is null)
+        {
+            return null;
+        }
+
+        var raw = uri.OriginalString;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        if (raw.StartsWith("//", StringComparison.Ordinal))
+        {
+            return Uri.TryCreate($"https:{raw}", UriKind.Absolute, out var httpsUri) ? httpsUri : uri;
+        }
+
+        if (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            return Uri.TryCreate($"https://{raw[7..]}", UriKind.Absolute, out var upgradedUri) ? upgradedUri : uri;
+        }
+
+        return uri;
+    }
+
+    private static bool TryParseMidHash(string? midHash, out uint hash)
+    {
+        hash = 0;
+        if (string.IsNullOrWhiteSpace(midHash))
+        {
+            return false;
+        }
+
+        var trimmed = midHash.Trim();
+        if (trimmed.Length is 0 or > 8 || trimmed == "0")
+        {
+            return false;
+        }
+
+        return uint.TryParse(trimmed, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out hash) && hash != 0;
+    }
+
+    private static uint ComputeMidHash(string uid)
+    {
+        var bytes = Encoding.ASCII.GetBytes(uid);
+        var crc = 0xFFFF_FFFFu;
+        foreach (var b in bytes)
+        {
+            crc = (crc >> 8) ^ Crc32Table[(crc ^ b) & 0xFF];
+        }
+
+        return ~crc;
+    }
+
+    private static uint[] BuildCrc32Table()
+    {
+        const uint Poly = 0xEDB8_8320u;
+        var table = new uint[256];
+        for (uint i = 0; i < 256; i++)
+        {
+            var c = i;
+            for (var j = 0; j < 8; j++)
+            {
+                c = (c & 1) != 0 ? Poly ^ (c >> 1) : c >> 1;
+            }
+
+            table[i] = c;
+        }
+
+        return table;
+    }
+
+    private readonly record struct ResolvedSenderInfo(string Uid, string Name, Uri? Avatar, int Level, string Tag);
 }

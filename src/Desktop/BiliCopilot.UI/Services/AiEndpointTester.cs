@@ -125,6 +125,7 @@ internal static class AiEndpointTester
                 return (false, $"HTTP {(int)response.StatusCode}：{Shorten(body)}");
             }
 
+            AiBalanceService.RecordRequestUsage(model, payload, body);
             var content = ReadReply(body);
             return string.IsNullOrWhiteSpace(content)
                 ? (false, "模型返回内容为空")

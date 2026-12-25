@@ -98,6 +98,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         AiAdModel = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdModel, string.Empty);
         AiAdPrompt = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdPrompt, Services.AiAdAnalyzer.DefaultPrompt);
         AiAutoSave = SettingsToolkit.ReadLocalSetting(SettingNames.AiAutoSave, true);
+        LoadAiFilterSettings();
         AiTestStatusText = string.Empty;
         AudioAdEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AudioAdEnabled, false);
         DashScopeKey = SettingsToolkit.ReadLocalSetting(SettingNames.DashScopeKey, string.Empty);
@@ -1455,6 +1456,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             ? $" · 音频分析可用：{message}"
             : $" · 音频分析不可用：{message}";
         SetAiStatus(savedText, !ok, ok ? null : $"音频分析测试失败：{message}");
+        _ = Services.AiBalanceService.RefreshAsync();
     }
 
     [RelayCommand]

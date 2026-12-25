@@ -17,8 +17,11 @@ namespace BiliCopilot.UI.Controls;
 /// 当用户在「搜索页背景」中选中了主题装扮包时，从该主题的 <c>tail_icon_*.png</c> 中挑选角色图替换默认 👀 emoji；
 /// 未选择主题时统一显示 👀。
 /// </summary>
-internal static class EmptyStateThemeHelper
+public sealed class EmptyStateThemeHelper
 {
+    private EmptyStateThemeHelper()
+    {
+    }
     /// <summary>默认缺省页 emoji（与图一动态缺省页对齐）.</summary>
     public const string DefaultEmoji = "\U0001F440";
 
@@ -48,33 +51,27 @@ internal static class EmptyStateThemeHelper
     }
 
     /// <summary>为 Reactor 页面构造统一的缺省/错误卡片.</summary>
-    public static Element BuildReactorCard(string description, string? seed = null, Element? action = null)
+    public static Element BuildReactorCard(string description, string? seed = null, Element? action = null, string? fontFamily = null)
     {
         var icon = new XamlHostElement(
                 () => CreateIconVisual(seed, 64),
                 _ => { })
             .HAlign(HorizontalAlignment.Center);
 
+        var text = TextBlock(description)
+            .FontSize(13)
+            .Opacity(0.85)
+            .TextAlignment(TextAlignment.Center)
+            .TextWrapping(TextWrapping.Wrap);
+
+        if (!string.IsNullOrEmpty(fontFamily))
+        {
+            text = text.FontFamily(fontFamily);
+        }
+
         var items = action is null
-            ? new Element[]
-            {
-                icon,
-                TextBlock(description)
-                    .FontSize(13)
-                    .Opacity(0.85)
-                    .TextAlignment(TextAlignment.Center)
-                    .TextWrapping(TextWrapping.Wrap),
-            }
-            : new Element[]
-            {
-                icon,
-                TextBlock(description)
-                    .FontSize(13)
-                    .Opacity(0.85)
-                    .TextAlignment(TextAlignment.Center)
-                    .TextWrapping(TextWrapping.Wrap),
-                action.HAlign(HorizontalAlignment.Center),
-            };
+            ? new Element[] { icon, text }
+            : new Element[] { icon, text, action.HAlign(HorizontalAlignment.Center) };
 
         return Border(VStack(10, items).HAlign(HorizontalAlignment.Center))
             .Padding(24, 20, 24, 20)
@@ -103,54 +100,145 @@ internal static class EmptyStateThemeHelper
 
     public static void SetUseThemeIcon(DependencyObject obj, bool value) => obj.SetValue(UseThemeIconProperty, value);
 
+    private static readonly Dictionary<FrameworkElement, long> VisibilityTokens = new();
+
     private static void OnUseThemeIconChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is not FrameworkElement fe || e.NewValue is not true)
+        try
         {
-            return;
-        }
+            if (d is not FrameworkElement fe || e.NewValue is not true)
+            {
+                return;
+            }
 
-        fe.Loaded -= OnEmptyHolderLoaded;
-        fe.Loaded += OnEmptyHolderLoaded;
+            fe.Loaded -= OnEmptyHolderLoaded;
+            fe.Loaded += OnEmptyHolderLoaded;
+            fe.Unloaded -= OnEmptyHolderUnloaded;
+            fe.Unloaded += OnEmptyHolderUnloaded;
+
+            if (!VisibilityTokens.ContainsKey(fe))
+            {
+                var token = fe.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (sender, _) =>
+                {
+                    if (sender is FrameworkElement target && target.Visibility == Visibility.Visible)
+                    {
+                        target.DispatcherQueue?.TryEnqueue(() => ApplyToEmptyHolder(target));
+                    }
+                });
+                VisibilityTokens[fe] = token;
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "挂接 EmptyStateThemeHelper.UseThemeIcon 失败");
+        }
+    }
+
+    private static void OnEmptyHolderUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && VisibilityTokens.Remove(fe, out var token))
+        {
+            fe.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+        }
     }
 
     private static void OnEmptyHolderLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement holder)
+        if (sender is FrameworkElement holder)
         {
-            return;
+            ApplyToEmptyHolder(holder);
         }
+    }
 
-        var iconPath = BackgroundLibrary.PickCurrentThemeTailIcon(null);
-        if (string.IsNullOrEmpty(iconPath) || !File.Exists(iconPath))
+    /// <summary>
+    /// 统一替换 EmptyHolder 的图标为当前主题随机 tail_icon_*.png（无主题时回退 👀），
+    /// 并套用圆角卡片外观，与动态/搜索等缺省页保持一致。
+    /// </summary>
+    private static void ApplyToEmptyHolder(FrameworkElement holder)
+    {
+        try
         {
-            return;
-        }
+            var emojiBlock = FindEmojiTextBlock(holder);
+            var iconPath = BackgroundLibrary.PickCurrentThemeTailIcon(null);
+            var hasThemeIcon = !string.IsNullOrEmpty(iconPath) && File.Exists(iconPath);
 
-        // 在 EmptyHolder 模板内找到显示 emoji 的 TextBlock（字号较大且文本为单个/少量符号），替换为当前主题角色图.
-        var emojiBlock = FindEmojiTextBlock(holder);
-        if (emojiBlock is null)
-        {
-            return;
-        }
-
-        if (emojiBlock.Parent is Panel panel)
-        {
-            var index = panel.Children.IndexOf(emojiBlock);
-            if (index >= 0 && !panel.Children.OfType<Image>().Any(img => img.Tag as string == "ThemeTailIcon"))
+            if (emojiBlock is not null)
             {
-                emojiBlock.Visibility = Visibility.Collapsed;
-                panel.Children.Insert(index, new Image
+                if (hasThemeIcon)
                 {
-                    Width = 64,
-                    Height = 64,
-                    Stretch = Stretch.Uniform,
-                    Tag = "ThemeTailIcon",
-                    Source = new BitmapImage(new Uri(iconPath)),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                });
+                    if (emojiBlock.Parent is Panel panel)
+                    {
+                        var existing = panel.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
+                        emojiBlock.Visibility = Visibility.Collapsed;
+                        var bitmap = new BitmapImage(new Uri(iconPath!));
+                        if (existing is not null)
+                        {
+                            existing.Source = bitmap;
+                            existing.Visibility = Visibility.Visible;
+                        }
+                        else
+                        {
+                            var index = panel.Children.IndexOf(emojiBlock);
+                            panel.Children.Insert(Math.Max(0, index), new Image
+                            {
+                                Width = 64,
+                                Height = 64,
+                                Stretch = Stretch.Uniform,
+                                Tag = "ThemeTailIcon",
+                                Source = bitmap,
+                                HorizontalAlignment = HorizontalAlignment.Center,
+                            });
+                        }
+                    }
+                }
+                else
+                {
+                    // 未选择主题时统一显示 👀，避免各页面出现不同 emoji（如 🤪）。
+                    emojiBlock.Text = DefaultEmoji;
+                    emojiBlock.Visibility = Visibility.Visible;
+                    if (emojiBlock.Parent is Panel panel)
+                    {
+                        var existing = panel.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
+                        if (existing is not null)
+                        {
+                            existing.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                }
             }
+
+            ApplyCardStyle(holder);
         }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "应用 EmptyStateThemeHelper 失败");
+        }
+    }
+
+    private static void ApplyCardStyle(FrameworkElement holder)
+    {
+        if (holder is not UserControl uc || uc.Content is null || uc.Content is Border { Tag: "EmptyStateCard" })
+        {
+            return;
+        }
+
+        var inner = uc.Content;
+        uc.Content = new Border
+        {
+            Tag = "EmptyStateCard",
+            Child = inner,
+            Padding = new Thickness(24, 20, 24, 20),
+            CornerRadius = new CornerRadius(12),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = Application.Current.Resources.TryGetValue("CardBackgroundFillColorDefaultBrush", out var b) && b is Brush brush
+                ? brush
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderBrush = Application.Current.Resources.TryGetValue("CardStrokeColorDefaultBrush", out var sb) && sb is Brush sbrush
+                ? sbrush
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(1),
+        };
     }
 
     private static TextBlock? FindEmojiTextBlock(DependencyObject root)
@@ -159,7 +247,10 @@ internal static class EmptyStateThemeHelper
         for (var i = 0; i < count; i++)
         {
             var child = VisualTreeHelper.GetChild(root, i);
-            if (child is TextBlock tb && tb.FontSize >= 28 && !string.IsNullOrWhiteSpace(tb.Text) && tb.Text.Length <= 4)
+            if (child is TextBlock tb
+                && !string.IsNullOrWhiteSpace(tb.Text)
+                && tb.Text.Length <= 4
+                && tb.FontSize >= 20)
             {
                 return tb;
             }

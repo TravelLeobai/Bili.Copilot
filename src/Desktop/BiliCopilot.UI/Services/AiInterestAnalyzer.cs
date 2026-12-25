@@ -136,6 +136,7 @@ internal static class AiInterestAnalyzer
                 return null;
             }
 
+            AiBalanceService.RecordRequestUsage(model, body, text);
             using var document = JsonDocument.Parse(text);
             if (!document.RootElement.TryGetProperty("choices", out var choices)
                 || choices.ValueKind != JsonValueKind.Array

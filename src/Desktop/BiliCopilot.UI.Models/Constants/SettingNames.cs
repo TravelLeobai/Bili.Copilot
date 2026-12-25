@@ -365,6 +365,66 @@ public enum SettingNames
     /// 是否启用智能防挡弹幕（基于官方 .webmask 人物轮廓遮罩）.
     /// </summary>
     DanmakuSmartMaskEnabled,
+
+    /// <summary>是否启用 AI/正则低质量评论过滤.</summary>
+    AiCommentFilterEnabled,
+
+    /// <summary>低质量评论过滤是否启用内置正则规则（纯 @、纯表情、纯符号等）.</summary>
+    AiCommentFilterBuiltinRegex,
+
+    /// <summary>低质量评论过滤是否启用自定义正则规则.</summary>
+    AiCommentFilterRegexEnabled,
+
+    /// <summary>低质量评论过滤自定义正则规则（每行一条，支持 /pattern/flags）.</summary>
+    AiCommentFilterRegexRules,
+
+    /// <summary>低质量评论过滤 AI 判定开关（需先配置 AI 接口与密钥）.</summary>
+    AiCommentFilterAiEnabled,
+
+    /// <summary>低质量评论过滤 AI 提示词.</summary>
+    AiCommentFilterPrompt,
+
+    /// <summary>低质量评论过滤 AI 置信度阈值（0.5~0.99）.</summary>
+    AiCommentFilterThreshold,
+
+    /// <summary>是否启用视频推荐过滤（本地规则与缓存）.</summary>
+    AiVideoFilterEnabled,
+
+    /// <summary>是否开启自动 AI 监视（会发送推荐视频标题与 UP 名到配置的 AI 服务商，默认关）.</summary>
+    AiVideoFilterAutoMonitor,
+
+    /// <summary>视频推荐 AI 过滤描述（不想看的内容）.</summary>
+    AiVideoFilterDescription,
+
+    /// <summary>视频推荐标题黑名单（每行一条，关键词或 /regex/）.</summary>
+    AiVideoFilterTitleBlacklist,
+
+    /// <summary>视频推荐标题白名单（每行一条，关键词或 /regex/）.</summary>
+    AiVideoFilterTitleWhitelist,
+
+    /// <summary>视频推荐 UP 主黑名单（每行一个 UP 名或 UID）.</summary>
+    AiVideoFilterUpBlacklist,
+
+    /// <summary>视频推荐 UP 主白名单（每行一个 UP 名或 UID）.</summary>
+    AiVideoFilterUpWhitelist,
+
+    /// <summary>视频推荐 AI 过滤置信度阈值（0.5~0.99，默认 0.8）.</summary>
+    AiVideoFilterConfidenceThreshold,
+
+    /// <summary>视频推荐过滤是否同时应用于播放页右侧相关推荐.</summary>
+    AiVideoFilterApplyToPlayerRecommend,
+
+    /// <summary>自上次余额增加以来的累计 AI 预估消费.</summary>
+    AiEstimatedSpend,
+
+    /// <summary>AI 余额进度条基准余额.</summary>
+    AiSpendBaselineBalance,
+
+    /// <summary>上次刷新记录的 AI 余额（用于检测余额变大并触发回满动画）.</summary>
+    AiLastKnownRemaining,
+
+    /// <summary>AI 预估消费使用的币种.</summary>
+    AiSpendCurrency,
 }
 
 

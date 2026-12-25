@@ -48,6 +48,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
         var viewModel = _viewModel;
         UsePropertySubscription(viewModel, PanelProperties);
         var colorScheme = UseColorScheme();
+        var (bodyFamily, smallFamily, _) = UseUiFonts();
 
         var toggle = new XamlHostElement(
             () =>
@@ -59,6 +60,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
                 {
                     OffContent = ResourceToolkit.GetLocalizedString(StringNames.OnlyIndex),
                     OnContent = ResourceToolkit.GetLocalizedString(StringNames.OnlyIndex),
+                    FontFamily = new FontFamily(bodyFamily),
                     Margin = new Thickness(12, 8, 12, 0),
                     IsOn = viewModel.OnlyIndex,
                 };
@@ -68,6 +70,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
             element =>
             {
                 var control = (ToggleSwitch)element;
+                control.FontFamily = new FontFamily(bodyFamily);
 
                 // 程序化赋值也会触发 Toggled；只有值真的不同才写，避免 UI→VM→UI 的抖振.
                 if (control.IsOn != viewModel.OnlyIndex)
@@ -78,8 +81,8 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
             .WithKey("parts-toggle");
 
         Element body = viewModel.OnlyIndex
-            ? BuildIndexGrid(viewModel, colorScheme)
-            : BuildList(viewModel, colorScheme);
+            ? BuildIndexGrid(viewModel, colorScheme, bodyFamily)
+            : BuildList(viewModel, colorScheme, bodyFamily, smallFamily);
 
         var layoutRows = new[] { GridSize.Auto, GridSize.Star() };
         return Grid([GridSize.Star()], layoutRows, toggle.Grid(row: 0), body.Grid(row: 1));
@@ -94,7 +97,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
         }
     }
 
-    private static Element BuildList(VideoPlayerPartSectionDetailViewModel viewModel, object colorScheme)
+    private static Element BuildList(VideoPlayerPartSectionDetailViewModel viewModel, object colorScheme, string bodyFamily, string smallFamily)
     {
         var rows = new List<Element>();
         foreach (var part in viewModel.Parts)
@@ -104,13 +107,15 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
             var partId = part.Identifier.Id;
             var coverUri = part.Identifier.Cover?.Uri;
             // 用「视频合集」卡片（封面 + 时长角标 + 标题）重画分集列表，选中的行高亮.
-            rows.Add(Memo((partId, part.Index, part.Identifier.Title, part.Duration, coverUri, isCurrent, colorScheme), () =>
+            rows.Add(Memo((partId, part.Index, part.Identifier.Title, part.Duration, coverUri, isCurrent, colorScheme, bodyFamily, smallFamily), () =>
             {
                 var caption = TextBlock($"P{part.Index}")
+                    .FontFamily(smallFamily)
                     .FontSize(11)
                     .Foreground(ResolveBrush("TextFillColorTertiaryBrush"))
                     .MaxLines(1);
                 var title = TextBlock(part.Identifier.Title)
+                    .FontFamily(bodyFamily)
                     .FontSize(14)
                     .MaxLines(2);
                 var info = VStack(6, caption, title)
@@ -128,7 +133,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
                         Margin = new Thickness(6),
                     },
                     _ => { });
-                var durationBadge = ((Element)Border(TextBlock(FormatDuration(TimeSpan.FromSeconds(part.Duration))).FontSize(11).Foreground(ResolveBrush("TextOnAccentFillColorPrimaryBrush")))
+                var durationBadge = ((Element)Border(TextBlock(FormatDuration(TimeSpan.FromSeconds(part.Duration))).FontFamily(smallFamily).FontSize(11).Foreground(ResolveBrush("TextOnAccentFillColorPrimaryBrush")))
                         .Background(new SolidColorBrush(Microsoft.UI.Colors.Black) { Opacity = 0.6 })
                         .CornerRadius(4)
                         .Padding(4, 2, 4, 2)
@@ -167,7 +172,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
     }
 
-    private static Element BuildIndexGrid(VideoPlayerPartSectionDetailViewModel viewModel, object colorScheme)
+    private static Element BuildIndexGrid(VideoPlayerPartSectionDetailViewModel viewModel, object colorScheme, string bodyFamily)
     {
         // 序号模式下用小方块铺开，等价于 XAML 里的 UniformGridLayout.
         const int columns = 8;
@@ -184,9 +189,10 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
 
             // 与列表模式同理：选中变化只重建受影响的两格.
             // Grid 不会替子元素自动排流，必须显式指定 row/column，否则所有按钮都叠在 (0,0).
-            cells.Add(Memo((partId, part.Index, row, column, isCurrent, colorScheme), () =>
+            cells.Add(Memo((partId, part.Index, row, column, isCurrent, colorScheme, bodyFamily), () =>
             {
                 var text = TextBlock(part.Index.ToString())
+                    .FontFamily(bodyFamily)
                     .FontSize(14)
                     .FontWeight(FontWeights.Bold)
                     .HAlign(HorizontalAlignment.Center)
@@ -257,7 +263,7 @@ public sealed class VideoPartsPanel : ReactiveComponentBase
 /// 视频信息面板.
 /// 外层滚动与间距用 Reactor，UP 主信息、数据、标签、简介、操作按钮沿用原有 XAML 控件.
 /// </summary>
-public sealed class VideoInfoPanel : Component
+public sealed class VideoInfoPanel : ReactiveComponentBase
 {
     private readonly VideoPlayerInfoSectionDetailViewModel _viewModel;
 
@@ -269,19 +275,36 @@ public sealed class VideoInfoPanel : Component
     /// <inheritdoc/>
     public override Element Render()
     {
-        // 这里原来整树订阅了 _viewModel（VideoPlayerInfoSectionDetailViewModel），
-        // 而它的 Page 是 VideoConnectorViewModel —— tree 订阅会顺着对象图把整页都订上，
-        // 结果是「播放器任意一页的属性变化」都让这个面板重渲染。
-        // 本面板 Render 里只读 _viewModel.Page（一个实例引用，用于传给两个 XAML 控件），
-        // 没有任何会变的标量；控件内部自己绑 VM。所以这里不需要任何订阅.
+        // 这里只需要订阅界面字体变更；不订阅 _viewModel 整树，避免播放器无关属性变化触发重渲染.
+        var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
         var descriptor = new XamlHostElement(
-            () => new VideoDescriptorControl { ViewModel = _viewModel.Page },
-            element => ((VideoDescriptorControl)element).ViewModel = _viewModel.Page)
+            () =>
+            {
+                var control = new VideoDescriptorControl { ViewModel = _viewModel.Page };
+                control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control);
+                return control;
+            },
+            element =>
+            {
+                var control = (VideoDescriptorControl)element;
+                control.ViewModel = _viewModel.Page;
+                Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
+            })
             .WithKey("info-descriptor");
 
         var operation = new XamlHostElement(
-            () => new VideoOperationControl { ViewModel = _viewModel.Page },
-            element => ((VideoOperationControl)element).ViewModel = _viewModel.Page)
+            () =>
+            {
+                var control = new VideoOperationControl { ViewModel = _viewModel.Page };
+                control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control);
+                return control;
+            },
+            element =>
+            {
+                var control = (VideoOperationControl)element;
+                control.ViewModel = _viewModel.Page;
+                Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
+            })
             .WithKey("info-operation");
 
         var body = VStack(20, descriptor, operation)
@@ -341,6 +364,7 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
         var viewModel = _viewModel;
         UsePropertySubscription(viewModel, PanelProperties);
         var colorScheme = UseColorScheme();
+        var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
 
         // 滚动句柄交给 reconciler 维护：挂载/卸载时自动更新 Current，不再自己缓存 ScrollView 实例.
         var scrollRef = this.UseElementRef<ScrollView>();
@@ -414,6 +438,7 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
             () => new Button
             {
                 Content = viewModel.SubscriptionButtonText,
+                FontFamily = new FontFamily(bodyFamily),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
             },
@@ -421,6 +446,7 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
             {
                 var button = (Button)element;
                 button.Content = viewModel.SubscriptionButtonText;
+                button.FontFamily = new FontFamily(bodyFamily);
                 button.Visibility = viewModel.CanSubscribe ? Visibility.Visible : Visibility.Collapsed;
                 button.IsEnabled = !viewModel.IsSubscriptionBusy;
                 button.Style = viewModel.IsSubscribed
@@ -438,9 +464,11 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
         Element titleBlock = VStack(
             2,
             TextBlock(viewModel.SeasonTitle)
+                .FontFamily(bodyFamily)
                 .FontWeight(Microsoft.UI.Text.FontWeights.SemiBold)
                 .MaxLines(1),
             TextBlock(viewModel.SeasonMetaText)
+                .FontFamily(smallFamily)
                 .FontSize(12)
                 .Foreground(SecondaryTextBrush())
                 .MaxLines(1))
@@ -466,13 +494,19 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
 
             // 合集分页每补 6 张就重渲染一次：按条目实例做 key，已铺过的卡片直接复用元素，
             // 新一批只构建新增的那 6 张，不会每次把全部可见卡片重建（XAML 宿主 + 样式解析）.
-            var card = Memo((itemViewModel, colorScheme), () => new XamlHostElement(
-                    () => BuildCard(itemViewModel, "PlayerSeasonVideoCardStyle"),
+            var card = Memo((itemViewModel, colorScheme, bodyFamily, smallFamily, displayFamily), () => new XamlHostElement(
+                    () =>
+                    {
+                        var control = BuildCard(itemViewModel, "PlayerSeasonVideoCardStyle");
+                        control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control);
+                        return control;
+                    },
                     element =>
                     {
                         var control = (VideoCardControl)element;
                         control.Style = ResolveStyle("PlayerSeasonVideoCardStyle");
                         control.ViewModel = itemViewModel;
+                        Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
                     })
                 .Margin(0, 0, 0, 8)
                 .WithKey("season-card-" + itemViewModel.Data.Identifier.Id));

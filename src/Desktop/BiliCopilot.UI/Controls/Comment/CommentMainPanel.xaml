@@ -78,7 +78,7 @@
                     </StackPanel>
                 </controls:IncrementVerticalScrollControl.Element>
             </controls:IncrementVerticalScrollControl>
-            <base:EmptyHolder
+            <base:EmptyHolder controls:EmptyStateThemeHelper.UseThemeIcon="True"
                 Description="{ext:Locale Name=NoReply}"
                 Emoji="&#x1FAE2;"
                 Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}">

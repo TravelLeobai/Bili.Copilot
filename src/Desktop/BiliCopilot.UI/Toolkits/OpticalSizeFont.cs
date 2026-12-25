@@ -71,6 +71,67 @@ internal static class OpticalSizeFont
     }
 
     /// <summary>
+    /// 取字族的小字光学命名实例族名（优先 Micro → Small → 基族）：
+    /// 默认 Segoe UI Variable 返回 Small（对应 opsz 8）；第三方可变字体若已安装 "{base} Micro" 或 "{base} Small"
+    /// 命名实例则返回对应实例族名，让 XAML 文本直接吃到 micro opsz；否则返回基族.
+    /// </summary>
+    public static string ResolveSmallInstanceFamily(string? baseFamily)
+    {
+        var normalized = ResolveBaseFamily(baseFamily);
+        if (string.Equals(normalized, DefaultLatinFamily, StringComparison.OrdinalIgnoreCase))
+        {
+            return SmallFamily;
+        }
+
+        var micro = normalized + " Micro";
+        if (DirectWriteOpsz.HasSystemFamily(micro) || HasPerUserFontFamily(micro))
+        {
+            return micro;
+        }
+
+        var small = normalized + " Small";
+        if (DirectWriteOpsz.HasSystemFamily(small) || HasPerUserFontFamily(small))
+        {
+            return small;
+        }
+
+        return normalized;
+    }
+
+    private static readonly ConcurrentDictionary<string, bool> PerUserFamilyExistsCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static bool HasPerUserFontFamily(string family)
+        => PerUserFamilyExistsCache.GetOrAdd(family, static name =>
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows NT\CurrentVersion\Fonts",
+                    false);
+                if (key is null)
+                {
+                    return false;
+                }
+
+                foreach (var valueName in key.GetValueNames())
+                {
+                    var suffixIndex = valueName.LastIndexOf(" (", StringComparison.Ordinal);
+                    var installedName = (suffixIndex > 0 ? valueName[..suffixIndex] : valueName).Trim();
+                    if (string.Equals(installedName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Debug(ex, "opsz：检查每用户命名实例失败（{Family}）", name);
+            }
+
+            return false;
+        });
+
+    /// <summary>
     /// 按字号算应该给 opsz 轴的值：字号 DIP→pt（×0.75），再 clamp 到该字族 DirectWrite 报的 opsz 轴范围；
     /// 没有 opsz 轴的字体返回 null（调用方应原样用族名）.
     /// </summary>

@@ -119,6 +119,34 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
                 }
             }
 
+            if (Services.AiCommentFilterService.IsEnabled)
+            {
+                var candidates = new List<(string Id, string Text)>(view.Comments.Count + 1);
+                if (view.TopComment is not null && !hiddenRpids.Contains(view.TopComment.Id))
+                {
+                    candidates.Add((view.TopComment.Id, view.TopComment.Content?.Text ?? string.Empty));
+                }
+
+                foreach (var item in view.Comments)
+                {
+                    if (!hiddenRpids.Contains(item.Id))
+                    {
+                        candidates.Add((item.Id, item.Content?.Text ?? string.Empty));
+                    }
+                }
+
+                var aiHidden = await Services.AiCommentFilterService.EvaluateBatchAsync(candidates, _logger);
+                foreach (var rpid in aiHidden)
+                {
+                    hiddenRpids.Add(rpid);
+                }
+
+                if (aiHidden.Count > 0)
+                {
+                    _logger.LogInformation("评论：按「AI/正则低质量评论过滤」隐藏 {Count} 条", aiHidden.Count);
+                }
+            }
+
             // 视频自己的投票（不在任何一条评论里）：只在第一页查一次，之后再翻页不再请求.
             if (!_videoVoteChecked)
             {

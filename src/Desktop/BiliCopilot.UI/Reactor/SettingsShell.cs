@@ -64,8 +64,11 @@ public sealed class SettingsShell : Component
         var prefetchLeaf = new SettingLeaf("settings-prefetch", "媒体预取", "字节缓存代理与主动预取", () => SettingsCards.PrefetchPage(_viewModel));
         var sponsorLeaf = new SettingLeaf("settings-sponsor", "空降助手", "SponsorBlock 赞助、片头片尾跳过", () => SettingsCards.SponsorBlockPage(_viewModel));
         var danmakuJumpLeaf = new SettingLeaf("settings-danmaku-jump", "弹幕空降", "弹幕时间戳识别与跳转", () => SettingsCards.DanmakuJumpPage(_viewModel));
-        var aiAdLeaf = new SettingLeaf("settings-ai-ad", "AI 广告识别", "AI 广告识别与音频分析配置", () => SettingsCards.AiAdPage(_viewModel));
-        var adCloudLeaf = new SettingLeaf("settings-ad-cloud", "云端广告与兴趣", "云端广告数据与观看兴趣分析", () => SettingsCards.AdCloudInterestPage(_viewModel));
+        var aiProviderLeaf = new SettingLeaf("settings-ai-provider", "AI 接口与余额", "提供商余额查询、接口地址、密钥与模型配置", () => SettingsCards.AiProviderPage(_viewModel));
+        var aiAdLeaf = new SettingLeaf("settings-ai-ad", "AI 广告与兴趣", "AI 广告识别、音频转写与观看兴趣分析", () => SettingsCards.AiAdPage(_viewModel));
+        var aiCommentFilterLeaf = new SettingLeaf("settings-ai-comment-filter", "AI 评论过滤", "正则与 AI 识别并屏蔽低质量评论", () => SettingsCards.AiCommentFilterPage(_viewModel));
+        var aiVideoFilterLeaf = new SettingLeaf("settings-ai-video-filter", "AI 推荐过滤", "本地规则与 AI 过滤推荐视频", () => SettingsCards.AiVideoFilterPage(_viewModel));
+        var adCloudLeaf = new SettingLeaf("settings-ad-cloud", "云端广告数据", "社区云端广告片段数据库", () => SettingsCards.AdCloudInterestPage(_viewModel));
         var aboutLeaf = new SettingLeaf("settings-about", "关于", "版本与项目信息", () => SettingsCards.AboutPage(_viewModel));
         _categories =
         [
@@ -125,10 +128,21 @@ public sealed class SettingsShell : Component
                 ]),
             new("cdn", "CDN 加速", FluentIcons.Common.Symbol.Globe, [cdnLeaf]),
             new("prefetch", "媒体预取", FluentIcons.Common.Symbol.ArrowDownload, [prefetchLeaf]),
-            new("sponsor", "空降助手", FluentIcons.Common.Symbol.History, [sponsorLeaf]),
-            new("danmaku-jump", "弹幕空降", FluentIcons.Common.Symbol.Chat, [danmakuJumpLeaf]),
-            new("ai-ad", "AI 广告识别", FluentIcons.Common.Symbol.Chat, [aiAdLeaf]),
-            new("ad-cloud", "云端广告与兴趣", FluentIcons.Common.Symbol.Globe, [adCloudLeaf]),
+            new("sponsor", "空降与广告", FluentIcons.Common.Symbol.History,
+                [sponsorLeaf, danmakuJumpLeaf, adCloudLeaf],
+                [
+                    new("sponsor-block", "空降助手", "SponsorBlock 赞助、片头片尾跳过与节点测速", [sponsorLeaf]),
+                    new("sponsor-danmaku-jump", "弹幕空降", "弹幕时间戳识别与跳转细项设置", [danmakuJumpLeaf]),
+                    new("sponsor-ad-cloud", "云端广告数据", "从社区云端数据库拉取已标注的广告片段", [adCloudLeaf]),
+                ]),
+            new("ai", "AI 功能", FluentIcons.Common.Symbol.Sparkle,
+                [aiProviderLeaf, aiAdLeaf, aiCommentFilterLeaf, aiVideoFilterLeaf],
+                [
+                    new("ai-provider", "接口与余额", "统一配置 AI 提供商并在顶部查看剩余余额", [aiProviderLeaf]),
+                    new("ai-ad", "广告与兴趣", "AI 广告识别、口播音频分析与观看兴趣排序", [aiAdLeaf]),
+                    new("ai-comment-filter", "低质量评论过滤", "内置/自定义正则与 AI 语义过滤低质评论", [aiCommentFilterLeaf]),
+                    new("ai-video-filter", "视频推荐过滤", "本地黑白名单、缓存与自动 AI 过滤推荐视频", [aiVideoFilterLeaf]),
+                ]),
             new("about", "关于", FluentIcons.Common.Symbol.Info, [aboutLeaf]),
         ];
         _navEntries =

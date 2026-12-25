@@ -93,8 +93,8 @@ internal static class UiFontService
     }
 
     /// <summary>
-    /// 来源名称等小字用的光学字族：默认拉丁字族选 Segoe UI Variable Small（opsz 8，接近 micro/small）；
-    /// 其它带 opsz 轴的可变字体用基族；静态/无 opsz 轴字体回退到当前界面字体链，避免落到缺省字体.
+    /// 来源名称、角标、时间戳等小字用的光学字族：默认拉丁字族选 Segoe UI Variable Small（opsz 8，对应 micro/small）；
+    /// 其它带 opsz 轴的可变字体优先选已安装的 Micro/Small 命名实例，否则用基族；静态/无 opsz 轴字体回退到当前界面字体链，避免落到缺省字体.
     /// </summary>
     public static string ResolveSmallFamilyString()
     {
@@ -113,13 +113,15 @@ internal static class UiFontService
             return BuildFamilyString(latin, chinese);
         }
 
-        var smallLatin = string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase)
-            ? OpticalSizeFont.SmallFamily
-            : baseLatin;
+        var smallLatin = OpticalSizeFont.ResolveSmallInstanceFamily(baseLatin);
         var fallbacks = new List<string> { smallLatin };
+        if (!string.Equals(smallLatin, baseLatin, StringComparison.OrdinalIgnoreCase))
+        {
+            fallbacks.Add(baseLatin);
+        }
+
         if (string.Equals(baseLatin, OpticalSizeFont.DefaultLatinFamily, StringComparison.OrdinalIgnoreCase))
         {
-            fallbacks.Add(OpticalSizeFont.DefaultLatinFamily);
             fallbacks.Add("Segoe UI");
         }
 
@@ -131,21 +133,125 @@ internal static class UiFontService
         return string.Join(", ", fallbacks);
     }
 
+    /// <summary>
+    /// 递归把当前界面自定义字体及光学尺寸（micro/small、正文、display）应用到指定 XAML 子树。
+    /// 自动跳过图标/符号/表情字体，避免误改 FluentIcons 与 Segoe Fluent Icons。
+    /// </summary>
+    public static void ApplyFontRecursive(
+        DependencyObject? root,
+        string? bodyFamilyString = null,
+        string? smallFamilyString = null,
+        string? displayFamilyString = null)
+    {
+        if (root is null)
+        {
+            return;
+        }
+
+        var bodyFont = new FontFamily(bodyFamilyString ?? CurrentFamilyString);
+        var smallFont = new FontFamily(smallFamilyString ?? ResolveSmallFamilyString());
+        var displayFont = new FontFamily(displayFamilyString ?? ResolveDisplayFamilyString());
+        ApplyFontRecursiveCore(root, bodyFont, smallFont, displayFont);
+    }
+
+    private static void ApplyFontRecursiveCore(
+        DependencyObject node,
+        FontFamily bodyFont,
+        FontFamily smallFont,
+        FontFamily displayFont)
+    {
+        switch (node)
+        {
+            case Microsoft.UI.Xaml.Controls.FontIcon:
+                return;
+            case Microsoft.UI.Xaml.Controls.TextBlock textBlock:
+                if (!IsProtectedFontFamily(textBlock.FontFamily))
+                {
+                    textBlock.FontFamily = PickFontForSize(textBlock.FontSize, bodyFont, smallFont, displayFont);
+                }
+
+                break;
+            case Microsoft.UI.Xaml.Controls.RichTextBlock richTextBlock:
+                if (!IsProtectedFontFamily(richTextBlock.FontFamily))
+                {
+                    richTextBlock.FontFamily = PickFontForSize(richTextBlock.FontSize, bodyFont, smallFont, displayFont);
+                }
+
+                break;
+            case Microsoft.UI.Xaml.Controls.Control control:
+                if (!IsProtectedFontFamily(control.FontFamily))
+                {
+                    control.FontFamily = PickFontForSize(control.FontSize, bodyFont, smallFont, displayFont);
+                }
+
+                break;
+        }
+
+        var childCount = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < childCount; i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is not null)
+            {
+                ApplyFontRecursiveCore(child, bodyFont, smallFont, displayFont);
+            }
+        }
+    }
+
+    private static FontFamily PickFontForSize(
+        double fontSize,
+        FontFamily bodyFont,
+        FontFamily smallFont,
+        FontFamily displayFont)
+    {
+        if (double.IsFinite(fontSize) && fontSize > 0)
+        {
+            if (fontSize <= OpticalSizeFont.SmallMaxSize)
+            {
+                return smallFont;
+            }
+
+            if (fontSize >= OpticalSizeFont.DisplayMinSize)
+            {
+                return displayFont;
+            }
+        }
+
+        return bodyFont;
+    }
+
+    private static bool IsProtectedFontFamily(FontFamily? family)
+    {
+        var source = family?.Source;
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return false;
+        }
+
+        return source.Contains("Icon", StringComparison.OrdinalIgnoreCase)
+            || source.Contains("MDL2", StringComparison.OrdinalIgnoreCase)
+            || source.Contains("Symbol", StringComparison.OrdinalIgnoreCase)
+            || source.Contains("Emoji", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void Apply(string familyString)
     {
         try
         {
             var family = new FontFamily(familyString);
+            var smallFamily = new FontFamily(ResolveSmallFamilyString());
+            var displayFamily = new FontFamily(ResolveDisplayFamilyString());
             if (Application.Current is not null)
             {
-                // 控件默认字族（样式里用 ContentControlThemeFontFamily）；同时覆盖 XamlAutoFontFamily
-                // 与 ContentDisplayFontFamily（卡片大标题等用它的样式此前一直停在默认 Segoe UI）.
+                // 控件默认字族（样式里用 ContentControlThemeFontFamily）；同时覆盖 XamlAutoFontFamily、
+                // ContentDisplayFontFamily（大标题 Display 档）与 ContentSmallFontFamily（小字 Micro/Small 档）。
                 Application.Current.Resources["ContentControlThemeFontFamily"] = family;
-                Application.Current.Resources["ContentDisplayFontFamily"] = family;
+                Application.Current.Resources["ContentDisplayFontFamily"] = displayFamily;
+                Application.Current.Resources["ContentSmallFontFamily"] = smallFamily;
                 Application.Current.Resources["XamlAutoFontFamily"] = family;
             }
 
-            Serilog.Log.Information("界面字体：{Family}", familyString);
+            Serilog.Log.Information("界面字体：{Family}（small={Small}，display={Display}）", familyString, smallFamily.Source, displayFamily.Source);
             FontChanged?.Invoke(null, EventArgs.Empty);
         }
         catch (Exception ex)

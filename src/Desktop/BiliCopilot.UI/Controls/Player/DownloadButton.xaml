@@ -22,8 +22,8 @@
             Click="OnBtnClick"
             Style="{StaticResource AccentDropDownButtonStyle}">
             <StackPanel>
-                <TextBlock Text="{ext:Locale Name=DownloadVideo}" />
-                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{ext:Locale Name=DownloadVideoTip}" />
+                <TextBlock FontFamily="{ThemeResource ContentControlThemeFontFamily}" Text="{ext:Locale Name=DownloadVideo}" />
+                <TextBlock FontFamily="{ThemeResource ContentSmallFontFamily}" Style="{StaticResource CaptionTextBlockStyle}" Text="{ext:Locale Name=DownloadVideoTip}" />
             </StackPanel>
             <DropDownButton.Flyout>
                 <MenuFlyout x:Name="DownloadFlyout" />

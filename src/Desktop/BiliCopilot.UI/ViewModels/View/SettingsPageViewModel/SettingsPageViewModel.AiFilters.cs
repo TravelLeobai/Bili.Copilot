@@ -1,0 +1,174 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services;
+using BiliCopilot.UI.Toolkits;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace BiliCopilot.UI.ViewModels.View;
+
+/// <summary>
+/// 设置页面视图模型：AI 评论过滤与 AI 视频推荐过滤配置.
+/// </summary>
+public sealed partial class SettingsPageViewModel
+{
+    [ObservableProperty]
+    public partial bool AiCommentFilterEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial bool AiCommentFilterBuiltinRegex { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool AiCommentFilterRegexEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string AiCommentFilterRegexRules { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool AiCommentFilterAiEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string AiCommentFilterPrompt { get; set; } = AiCommentFilterService.DefaultPrompt;
+
+    [ObservableProperty]
+    public partial double AiCommentFilterThreshold { get; set; } = 0.75d;
+
+    [ObservableProperty]
+    public partial string AiCommentFilterStatusText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool AiVideoFilterEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial bool AiVideoFilterAutoMonitor { get; set; }
+
+    [ObservableProperty]
+    public partial bool AiVideoFilterApplyToPlayerRecommend { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string AiVideoFilterDescription { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string AiVideoFilterTitleBlacklist { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string AiVideoFilterTitleWhitelist { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string AiVideoFilterUpBlacklist { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string AiVideoFilterUpWhitelist { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial double AiVideoFilterConfidenceThreshold { get; set; } = 0.8d;
+
+    [ObservableProperty]
+    public partial string AiVideoFilterStatusText { get; set; } = string.Empty;
+
+    private void LoadAiFilterSettings()
+    {
+        AiCommentFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterEnabled, false);
+        AiCommentFilterBuiltinRegex = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterBuiltinRegex, true);
+        AiCommentFilterRegexEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterRegexEnabled, true);
+        AiCommentFilterRegexRules = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterRegexRules, string.Empty);
+        AiCommentFilterAiEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterAiEnabled, true);
+        var savedCommentPrompt = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterPrompt, string.Empty);
+        AiCommentFilterPrompt = string.IsNullOrWhiteSpace(savedCommentPrompt) ? AiCommentFilterService.DefaultPrompt : savedCommentPrompt;
+        AiCommentFilterThreshold = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterThreshold, 0.75d), 0.5d, 0.99d);
+        AiCommentFilterStatusText = $"当前内存缓存 {AiCommentFilterService.CachedCount} 条评论判定";
+
+        AiVideoFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterEnabled, false);
+        AiVideoFilterAutoMonitor = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterAutoMonitor, false);
+        AiVideoFilterApplyToPlayerRecommend = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterApplyToPlayerRecommend, true);
+        AiVideoFilterDescription = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterDescription, string.Empty);
+        AiVideoFilterTitleBlacklist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleBlacklist, string.Empty);
+        AiVideoFilterTitleWhitelist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleWhitelist, string.Empty);
+        AiVideoFilterUpBlacklist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterUpBlacklist, string.Empty);
+        AiVideoFilterUpWhitelist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterUpWhitelist, string.Empty);
+        AiVideoFilterConfidenceThreshold = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterConfidenceThreshold, 0.8d), 0.5d, 0.99d);
+        AiVideoFilterStatusText = $"当前本地缓存 {AiVideoFilterService.CacheCount} 条视频判定";
+    }
+
+    partial void OnAiCommentFilterEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterEnabled, value);
+
+    partial void OnAiCommentFilterBuiltinRegexChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterBuiltinRegex, value);
+
+    partial void OnAiCommentFilterRegexEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterRegexEnabled, value);
+
+    partial void OnAiCommentFilterRegexRulesChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterRegexRules, value ?? string.Empty);
+
+    partial void OnAiCommentFilterAiEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterAiEnabled, value);
+
+    partial void OnAiCommentFilterPromptChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterPrompt, value ?? string.Empty);
+
+    partial void OnAiCommentFilterThresholdChanged(double value)
+    {
+        var clamped = Math.Clamp(double.IsFinite(value) ? value : 0.75d, 0.5d, 0.99d);
+        SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterThreshold, clamped);
+    }
+
+    partial void OnAiVideoFilterEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterEnabled, value);
+
+    partial void OnAiVideoFilterAutoMonitorChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterAutoMonitor, value);
+
+    partial void OnAiVideoFilterApplyToPlayerRecommendChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterApplyToPlayerRecommend, value);
+
+    partial void OnAiVideoFilterDescriptionChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterDescription, value ?? string.Empty);
+
+    partial void OnAiVideoFilterTitleBlacklistChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterTitleBlacklist, value ?? string.Empty);
+
+    partial void OnAiVideoFilterTitleWhitelistChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterTitleWhitelist, value ?? string.Empty);
+
+    partial void OnAiVideoFilterUpBlacklistChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterUpBlacklist, value ?? string.Empty);
+
+    partial void OnAiVideoFilterUpWhitelistChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterUpWhitelist, value ?? string.Empty);
+
+    partial void OnAiVideoFilterConfidenceThresholdChanged(double value)
+    {
+        var clamped = Math.Clamp(double.IsFinite(value) ? value : 0.8d, 0.5d, 0.99d);
+        SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterConfidenceThreshold, clamped);
+    }
+
+    [RelayCommand]
+    private void ResetAiCommentFilterPrompt()
+    {
+        AiCommentFilterPrompt = AiCommentFilterService.DefaultPrompt;
+        AiCommentFilterStatusText = "已恢复默认评论过滤提示词";
+    }
+
+    [RelayCommand]
+    private void ClearAiCommentFilterCache()
+    {
+        AiCommentFilterService.ClearCache();
+        AiCommentFilterStatusText = "已清空评论过滤判定缓存";
+    }
+
+    [RelayCommand]
+    private void ClearAiVideoFilterCache()
+    {
+        AiVideoFilterService.ClearCache();
+        AiVideoFilterStatusText = "已清空视频推荐过滤缓存";
+    }
+
+    [RelayCommand]
+    private async Task RefreshAiBalanceAsync()
+    {
+        await AiBalanceService.RefreshAsync();
+    }
+}

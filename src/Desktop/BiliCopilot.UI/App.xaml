@@ -53,6 +53,8 @@
          中文等其它字符由系统字体回退兜底（找不到该字族时同样回落到默认字体，不影响其它字体）. -->
     <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable, Microsoft YaHei UI</FontFamily>
 
+    <FontFamily x:Key="ContentSmallFontFamily">Segoe UI Variable Small, Microsoft YaHei UI</FontFamily>
+
     <FontFamily x:Key="ContentDisplayFontFamily">Segoe UI Variable Display, Microsoft YaHei UI</FontFamily>
 
     <x:Double x:Key="WindowNarrowMinWidth">850</x:Double>

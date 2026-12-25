@@ -36,11 +36,13 @@
                 VerticalAlignment="Center"
                 Spacing="4">
                 <base:TrimTextBlock
+                    FontFamily="{ThemeResource ContentControlThemeFontFamily}"
                     FontWeight="Bold"
                     MaxLines="1"
                     Text="{x:Bind UserName, Mode=OneWay}" />
                 <TextBlock
                     HorizontalAlignment="Left"
+                    FontFamily="{ThemeResource ContentSmallFontFamily}"
                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                     Style="{StaticResource CaptionTextBlockStyle}"
                     Text="{x:Bind Subtitle, Mode=OneWay}" />

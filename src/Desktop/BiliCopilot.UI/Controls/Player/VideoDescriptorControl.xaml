@@ -32,6 +32,7 @@
                         Background="Transparent"
                         Click="OnTagButtonClick"
                         Content="{x:Bind Name}"
+                        FontFamily="{ThemeResource ContentSmallFontFamily}"
                         FontSize="11" />
                 </DataTemplate>
             </repeater:AppRepeater.ItemTemplate>
@@ -45,6 +46,7 @@
             CornerRadius="{StaticResource ControlCornerRadius}"
             Visibility="{x:Bind ViewModel.Description, Mode=OneWay, Converter={StaticResource ObjectToVisibilityConverter}}">
             <TextBlock
+                FontFamily="{ThemeResource ContentControlThemeFontFamily}"
                 IsTextSelectionEnabled="True"
                 LineHeight="28"
                 Text="{x:Bind ViewModel.Description, Mode=OneWay}"

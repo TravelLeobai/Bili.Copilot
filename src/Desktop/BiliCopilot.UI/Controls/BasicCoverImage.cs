@@ -25,6 +25,12 @@ public sealed partial class BasicCoverImage : ImageExBase
     // 解码宽度档位：同档位共用一份磁盘缓存与解码结果，不散成一堆相近尺寸.
     private static readonly int[] DecodeBuckets = [64, 96, 128, 160, 200, 256, 320, 400, 480, 600, 720, 960, 1280];
 
+    // 记住同一张原图曾经抬到过的最高解码宽度：控件被回收/重挂时直接从该档位起跳，
+    // 不再先拉一遍 @300w 再立刻改写成 @600w 二次下载解码.
+    private const int MaxResolvedWidthEntries = 1024;
+    private static readonly Lock ResolvedWidthLock = new();
+    private static readonly Dictionary<string, int> ResolvedDecodeWidths = new(StringComparer.Ordinal);
+
     private readonly static BasicScaleEffect _scaleEffect = new();
 
     private readonly System.Diagnostics.Stopwatch _loadStopwatch = new();
@@ -201,6 +207,7 @@ public sealed partial class BasicCoverImage : ImageExBase
                 if (bucket > DecodeWidth)
                 {
                     DecodeWidth = bucket;
+                    RememberDecodeWidth((Source as Uri)?.OriginalString ?? Source?.ToString(), bucket);
                 }
 
                 return;
@@ -248,6 +255,21 @@ public sealed partial class BasicCoverImage : ImageExBase
             return;
         }
 
+        // 复用上次已经抬高过的解码档位，避免回收/重挂后先下小图再下大图.
+        var rememberedWidth = GetRememberedDecodeWidth(currentText);
+        if (rememberedWidth > DecodeWidth)
+        {
+            _isNormalizingSource = true;
+            try
+            {
+                DecodeWidth = rememberedWidth;
+            }
+            finally
+            {
+                _isNormalizingSource = false;
+            }
+        }
+
         var thumbnail = PreserveSourceAspect
             ? ImageUrlToolkit.BuildAspectPreservingSource(current, DecodeWidth)
             : ImageUrlToolkit.BuildThumbnailSource(current, DecodeWidth);
@@ -285,6 +307,64 @@ public sealed partial class BasicCoverImage : ImageExBase
         finally
         {
             _isNormalizingSource = false;
+        }
+    }
+
+    private static string? StripThumbnailSuffix(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        var at = url.IndexOf('@');
+        var query = url.IndexOf('?');
+        if (at >= 0 && (query < 0 || at < query))
+        {
+            return query < 0 ? url[..at] : string.Concat(url.AsSpan(0, at), url.AsSpan(query));
+        }
+
+        return url;
+    }
+
+    private static void RememberDecodeWidth(string? url, int bucket)
+    {
+        var key = StripThumbnailSuffix(url);
+        if (key is null || bucket <= 0)
+        {
+            return;
+        }
+
+        lock (ResolvedWidthLock)
+        {
+            if (ResolvedDecodeWidths.TryGetValue(key, out var existing) && existing >= bucket)
+            {
+                return;
+            }
+
+            if (ResolvedDecodeWidths.Count >= MaxResolvedWidthEntries && !ResolvedDecodeWidths.ContainsKey(key))
+            {
+                foreach (var old in ResolvedDecodeWidths.Keys.Take(MaxResolvedWidthEntries / 4).ToList())
+                {
+                    ResolvedDecodeWidths.Remove(old);
+                }
+            }
+
+            ResolvedDecodeWidths[key] = bucket;
+        }
+    }
+
+    private static int GetRememberedDecodeWidth(string? url)
+    {
+        var key = StripThumbnailSuffix(url);
+        if (key is null)
+        {
+            return 0;
+        }
+
+        lock (ResolvedWidthLock)
+        {
+            return ResolvedDecodeWidths.TryGetValue(key, out var width) ? width : 0;
         }
     }
 }

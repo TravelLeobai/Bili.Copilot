@@ -1141,6 +1141,7 @@
                                     <SolidColorBrush Opacity="0.6" Color="Black" />
                                 </Border.Background>
                                 <TextBlock
+                                    FontFamily="{ThemeResource ContentSmallFontFamily}"
                                     Foreground="White"
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Duration}" />
@@ -1157,6 +1158,7 @@
                                 </Grid.RowDefinitions>
                                 <TextBlock
                                     HorizontalAlignment="Left"
+                                    FontFamily="{ThemeResource ContentSmallFontFamily}"
                                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                     Style="{StaticResource CaptionTextBlockStyle}"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.PublishRelativeTime}"
@@ -1167,6 +1169,7 @@
                                     Grid.Row="1"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Top"
+                                    FontFamily="{ThemeResource ContentControlThemeFontFamily}"
                                     MaxLines="2"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
                                 <StackPanel
@@ -1185,6 +1188,7 @@
                                             Symbol="PlayCircle" />
                                         <TextBlock
                                             VerticalAlignment="Center"
+                                            FontFamily="{ThemeResource ContentSmallFontFamily}"
                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.PlayCount, Converter={StaticResource CountConverter}}"
@@ -1203,6 +1207,7 @@
                                             Symbol="TextBulletList" />
                                         <TextBlock
                                             VerticalAlignment="Center"
+                                            FontFamily="{ThemeResource ContentSmallFontFamily}"
                                             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                             Style="{StaticResource CaptionTextBlockStyle}"
                                             Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.DanmakuCount, Converter={StaticResource CountConverter}}"

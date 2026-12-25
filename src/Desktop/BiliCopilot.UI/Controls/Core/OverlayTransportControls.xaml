@@ -638,6 +638,8 @@
                 HorizontalAlignment="Right"
                 VerticalAlignment="Center">
                 <TextBlock
+                    x:Name="PositionTimeBlock"
+                    FontFamily="{ThemeResource ContentSmallFontFamily}"
                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                     IsTextScaleFactorEnabled="False"
                     RequestedTheme="Dark"
@@ -645,6 +647,8 @@
                     Text="{x:Bind GetTimeText(ViewModel.Player.Position), Mode=OneWay}"
                     Visibility="{x:Bind ViewModel.IsPreviewProgressChanging, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}" />
                 <TextBlock
+                    x:Name="PreviewPositionTimeBlock"
+                    FontFamily="{ThemeResource ContentSmallFontFamily}"
                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                     IsTextScaleFactorEnabled="False"
                     RequestedTheme="Dark"
@@ -656,6 +660,7 @@
                 x:Name="ChangingTimeBlock"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Center"
+                FontFamily="{ThemeResource ContentSmallFontFamily}"
                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                 IsTextScaleFactorEnabled="False"
                 RequestedTheme="Dark"
@@ -700,9 +705,11 @@
                 Visibility="{x:Bind ViewModel.IsPreviewProgressChanging, Mode=OneWay}"
                 Value="{x:Bind ViewModel.PreviewPosition, Mode=OneWay}" />
             <TextBlock
+                x:Name="DurationTimeBlock"
                 Grid.Column="2"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Center"
+                FontFamily="{ThemeResource ContentSmallFontFamily}"
                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                 IsTextScaleFactorEnabled="False"
                 RequestedTheme="Dark"

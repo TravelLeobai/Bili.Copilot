@@ -203,6 +203,47 @@ internal static class DirectWriteOpsz
     public static OpticalAxisRange? GetWidthAxisRange(string? family)
         => GetAxisRange(OpticalSizeFont.ResolveBaseFamily(family), WidthAxisTag);
 
+    private static readonly ConcurrentDictionary<string, bool> SystemFamilyExistsCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>DirectWrite 系统字体集合中是否存在指定字族名（缓存）.</summary>
+    public static bool HasSystemFamily(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family))
+        {
+            return false;
+        }
+
+        return SystemFamilyExistsCache.GetOrAdd(family.Trim(), static name =>
+        {
+            try
+            {
+                var factory = Factory.Value;
+                if (factory is null)
+                {
+                    return false;
+                }
+
+                factory.GetSystemFontCollection(out var collection, false);
+                var familyCount = collection.GetFontFamilyCount();
+                for (uint i = 0; i < familyCount; i++)
+                {
+                    collection.GetFontFamily(i, out var fontFamily);
+                    fontFamily.GetFamilyNames(out var names);
+                    if (MatchesFamily(names, name))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Debug(ex, "opsz：检查系统字族是否存在失败（{Family}）", name);
+            }
+
+            return false;
+        });
+    }
+
     private static unsafe OpticalAxisRange? QueryAxisRange(string family, uint axisTag)
     {
         try

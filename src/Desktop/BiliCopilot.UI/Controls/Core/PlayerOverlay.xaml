@@ -219,7 +219,7 @@
                         Duration="0:0:0.25" />
                 </animations:Implicit.HideAnimations>
             </Grid>
-            <base:EmptyHolder
+            <base:EmptyHolder controls:EmptyStateThemeHelper.UseThemeIcon="True"
                 Title="{ext:Locale Name=MpvError}"
                 Grid.RowSpan="2"
                 HorizontalAlignment="Center"

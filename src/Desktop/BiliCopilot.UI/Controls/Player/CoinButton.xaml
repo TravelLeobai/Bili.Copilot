@@ -35,6 +35,7 @@
             </ToggleButton>
             <TextBlock
                 HorizontalAlignment="Center"
+                FontFamily="{ThemeResource ContentSmallFontFamily}"
                 Style="{StaticResource CaptionTextBlockStyle}"
                 Text="{x:Bind Tip, Mode=OneWay}" />
         </StackPanel>

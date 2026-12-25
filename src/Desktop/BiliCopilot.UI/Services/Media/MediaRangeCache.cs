@@ -127,6 +127,22 @@ public sealed class MediaRangeCache
     }
 
     /// <summary>
+    /// 查询某个逻辑媒体身份当前在缓存里仍存活的字节数（不触发租约或 LRU 刷新）.
+    /// </summary>
+    internal long GetCachedBytes(MediaStreamIdentity identity)
+    {
+        if (identity is null)
+        {
+            return 0L;
+        }
+
+        lock (_gate)
+        {
+            return _entries.TryGetValue(identity, out var entry) ? entry.CachedBytes : 0L;
+        }
+    }
+
+    /// <summary>
     /// 取一份统计快照.
     /// </summary>
     /// <returns>统计.</returns>

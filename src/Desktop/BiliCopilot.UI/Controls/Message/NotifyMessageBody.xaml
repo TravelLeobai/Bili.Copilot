@@ -36,7 +36,7 @@
             </controls:IncrementVerticalScrollControl.Element>
         </controls:IncrementVerticalScrollControl>
 
-        <base:EmptyHolder
+        <base:EmptyHolder controls:EmptyStateThemeHelper.UseThemeIcon="True"
             Description="{ext:Locale Name=NoMessage}"
             Emoji="&#x1F92A;"
             Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />

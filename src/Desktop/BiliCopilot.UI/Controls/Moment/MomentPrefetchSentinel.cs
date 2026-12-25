@@ -262,10 +262,16 @@ internal sealed class MomentPrefetchSentinel : IDisposable
                 _interactions.Remove(card);
             }
 
-            // 上一轮在预取、这一轮已经不在窗口里的卡片：把角标收起来（真正的取消请求由调度器做）.
+            // 上一轮在预取、这一轮已经不在窗口里的卡片：只收起未完成的瞬态角标，保留「已预取」状态.
             var currentIds = new HashSet<string>(candidates.Select(p => p.VideoId), StringComparer.Ordinal);
             foreach (var staleId in _cardsByVideo.Keys.Where(id => !currentIds.Contains(id)).ToList())
             {
+                var existing = _scheduler.GetBadge(staleId);
+                if (existing is { State: MediaPrefetchScheduler.MediaPrefetchBadgeState.Done })
+                {
+                    continue;
+                }
+
                 foreach (var card in _cardsByVideo[staleId])
                 {
                     ApplyBadge(card, null);
@@ -359,12 +365,18 @@ internal sealed class MomentPrefetchSentinel : IDisposable
                     badge.Percent);
             }
 
-            // 收起的信号立刻生效（不能留半截状态）；要「出现」的先压住，
-            // 等这张卡在窗口里停够 BadgeSettleDelayMs 再放出来，避免滚动时一路闪现.
+            // 收起的信号立刻生效（不能留半截状态）；已经完成的角标滚回来时立刻显示，不再等 400ms.
             if (badge.State == MediaPrefetchScheduler.MediaPrefetchBadgeState.None)
             {
                 _pendingBadges.Remove(badge.VideoId);
                 ApplyToCards(badge.VideoId, null);
+                return;
+            }
+
+            if (badge.State == MediaPrefetchScheduler.MediaPrefetchBadgeState.Done)
+            {
+                _pendingBadges.Remove(badge.VideoId);
+                ApplyToCards(badge.VideoId, badge);
                 return;
             }
 

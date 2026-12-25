@@ -28,7 +28,52 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
         IList<VideoInformation> items)
     {
         Page = page;
-        Items = [.. items.Select(p => new VideoItemViewModel(p, VideoCardStyle.PlayerRecommend, playAction: Play))];
+        var filtered = Services.AiVideoFilterService.IsEnabled && Services.AiVideoFilterService.ApplyToPlayerRecommend
+            ? items.Where(p => !Services.AiVideoFilterService.ShouldHideLocal(p, out _)).ToList()
+            : items;
+        Items = [.. filtered.Select(p => new VideoItemViewModel(p, VideoCardStyle.PlayerRecommend, playAction: Play))];
+
+        if (Services.AiVideoFilterService.IsEnabled
+            && Services.AiVideoFilterService.ApplyToPlayerRecommend
+            && Services.AiVideoFilterService.IsAutoMonitorEnabled
+            && filtered.Count > 0)
+        {
+            var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            _ = FilterRecommendationsWithAiAsync(filtered.ToList(), dispatcher);
+        }
+    }
+
+    private async Task FilterRecommendationsWithAiAsync(
+        IReadOnlyList<VideoInformation> candidates,
+        Microsoft.UI.Dispatching.DispatcherQueue? dispatcher)
+    {
+        try
+        {
+            var kept = await Services.AiVideoFilterService.FilterAsync(candidates);
+            if (kept.Count == candidates.Count)
+            {
+                return;
+            }
+
+            var keptIds = kept.Select(static v => v.Identifier.Id ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            void Apply()
+            {
+                Items = [.. Items.Where(i => keptIds.Contains(i.Data?.Identifier.Id ?? string.Empty))];
+            }
+
+            if (dispatcher is null || dispatcher.HasThreadAccess)
+            {
+                Apply();
+            }
+            else
+            {
+                dispatcher.TryEnqueue(Apply);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "播放页相关推荐 AI 过滤失败");
+        }
     }
 
     /// <inheritdoc/>

@@ -10,6 +10,7 @@
     xmlns:items="using:BiliCopilot.UI.ViewModels.Items"
     xmlns:local="using:BiliCopilot.UI.Controls.Pgc"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:base="using:Richasy.WinUIKernel.Share.Base"
+    xmlns:controls="using:BiliCopilot.UI.Controls"
     VerticalAlignment="Stretch"
     mc:Ignorable="d">
 
@@ -31,7 +32,7 @@
             </ItemsView.Layout>
         </ItemsView>
 
-        <base:EmptyHolder
+        <base:EmptyHolder controls:EmptyStateThemeHelper.UseThemeIcon="True"
             Description="{ext:Locale Name=RequestPgcTimeLineFailed}"
             Emoji="&#x1F6F8;"
             Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}" />

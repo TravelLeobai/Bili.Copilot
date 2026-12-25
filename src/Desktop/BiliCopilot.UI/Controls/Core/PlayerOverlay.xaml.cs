@@ -158,6 +158,9 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         // 不在这里补回来就再也回不来 —— 症状是「覆盖层不再自动隐藏、鼠标不再自动隐藏、
         // 窗口尺寸/直播面板尺寸变化不再跟随」。先 -= 再 += 保证幂等（首次加载时是空操作）.
         ReArmHandlers();
+        ApplyHeaderFonts();
+        BiliCopilot.UI.Services.UiFontService.FontChanged -= OnUiFontChanged;
+        BiliCopilot.UI.Services.UiFontService.FontChanged += OnUiFontChanged;
 
         // Unload 时把字幕/画质源的 ItemsSource 置空了（断开 detached repeater 收集合变更的边），
         // 重挂回来必须手动接上；否则那个下拉永远是空的. 同样的处理见 SearchSideBody / PopularSideBody.
@@ -265,6 +268,7 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         _controlTimer.Stop();
         _cursorTimer.Tick -= OnCursorTimerTick;
         _cursorTimer.Stop();
+        BiliCopilot.UI.Services.UiFontService.FontChanged -= OnUiFontChanged;
         AttachCommandDanmaku(null);
         SourceListView?.ItemsSource = default;
         SizeChanged -= OnOverlaySizeChanged;
@@ -456,8 +460,28 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         ViewModel.ChangeSubtitlePositionCommand.Execute(e.NewValue);
     }
 
+    private void OnUiFontChanged(object? sender, EventArgs e)
+    {
+        if (DispatcherQueue is { } dispatcher && !dispatcher.HasThreadAccess)
+        {
+            dispatcher.TryEnqueue(ApplyHeaderFonts);
+            return;
+        }
+
+        ApplyHeaderFonts();
+    }
+
+    private void ApplyHeaderFonts()
+    {
+        if (HeaderBar is not null)
+        {
+            BiliCopilot.UI.Services.UiFontService.ApplyFontRecursive(HeaderBar);
+        }
+    }
+
     private void OnHeaderBarSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        ApplyHeaderFonts();
         if (e.NewSize.Width == 0)
         {
             return;

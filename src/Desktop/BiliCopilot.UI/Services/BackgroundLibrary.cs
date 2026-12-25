@@ -171,7 +171,7 @@ public static class BackgroundLibrary
         }
 
         var icons = new List<string>();
-        foreach (var file in Directory.EnumerateFiles(packageDir, "tail_icon_*.png"))
+        foreach (var file in Directory.EnumerateFiles(packageDir, "tail_icon_*.png", SearchOption.AllDirectories))
         {
             var name = Path.GetFileName(file);
             if (name.Contains("pub_btn_bg", StringComparison.OrdinalIgnoreCase))

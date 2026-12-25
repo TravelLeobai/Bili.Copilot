@@ -90,11 +90,11 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                 return LoadingView.Create();
             }
 
-            return ScrollView(
-                TextBlock("暂无动态")
-                    .FontSize(13)
-                    .Opacity(0.6)
-                    .Margin(24, 32, 0, 0));
+            return Grid(
+                columns: new[] { GridSize.Star() },
+                rows: new[] { GridSize.Star() },
+                BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard("暂无动态", "moment-empty")
+                    .Grid(row: 0, column: 0));
         }
 
         // UseMemo：分列是 items 的纯函数 —— 只有列数或集合版本（items 变化会 +1）变了才重算；

@@ -944,7 +944,9 @@ internal static class SettingsCards
                     BuildAboutAckItem("Fluent System Icons / FluentIcons", "MIT", "https://github.com/microsoft/fluentui-system-icons"),
                     BuildAboutAckItem("Serilog", "Apache-2.0", "https://github.com/serilog/serilog"),
                     BuildAboutAckItem("SQLitePCLRaw", "Apache-2.0", "https://github.com/ericsink/SQLitePCL.raw"),
-                    BuildAboutAckItem("Markdig / HtmlAgilityPack", "BSD-2-Clause / MIT", "https://github.com/xoofx/markdig"))
+                    BuildAboutAckItem("Markdig / HtmlAgilityPack", "BSD-2-Clause / MIT", "https://github.com/xoofx/markdig"),
+                    BuildAboutAckItem("bilibili-ai-up-filter", "MIT", "https://github.com/Felix8686/bilibili-ai-up-filter"),
+                    BuildAboutAckItem("BewlyCat", "自定义协议（仅参考功能思路）", "https://github.com/keleus/BewlyCat"))
                 .Grid(row: 0, column: 2));
 
         var footer = VStack(
@@ -1112,23 +1114,21 @@ internal static class SettingsCards
     public static Element AdCloudInterestPage(SettingsPageViewModel vm)
         => CardStack(
             Toggle(FluentIcons.Common.Symbol.Globe, "云端广告数据", "从社区云端数据库按 BV 号拉取已标注的广告片段", vm.AdCloudEnabled, v => vm.AdCloudEnabled = v),
-            Card(FluentIcons.Common.Symbol.Globe, "云端接口地址", "支持 {bvid} 占位符；不写占位符时会自动拼 ?bvid=", TextBox(vm.AdCloudUrl, t => vm.AdCloudUrl = t ?? string.Empty).MinWidth(320).AutomationName("云端接口地址")),
-            Toggle(FluentIcons.Common.Symbol.Globe, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
-            Card(FluentIcons.Common.Symbol.Globe, "分析正文长度上限", "写进提示词里，同时解析时按这个上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")));
+            Card(FluentIcons.Common.Symbol.Globe, "云端接口地址", "支持 {bvid} 占位符；不写占位符时会自动拼 ?bvid=", TextBox(vm.AdCloudUrl, t => vm.AdCloudUrl = t ?? string.Empty).MinWidth(320).AutomationName("云端接口地址")));
 
-    public static Element AiAdPage(SettingsPageViewModel vm)
+    public static Element AiProviderPage(SettingsPageViewModel vm)
     {
         var statusText = string.IsNullOrWhiteSpace(vm.AiTestStatusText)
             ? string.IsNullOrWhiteSpace(vm.AdSkipStatusText)
-                ? "暂无状态：还没有在这里保存或测试过 AI 配置，所以状态栏目前为空。\n点上方「保存」或「测试 API / 测试模型 / 测试音频分析」后，结果会显示在这里；出错时日志也会写在这里。"
+                ? "暂无状态：填写接口与密钥后，点右上角刷新余额，或点下方「保存 / 测试 API / 测试模型」。"
                 : vm.AdSkipStatusText
             : vm.AiTestStatusText;
 
         return CardStack(
-            Toggle(FluentIcons.Common.Symbol.Chat, "AI 识别广告", "用 AI 识别视频内容里的植入广告", vm.AiAdEnabled, v => vm.AiAdEnabled = v),
-            Card(FluentIcons.Common.Symbol.Chat, "AI 接口地址", "OpenAI 兼容接口地址", TextBox(vm.AiAdEndpoint, t => vm.AiAdEndpoint = t ?? string.Empty).MinWidth(300).AutomationName("AI 接口地址")),
-            Card(FluentIcons.Common.Symbol.Chat, "AI 密钥", "AI 接口密钥", PasswordBox(vm.AiAdKey, t => vm.AiAdKey = t ?? string.Empty).MinWidth(280).AutomationName("AI 密钥")),
-            Card(FluentIcons.Common.Symbol.Chat, "AI 模型",
+            Component<AiBalanceCard>(),
+            Card(FluentIcons.Common.Symbol.Globe, "AI 接口地址", "OpenAI 兼容接口地址（如 DeepSeek / OpenRouter / SiliconFlow / Moonshot / AiHubMix）", TextBox(vm.AiAdEndpoint, t => vm.AiAdEndpoint = t ?? string.Empty).MinWidth(320).AutomationName("AI 接口地址")),
+            Card(FluentIcons.Common.Symbol.Key, "AI 密钥", "AI 接口密钥（供全部 AI 功能共用）", PasswordBox(vm.AiAdKey, t => vm.AiAdKey = t ?? string.Empty).MinWidth(280).AutomationName("AI 密钥")),
+            Card(FluentIcons.Common.Symbol.Sparkle, "AI 模型",
                 string.IsNullOrWhiteSpace(vm.AiModelDetectStatusText)
                     ? "模型 ID；可点「获取模型」从接口 /models 拉取可用列表"
                     : vm.AiModelDetectStatusText,
@@ -1140,21 +1140,118 @@ internal static class SettingsCards
                         .MinWidth(240)
                         .AutomationName("可用模型")
                         .IsVisible(vm.AiModelOptions.Count > 0))),
-            Card(FluentIcons.Common.Symbol.Chat, "识别提示词", "识别广告用的提示词", TextBox(vm.AiAdPrompt, t => vm.AiAdPrompt = t ?? string.Empty).MinWidth(280).AutomationName("识别提示词")),
-            Toggle(FluentIcons.Common.Symbol.Chat, "音频分析", "用音频转写识别口播广告", vm.AudioAdEnabled, v => vm.AudioAdEnabled = v),
-            Card(FluentIcons.Common.Symbol.Chat, "阿里云密钥", "DashScope API Key", PasswordBox(vm.DashScopeKey, t => vm.DashScopeKey = t ?? string.Empty).MinWidth(280).AutomationName("阿里云密钥")),
-            Card(FluentIcons.Common.Symbol.Chat, "转写模型", "DashScope 转写模型名", TextBox(vm.DashScopeModel, t => vm.DashScopeModel = t ?? string.Empty).MinWidth(220).AutomationName("转写模型")),
-            Card(FluentIcons.Common.Symbol.Chat, "AI 设置", "保存并测试 AI 配置",
+            Card(FluentIcons.Common.Symbol.Save, "保存与测试", "保存配置并验证接口、模型与余额查询",
                 VStack(6,
                     HStack(8,
                         Button("保存", () => vm.SaveAiSettingsCommand.Execute(null)),
+                        Button("刷新余额", () => vm.RefreshAiBalanceCommand.Execute(null)),
                         Button("测试 API", () => vm.TestAiApiCommand.Execute(null))),
                     HStack(8,
                         Button("测试模型", () => vm.TestAiModelCommand.Execute(null)),
                         Button("测试音频分析", () => vm.TestAudioAnalysisCommand.Execute(null))))),
-            Toggle(FluentIcons.Common.Symbol.Chat, "自动保存输入内容", "编辑这些 AI 设置时自动保存", vm.AiAutoSave, v => vm.AiAutoSave = v),
+            Toggle(FluentIcons.Common.Symbol.Save, "自动保存输入内容", "编辑 AI 接口、密钥或模型时自动保存", vm.AiAutoSave, v => vm.AiAutoSave = v),
             Card(FluentIcons.Common.Symbol.History, "状态", statusText, TextBlock(string.Empty)));
     }
+
+    public static Element AiAdPage(SettingsPageViewModel vm)
+        => CardStack(
+            Toggle(FluentIcons.Common.Symbol.Sparkle, "AI 识别广告", "用 AI 识别视频字幕内容里的植入广告", vm.AiAdEnabled, v => vm.AiAdEnabled = v),
+            Card(FluentIcons.Common.Symbol.Chat, "广告识别提示词", "识别广告用的系统提示词", TextBox(vm.AiAdPrompt, t => vm.AiAdPrompt = t ?? string.Empty).MinWidth(320).AutomationName("识别提示词")),
+            Toggle(FluentIcons.Common.Symbol.Mic, "音频分析", "没有字幕时用音频转写识别口播广告", vm.AudioAdEnabled, v => vm.AudioAdEnabled = v),
+            Card(FluentIcons.Common.Symbol.Key, "阿里云密钥", "DashScope API Key", PasswordBox(vm.DashScopeKey, t => vm.DashScopeKey = t ?? string.Empty).MinWidth(280).AutomationName("阿里云密钥")),
+            Card(FluentIcons.Common.Symbol.Chat, "转写模型", "DashScope 转写模型名", TextBox(vm.DashScopeModel, t => vm.DashScopeModel = t ?? string.Empty).MinWidth(220).AutomationName("转写模型")),
+            Toggle(FluentIcons.Common.Symbol.Heart, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
+            Card(FluentIcons.Common.Symbol.TextDescription, "兴趣分析正文长度上限", "写进提示词并按该上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")));
+
+    public static Element AiCommentFilterPage(SettingsPageViewModel vm)
+        => CardStack(
+            Toggle(FluentIcons.Common.Symbol.ChatDismiss, "启用低质量评论过滤", "允许使用本地正则与可选 AI 自动隐藏无意义、AI 水评与引流评论", vm.AiCommentFilterEnabled, v => vm.AiCommentFilterEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Filter, "启用内置低质正则", "自动拦截纯 @他人、纯 B 站表情、纯符号及单字符刷屏（零 API 消耗）", vm.AiCommentFilterBuiltinRegex, v => vm.AiCommentFilterBuiltinRegex = v),
+            Toggle(FluentIcons.Common.Symbol.Code, "启用自定义正则规则", "开启后逐行匹配下方正则表达式（单条 100ms 超时保护）", vm.AiCommentFilterRegexEnabled, v => vm.AiCommentFilterRegexEnabled = v),
+            Card(FluentIcons.Common.Symbol.Code, "自定义正则规则", "每行一条，支持 /pattern/flags 或直接写正则，# 开头为注释",
+                TextBox(vm.AiCommentFilterRegexRules, t => vm.AiCommentFilterRegexRules = t ?? string.Empty, placeholderText: "例如：/加微信|领福利/i")
+                    .MinWidth(320)
+                    .AcceptsReturn(true)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .MinHeight(76)
+                    .AutomationName("自定义评论过滤正则规则")),
+            Toggle(FluentIcons.Common.Symbol.Sparkle, "启用 AI 语义判断", "对正则未命中的评论按批调用已配置的 AI 接口判断是否为低质/水评（需先在「接口与余额」填 Key）", vm.AiCommentFilterAiEnabled, v => vm.AiCommentFilterAiEnabled = v),
+            Card(FluentIcons.Common.Symbol.Chat, "AI 评论过滤提示词", "可自定义要屏蔽的评论特征（如特定 bot、水评套话）",
+                VStack(6,
+                    TextBox(vm.AiCommentFilterPrompt, t => vm.AiCommentFilterPrompt = t ?? string.Empty)
+                        .MinWidth(320)
+                        .AcceptsReturn(true)
+                        .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                        .MinHeight(96)
+                        .AutomationName("AI 评论过滤提示词"),
+                    Button("恢复默认提示词", () => vm.ResetAiCommentFilterPromptCommand.Execute(null)))),
+            Card(FluentIcons.Common.Symbol.Gauge, "AI 判定置信度阈值", "达到该置信度（0.50~0.99）才隐藏评论，默认 0.75",
+                NumberBox(vm.AiCommentFilterThreshold, v => vm.AiCommentFilterThreshold = v)
+                    .Set(nb =>
+                    {
+                        nb.Minimum = 0.5;
+                        nb.Maximum = 0.99;
+                        nb.SmallChange = 0.05;
+                        nb.LargeChange = 0.1;
+                    })
+                    .MinWidth(120)
+                    .AutomationName("评论过滤置信度阈值")),
+            Card(FluentIcons.Common.Symbol.Delete, "判定缓存", string.IsNullOrWhiteSpace(vm.AiCommentFilterStatusText) ? "缓存评论判定结果以减少重复请求" : vm.AiCommentFilterStatusText,
+                Button("清空缓存", () => vm.ClearAiCommentFilterCacheCommand.Execute(null))));
+
+    public static Element AiVideoFilterPage(SettingsPageViewModel vm)
+        => CardStack(
+            Toggle(FluentIcons.Common.Symbol.VideoOff, "启用视频推荐过滤", "开启后在首页推荐中执行本地黑白名单与缓存过滤", vm.AiVideoFilterEnabled, v => vm.AiVideoFilterEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Sparkle, "自动 AI 监视（默认关闭）", "开启后会将未命中本地规则与缓存的推荐视频标题和 UP 名发送给所配 AI 服务商；不发送 Cookie 或观看历史", vm.AiVideoFilterAutoMonitor, v => vm.AiVideoFilterAutoMonitor = v),
+            Toggle(FluentIcons.Common.Symbol.VideoClip, "同时过滤播放页相关推荐", "对播放器右侧「推荐」列表同步应用上述规则", vm.AiVideoFilterApplyToPlayerRecommend, v => vm.AiVideoFilterApplyToPlayerRecommend = v),
+            Card(FluentIcons.Common.Symbol.Chat, "过滤偏好描述", "用自然语言描述不想看到的视频类型（如：擦边、标题党、焦虑营销、AI 洗稿等）",
+                TextBox(vm.AiVideoFilterDescription, t => vm.AiVideoFilterDescription = t ?? string.Empty, placeholderText: "例如：标题党、夸张震惊体、擦边低俗内容、无营养 AI 配音营销号")
+                    .MinWidth(320)
+                    .AcceptsReturn(true)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .MinHeight(76)
+                    .AutomationName("视频过滤偏好描述")),
+            Card(FluentIcons.Common.Symbol.Filter, "标题黑名单", "每行一条，支持普通关键词或 /正则/flags（白名单优先于黑名单）",
+                TextBox(vm.AiVideoFilterTitleBlacklist, t => vm.AiVideoFilterTitleBlacklist = t ?? string.Empty, placeholderText: "例如：震惊体\n/百万播放|全网都在/i")
+                    .MinWidth(320)
+                    .AcceptsReturn(true)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .MinHeight(72)
+                    .AutomationName("视频标题黑名单")),
+            Card(FluentIcons.Common.Symbol.CheckmarkCircle, "标题白名单", "每行一条，命中则直接放行、跳过黑名单与 AI 判断",
+                TextBox(vm.AiVideoFilterTitleWhitelist, t => vm.AiVideoFilterTitleWhitelist = t ?? string.Empty, placeholderText: "例如：教程\n/纪录片|公开课/i")
+                    .MinWidth(320)
+                    .AcceptsReturn(true)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .MinHeight(64)
+                    .AutomationName("视频标题白名单")),
+            Card(FluentIcons.Common.Symbol.PersonDelete, "UP 主黑名单", "每行一个 UP 主昵称或 UID",
+                TextBox(vm.AiVideoFilterUpBlacklist, t => vm.AiVideoFilterUpBlacklist = t ?? string.Empty)
+                    .MinWidth(320)
+                    .AcceptsReturn(true)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .MinHeight(64)
+                    .AutomationName("UP 主黑名单")),
+            Card(FluentIcons.Common.Symbol.PersonAvailable, "UP 主白名单", "每行一个 UP 主昵称或 UID（直接放行）",
+                TextBox(vm.AiVideoFilterUpWhitelist, t => vm.AiVideoFilterUpWhitelist = t ?? string.Empty)
+                    .MinWidth(320)
+                    .AcceptsReturn(true)
+                    .TextWrapping(Microsoft.UI.Xaml.TextWrapping.Wrap)
+                    .MinHeight(64)
+                    .AutomationName("UP 主白名单")),
+            Card(FluentIcons.Common.Symbol.Gauge, "AI 判定置信度阈值", "达到该置信度（0.50~0.99）才隐藏视频，默认 0.80",
+                NumberBox(vm.AiVideoFilterConfidenceThreshold, v => vm.AiVideoFilterConfidenceThreshold = v)
+                    .Set(nb =>
+                    {
+                        nb.Minimum = 0.5;
+                        nb.Maximum = 0.99;
+                        nb.SmallChange = 0.05;
+                        nb.LargeChange = 0.1;
+                    })
+                    .MinWidth(120)
+                    .AutomationName("视频推荐过滤置信度阈值")),
+            Card(FluentIcons.Common.Symbol.Delete, "决策缓存（上限 600 条）", string.IsNullOrWhiteSpace(vm.AiVideoFilterStatusText) ? "缓存已判定视频，修改模型或描述后自动失效" : vm.AiVideoFilterStatusText,
+                Button("清空缓存", () => vm.ClearAiVideoFilterCacheCommand.Execute(null))));
 }
 
 

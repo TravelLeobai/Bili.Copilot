@@ -414,6 +414,9 @@ public sealed class MediaPrefetchService : IDisposable
 
     private readonly MediaBufferProxy _proxy;
     private readonly MediaPrefetchOptions _options;
+
+    /// <summary>底层字节缓存代理（供调度器核实已完成条目是否仍在缓存中）.</summary>
+    internal MediaBufferProxy Proxy => _proxy;
     private readonly HttpClient _client;
     private readonly Lock _gate = new();
     private readonly List<MediaPrefetchTarget> _targets = [];

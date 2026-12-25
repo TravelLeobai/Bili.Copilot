@@ -14,6 +14,7 @@
     <StackPanel Orientation="Horizontal" Spacing="12">
         <base:IconTextBlock
             VerticalAlignment="Center"
+            FontFamily="{ThemeResource ContentSmallFontFamily}"
             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
             IconBrush="{ThemeResource AccentTextFillColorPrimaryBrush}"
             Symbol="PlayCircle"
@@ -21,6 +22,7 @@
             ToolTipService.ToolTip="{ext:Locale Name=PlayCount}" />
         <base:IconTextBlock
             VerticalAlignment="Center"
+            FontFamily="{ThemeResource ContentSmallFontFamily}"
             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
             IconBrush="{ThemeResource TextFillColorSecondaryBrush}"
             Symbol="Comment"
@@ -28,6 +30,7 @@
             ToolTipService.ToolTip="{ext:Locale Name=ReplyCount}" />
         <base:IconTextBlock
             VerticalAlignment="Center"
+            FontFamily="{ThemeResource ContentSmallFontFamily}"
             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
             IconBrush="{ThemeResource TextFillColorSecondaryBrush}"
             Symbol="TextBulletList"
@@ -35,6 +38,7 @@
             ToolTipService.ToolTip="{ext:Locale Name=DanmakuCount}" />
         <base:IconTextBlock
             VerticalAlignment="Center"
+            FontFamily="{ThemeResource ContentSmallFontFamily}"
             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
             IconBrush="{ThemeResource TextFillColorSecondaryBrush}"
             Symbol="Eye"
@@ -42,6 +46,7 @@
         <!--  上次看到：历史记录里有进度才显示，没有就整块不出现在这一行.  -->
         <base:IconTextBlock
             VerticalAlignment="Center"
+            FontFamily="{ThemeResource ContentSmallFontFamily}"
             Foreground="{ThemeResource TextFillColorTertiaryBrush}"
             IconBrush="{ThemeResource AccentTextFillColorPrimaryBrush}"
             Symbol="Clock"

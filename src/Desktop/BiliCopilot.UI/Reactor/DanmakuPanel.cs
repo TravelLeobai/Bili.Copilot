@@ -40,6 +40,7 @@ public sealed class DanmakuPanel : ReactiveComponentBase
         UsePropertySubscription(viewModel, PanelProperties);
         UseCollectionSubscription(viewModel.Items);
         UseUsersResolvedSubscription(viewModel);
+        var (bodyFamily, smallFamily, _) = UseUiFonts();
         var (version, setVersion) = UseState(0);
         _ = version;
 
@@ -65,9 +66,10 @@ public sealed class DanmakuPanel : ReactiveComponentBase
                 var key = KeyOf(item);
                 // 间距照搬原来那层 ScrollView(VStack(...).Padding(12,4,12,12)) + 卡片 Margin(0,0,0,8)：
                 // VirtualList 自己就是滚动宿主，所以外层的 padding 摊到每张卡片上.
-                // Memo(key, factory)：容器回收时同一 key 返回上次构建的元素，跳过整张卡片重建；
-                // 修饰符必须落在 factory 返回的元素上，不能挂在 Memo 外层（否则缓存失效）.
-                return Memo(key, () => CreateCard(viewModel, item, Refresh, key).Margin(12, 4, 12, 8));
+                // Memo 的缓存键带入用户解析结果与当前字体：昵称/头像/等级或字体变化时只重建受影响卡片，
+                // 而 VirtualList 仍用稳定的 baseKey（danmaku-{Id}）复用容器.
+                var memoKey = BuildCardMemoKey(key, item, bodyFamily, smallFamily);
+                return Memo(memoKey, () => CreateCard(viewModel, item, Refresh, key, bodyFamily, smallFamily).Margin(12, 4, 12, 8));
             },
             index => index >= 0 && index < items.Count ? KeyOf(items[index]) : $"danmaku-out-{index}",
             estimatedItemHeight: 96,
@@ -76,7 +78,7 @@ public sealed class DanmakuPanel : ReactiveComponentBase
         Element status = viewModel.IsLoading
             ? LoadingView.Create()
             : viewModel.IsEmpty
-                ? TextBlock("这个视频还没有弹幕").FontSize(13).Opacity(0.6).Margin(0, 24, 0, 0).HAlign(HorizontalAlignment.Center)
+                ? BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard("这个视频还没有弹幕", "danmaku-empty", fontFamily: bodyFamily)
                 : TextBlock(string.Empty);
 
         return Grid(
@@ -99,15 +101,24 @@ public sealed class DanmakuPanel : ReactiveComponentBase
     private static string KeyOf(DanmakuListItemViewModel item)
         => $"danmaku-{item.Id}";
 
+    private static string BuildCardMemoKey(string baseKey, DanmakuListItemViewModel item, string bodyFamily, string smallFamily)
+        => item.IsUserResolved
+            ? $"{baseKey}|r|{item.UserName}|{item.Avatar?.OriginalString}|{item.Level}|{item.SenderTag}|{bodyFamily}|{smallFamily}"
+            : $"{baseKey}|{bodyFamily}|{smallFamily}";
+
     private static Element CreateCard(
         VideoPlayerDanmakuSectionDetailViewModel viewModel,
         DanmakuListItemViewModel item,
         Action refresh,
-        string key)
+        string key,
+        string bodyFamily,
+        string smallFamily)
     {
-        Element avatar = string.IsNullOrEmpty(item.Avatar?.ToString())
+        var avatarUrl = item.Avatar?.ToString();
+        Element avatar = string.IsNullOrEmpty(avatarUrl)
             ? Border(
-                TextBlock("弹")
+                TextBlock(item.IsUserResolved ? "弹" : "匿")
+                    .FontFamily(smallFamily)
                     .FontSize(12)
                     .HAlign(HorizontalAlignment.Center)
                     .VAlign(VerticalAlignment.Center))
@@ -116,22 +127,37 @@ public sealed class DanmakuPanel : ReactiveComponentBase
                 .Background(ResolveBrush("CardBackgroundFillColorSecondaryBrush"))
                 .AccessibilityHidden()
             : Border(
-                Image(item.Avatar.ToString())
-                    .Set(image => image.Source = SmallImageCache.Get(item.Avatar.ToString(), 36) ?? image.Source)
+                Image(avatarUrl)
+                    .Set(image => image.Source = SmallImageCache.Get(avatarUrl, 36) ?? image.Source)
                     .Size(36, 36)
                     .AccessibilityHidden())
                 .CornerRadius(18);
 
         var nameBlock = TextBlock(item.UserName)
+            .FontFamily(bodyFamily)
             .FontSize(13)
             .SemiBold()
             .TextTrimming(TextTrimming.CharacterEllipsis)
             .MaxWidth(150)
             .VAlign(VerticalAlignment.Center);
 
+        var senderTagBadge = !string.IsNullOrEmpty(item.SenderTag)
+            ? Border(
+                TextBlock(item.SenderTag)
+                    .FontFamily(smallFamily)
+                    .FontSize(9)
+                    .Foreground(ResolveBrush("AccentTextFillColorPrimaryBrush")))
+                .CornerRadius(3)
+                .Padding(4, 0, 4, 0)
+                .Margin(6, 0, 0, 0)
+                .WithBorder(ResolveBrush("AccentFillColorDefaultBrush"), 1)
+                .VAlign(VerticalAlignment.Center)
+            : (Element)Empty();
+
         var levelBadge = item.Level > 0
             ? Border(
                 TextBlock(item.LevelText)
+                    .FontFamily(smallFamily)
                     .FontSize(9)
                     .Foreground(ResolveBrush("TextFillColorSecondaryBrush")))
                 .CornerRadius(3)
@@ -139,30 +165,32 @@ public sealed class DanmakuPanel : ReactiveComponentBase
                 .Margin(6, 0, 0, 0)
                 .WithBorder(ResolveBrush("CardStrokeColorDefaultBrush"), 1)
                 .VAlign(VerticalAlignment.Center)
-            : (Element)TextBlock(string.Empty);
+            : (Element)Empty();
 
         var timeButton = Button(
-            TextBlock(item.TimeText).FontSize(11),
+            TextBlock(item.TimeText).FontFamily(smallFamily).FontSize(11),
             () => viewModel.SeekCommand.Execute(item))
             .AutomationName($"跳转到 {item.TimeText}")
             .SubtleButton()
             .Padding(6, 2, 6, 2);
 
         var nameRow = Grid(
-            columns: new[] { GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto },
+            columns: new[] { GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto },
             rows: new[] { GridSize.Auto },
             nameBlock.Grid(row: 0, column: 0),
-            levelBadge.Grid(row: 0, column: 1),
-            TextBlock(string.Empty).Grid(row: 0, column: 2),
-            timeButton.Grid(row: 0, column: 3));
+            senderTagBadge.Grid(row: 0, column: 1),
+            levelBadge.Grid(row: 0, column: 2),
+            TextBlock(string.Empty).Grid(row: 0, column: 3),
+            timeButton.Grid(row: 0, column: 4));
 
         var content = TextBlock(item.Content)
+            .FontFamily(bodyFamily)
             .FontSize(13)
             .TextWrapping(TextWrapping.Wrap)
             .Margin(0, 4, 0, 0);
 
         var blockButton = Button(
-            TextBlock("屏蔽").FontSize(11),
+            TextBlock("屏蔽").FontFamily(smallFamily).FontSize(11),
             () =>
             {
                 viewModel.BlockCommand.Execute(item);

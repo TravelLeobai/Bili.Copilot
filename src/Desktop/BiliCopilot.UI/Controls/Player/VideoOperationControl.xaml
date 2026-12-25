@@ -50,6 +50,7 @@
         <StackPanel Spacing="4">
             <TextBlock
                 HorizontalAlignment="Left"
+                FontFamily="{ThemeResource ContentSmallFontFamily}"
                 FontSize="12"
                 IsTextSelectionEnabled="True">
                 <Run Text="AV" />
@@ -57,6 +58,7 @@
             </TextBlock>
             <TextBlock
                 HorizontalAlignment="Left"
+                FontFamily="{ThemeResource ContentSmallFontFamily}"
                 FontSize="12"
                 IsTextSelectionEnabled="True">
                 <Run Text="BV" />

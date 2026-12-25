@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:base="using:Richasy.WinUIKernel.Share.Base"
+    xmlns:controls="using:BiliCopilot.UI.Controls"
     xmlns:components="using:BiliCopilot.UI.Controls.Components"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
@@ -34,7 +35,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollView>
-        <base:EmptyHolder
+        <base:EmptyHolder controls:EmptyStateThemeHelper.UseThemeIcon="True"
             Description="{ext:Locale Name=NoMessage}"
             Emoji="&#x1F37B;"
             Visibility="{x:Bind ViewModel.IsEmpty}" />

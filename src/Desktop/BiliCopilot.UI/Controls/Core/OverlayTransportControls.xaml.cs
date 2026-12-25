@@ -67,6 +67,44 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
         }
 
         BalanceLeftRightWidth();
+        ApplyUiFonts();
+        BiliCopilot.UI.Services.UiFontService.FontChanged -= OnUiFontChanged;
+        BiliCopilot.UI.Services.UiFontService.FontChanged += OnUiFontChanged;
+    }
+
+    private void OnUiFontChanged(object? sender, EventArgs e)
+    {
+        if (DispatcherQueue is { } dispatcher && !dispatcher.HasThreadAccess)
+        {
+            dispatcher.TryEnqueue(ApplyUiFonts);
+            return;
+        }
+
+        ApplyUiFonts();
+    }
+
+    private void ApplyUiFonts()
+    {
+        var smallFont = new Microsoft.UI.Xaml.Media.FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString());
+        if (PositionTimeBlock is not null)
+        {
+            PositionTimeBlock.FontFamily = smallFont;
+        }
+
+        if (PreviewPositionTimeBlock is not null)
+        {
+            PreviewPositionTimeBlock.FontFamily = smallFont;
+        }
+
+        if (ChangingTimeBlock is not null)
+        {
+            ChangingTimeBlock.FontFamily = smallFont;
+        }
+
+        if (DurationTimeBlock is not null)
+        {
+            DurationTimeBlock.FontFamily = smallFont;
+        }
     }
 
     protected override void OnViewModelChanged(PlayerViewModel? oldValue, PlayerViewModel? newValue)
@@ -98,6 +136,7 @@ public sealed partial class OverlayTransportControls : PlayerControlBase
         }
 
         ViewModel.ProgressChanged -= OnViewModelProgressChanged;
+        BiliCopilot.UI.Services.UiFontService.FontChanged -= OnUiFontChanged;
         SubtitleRepeater?.ItemsSource = null;
     }
 

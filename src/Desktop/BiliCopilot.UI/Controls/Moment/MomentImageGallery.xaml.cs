@@ -113,6 +113,13 @@ public sealed partial class MomentImageGallery : LayoutUserControlBase
             new PropertyMetadata(default, OnItemsSourceChanged));
 
     /// <summary>
+    /// 进程级图集长宽比缓存（首图 URL + 张数 → 真实中位数比例），避免重挂或复用后反复跳版、重载.
+    /// </summary>
+    private const int MaxAspectCacheEntries = 512;
+    private static readonly Lock AspectCacheLock = new();
+    private static readonly Dictionary<string, double> AspectCache = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="MomentImageGallery"/> class.
     /// </summary>
     public MomentImageGallery()
@@ -131,18 +138,78 @@ public sealed partial class MomentImageGallery : LayoutUserControlBase
         set => SetValue(ItemsSourceProperty, value);
     }
 
+    protected override void OnControlLoaded()
+    {
+        if (ImageRepeater.ItemsSource is null && ItemsSource is not null)
+        {
+            ImageRepeater.ItemsSource = ItemsSource;
+        }
+    }
+
     protected override void OnControlUnloaded()
-        => ImageRepeater.ItemsSource = default;
+    {
+        // ItemsSource 是不可变的图片快照（并非实时增删的 ObservableCollection）；
+        // 卸载/重排时清空它只会销毁全部已解码的 BasicCoverImage 与 GPU 位图，滚回来被迫重新拉图解码.
+    }
+
+    private static string? GetBatchCacheKey(IReadOnlyList<BiliImage>? images)
+    {
+        if (images is null || images.Count == 0)
+        {
+            return null;
+        }
+
+        var first = images[0]?.Uri?.OriginalString;
+        return string.IsNullOrEmpty(first) ? null : $"{first}|{images.Count}";
+    }
+
+    private static void SaveCachedAspect(IReadOnlyList<BiliImage>? images, double aspect)
+    {
+        var key = GetBatchCacheKey(images);
+        if (key is null || !double.IsFinite(aspect) || aspect <= 0)
+        {
+            return;
+        }
+
+        lock (AspectCacheLock)
+        {
+            if (AspectCache.Count >= MaxAspectCacheEntries && !AspectCache.ContainsKey(key))
+            {
+                foreach (var old in AspectCache.Keys.Take(MaxAspectCacheEntries / 4).ToList())
+                {
+                    AspectCache.Remove(old);
+                }
+            }
+
+            AspectCache[key] = aspect;
+        }
+    }
+
+    private static double TryGetCachedAspect(IReadOnlyList<BiliImage>? images)
+    {
+        var key = GetBatchCacheKey(images);
+        if (key is null)
+        {
+            return 0d;
+        }
+
+        lock (AspectCacheLock)
+        {
+            return AspectCache.TryGetValue(key, out var aspect) ? aspect : 0d;
+        }
+    }
 
     private static void OnItemsSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is MomentImageGallery gallery)
         {
-            // 新的一批图，比例要重新学.
-            gallery._appliedAspect = AspectFallback;
+            // 若是同一批图片（例如 reparent 重新绑定），保留已学比例，不重置重排.
+            var nextImages = e.NewValue as IReadOnlyList<BiliImage>;
+            var cachedAspect = TryGetCachedAspect(nextImages);
+            gallery._appliedAspect = cachedAspect > 0 ? cachedAspect : AspectFallback;
             gallery._aspectReflowCount = 0;
             gallery._hasAppliedLayout = false;
-            gallery._learnedAspect = 0d;
+            gallery._learnedAspect = cachedAspect;
             gallery._loadedAspects.Clear();
             gallery._fallbackScheduled = false;
             gallery._loggedTileWidth = -1d;
@@ -186,6 +253,7 @@ public sealed partial class MomentImageGallery : LayoutUserControlBase
         }
 
         var median = Median(_loadedAspects);
+        SaveCachedAspect(ItemsSource as IReadOnlyList<BiliImage>, median);
         if (Math.Abs(median - _appliedAspect) < AspectRelearnThreshold)
         {
             return;
@@ -217,6 +285,7 @@ public sealed partial class MomentImageGallery : LayoutUserControlBase
                 }
 
                 _learnedAspect = Median(_loadedAspects);
+                SaveCachedAspect(ItemsSource as IReadOnlyList<BiliImage>, _learnedAspect);
                 _aspectReflowCount++;
                 QueueReflow();
             }));

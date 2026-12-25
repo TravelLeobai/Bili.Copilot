@@ -40,6 +40,19 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
     private readonly Lock _gate = new();
     private readonly Dictionary<string, OwnerState> _owners = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 进程级已完成预取台账（跨视口清理、跨页面切换保留）。
+    /// 滚动离开超过保留期后释放 proxy 目标注册，但保留这里记录的已完成秒数与字节身份，
+    /// 滚回来时先核对缓存仍存活，直接标「已预取」且不再重复解析地址或重拉字节。
+    /// </summary>
+    private readonly Dictionary<string, CompletedRecord> _completedLedger = new(StringComparer.Ordinal);
+
+    /// <summary>解析失败或 0 字节的短期冷却表（避免反复滚过同一张失败卡时不停打接口）.</summary>
+    private readonly Dictionary<string, long> _failedLedger = new(StringComparer.Ordinal);
+
+    private const int MaxCompletedLedgerEntries = 512;
+    private static readonly long FailureCooldownMs = (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
+
     private MediaPrefetchService? _service;
     private bool _proxyDisabledLogged;
     private bool _evaluatedLogged;
@@ -219,6 +232,14 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
         }
 
         owner.Gate.Dispose();
+        lock (_gate)
+        {
+            foreach (var (videoId, entry) in owner.Entries)
+            {
+                SaveCompletedLocked(videoId, entry);
+            }
+        }
+
         var released = _service?.ReleaseOwner(ownerKey) ?? 0;
         LogOwnerReleased(_logger, ownerKey, released);
     }
@@ -495,7 +516,26 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
 
             var maxSeconds = ClampSeconds(ReadInt(SettingNames.PrefetchSeconds, 5));
             var retention = TimeSpan.FromSeconds(Math.Clamp(ReadInt(SettingNames.PrefetchRetentionSeconds, 30), 5, 600));
-            var wanted = candidates.Take(MaxCandidatesPerRun).ToList();
+
+            // 已经完成且仍在缓存里的卡片直接标「已预取」，不再占用本轮待拉取名额，也不再重启请求.
+            var pending = new List<MediaPrefetchCandidate>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                if (IsCompletedInCache(candidate, maxSeconds, service))
+                {
+                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+                    continue;
+                }
+
+                if (IsInFailureCooldown(candidate.VideoId))
+                {
+                    continue;
+                }
+
+                pending.Add(candidate);
+            }
+
+            var wanted = pending.Take(MaxCandidatesPerRun).ToList();
 
             // 并发上限按设置来（默认 2）：分批跑，每批最多 2 张卡，跑完一批再下一批。
             // 这样既不会一大片同时开拉，也比一张一张排队快一倍.
@@ -512,7 +552,7 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
                     candidates.Count,
                     MaxCandidatesPerRun,
                     parallel,
-                    (wanted.Count + parallel - 1) / parallel);
+                    wanted.Count == 0 ? 0 : (wanted.Count + parallel - 1) / parallel);
             }
             for (var index = 0; index < wanted.Count; index += parallel)
             {
@@ -532,7 +572,7 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
                 }
             }
 
-            SweepStaleEntries(owner, wanted, retention, service);
+            SweepStaleEntries(owner, candidates, retention, service);
         }
         catch (OperationCanceledException)
         {
@@ -552,7 +592,13 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
         CancellationToken token,
         long generation)
     {
-        var entry = GetOrCreateEntry(owner, candidate);
+        var entry = GetOrCreateEntry(owner, candidate, service, maxSeconds);
+
+        if (entry.CompletedSeconds >= maxSeconds && entry.TotalFetchedBytes > 0)
+        {
+            UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+            return false;
+        }
 
         if (entry.VideoTarget is null)
         {
@@ -562,8 +608,9 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
 
         if (entry.VideoTarget is null)
         {
+            MarkFailure(candidate.VideoId);
             UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
-            _logger.LogWarning("预取：{VideoId} 解析不出播放地址，跳过", candidate.VideoId);
+            _logger.LogWarning("预取：{VideoId} 解析不出播放地址，跳过（2 分钟内不再重试）", candidate.VideoId);
             return false;
         }
 
@@ -587,14 +634,27 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
                 .ConfigureAwait(false);
             if (outcome.Cancelled)
             {
-                // 卡片滚出视口 / 候选集合变了 → 这一趟被取消。
-                // 角标要跟着消失，不能留在「预取 40%」那种半截状态骗人.
-                UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.None, 0);
-                _logger.LogInformation("预取：{VideoId} 已取消（滚出视口或候选变化），角标收起", candidate.VideoId);
+                // 如果已经有阶段落盘或已达标，保留「已预取」或阶段进度，不再无脑清成 None.
+                if (entry.CompletedSeconds >= maxSeconds && entry.TotalFetchedBytes > 0)
+                {
+                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
+                }
+                else
+                {
+                    UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.None, 0);
+                }
+
+                lock (_gate)
+                {
+                    SaveCompletedLocked(candidate.VideoId, entry);
+                }
+
+                _logger.LogInformation("预取：{VideoId} 已取消（滚出视口或候选变化），已保留已完成状态 {Completed}s", candidate.VideoId, entry.CompletedSeconds);
                 return true;
             }
 
-            fetchedBytes += outcome.ReceivedBytes + outcome.AlreadyCachedBytes;
+            var stageBytes = outcome.ReceivedBytes + outcome.AlreadyCachedBytes;
+            fetchedBytes += stageBytes;
             plannedBytes += outcome.TargetBytes;
 
             if (entry.AudioTarget is not null)
@@ -603,6 +663,13 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
             }
 
             entry.CompletedSeconds = Math.Max(entry.CompletedSeconds, seconds);
+            entry.TotalFetchedBytes += stageBytes;
+
+            // 每完成一个阶段立刻写入跨视口台账，滚走再滚回来直接命中.
+            lock (_gate)
+            {
+                SaveCompletedLocked(candidate.VideoId, entry);
+            }
         }
 
         // 这一轮一个阶段都没跑 = 之前已经拉满了（卡片仍可见，评估又跑了一次）。
@@ -613,17 +680,17 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
             return false;
         }
 
-        entry.TotalFetchedBytes += fetchedBytes;
-
         // 一个字节都没落进缓存（常见原因：上游 403 / 长度探测失败）就别报「已预取」，
         // 否则角标会骗人。判定用「跨评估累计」的字节数，避免第二轮把已成功的改成失败.
         if (fetchedBytes <= 0 && entry.TotalFetchedBytes <= 0)
         {
+            MarkFailure(candidate.VideoId);
             UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Failed, 0);
             LogStageFailed(_logger, candidate.VideoId, plannedBytes / 1024 / 1024);
         }
         else
         {
+            ClearFailure(candidate.VideoId);
             UpdateBadge(candidate.VideoId, MediaPrefetchBadgeState.Done, 100);
             LogCandidateDone(
                 _logger,
@@ -637,19 +704,144 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
         return false;
     }
 
-    private Entry GetOrCreateEntry(OwnerState owner, MediaPrefetchCandidate candidate)
+    private Entry GetOrCreateEntry(OwnerState owner, MediaPrefetchCandidate candidate, MediaPrefetchService service, int maxSeconds)
     {
         lock (_gate)
         {
             if (!owner.Entries.TryGetValue(candidate.VideoId, out var entry))
             {
                 entry = new Entry();
+                if (_completedLedger.TryGetValue(candidate.VideoId, out var record)
+                    && string.Equals(record.PreferCid, candidate.PreferCid, StringComparison.Ordinal)
+                    && record.PreferQuality == candidate.PreferQuality
+                    && record.VideoIdentity is { } vidIdentity
+                    && service.Proxy.Cache.GetCachedBytes(vidIdentity) > 0)
+                {
+                    entry.CompletedSeconds = Math.Min(record.CompletedSeconds, maxSeconds);
+                    entry.TotalFetchedBytes = record.TotalFetchedBytes;
+                }
+
                 owner.Entries[candidate.VideoId] = entry;
             }
 
             entry.Candidate = candidate;
             entry.LastVisibleTicks = Environment.TickCount64;
             return entry;
+        }
+    }
+
+    private bool IsCompletedInCache(MediaPrefetchCandidate candidate, int maxSeconds, MediaPrefetchService service)
+    {
+        CompletedRecord record;
+        lock (_gate)
+        {
+            if (!_completedLedger.TryGetValue(candidate.VideoId, out record))
+            {
+                return false;
+            }
+        }
+
+        if (record.CompletedSeconds < maxSeconds
+            || record.TotalFetchedBytes <= 0
+            || !string.Equals(record.PreferCid, candidate.PreferCid, StringComparison.Ordinal)
+            || record.PreferQuality != candidate.PreferQuality
+            || record.VideoIdentity is not { } vidIdentity)
+        {
+            return false;
+        }
+
+        if (service.Proxy.Cache.GetCachedBytes(vidIdentity) > 0)
+        {
+            return true;
+        }
+
+        // 缓存确实被淘汰/清空了：摘掉失效记录，允许下次重新预取.
+        lock (_gate)
+        {
+            _completedLedger.Remove(candidate.VideoId);
+        }
+
+        return false;
+    }
+
+    private void SaveCompletedLocked(string videoId, Entry entry)
+    {
+        if (string.IsNullOrEmpty(videoId) || entry.CompletedSeconds <= 0 || entry.TotalFetchedBytes <= 0)
+        {
+            return;
+        }
+
+        var videoIdentity = entry.VideoTarget?.Identity;
+        if (videoIdentity is null && _completedLedger.TryGetValue(videoId, out var existing))
+        {
+            videoIdentity = existing.VideoIdentity;
+        }
+
+        if (videoIdentity is null)
+        {
+            return;
+        }
+
+        if (_completedLedger.Count >= MaxCompletedLedgerEntries && !_completedLedger.ContainsKey(videoId))
+        {
+            var oldest = _completedLedger.OrderBy(static p => p.Value.CompletedAtTicks).FirstOrDefault().Key;
+            if (!string.IsNullOrEmpty(oldest))
+            {
+                _completedLedger.Remove(oldest);
+            }
+        }
+
+        _completedLedger[videoId] = new CompletedRecord(
+            entry.CompletedSeconds,
+            entry.TotalFetchedBytes,
+            entry.Candidate.PreferCid,
+            entry.Candidate.PreferQuality,
+            videoIdentity,
+            Environment.TickCount64);
+    }
+
+    private bool IsInFailureCooldown(string videoId)
+    {
+        lock (_gate)
+        {
+            if (!_failedLedger.TryGetValue(videoId, out var failedTicks))
+            {
+                return false;
+            }
+
+            if (Environment.TickCount64 - failedTicks < FailureCooldownMs)
+            {
+                return true;
+            }
+
+            _failedLedger.Remove(videoId);
+            return false;
+        }
+    }
+
+    private void MarkFailure(string videoId)
+    {
+        if (string.IsNullOrEmpty(videoId))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _failedLedger[videoId] = Environment.TickCount64;
+        }
+    }
+
+    private void ClearFailure(string videoId)
+    {
+        if (string.IsNullOrEmpty(videoId))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _failedLedger.Remove(videoId);
         }
     }
 
@@ -713,6 +905,7 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
                 .ToList();
             foreach (var entry in stale)
             {
+                SaveCompletedLocked(entry.Candidate.VideoId, entry);
                 owner.Entries.Remove(entry.Candidate.VideoId);
             }
         }
@@ -869,6 +1062,14 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
 
         public bool Resolving { get; set; }
     }
+
+    private readonly record struct CompletedRecord(
+        int CompletedSeconds,
+        long TotalFetchedBytes,
+        string? PreferCid,
+        int PreferQuality,
+        MediaStreamIdentity? VideoIdentity,
+        long CompletedAtTicks);
 
     /// <summary>
     /// 把 <see cref="MediaPrefetchService"/> 的进度回调换算成角标百分比.
