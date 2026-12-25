@@ -75,6 +75,18 @@ public sealed partial class PlayerViewModel
                     tasks.Add(Task.Run(() => GetDanmakuAsync(index, aid, cid), token));
                 }
 
+                // 并行预热表情面板缓存与官方 .webmask 防挡蒙版（无蒙版或关闭时静默跳过）.
+                var emoteCookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                _ = Task.Run(() => Services.BiliEmoteService.EnsureLoadedAsync(emoteCookie), token);
+                if (SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSmartMaskEnabled, true))
+                {
+                    _ = Task.Run(() => DanmakuWebMaskService.LoadForVideoAsync(aid, cid, emoteCookie, token), token);
+                }
+                else
+                {
+                    DanmakuWebMaskService.Clear();
+                }
+
                 await Task.WhenAll(tasks);
             }
             else if (_snapshot.Type == Models.Constants.BiliMediaType.Pgc)
@@ -92,6 +104,17 @@ public sealed partial class PlayerViewModel
                 }
 
                 Danmaku.Title = $"{connector.SeasonTitle} - {connector.EpisodeTitle}";
+                var pgcCookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                _ = Task.Run(() => Services.BiliEmoteService.EnsureLoadedAsync(pgcCookie), token);
+                if (SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.DanmakuSmartMaskEnabled, true))
+                {
+                    _ = Task.Run(() => DanmakuWebMaskService.LoadForVideoAsync(aid, cid, pgcCookie, token), token);
+                }
+                else
+                {
+                    DanmakuWebMaskService.Clear();
+                }
+
                 await Task.WhenAll(tasks);
             }
 

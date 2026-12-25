@@ -8,5 +8,5 @@
     IsHitTestVisible="False"
     mc:Ignorable="d">
 
-    <Canvas x:Name="RootCanvas" IsHitTestVisible="False" />
+    <Grid x:Name="RootGrid" IsHitTestVisible="False" />
 </UserControl>

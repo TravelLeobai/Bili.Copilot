@@ -352,6 +352,11 @@ public enum SettingNames
     /// 上次同步账号弹幕屏蔽规则的时间文本.
     /// </summary>
     DanmakuAccountFilterSyncTime,
+
+    /// <summary>
+    /// 是否启用智能防挡弹幕（基于官方 .webmask 人物轮廓遮罩）.
+    /// </summary>
+    DanmakuSmartMaskEnabled,
 }
 
 

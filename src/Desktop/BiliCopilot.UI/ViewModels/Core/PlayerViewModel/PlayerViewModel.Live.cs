@@ -176,6 +176,9 @@ public sealed partial class PlayerViewModel
 
     private string LiveRoomId => _snapshot?.Live?.Identifier.Id ?? string.Empty;
 
+    /// <summary>当前直播间 ID（供直播弹幕浮层加载专属表情包）.</summary>
+    internal string CurrentLiveRoomId => LiveRoomId;
+
     /// <summary>
     /// 直播面板当前分区（0 互动 / 1 榜单 / 2 大航海）.
     /// </summary>

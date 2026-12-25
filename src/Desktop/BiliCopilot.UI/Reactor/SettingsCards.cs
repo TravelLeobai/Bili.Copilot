@@ -498,6 +498,12 @@ internal static class SettingsCards
                 "使用从 B 站账号同步到本地的关键词与正则规则过滤点播弹幕",
                 vm.DanmakuAccountFilterEnabled,
                 v => vm.DanmakuAccountFilterEnabled = v),
+            Toggle(
+                FluentIcons.Common.Symbol.Person,
+                "智能防挡弹幕（.webmask）",
+                "存在官方人物轮廓蒙版数据时自动挖空人物区域，无蒙版视频自动降级为普通弹幕",
+                vm.DanmakuSmartMaskEnabled,
+                v => vm.DanmakuSmartMaskEnabled = v),
             Card(
                 FluentIcons.Common.Symbol.ArrowSync,
                 "同步账号屏蔽规则",

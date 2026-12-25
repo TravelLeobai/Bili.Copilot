@@ -973,6 +973,20 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         var posMs = Convert.ToUInt32(pos * 1000);
         UpdateNativeDanmakuWindow(posMs);
         UpdateLiveMergeCounts(posMs);
+        if (_nativeCanvas is not null)
+        {
+            var smartMaskEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuSmartMaskEnabled, true);
+            _nativeCanvas.SetSmartMaskEnabled(smartMaskEnabled);
+            if (smartMaskEnabled && BiliCopilot.UI.Services.Danmaku.DanmakuWebMaskService.TryGetFrame(posMs, out var maskFrame))
+            {
+                _nativeCanvas.SetMaskFrame(maskFrame);
+            }
+            else
+            {
+                _nativeCanvas.SetMaskFrame(null);
+            }
+        }
+
         _nativeCanvas?.SetFrame(_nativeFrameBuffer, _lastNativeVisibleCount);
 
         // t117：原生画布在跑时，旧渲染器**不再 UpdateTime** —— 时间索引/轨道/碰撞只由 Rust 算一次.

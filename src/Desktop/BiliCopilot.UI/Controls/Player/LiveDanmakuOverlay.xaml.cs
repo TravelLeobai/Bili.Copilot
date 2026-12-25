@@ -1,42 +1,91 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.Specialized;
+using System.Diagnostics;
+using BiliCopilot.UI.Controls.Danmaku;
+using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services;
+using BiliCopilot.UI.Services.Danmaku;
 using BiliCopilot.UI.Services.Live;
+using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
+using Richasy.BiliKernel.Bili.Authorization;
+using Windows.UI;
 
 namespace BiliCopilot.UI.Controls.Player;
 
 /// <summary>
-/// 直播弹幕浮层：分轨道自右向左滚动.
+/// 直播弹幕浮层：与视频弹幕统一使用 <see cref="NativeDanmakuCanvas"/>（Reactor.Advanced 的 <c>Win2DAnimatedCanvas</c>）渲染.
+/// <para>
+/// 保留直播间既有后台抓取链路（<see cref="PlayerViewModel.LiveInteractions"/>），
+/// 前台渲染、响应式布局尺寸刷新、字重/字宽/描边/不透明度/速度/区域设置、账号屏蔽规则、
+/// pakku 相似合并角标及 B 站/装扮/直播间表情包绘制全部对齐视频弹幕管线.
+/// </para>
 /// </summary>
 public sealed partial class LiveDanmakuOverlay : UserControl
 {
-    private const double LaneHeight = 30;
-    private const double Speed = 170;
+    private const int MaxActiveDanmaku = 512;
+    private const double MergeWindowSeconds = 15d;
+    private const int BaseDanmakuFontSize = 22;
 
-    /// <summary>
-    /// 同屏上限（原来按 <c>RootCanvas.Children.Count &gt; 60</c> 压旧弹幕，这里按活动弹幕数计，口径一致）.
-    /// </summary>
-    private const int MaxConcurrent = 60;
+    private readonly Lock _gate = new();
+    private readonly List<ActiveLiveItem> _active = [];
+    private readonly List<NativeDanmakuDrawItem> _drawItems = [];
+    private readonly List<uint> _liveCounts = [];
+    private readonly Dictionary<string, int> _recentTextToSlot = new(StringComparer.OrdinalIgnoreCase);
 
-    // 槽位池：每条弹幕要用的一套 XAML 对象（TextBlock / TranslateTransform / DoubleAnimation / Storyboard）
-    // 都是无状态复用得起来的，跑完回收，下一条接着用；同屏最多 60 条，所以池子一辈子也就 60 出头个槽位.
-    private readonly Stack<DanmakuSlot> _freeSlots = new();
-
-    // 按上屏顺序排列的活动槽位：压旧弹幕时从表首取（原实现是 Children[0]）.
-    private readonly LinkedList<DanmakuSlot> _activeSlots = new();
-
-    // 白色画笔全屏共用一份：颜色固定、无状态，60 条弹幕没必要各持一份.
-    private SolidColorBrush? _sharedBrush;
+    private NativeDanmakuCanvas? _nativeCanvas;
+    private DanmakuRenderCommand[] _frameBuffer = new DanmakuRenderCommand[256];
     private PlayerViewModel? _viewModel;
-    private int _laneIndex;
+
+    private float _viewportWidth = 1280f;
+    private float _viewportHeight = 720f;
+    private double _opacity = 0.85d;
+    private double _fontScale = 1.15d;
+    private double _speed = 1.2d;
+    private double _area = 0.85d;
+    private double _outlineSize = 1.0d;
+    private string _fontFamily = DanmakuTextStyle.DefaultFontFamily;
+    private double _variationWeight;
+    private double _variationWidth;
+    private int _staticWeight;
+    private bool _isShowDanmaku = true;
+    private bool _isRollingEnabled = true;
+    private bool _mergeSimilar;
+    private bool _mergeBadge = true;
+    private int _maxVisibleDensity;
+    private int _laneCursor;
+    private double[] _laneReadyAt = [];
+    private long _lastSettingsRefreshTick;
+    private string _loadedRoomId = string.Empty;
+
+    private sealed class ActiveLiveItem
+    {
+        public required int SlotIndex { get; init; }
+
+        public required string Text { get; init; }
+
+        public required double SpawnSec { get; init; }
+
+        public required double DurationSec { get; set; }
+
+        public required float EstimatedWidth { get; set; }
+
+        public required float Height { get; set; }
+
+        public required int Lane { get; set; }
+
+        public required float NormalizedY { get; set; }
+
+        public required uint Count { get; set; }
+
+        public required double LastSeenSec { get; set; }
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LiveDanmakuOverlay"/> class.
@@ -44,12 +93,12 @@ public sealed partial class LiveDanmakuOverlay : UserControl
     public LiveDanmakuOverlay()
     {
         InitializeComponent();
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        SizeChanged += OnSizeChanged;
     }
 
-    /// <summary>
-    /// 播放器视图模型.
-    /// </summary>
+    /// <summary>播放器视图模型.</summary>
     public PlayerViewModel? ViewModel
     {
         get => _viewModel;
@@ -69,8 +118,208 @@ public sealed partial class LiveDanmakuOverlay : UserControl
             if (_viewModel is not null)
             {
                 _viewModel.LiveInteractions.CollectionChanged += OnInteractionsChanged;
+                EnsureEmotesLoadedAsync();
             }
         }
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        RefreshSettings();
+        UpdateViewportSize(ActualWidth, ActualHeight);
+        EnsureCanvas();
+        _nativeCanvas?.SetPaused(false);
+        EnsureEmotesLoadedAsync();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.LiveInteractions.CollectionChanged -= OnInteractionsChanged;
+        }
+
+        _nativeCanvas?.SetPaused(true);
+        _nativeCanvas?.Dispose();
+        _nativeCanvas = null;
+
+        lock (_gate)
+        {
+            _active.Clear();
+            _drawItems.Clear();
+            _liveCounts.Clear();
+            _recentTextToSlot.Clear();
+        }
+    }
+
+    private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+        => UpdateViewportSize(e.NewSize.Width, e.NewSize.Height);
+
+    private void EnsureCanvas()
+    {
+        if (_nativeCanvas is not null)
+        {
+            return;
+        }
+
+        _nativeCanvas = new NativeDanmakuCanvas(RootGrid, useReactorCanvas: true);
+        _nativeCanvas.ReactorUpdateHandler = OnCanvasUpdate;
+        _nativeCanvas.ReactorControlAttached = _ => SyncFrameRate();
+        ApplyCanvasStyle();
+        SyncFrameRate();
+    }
+
+    private void SyncFrameRate()
+    {
+        if (_nativeCanvas is null)
+        {
+            return;
+        }
+
+        var hz = 60d;
+        try
+        {
+            var window = this.Get<AppViewModel>().ActivatedWindow;
+            if (window is not null)
+            {
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+                hz = DisplayRefreshRateHelper.GetRefreshRate(hwnd);
+            }
+        }
+        catch
+        {
+        }
+
+        var target = Math.Clamp(hz, 60d, 240d);
+        _nativeCanvas.ApplyReactorTargetFps(target);
+    }
+
+    private void RefreshSettings()
+    {
+        _lastSettingsRefreshTick = Environment.TickCount64;
+        _isShowDanmaku = SettingsToolkit.ReadLocalSetting(SettingNames.IsShowDanmaku, true);
+        _opacity = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuOpacity, 0.85d), 0d, 1d);
+        _fontScale = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuFontSize, 1.15d), 0.5d, 2.5d);
+        _speed = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuSpeed, 1.2d), 0.1d, 2d);
+        _area = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuArea, 0.85d), 0.05d, 1d);
+        _outlineSize = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuOutlineSize, 1.0d), 0.1d, 10d);
+        _fontFamily = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuFontFamily, UiFontService.LatinFamily);
+        _variationWeight = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuVariationWeight, 0d);
+        _variationWidth = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuVariationWidth, 0d);
+        _staticWeight = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuStaticWeight, 0);
+        _isRollingEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsRollingDanmakuEnabled, true);
+        _mergeSimilar = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuMergeSimilar, false);
+        _mergeBadge = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuMergeBadge, true);
+        _maxVisibleDensity = (int)Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuMaxVisibleDensity, 0d), 0d, 200d);
+
+        ApplyCanvasStyle();
+    }
+
+    private void ApplyCanvasStyle()
+    {
+        if (_nativeCanvas is null)
+        {
+            return;
+        }
+
+        _nativeCanvas.SetStyle(_fontScale, _fontFamily, false, _outlineSize, Colors.Black);
+        _nativeCanvas.SetVariation(_variationWeight, _variationWidth);
+        _nativeCanvas.SetStaticWeight(_staticWeight);
+        // 直播暂不具备官方 .webmask（B 站仅对部分点播/番剧离线生成）.
+        _nativeCanvas.SetSmartMaskEnabled(false);
+    }
+
+    private void UpdateViewportSize(double width, double height)
+    {
+        if (width <= 1 || height <= 1)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            var prevWidth = Math.Max(1f, _viewportWidth);
+            _viewportWidth = (float)width;
+            _viewportHeight = (float)height;
+            var laneCount = ComputeLaneCount();
+            if (_laneReadyAt.Length != laneCount)
+            {
+                var next = new double[laneCount];
+                Array.Copy(_laneReadyAt, next, Math.Min(_laneReadyAt.Length, laneCount));
+                _laneReadyAt = next;
+            }
+
+            // 响应式布局：窗口缩放/全屏切换时按新宽高刷新活动弹幕时长与轨道位置.
+            var ratio = _viewportWidth / prevWidth;
+            for (var i = 0; i < _active.Count; i++)
+            {
+                var item = _active[i];
+                item.DurationSec = Math.Max(2.5d, (_viewportWidth + item.EstimatedWidth) / GetPixelsPerSecond());
+                item.Lane = Math.Clamp(item.Lane, 0, Math.Max(0, laneCount - 1));
+                if (ratio is > 0.2f and < 5f)
+                {
+                    item.NormalizedY = Math.Clamp(item.NormalizedY, 0f, (float)_area);
+                }
+            }
+        }
+    }
+
+    private double GetPixelsPerSecond()
+        => Math.Max(60d, 150d * _speed);
+
+    private float ComputeLaneHeight()
+        => MathF.Max(24f, (float)(BaseDanmakuFontSize * _fontScale * 1.45d));
+
+    private int ComputeLaneCount()
+    {
+        var usableHeight = Math.Max(30f, _viewportHeight * (float)_area);
+        return Math.Max(1, (int)(usableHeight / ComputeLaneHeight()));
+    }
+
+    private void EnsureEmotesLoadedAsync()
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        // 先把 PlayerViewModel 已拉取到的直播间表情注册进统一表情目录.
+        foreach (var emote in _viewModel.LiveEmotes)
+        {
+            DanmakuEmoteCatalog.Register(emote.Text, emote.Url, 1);
+        }
+
+        var roomId = _viewModel.CurrentLiveRoomId ?? string.Empty;
+        if (string.IsNullOrEmpty(roomId) || string.Equals(_loadedRoomId, roomId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _loadedRoomId = roomId;
+        var cookie = string.Empty;
+        try
+        {
+            cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+        }
+        catch
+        {
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await BiliEmoteService.EnsureLoadedAsync(cookie).ConfigureAwait(false);
+                var packages = await LiveEmoteService.GetRoomEmotesAsync(roomId, cookie).ConfigureAwait(false);
+                if (packages.Count > 0)
+                {
+                    DanmakuEmoteCatalog.RegisterRoomEmotes(packages);
+                }
+            }
+            catch
+            {
+            }
+        });
     }
 
     private void OnInteractionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -80,135 +329,213 @@ public sealed partial class LiveDanmakuOverlay : UserControl
             return;
         }
 
+        if (Environment.TickCount64 - _lastSettingsRefreshTick > 1500)
+        {
+            RefreshSettings();
+        }
+
+        if (!_isShowDanmaku || !_isRollingEnabled)
+        {
+            return;
+        }
+
+        EnsureCanvas();
         foreach (var item in e.NewItems)
         {
             if (item is LiveInteractionViewModel { Kind: LiveInteractionKind.Danmaku } danmaku)
             {
-                AddDanmaku(danmaku.Text);
+                if (!string.IsNullOrWhiteSpace(danmaku.EmoteUrl) && !string.IsNullOrWhiteSpace(danmaku.Text))
+                {
+                    DanmakuEmoteCatalog.Register(danmaku.Text, danmaku.EmoteUrl, 2);
+                }
+
+                EnqueueLiveDanmaku(danmaku.Text);
             }
         }
     }
 
-    private void AddDanmaku(string text)
+    private void EnqueueLiveDanmaku(string text)
     {
-        if (string.IsNullOrWhiteSpace(text) || ActualWidth <= 0 || ActualHeight <= 0)
+        if (string.IsNullOrWhiteSpace(text) || DanmakuAccountFilterService.ShouldBlock(text))
         {
             return;
         }
 
-        // 每条弹幕不再 new 一整套对象：从池里取一个槽位，只改属性.
-        var slot = RentSlot();
-        var block = slot.Block;
-        var width = ActualWidth;
-
-        block.Text = text;
-        block.MaxWidth = Math.Max(200, width * 0.7);
-        block.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        var blockWidth = block.DesiredSize.Width;
-        var laneCount = Math.Max(1, (int)(ActualHeight / LaneHeight));
-        var lane = _laneIndex++ % laneCount;
-        Canvas.SetTop(block, lane * LaneHeight + 8);
-
-        // 动画参数逐条不同（起点、终点、时长），槽位可以复用，这几个数必须每条重设.
-        slot.Transform.X = width;
-        slot.Animation.From = width;
-        slot.Animation.To = -blockWidth;
-        slot.Animation.Duration = new Duration(TimeSpan.FromSeconds((width + blockWidth) / Speed));
-
-        slot.IsActive = true;
-        _activeSlots.AddLast(slot.Node);
-        RootCanvas.Children.Add(block);
-        slot.Storyboard.Begin();
-
-        // 控制同屏数量，避免长时间挂机后元素堆积；与原来一样从最旧的一条开始压掉.
-        while (_activeSlots.Count > MaxConcurrent)
-        {
-            ReleaseSlot(_activeSlots.First!.Value);
-        }
-    }
-
-    private DanmakuSlot RentSlot()
-    {
-        if (_freeSlots.Count > 0)
-        {
-            return _freeSlots.Pop();
-        }
-
-        _sharedBrush ??= new SolidColorBrush(Colors.White);
-        return new DanmakuSlot(this, _sharedBrush);
-    }
-
-    /// <summary>
-    /// 回收一个槽位：停动画、离场、回池.
-    /// 两种情况会走到这里——动画自然跑完（Storyboard.Completed），或同屏超限被新弹幕顶掉.
-    /// </summary>
-    /// <param name="slot">槽位.</param>
-    private void ReleaseSlot(DanmakuSlot slot)
-    {
-        if (!slot.IsActive)
+        var nowSec = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+        var canvas = _nativeCanvas;
+        if (canvas is null)
         {
             return;
         }
 
-        slot.IsActive = false;
-
-        // Stop() 之后 Completed 不会再触发，所以被顶掉的槽位不会二次回收.
-        slot.Storyboard.Stop();
-        _activeSlots.Remove(slot.Node);
-        RootCanvas.Children.Remove(slot.Block);
-        _freeSlots.Push(slot);
-    }
-
-    private void OnUnloaded(object sender, RoutedEventArgs e)
-    {
-        if (_viewModel is not null)
+        lock (_gate)
         {
-            _viewModel.LiveInteractions.CollectionChanged -= OnInteractionsChanged;
-        }
-    }
+            PruneExpiredLocked(nowSec);
 
-    /// <summary>
-    /// 一条弹幕占用的那套 XAML 对象。
-    /// 建一次、用一辈子：弹幕文本与动画参数每次重设，对象本身不再重建.
-    /// </summary>
-    private sealed class DanmakuSlot
-    {
-        public DanmakuSlot(LiveDanmakuOverlay owner, SolidColorBrush brush)
-        {
-            Transform = new TranslateTransform();
-            Block = new TextBlock
+            if (_mergeSimilar && _recentTextToSlot.TryGetValue(text, out var existingSlot))
             {
-                FontSize = 18,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = brush,
-                IsHitTestVisible = false,
-                Shadow = new ThemeShadow(),
-                RenderTransform = Transform,
-            };
+                var found = _active.Find(a => a.SlotIndex == existingSlot);
+                if (found is not null && nowSec - found.LastSeenSec <= MergeWindowSeconds)
+                {
+                    found.Count++;
+                    found.LastSeenSec = nowSec;
+                    if (existingSlot < _drawItems.Count)
+                    {
+                        _drawItems[existingSlot] = _drawItems[existingSlot] with
+                        {
+                            MergeTotalCount = found.Count,
+                            ShowMergeBadge = _mergeBadge,
+                        };
+                        _liveCounts[existingSlot] = found.Count;
+                    }
 
-            Animation = new DoubleAnimation { EnableDependentAnimation = true };
-            Storyboard = new Storyboard();
-            Storyboard.Children.Add(Animation);
-            Storyboard.SetTarget(Animation, Transform);
-            Storyboard.SetTargetProperty(Animation, "X");
+                    canvas.SetItems(_drawItems.ToArray());
+                    canvas.UpdateItemMergeCount(existingSlot, found.Count);
+                    return;
+                }
+            }
 
-            // 回调只挂一次：原来每条弹幕都要捕获一个新闭包（连同 block、storyboard 一起拖住）.
-            Storyboard.Completed += (_, _) => owner.ReleaseSlot(this);
+            if (_maxVisibleDensity > 0 && _active.Count >= _maxVisibleDensity)
+            {
+                return;
+            }
 
-            // 链表节点也预建，避免每条弹幕 AddLast 时再分配一个节点.
-            Node = new LinkedListNode<DanmakuSlot>(this);
+            var laneCount = ComputeLaneCount();
+            if (_laneReadyAt.Length != laneCount)
+            {
+                _laneReadyAt = new double[laneCount];
+            }
+
+            var lane = PickLaneLocked(nowSec, laneCount);
+            var laneHeight = ComputeLaneHeight();
+            var estWidth = Math.Max(48f, (float)(text.Length * BaseDanmakuFontSize * _fontScale * 0.9d));
+            var duration = Math.Max(2.5d, (_viewportWidth + estWidth) / GetPixelsPerSecond());
+            _laneReadyAt[lane] = nowSec + Math.Max(0.45d, estWidth / GetPixelsPerSecond());
+
+            var slotIndex = _drawItems.Count;
+            if (slotIndex >= MaxActiveDanmaku)
+            {
+                // 回绕复用：清空重建批次避免长时间挂机内存无界增长.
+                _active.Clear();
+                _drawItems.Clear();
+                _liveCounts.Clear();
+                _recentTextToSlot.Clear();
+                slotIndex = 0;
+            }
+
+            var drawItem = new NativeDanmakuDrawItem(
+                Text: text,
+                Color: Colors.White,
+                FontSize: BaseDanmakuFontSize,
+                IsBold: null,
+                HasOutline: true,
+                HasBorder: false,
+                KeepDefinedFontSize: false,
+                MergeTotalCount: 1,
+                ShowMergeBadge: _mergeBadge);
+
+            var top = (lane * laneHeight) + 8f;
+            _drawItems.Add(drawItem);
+            _liveCounts.Add(1);
+            _active.Add(new ActiveLiveItem
+            {
+                SlotIndex = slotIndex,
+                Text = text,
+                SpawnSec = nowSec,
+                DurationSec = duration,
+                EstimatedWidth = estWidth,
+                Height = laneHeight,
+                Lane = lane,
+                NormalizedY = top / Math.Max(1f, _viewportHeight),
+                Count = 1,
+                LastSeenSec = nowSec,
+            });
+            _recentTextToSlot[text] = slotIndex;
+
+            canvas.SetItems(_drawItems.ToArray());
+            canvas.UpdateItemMergeCount(slotIndex, 1);
+        }
+    }
+
+    private int PickLaneLocked(double nowSec, int laneCount)
+    {
+        for (var i = 0; i < laneCount; i++)
+        {
+            var lane = (_laneCursor + i) % laneCount;
+            if (_laneReadyAt[lane] <= nowSec)
+            {
+                _laneCursor = (lane + 1) % laneCount;
+                return lane;
+            }
         }
 
-        public TextBlock Block { get; }
+        var chosen = _laneCursor % laneCount;
+        _laneCursor = (chosen + 1) % laneCount;
+        return chosen;
+    }
 
-        public TranslateTransform Transform { get; }
+    private void PruneExpiredLocked(double nowSec)
+    {
+        for (var i = _active.Count - 1; i >= 0; i--)
+        {
+            var item = _active[i];
+            if (nowSec - item.SpawnSec > item.DurationSec)
+            {
+                if (_recentTextToSlot.TryGetValue(item.Text, out var mapped) && mapped == item.SlotIndex)
+                {
+                    _recentTextToSlot.Remove(item.Text);
+                }
 
-        public DoubleAnimation Animation { get; }
+                _active.RemoveAt(i);
+            }
+        }
+    }
 
-        public Storyboard Storyboard { get; }
+    private void OnCanvasUpdate(CanvasAnimatedUpdateEventArgs args)
+    {
+        var canvas = _nativeCanvas;
+        if (canvas is null || !_isShowDanmaku || !_isRollingEnabled)
+        {
+            return;
+        }
 
-        public LinkedListNode<DanmakuSlot> Node { get; }
+        var nowSec = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+        var count = 0;
+        lock (_gate)
+        {
+            PruneExpiredLocked(nowSec);
+            if (_frameBuffer.Length < _active.Count)
+            {
+                _frameBuffer = new DanmakuRenderCommand[Math.Max(_active.Count, _frameBuffer.Length * 2)];
+            }
 
-        public bool IsActive { get; set; }
+            var alpha = (float)Math.Clamp(_opacity, 0d, 1d);
+            for (var i = 0; i < _active.Count; i++)
+            {
+                var item = _active[i];
+                var progress = (nowSec - item.SpawnSec) / item.DurationSec;
+                if (progress < 0d || progress > 1d)
+                {
+                    continue;
+                }
+
+                var x = (float)(_viewportWidth - (progress * (_viewportWidth + item.EstimatedWidth)));
+                var y = item.NormalizedY * _viewportHeight;
+                _frameBuffer[count++] = new DanmakuRenderCommand
+                {
+                    SourceIndex = (uint)item.SlotIndex,
+                    TrackIndex = item.Lane,
+                    X = x,
+                    Y = y,
+                    Alpha = alpha,
+                    Width = item.EstimatedWidth,
+                    Height = item.Height,
+                    Mode = NativeDanmakuEngine.ModeRolling,
+                    Visible = 1,
+                };
+            }
+        }
+
+        canvas.SetFrame(_frameBuffer, count);
     }
 }

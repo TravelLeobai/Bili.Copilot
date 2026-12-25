@@ -263,6 +263,19 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
     private bool _loggedMergeSprite;
 
+    // 智能防挡弹幕（.webmask）状态.
+    private bool _smartMaskEnabled = true;
+    private Services.Danmaku.MaskFrame? _maskFrame;
+    private Services.Danmaku.MaskFrame? _cachedMaskFrameRef;
+    private float _cachedMaskWidth;
+    private float _cachedMaskHeight;
+    private CanvasGeometry? _cachedInvertedMask;
+
+    // 弹幕表情图片缓存（URL → 已解码 Win2D 位图）；下载完成后仅递增版本以刷新含表情的精灵.
+    private readonly Dictionary<string, CanvasBitmap?> _emoteBitmaps = new(StringComparer.Ordinal);
+    private int _emoteCacheVersion;
+    private int _pendingEmoteRefresh;
+
     /// <summary>
     /// 一条弹幕文字对应的纹理缓存项.
     /// </summary>
@@ -317,6 +330,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         ArgumentNullException.ThrowIfNull(rootGrid);
         _dpiScale = rootGrid.XamlRoot?.RasterizationScale ?? 1.0;
         _dpi = (float)(96d * _dpiScale);
+        Services.Danmaku.DanmakuEmoteCatalog.ImageReady += OnEmoteImageReady;
         rootGrid.Children.Clear();
         if (useReactorCanvas)
         {
@@ -514,6 +528,145 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             }
 
             _commandCount = count;
+        }
+    }
+
+    /// <summary>开关智能防挡弹幕（.webmask 人物轮廓遮罩）.</summary>
+    public void SetSmartMaskEnabled(bool enabled)
+    {
+        lock (_gate)
+        {
+            _smartMaskEnabled = enabled;
+            if (!enabled)
+            {
+                _cachedInvertedMask?.Dispose();
+                _cachedInvertedMask = null;
+                _cachedMaskFrameRef = null;
+            }
+        }
+    }
+
+    /// <summary>更新当前播放时刻的防挡蒙版帧（null 表示当前无遮罩）.</summary>
+    public void SetMaskFrame(Services.Danmaku.MaskFrame? frame)
+    {
+        lock (_gate)
+        {
+            _maskFrame = frame;
+        }
+    }
+
+    private void OnEmoteImageReady(object? sender, string url)
+        => Interlocked.Exchange(ref _pendingEmoteRefresh, 1);
+
+    private void FlushEmoteRefreshLocked()
+    {
+        if (Interlocked.Exchange(ref _pendingEmoteRefresh, 0) == 1)
+        {
+            _emoteCacheVersion++;
+            Array.Clear(_spriteByItem);
+            Array.Clear(_skippedByItem);
+        }
+    }
+
+    private CanvasGeometry? GetOrBuildInvertedMaskLocked(ICanvasResourceCreator creator, float width, float height)
+    {
+        if (!_smartMaskEnabled || _maskFrame is not { Paths.Length: > 0 } frame || width <= 1f || height <= 1f)
+        {
+            return null;
+        }
+
+        if (_cachedInvertedMask is not null
+            && ReferenceEquals(_cachedMaskFrameRef, frame)
+            && Math.Abs(_cachedMaskWidth - width) < 0.5f
+            && Math.Abs(_cachedMaskHeight - height) < 0.5f)
+        {
+            return _cachedInvertedMask;
+        }
+
+        _cachedInvertedMask?.Dispose();
+        _cachedInvertedMask = null;
+        _cachedMaskFrameRef = frame;
+        _cachedMaskWidth = width;
+        _cachedMaskHeight = height;
+
+        try
+        {
+            var sx = width / Math.Max(1f, frame.ViewBoxWidth);
+            var sy = height / Math.Max(1f, frame.ViewBoxHeight);
+            using var builder = new CanvasPathBuilder(creator);
+            builder.SetFilledRegionDetermination(CanvasFilledRegionDetermination.Winding);
+
+            for (var p = 0; p < frame.Paths.Length; p++)
+            {
+                var cmds = frame.Paths[p];
+                var figureOpen = false;
+                for (var i = 0; i < cmds.Length; i++)
+                {
+                    var cmd = cmds[i];
+                    switch (cmd.Op)
+                    {
+                        case Services.Danmaku.MaskPathOp.MoveTo:
+                            if (figureOpen)
+                            {
+                                builder.EndFigure(CanvasFigureLoop.Closed);
+                            }
+
+                            builder.BeginFigure(cmd.P0.X * sx, cmd.P0.Y * sy, CanvasFigureFill.Default);
+                            figureOpen = true;
+                            break;
+                        case Services.Danmaku.MaskPathOp.LineTo:
+                            if (figureOpen)
+                            {
+                                builder.AddLine(cmd.P0.X * sx, cmd.P0.Y * sy);
+                            }
+
+                            break;
+                        case Services.Danmaku.MaskPathOp.CubicTo:
+                            if (figureOpen)
+                            {
+                                builder.AddCubicBezier(
+                                    new Vector2(cmd.P0.X * sx, cmd.P0.Y * sy),
+                                    new Vector2(cmd.P1.X * sx, cmd.P1.Y * sy),
+                                    new Vector2(cmd.P2.X * sx, cmd.P2.Y * sy));
+                            }
+
+                            break;
+                        case Services.Danmaku.MaskPathOp.QuadraticTo:
+                            if (figureOpen)
+                            {
+                                builder.AddQuadraticBezier(
+                                    new Vector2(cmd.P0.X * sx, cmd.P0.Y * sy),
+                                    new Vector2(cmd.P1.X * sx, cmd.P1.Y * sy));
+                            }
+
+                            break;
+                        case Services.Danmaku.MaskPathOp.Close:
+                            if (figureOpen)
+                            {
+                                builder.EndFigure(CanvasFigureLoop.Closed);
+                                figureOpen = false;
+                            }
+
+                            break;
+                    }
+                }
+
+                if (figureOpen)
+                {
+                    builder.EndFigure(CanvasFigureLoop.Closed);
+                }
+            }
+
+            using var personGeometry = CanvasGeometry.CreatePath(builder);
+            using var fullRect = CanvasGeometry.CreateRectangle(creator, 0f, 0f, width, height);
+            _cachedInvertedMask = fullRect.CombineWith(personGeometry, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
+            return _cachedInvertedMask;
+        }
+        catch
+        {
+            _cachedInvertedMask?.Dispose();
+            _cachedInvertedMask = null;
+            return null;
         }
     }
 
@@ -802,6 +955,15 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         _sprites.Clear();
         Array.Clear(_spriteByItem);
         Array.Clear(_skippedByItem);
+        _cachedInvertedMask?.Dispose();
+        _cachedInvertedMask = null;
+        _cachedMaskFrameRef = null;
+        foreach (var bmp in _emoteBitmaps.Values)
+        {
+            bmp?.Dispose();
+        }
+
+        _emoteBitmaps.Clear();
         foreach (var page in _atlases)
         {
             page.Dispose();
@@ -1057,6 +1219,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             _frame++;
             _pending.Clear();
+            FlushEmoteRefreshLocked();
             var nowTicks = Stopwatch.GetTimestamp();
 
             var items = _items;
@@ -1210,14 +1373,30 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
             if (_pending.Count > 0 && _atlases.Count > 0)
             {
-                // 纹理都在少数几张图集页里 → 一个 SpriteBatch，按页分组提交（每页才断一次批）.
-                using (var batch = args.DrawingSession.CreateSpriteBatch())
+                var canvasSize = _reactorControl?.Size ?? _canvas?.Size ?? default;
+                var invertedMask = GetOrBuildInvertedMaskLocked(sender, (float)canvasSize.Width, (float)canvasSize.Height);
+                if (invertedMask is not null)
                 {
-                    foreach (var (page, sprite, destination, alpha) in _pending)
+                    using (args.DrawingSession.CreateLayer(1f, invertedMask))
+                    using (var batch = args.DrawingSession.CreateSpriteBatch())
                     {
-                        // tint 只乘 alpha（RGB 保持 1）：纹理里已按本条的正文色与描边色栅格化过.
-                        // t193：用加入时记录的页对象（而不是 _atlases[下标]）—— 页可能在本帧被回收换新.
-                        batch.DrawFromSpriteSheet(page, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                        foreach (var (page, sprite, destination, alpha) in _pending)
+                        {
+                            batch.DrawFromSpriteSheet(page, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                        }
+                    }
+                }
+                else
+                {
+                    // 纹理都在少数几张图集页里 → 一个 SpriteBatch，按页分组提交（每页才断一次批）.
+                    using (var batch = args.DrawingSession.CreateSpriteBatch())
+                    {
+                        foreach (var (page, sprite, destination, alpha) in _pending)
+                        {
+                            // tint 只乘 alpha（RGB 保持 1）：纹理里已按本条的正文色与描边色栅格化过.
+                            // t193：用加入时记录的页对象（而不是 _atlases[下标]）—— 页可能在本帧被回收换新.
+                            batch.DrawFromSpriteSheet(page, destination, sprite.Source, new Vector4(1f, 1f, 1f, alpha));
+                        }
                     }
                 }
             }
@@ -1318,7 +1497,10 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ? Color.FromArgb(255, 255, 255, 255)
             : Color.FromArgb(255, 0, 0, 0);
 
-        var key = $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{axisWeight:F2}\u0001{syntheticBold:F2}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001badge-follow-font";
+        var hasEmotes = Services.Danmaku.DanmakuEmoteCatalog.TrySplit(item.Text, out var emoteSegments);
+        var key = hasEmotes
+            ? $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{axisWeight:F2}\u0001{syntheticBold:F2}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001em{_emoteCacheVersion}"
+            : $"{drawText}\u0001{_fontFamily}\u0001{size:F2}\u0001{fontWeight.Weight}\u0001{axisWeight:F2}\u0001{syntheticBold:F2}\u0001{outline:F2}\u0001{item.Color.R:X2}{item.Color.G:X2}{item.Color.B:X2}\u0001{(outlineWhite ? 1 : 0)}\u0001{dpi:F1}\u0001{_variationWeight:F1}\u0001{_variationWidth:F1}\u0001badge-follow-font";
         if (_sprites.TryGetValue(key, out var cached))
         {
             return cached;
@@ -1347,6 +1529,16 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         {
             if (!_rasterCache.TryGetValue(key, out var raster))
             {
+                if (hasEmotes)
+                {
+                    raster = RenderEmoteSpriteLocked(sender, dpi, item, emoteSegments, showBadge, badgeText, style, size, fontWeight, axisWeight, syntheticBold, outline, outlineColor);
+                    if (raster is null)
+                    {
+                        return null;
+                    }
+                }
+                else
+                {
                 // t208：文本样式化/测量只做一次 —— 结果缓存成小位图；超容量档页被回收后重建 sprite 只 blit.
                 format = DanmakuTextMeasurer.CreateTextFormat(style, size, fontWeight, _variationWeight, _variationWidth, axisWeight);
 
@@ -1448,6 +1640,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     Height = height,
                     Outline = margin,
                 };
+                }
 
                 // 缓存上限：跟 sprite 上限同口径（可见条数 + 余量）；超了按 LastUsed 淘汰四分之一.
                 var cacheLimit = Math.Max(MaxSprites, _commandCount + 64);
@@ -1517,6 +1710,147 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
     }
 
+    private RasterSprite? RenderEmoteSpriteLocked(
+        ICanvasResourceCreator sender,
+        float dpi,
+        NativeDanmakuDrawItem item,
+        List<Services.Danmaku.DanmakuSegment> segments,
+        bool showBadge,
+        string badgeText,
+        DanmakuTextStyle style,
+        float size,
+        Windows.UI.Text.FontWeight fontWeight,
+        float axisWeight,
+        float syntheticBold,
+        float outline,
+        Color outlineColor)
+    {
+        using var format = DanmakuTextMeasurer.CreateTextFormat(style, size, fontWeight, _variationWeight, _variationWidth, axisWeight);
+        var margin = outline + DanmakuTextMeasurer.OutlineSafetyMargin + syntheticBold;
+        var textColor = Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B);
+        var runLayouts = new List<(bool IsEmote, CanvasTextLayout? Layout, CanvasBitmap? Bitmap, float Width, float Height)>(segments.Count + 1);
+
+        try
+        {
+            var totalWidth = 0f;
+            var maxHeight = size * 1.25f;
+            for (var i = 0; i < segments.Count; i++)
+            {
+                var seg = segments[i];
+                if (seg.IsEmote)
+                {
+                    CanvasBitmap? bmp = null;
+                    if (_emoteBitmaps.TryGetValue(seg.Url, out var cachedBmp))
+                    {
+                        bmp = cachedBmp;
+                    }
+                    else if (Services.Danmaku.DanmakuEmoteCatalog.TryGetOrFetchImageBytes(seg.Url, out var bytes))
+                    {
+                        bmp = Services.Danmaku.DanmakuEmoteCatalog.CreateBitmap(sender, bytes);
+                        _emoteBitmaps[seg.Url] = bmp;
+                    }
+
+                    if (bmp is not null)
+                    {
+                        var emoteSize = MathF.Ceiling(size * (seg.Size > 1 ? 1.5f : 1.25f));
+                        runLayouts.Add((true, null, bmp, emoteSize, emoteSize));
+                        totalWidth += emoteSize + 2f;
+                        if (emoteSize > maxHeight)
+                        {
+                            maxHeight = emoteSize;
+                        }
+
+                        continue;
+                    }
+                }
+
+                var layout = new CanvasTextLayout(sender, seg.Text, format, 0f, 0f)
+                {
+                    WordWrapping = CanvasWordWrapping.NoWrap,
+                };
+                var w = MathF.Max(1f, (float)layout.LayoutBounds.Width);
+                var h = MathF.Max(size, (float)layout.LayoutBounds.Height);
+                runLayouts.Add((false, layout, null, w, h));
+                totalWidth += w;
+                if (h > maxHeight)
+                {
+                    maxHeight = h;
+                }
+            }
+
+            if (showBadge)
+            {
+                using var badgeFormat = DanmakuTextMeasurer.CreateBadgeTextFormat(style, size, fontWeight, _variationWeight, _variationWidth, axisWeight);
+                var badgeLayout = new CanvasTextLayout(sender, badgeText, badgeFormat, 0f, 0f)
+                {
+                    WordWrapping = CanvasWordWrapping.NoWrap,
+                };
+                var bw = MathF.Max(1f, (float)badgeLayout.LayoutBounds.Width);
+                var bh = MathF.Max(size * 0.8f, (float)badgeLayout.LayoutBounds.Height);
+                runLayouts.Add((false, badgeLayout, null, bw, bh));
+                totalWidth += bw;
+            }
+
+            var width = MathF.Ceiling(totalWidth + (margin * 2f));
+            var height = MathF.Ceiling(maxHeight + (margin * 2f));
+            EnsureAtlasLocked(sender, dpi);
+            if (width > _atlasPageWidth || height > _atlasPageHeight)
+            {
+                return null;
+            }
+
+            var target = new CanvasRenderTarget(sender, width, height, dpi);
+            using (var rs = target.CreateDrawingSession())
+            {
+                var x = margin;
+                for (var i = 0; i < runLayouts.Count; i++)
+                {
+                    var run = runLayouts[i];
+                    var y = margin + ((maxHeight - run.Height) * 0.5f);
+                    if (run.IsEmote && run.Bitmap is not null)
+                    {
+                        rs.DrawImage(run.Bitmap, new Rect(x, y, run.Width, run.Height));
+                        x += run.Width + 2f;
+                    }
+                    else if (run.Layout is not null)
+                    {
+                        if (outline > 0f)
+                        {
+                            using var glyph = CanvasGeometry.CreateText(run.Layout);
+                            rs.DrawGeometry(glyph, x, y, outlineColor, outline);
+                        }
+
+                        if (syntheticBold > 0f)
+                        {
+                            using var boldGlyph = CanvasGeometry.CreateText(run.Layout);
+                            rs.DrawGeometry(boldGlyph, x, y, textColor, syntheticBold);
+                        }
+
+                        rs.DrawTextLayout(run.Layout, x, y, textColor);
+                        x += run.Width;
+                    }
+                }
+            }
+
+            return new RasterSprite
+            {
+                Target = target,
+                InkX = 0f,
+                InkY = 0f,
+                Width = width,
+                Height = height,
+                Outline = margin,
+            };
+        }
+        finally
+        {
+            for (var i = 0; i < runLayouts.Count; i++)
+            {
+                runLayouts[i].Layout?.Dispose();
+            }
+        }
+    }
+
     /// <summary>
     /// 淘汰最久未用的纹理. 只挑「本帧没用到」的（<c>LastUsed &lt; _frame</c>）：
     /// 本帧用过的 sprite 已经进了 <c>_pending</c>，要在同一帧的 SpriteBatch 里贴图，
@@ -1560,6 +1894,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
+        Services.Danmaku.DanmakuEmoteCatalog.ImageReady -= OnEmoteImageReady;
         lock (_gate)
         {
             if (_disposed)

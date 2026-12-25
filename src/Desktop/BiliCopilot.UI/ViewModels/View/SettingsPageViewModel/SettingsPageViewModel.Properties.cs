@@ -713,6 +713,9 @@ public sealed partial class SettingsPageViewModel
     public partial bool DanmakuAccountFilterEnabled { get; set; } = true;
 
     [ObservableProperty]
+    public partial bool DanmakuSmartMaskEnabled { get; set; } = true;
+
+    [ObservableProperty]
     public partial string DanmakuAccountFilterStatusText { get; set; } = "尚未同步账号屏蔽规则";
 
     [ObservableProperty]

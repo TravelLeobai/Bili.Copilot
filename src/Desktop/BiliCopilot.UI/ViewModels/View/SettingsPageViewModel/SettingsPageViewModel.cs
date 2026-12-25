@@ -1520,14 +1520,30 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             index >= 0 && index < CdnServerCollection.Count ? CdnServerCollection[index] : "(空)");
     }
 
+    private static int ReadIntSettingSafely(SettingNames key, int defaultValue)
+    {
+        try
+        {
+            return SettingsToolkit.ReadLocalSetting(key, defaultValue);
+        }
+        catch (InvalidCastException)
+        {
+            // 兼容旧版本把整数设置写成字符串的情况（例如 "720"），读出后回写为 int 避免下次再抛.
+            var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
+            var parsed = int.TryParse(raw, out var value) ? value : defaultValue;
+            SettingsToolkit.WriteLocalSetting(key, parsed);
+            return parsed;
+        }
+    }
+
     private void LoadFrameInterpolationSettings()
     {
         FrameInterpolationMode = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
         var savedFactor = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
         FrameInterpolationFactor = savedFactor == FrameInterpolationFactor.X1_5 ? FrameInterpolationFactor.X2 : savedFactor;
         FrameInterpolationModel = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationModel, FrameInterpolationModel.LiteFp16);
-        FrameInterpolationPreScale = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationPreScale, 0);
-        FrameInterpolationGpu = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationGpu, 0);
+        FrameInterpolationPreScale = ReadIntSettingSafely(SettingNames.FrameInterpolationPreScale, 0);
+        FrameInterpolationGpu = ReadIntSettingSafely(SettingNames.FrameInterpolationGpu, 0);
         FrameInterpolationOnnxModel = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationOnnxModel, string.Empty);
 
         FrameInterpolationGpuOptions.Clear();
@@ -1584,6 +1600,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         LiveDanmakuLevelFilter = SettingsToolkit.ReadLocalSetting(SettingNames.LiveDanmakuLevelFilter, false);
         LiveDanmakuMedalFilter = SettingsToolkit.ReadLocalSetting(SettingNames.LiveDanmakuMedalFilter, false);
         DanmakuAccountFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuAccountFilterEnabled, true);
+        DanmakuSmartMaskEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuSmartMaskEnabled, true);
         DanmakuAccountFilterStatusText = Services.Danmaku.DanmakuAccountFilterService.GetStatusSummary();
         IsSubtitleEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsSubtitleEnabled, true);
         SubtitleFontSize = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontSize, 24d);
@@ -1674,6 +1691,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterEnabled, value);
         Services.Danmaku.DanmakuAccountFilterService.InvalidateCache();
     }
+
+    partial void OnDanmakuSmartMaskEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuSmartMaskEnabled, value);
 
     partial void OnIsSubtitleEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.IsSubtitleEnabled, value);
