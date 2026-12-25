@@ -140,6 +140,7 @@ internal sealed class QualityUnlockQuotaCard : Component
         var safeUsed = Math.Clamp(used, 0, safeTotal);
         var remaining = Math.Max(0, safeTotal - safeUsed);
         var percent = unlimited ? 0 : Math.Clamp(safeUsed * 100d / safeTotal, 0, 100);
+        var isFull = !unlimited && safeUsed >= safeTotal;
         var title = unlimited ? "不限次数" : $"{safeTotal} 次/日";
         var usedText = unlimited ? "当前账号解析次数不限" : $"已使用 {safeUsed} 次";
         var remainText = unlimited ? "剩余不限" : $"剩余 {remaining} 次";
@@ -151,7 +152,7 @@ internal sealed class QualityUnlockQuotaCard : Component
             4,
             TextBlock(source).FontSize(13).SemiBold().Opacity(0.72).FontFamily(sourceFamily),
             TextBlock(title).FontSize(20).SemiBold().FontFamily(displayFamily),
-            BuildBar(percent, !unlimited),
+            BuildBar(percent, !unlimited, isFull),
             Grid(
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Auto],
@@ -163,8 +164,11 @@ internal sealed class QualityUnlockQuotaCard : Component
                 .FontFamily(bodyFamily));
     }
 
-    private static Element BuildBar(double percent, bool visible)
+    private static Element BuildBar(double percent, bool visible, bool isFull = false)
     {
+        var fillColor = isFull
+            ? Windows.UI.Color.FromArgb(255, 209, 52, 56)
+            : Windows.UI.Color.FromArgb(255, 180, 76, 70);
         return Grid(
                 columns:
                 [
@@ -173,7 +177,7 @@ internal sealed class QualityUnlockQuotaCard : Component
                 ],
                 rows: [GridSize.Px(16)],
                 Rectangle()
-                    .Fill(new SolidColorBrush(Windows.UI.Color.FromArgb(255, 180, 76, 70)))
+                    .Fill(new SolidColorBrush(fillColor))
                     .Height(16)
                     .Grid(row: 0, column: 0),
                 Rectangle()
