@@ -184,7 +184,7 @@ internal sealed class QualityUnlockQuotaCard : Component
                     .Fill(new SolidColorBrush(Microsoft.UI.Colors.Transparent))
                     .Height(16)
                     .Grid(row: 0, column: 1))
-            .Background(new SolidColorBrush(Windows.UI.Color.FromArgb(255, 226, 228, 232)))
+            .Background(ResolveBarTrackBrush())
             .CornerRadius(4)
             .IsVisible(visible);
     }
@@ -225,6 +225,18 @@ internal sealed class QualityUnlockQuotaCard : Component
             && value is Brush brush
             ? brush
             : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 180, 76, 70));
+
+    private static Brush ResolveBarTrackBrush()
+    {
+        // 用主题刷：亮色模式是浅灰底，暗色模式是比卡片略亮的半透明灰，不再固定成亮灰.
+        if (Application.Current.Resources.TryGetValue("ControlFillColorSecondaryBrush", out var value)
+            && value is Brush brush)
+        {
+            return brush;
+        }
+
+        return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 226, 228, 232));
+    }
 
     private static Brush ResolveAccentFillBrush()
     {
