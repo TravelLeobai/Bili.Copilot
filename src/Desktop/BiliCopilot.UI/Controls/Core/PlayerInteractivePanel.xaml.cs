@@ -756,15 +756,13 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
             ? Visibility.Collapsed
             : Visibility.Visible;
 
-        // 源帧率拿不到时（首帧前）按「只给 1.5× / 2×」处理，避免菜单闪一下全可见再收回去.
-        FrameInterpolationX15Item.Visibility = allowed.Contains(FrameInterpolationFactor.X1_5) ? Visibility.Visible : Visibility.Collapsed;
+        // 源帧率拿不到时（首帧前）按「只给 2×」处理，避免菜单闪一下全可见再收回去.
         FrameInterpolationX2Item.Visibility = allowed.Contains(FrameInterpolationFactor.X2) ? Visibility.Visible : Visibility.Collapsed;
         FrameInterpolationX3Item.Visibility = allowed.Contains(FrameInterpolationFactor.X3) ? Visibility.Visible : Visibility.Collapsed;
         FrameInterpolationX4Item.Visibility = Visibility.Collapsed;
 
         if (fps > 0)
         {
-            FrameInterpolationX15Item.Text = $"插 0.5 倍（×1.5，{fps:0.##}→{fps * 1.5:0.#}）";
             FrameInterpolationX2Item.Text = $"插一倍（×2，{fps:0.##}→{fps * 2:0.#}）";
             FrameInterpolationX3Item.Text = $"插两倍（×3，{fps:0.##}→{fps * 3:0.#}）";
         }

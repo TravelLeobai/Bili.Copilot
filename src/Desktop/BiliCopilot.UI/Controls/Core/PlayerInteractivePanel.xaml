@@ -227,13 +227,6 @@
                         Click="OnFrameInterpolationFactorItemClick"
                         GroupName="FrameInterpolationFactorGroup"
                         Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
-                        Tag="X1_5"
-                        x:Name="FrameInterpolationX15Item"
-                        Text="插 0.5 倍（×1.5，30→45）" />
-                    <RadioMenuFlyoutItem
-                        Click="OnFrameInterpolationFactorItemClick"
-                        GroupName="FrameInterpolationFactorGroup"
-                        Style="{StaticResource ContextMenuFlyoutRadioItemStyle}"
                         Tag="X2"
                         x:Name="FrameInterpolationX2Item"
                         Text="插一倍（×2，30→60）" />

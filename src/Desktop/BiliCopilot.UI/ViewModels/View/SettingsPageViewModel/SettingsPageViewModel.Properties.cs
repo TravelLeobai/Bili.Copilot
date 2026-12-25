@@ -624,6 +624,32 @@ public sealed partial class SettingsPageViewModel
     /// </summary>
     public ObservableCollection<string> GpuDevices { get; } = [];
 
+    [ObservableProperty]
+    public partial FrameInterpolationMode FrameInterpolationMode { get; set; }
+
+    [ObservableProperty]
+    public partial FrameInterpolationBackend FrameInterpolationBackend { get; set; }
+
+    [ObservableProperty]
+    public partial FrameInterpolationFactor FrameInterpolationFactor { get; set; }
+
+    [ObservableProperty]
+    public partial FrameInterpolationModel FrameInterpolationModel { get; set; }
+
+    [ObservableProperty]
+    public partial int FrameInterpolationPreScale { get; set; }
+
+    [ObservableProperty]
+    public partial int FrameInterpolationGpu { get; set; }
+
+    [ObservableProperty]
+    public partial string FrameInterpolationOnnxModel { get; set; }
+
+    /// <summary>
+    /// 帧插值可选 GPU 名称列表（按真实 DXGI 适配器顺序）.
+    /// </summary>
+    public ObservableCollection<string> FrameInterpolationGpuOptions { get; } = [];
+
 
 
 

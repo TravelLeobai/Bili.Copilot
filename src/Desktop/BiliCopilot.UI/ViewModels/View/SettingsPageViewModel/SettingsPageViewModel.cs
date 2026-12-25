@@ -78,6 +78,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         CdnServer = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerCdnServer, Toolkits.PlayUrlOptimizer.DefaultCdnHost);
         PreferWebEngine = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerEngine, PlayerEngineType.Mpv) == PlayerEngineType.Web;
         RememberPlaybackEnhancements = SettingsToolkit.ReadLocalSetting(SettingNames.RememberPlaybackEnhancements, true);
+        LoadFrameInterpolationSettings();
         CdnPoolStatusText = CdnPoolService.StatusText;
         SponsorManualMode = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockManualMode, false);
         SponsorMinDuration = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockMinDuration, 3d);
@@ -1509,6 +1510,53 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             CdnServerCollection.Count,
             index >= 0 && index < CdnServerCollection.Count ? CdnServerCollection[index] : "(空)");
     }
+
+    private void LoadFrameInterpolationSettings()
+    {
+        FrameInterpolationMode = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+        FrameInterpolationBackend = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationBackend, FrameInterpolationBackend.DirectMl);
+        var savedFactor = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
+        FrameInterpolationFactor = savedFactor == FrameInterpolationFactor.X1_5 ? FrameInterpolationFactor.X2 : savedFactor;
+        FrameInterpolationModel = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationModel, FrameInterpolationModel.LiteFp16);
+        FrameInterpolationPreScale = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationPreScale, 0);
+        FrameInterpolationGpu = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationGpu, 0);
+        FrameInterpolationOnnxModel = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationOnnxModel, string.Empty);
+
+        FrameInterpolationGpuOptions.Clear();
+        var adapters = Services.GpuMonitor.Adapters;
+        if (adapters.Count > 0)
+        {
+            for (var i = 0; i < adapters.Count; i++)
+            {
+                FrameInterpolationGpuOptions.Add($"GPU {i}: {adapters[i].Name}");
+            }
+        }
+        else
+        {
+            FrameInterpolationGpuOptions.Add("GPU 0（默认）");
+        }
+    }
+
+    partial void OnFrameInterpolationModeChanged(FrameInterpolationMode value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolation, value);
+
+    partial void OnFrameInterpolationBackendChanged(FrameInterpolationBackend value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationBackend, value);
+
+    partial void OnFrameInterpolationFactorChanged(FrameInterpolationFactor value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationFactor, value);
+
+    partial void OnFrameInterpolationModelChanged(FrameInterpolationModel value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationModel, value);
+
+    partial void OnFrameInterpolationPreScaleChanged(int value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationPreScale, value);
+
+    partial void OnFrameInterpolationGpuChanged(int value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationGpu, Math.Max(0, value));
+
+    partial void OnFrameInterpolationOnnxModelChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationOnnxModel, value ?? string.Empty);
 
 }
 

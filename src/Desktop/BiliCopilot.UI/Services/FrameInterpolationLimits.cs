@@ -22,9 +22,8 @@ internal static class FrameInterpolationLimits
     /// <summary>源帧率到这个值以上就认为「已经是高帧率」，不提供补帧.</summary>
     internal const double HighFrameRateThreshold = 59.5;
 
-    private static readonly FrameInterpolationFactor[] LowFpsFactors = [FrameInterpolationFactor.X1_5, FrameInterpolationFactor.X2, FrameInterpolationFactor.X3];
-    private static readonly FrameInterpolationFactor[] StandardFactors = [FrameInterpolationFactor.X1_5, FrameInterpolationFactor.X2];
-    private static readonly FrameInterpolationFactor[] MidHighFactors = [FrameInterpolationFactor.X1_5];
+    private static readonly FrameInterpolationFactor[] LowFpsFactors = [FrameInterpolationFactor.X2, FrameInterpolationFactor.X3];
+    private static readonly FrameInterpolationFactor[] StandardFactors = [FrameInterpolationFactor.X2];
     private static readonly FrameInterpolationFactor[] NoFactors = [];
 
     /// <summary>源帧率未知时按「只给 2×」处理：宁可少给档位，也别让用户点到跑不动的组合.</summary>
@@ -52,15 +51,10 @@ internal static class FrameInterpolationLimits
             return StandardFactors;
         }
 
-        // 其它（如 40~50fps）：先看 2×，不行再看 1.5× 是否不超过 60
+        // 其它（如 40~50fps）：超过 60 帧上限不再提供与 2× 同算力的 1.5×.
         if (sourceFps * 2 <= MaxOutputFps)
         {
             return StandardFactors;
-        }
-
-        if (sourceFps * 1.5 <= MaxOutputFps)
-        {
-            return MidHighFactors;
         }
 
         return NoFactors;
@@ -85,9 +79,8 @@ internal static class FrameInterpolationLimits
     internal static double OutputFps(double sourceFps, FrameInterpolationFactor factor)
         => sourceFps * factor switch
         {
-            FrameInterpolationFactor.X1_5 => 1.5,
-            FrameInterpolationFactor.X2 => 2,
             FrameInterpolationFactor.X3 => 3,
-            _ => 4,
+            FrameInterpolationFactor.X4 => 4,
+            _ => 2,
         };
 }

@@ -113,6 +113,11 @@ internal static class FrameInterpolationService
     /// 最近一次补帧实际走的引擎（原生 vf_rife / mpv 内置），给「属性」面板显示.
     /// </summary>
     public static string LastEngine { get; private set; } = "未启用";
+
+    /// <summary>
+    /// 最近一次补帧选择的推理后端（DirectML / TensorRT-RTX）与回退说明.
+    /// </summary>
+    public static string LastBackend { get; private set; } = "DirectML";
     /// <summary>
     /// 原生 vf_rife 的挂载回执文件路径：Lua 挂完滤镜后把 vf-metadata 写这里，
     /// C# 侧靠它判断「到底挂上了没有」—— 只看 LoadScriptAsync 有没有抛异常是不够的，
@@ -509,7 +514,6 @@ internal static class FrameInterpolationService
 
     private static double ToMultiplier(FrameInterpolationFactor factor) => factor switch
     {
-        FrameInterpolationFactor.X1_5 => 1.5,
         FrameInterpolationFactor.X3 => 3,
         FrameInterpolationFactor.X4 => 4,
         _ => 2,
@@ -563,18 +567,29 @@ internal static class FrameInterpolationService
         // 再把一半结果丢掉，成本比 ×2 还高，跟不上源帧率时会大面积丢帧/乱闪。
         // 现在按 ×2 只跑一次推理，再用 lavfi fps=<源帧率×1.5> 重采样到 1.5×（丢/补帧），
         // 既保住 1.5× 的平均帧率，又把推理量压到 ×2 的水平。
+        var requestedBackend = BiliCopilot.UI.Toolkits.SettingsToolkit.ReadLocalSetting(
+            SettingNames.FrameInterpolationBackend,
+            FrameInterpolationBackend.DirectMl);
+        if (requestedBackend == FrameInterpolationBackend.TensorRtRtx)
+        {
+            LastBackend = "TensorRT-RTX（已请求，当前 libmpv 仅含 DirectML，已回退 DirectML）";
+            logger?.LogWarning("帧插值：用户选择了 TensorRT-RTX（实验），但当前随包 libmpv vf_rife 仅编入 DirectML EP，已回退 DirectML");
+            Note("TensorRT-RTX 尚无原生 vf_rife 后端，已回退 DirectML");
+        }
+        else
+        {
+            LastBackend = "DirectML";
+        }
+
         var onnx = ResolveModelPath(model, preScaleHeight);
         if (NativeRifeSupport.IsAvailable && !string.IsNullOrWhiteSpace(onnx) && File.Exists(onnx))
         {
             LastUsedNative = true;
-            var isOnePointFive = factor == FrameInterpolationFactor.X1_5;
-            var nativeMult = isOnePointFive ? 2 : (int)multiplier;
-            LastEngine = isOnePointFive
-                ? "原生 vf_rife（ONNX/DirectML + ×2→1.5× 重采样）"
-                : "原生 vf_rife（ONNX/DirectML）";
-            logger?.LogInformation("帧插值：走原生 vf_rife 路径（{Mode}，D3D11 帧直通）", isOnePointFive ? "×2+fps=1.5×" : $"×{nativeMult}");
+            var nativeMult = (int)multiplier;
+            LastEngine = "原生 vf_rife（ONNX/DirectML）";
+            logger?.LogInformation("帧插值：走原生 vf_rife 路径（{Mode}，后端={Backend}，D3D11 帧直通）", $"×{nativeMult}", LastBackend);
             Note($"原生补帧：{Path.GetFileName(onnx)} ×{multiplier:0.##}");
-            return BuildNativeRifeScript(onnx, nativeMult, isOnePointFive, gpuId, preScaleHeight, generation, statusPath, logger);
+            return BuildNativeRifeScript(onnx, nativeMult, false, gpuId, preScaleHeight, generation, statusPath, logger);
         }
 
         LastEngine = "mpv 内置补帧（RIFE 不可用）";

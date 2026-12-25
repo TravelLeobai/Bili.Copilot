@@ -344,6 +344,105 @@ internal static class SettingsCards
             Choice(FluentIcons.Common.Symbol.TopSpeed, "精确跳转选项", "--hr-seek", ["No", "Absolute", "Default", "Yes"], (int)vm.HrSeek, i => vm.HrSeek = (HrSeekType)i));
     }
 
+    public static Element FrameInterpolationPage(SettingsPageViewModel vm)
+    {
+        var modes = new[] { "关闭", "mpv 内置补帧", "RIFE 神经网络补帧" };
+        var backends = new[] { "DirectML（默认，全显卡兼容）", "TensorRT-RTX（实验，需原生 TRT-RTX 后端）" };
+        var factors = new[] { FrameInterpolationFactor.X2, FrameInterpolationFactor.X3 };
+        var factorLabels = new[] { "2×（30→60fps）", "3×（24→72fps）" };
+        var models = new[]
+        {
+            FrameInterpolationModel.LiteFp16,
+            FrameInterpolationModel.LiteFp16Flow,
+            FrameInterpolationModel.LiteFp32,
+            FrameInterpolationModel.QualityFp16,
+            FrameInterpolationModel.QualityFp32,
+        };
+        var modelLabels = new[]
+        {
+            "Lite FP16（默认，rife_lite_fp16.onnx）",
+            "Lite FP16 Flow（5 通道混合管线实验）",
+            "Lite FP32（rife_lite.onnx）",
+            "Quality FP16（rife_fp16.onnx）",
+            "Quality FP32（rife.onnx）",
+        };
+        var preScales = new[] { 0, 720, 540 };
+        var preScaleLabels = new[] { "原始分辨率（不缩放）", "720p 预处理", "540p 预处理" };
+        var gpuOptions = vm.FrameInterpolationGpuOptions.Count > 0 ? vm.FrameInterpolationGpuOptions.ToArray() : ["GPU 0（默认）"];
+        var backendNote = vm.FrameInterpolationBackend == FrameInterpolationBackend.TensorRtRtx
+            ? "当前随包 libmpv-2.dll 的 vf_rife 仅编入 DirectML EP，选中 TensorRT-RTX 时会如实记录并回退 DirectML。"
+            : "通过 DirectML 在 D3D11/D3D12 上执行 ONNX 推理（默认推荐）。";
+
+        return CardStack(
+            Choice(
+                FluentIcons.Common.Symbol.VideoClip,
+                "帧插值模式",
+                "选择关闭、mpv 内置重采样补帧，或原生 RIFE 神经网络补帧（对下一轮应用/开关播放生效）",
+                modes,
+                Math.Clamp((int)vm.FrameInterpolationMode, 0, modes.Length - 1),
+                i => vm.FrameInterpolationMode = (FrameInterpolationMode)Math.Clamp(i, 0, modes.Length - 1)),
+            Choice(
+                FluentIcons.Common.Symbol.TopSpeed,
+                "推理后端",
+                backendNote,
+                backends,
+                Math.Clamp((int)vm.FrameInterpolationBackend, 0, backends.Length - 1),
+                i => vm.FrameInterpolationBackend = (FrameInterpolationBackend)Math.Clamp(i, 0, backends.Length - 1)),
+            Choice(
+                FluentIcons.Common.Symbol.TopSpeed,
+                "补帧倍数",
+                "源帧率 ≥ 60fps 时播放器会自动旁路补帧，低于 60fps 自动恢复",
+                factorLabels,
+                Math.Max(0, Array.IndexOf(factors, vm.FrameInterpolationFactor)),
+                i =>
+                {
+                    if (i >= 0 && i < factors.Length)
+                    {
+                        vm.FrameInterpolationFactor = factors[i];
+                    }
+                }),
+            Choice(
+                FluentIcons.Common.Symbol.Video,
+                "RIFE 模型档位",
+                "默认 Lite FP16 兼顾速度与画质；Flow 为 5 通道混合管线实验模型",
+                modelLabels,
+                Math.Max(0, Array.IndexOf(models, vm.FrameInterpolationModel)),
+                i =>
+                {
+                    if (i >= 0 && i < models.Length)
+                    {
+                        vm.FrameInterpolationModel = models[i];
+                    }
+                }),
+            Choice(
+                FluentIcons.Common.Symbol.Video,
+                "推理预处理分辨率",
+                "1080p 视频降到 720p/540p 可显著降低推理耗时",
+                preScaleLabels,
+                Math.Max(0, Array.IndexOf(preScales, vm.FrameInterpolationPreScale)),
+                i =>
+                {
+                    if (i >= 0 && i < preScales.Length)
+                    {
+                        vm.FrameInterpolationPreScale = preScales[i];
+                    }
+                }),
+            Choice(
+                FluentIcons.Common.Symbol.Video,
+                "推理 GPU 设备",
+                "多显卡设备选择用于 RIFE 推理的 GPU",
+                gpuOptions,
+                Math.Clamp(vm.FrameInterpolationGpu, 0, gpuOptions.Length - 1),
+                i => vm.FrameInterpolationGpu = Math.Clamp(i, 0, gpuOptions.Length - 1)),
+            Card(
+                FluentIcons.Common.Symbol.Document,
+                "自定义 ONNX 模型路径",
+                "留空则按上方模型档位自动选用随包模型；填写有效 .onnx 路径时优先加载",
+                TextBox(vm.FrameInterpolationOnnxModel, t => vm.FrameInterpolationOnnxModel = t ?? string.Empty)
+                    .MinWidth(280)
+                    .AutomationName("自定义 ONNX 模型路径")));
+    }
+
     private static string CodecLabel(PreferCodecType codec) => codec switch
     {
         PreferCodecType.H265 => L(StringNames.H265),

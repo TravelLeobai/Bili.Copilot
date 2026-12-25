@@ -201,6 +201,11 @@ public enum SettingNames
     FrameInterpolationOnnxModel,
 
     /// <summary>
+    /// RIFE 原生推理后端（FrameInterpolationBackend：DirectMl / TensorRtRtx）.
+    /// </summary>
+    FrameInterpolationBackend,
+
+    /// <summary>
     /// 本地记下的合集订阅状态（"id:1,id2:0"），服务端没有可靠的查询接口时用它.
     /// </summary>
     SubscribedSeasonIds,

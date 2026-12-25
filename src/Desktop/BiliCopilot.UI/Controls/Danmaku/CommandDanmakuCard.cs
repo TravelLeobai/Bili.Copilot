@@ -198,42 +198,63 @@ public sealed partial class CommandDanmakuCard : Grid
             CornerRadius = new CornerRadius(8),
             ColumnSpacing = 0,
         };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+        // 与 PlayerRecommendVideoCardStyle 保持完全一致的布局度量（左 148 封面 + 右 3 行信息），
+        // 避免详情加载完成后从「图标+关联视频」跳变到视频卡片布局.
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(148) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var coverHost = new Border
+        var coverHost = new Grid
         {
             Margin = new Thickness(6),
-            CornerRadius = new CornerRadius(4),
-            Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
-        };
-        var rawIcon = link?.IconUrl;
-        if (!string.IsNullOrWhiteSpace(rawIcon)
-            && Uri.TryCreate(rawIcon.StartsWith("//", StringComparison.Ordinal) ? "https:" + rawIcon : rawIcon, UriKind.Absolute, out var iconUri))
-        {
-            coverHost.Child = new Image
-            {
-                Source = new BitmapImage(iconUri),
-                Stretch = Stretch.UniformToFill,
-            };
-        }
-
-        root.Children.Add(coverHost);
-
-        var info = new StackPanel
-        {
-            Padding = new Thickness(2, 10, 10, 8),
-            Spacing = 4,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
-        info.Children.Add(new TextBlock
+        var coverBg = new Border
         {
-            Text = "关联视频",
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = HeaderAccentBrush,
-        });
-        info.Children.Add(new TextBlock
+            CornerRadius = new CornerRadius(4),
+            Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+        };
+        coverHost.Children.Add(coverBg);
+        var durationBadge = new Border
+        {
+            Margin = new Thickness(2),
+            Padding = new Thickness(4, 2, 4, 2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            CornerRadius = new CornerRadius(4),
+            Background = new SolidColorBrush(Color.FromArgb(0x99, 0x00, 0x00, 0x00)),
+            Child = new TextBlock
+            {
+                Text = "--:--",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
+            },
+        };
+        coverHost.Children.Add(durationBadge);
+        root.Children.Add(coverHost);
+
+        var info = new Grid
+        {
+            Padding = new Thickness(12, 4, 12, 8),
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 6,
+        };
+        info.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        info.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        info.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var authorPlaceholder = new TextBlock
+        {
+            Text = !string.IsNullOrWhiteSpace(link?.Bvid) ? link!.Bvid! : "加载中…",
+            FontSize = 12,
+            Foreground = SecondaryBrush,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        };
+        Grid.SetRow(authorPlaceholder, 0);
+        info.Children.Add(authorPlaceholder);
+
+        var titleText = new TextBlock
         {
             Text = title,
             FontSize = 14,
@@ -241,17 +262,32 @@ public sealed partial class CommandDanmakuCard : Grid
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        if (!string.IsNullOrWhiteSpace(link?.Bvid))
+        };
+        Grid.SetRow(titleText, 1);
+        info.Children.Add(titleText);
+
+        var statsRow = new StackPanel
         {
-            info.Children.Add(new TextBlock
-            {
-                Text = link!.Bvid!,
-                FontSize = 11,
-                Foreground = SecondaryBrush,
-                MaxLines = 1,
-            });
-        }
+            Orientation = Orientation.Horizontal,
+            Spacing = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        statsRow.Children.Add(new TextBlock
+        {
+            Text = "▷ --",
+            FontSize = 12,
+            Foreground = SecondaryBrush,
+            MaxLines = 1,
+        });
+        statsRow.Children.Add(new TextBlock
+        {
+            Text = "≡ --",
+            FontSize = 12,
+            Foreground = SecondaryBrush,
+            MaxLines = 1,
+        });
+        Grid.SetRow(statsRow, 2);
+        info.Children.Add(statsRow);
 
         Grid.SetColumn(info, 1);
         root.Children.Add(info);
