@@ -160,13 +160,13 @@ public sealed partial class SubtitleViewModel : ViewModelBase
 
     private SubtitleMeta? GetInitialMeta()
     {
-        var firstNonAIMeta = Metas?.FirstOrDefault(p => !p.IsAI);
-        if (firstNonAIMeta is not null)
+        if (Metas is null || Metas.Count == 0)
         {
-            return firstNonAIMeta;
+            return default;
         }
 
-        return default;
+        // 优先上传字幕；只有 AI 字幕时也要自动选上，否则这类视频看起来就像「没有字幕」.
+        return Metas.FirstOrDefault(p => !p.IsAI) ?? Metas[0];
     }
 
     partial void OnIsEnabledChanged(bool value)

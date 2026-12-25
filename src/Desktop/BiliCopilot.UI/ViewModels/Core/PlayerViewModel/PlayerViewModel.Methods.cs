@@ -2134,10 +2134,11 @@ public sealed partial class PlayerViewModel
                     }
                 }
 
-                if (Subtitles.Count > 0 && Subtitles.Any(p => !p.IsAI))
+                if (Subtitles.Count > 0)
                 {
-                    var firstNonAi = Subtitles.First(p => !p.IsAI);
-                    firstNonAi.SelectCommand.Execute(default);
+                    // 有上传字幕优先上传字幕；只有 AI 字幕时也自动选上，别让用户以为「字幕打不开」.
+                    var initialSubtitle = Subtitles.FirstOrDefault(p => !p.IsAI) ?? Subtitles[0];
+                    initialSubtitle.SelectCommand.Execute(default);
                 }
 
                 IsSubtitleEmpty = Subtitles.Count == 0;

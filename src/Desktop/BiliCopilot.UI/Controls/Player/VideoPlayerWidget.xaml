@@ -32,6 +32,7 @@
             HorizontalContentAlignment="Stretch"
             VerticalContentAlignment="Stretch"
             x:Load="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource ObjectToBoolReverseConverter}}"
+            Loaded="OnWidgetButtonLoaded"
             Background="Transparent"
             BorderThickness="0"
             CornerRadius="12"
