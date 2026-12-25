@@ -63,6 +63,11 @@ internal static class QualityUnlockService
     private static bool _quotaUnlimited;
     private static bool _quotaCoinResetAvailable;
     private static DateTimeOffset _quotaUpdatedAt = DateTimeOffset.MinValue;
+    private static int _backupQuotaTotal = DefaultDailyQuota;
+    private static int _backupQuotaUsed;
+    private static bool _backupQuotaUnlimited;
+    private static bool _backupQuotaAvailable;
+    private static DateTimeOffset _backupQuotaUpdatedAt = DateTimeOffset.MinValue;
 
     /// <summary>画质解锁额度/使用量变化时触发（UI 订阅后刷新额度卡片）.</summary>
     public static event EventHandler? QuotaChanged;
@@ -86,6 +91,12 @@ internal static class QualityUnlockService
             _quotaUnlimited = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockQuotaUnlimited, false);
             var updated = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockQuotaUpdated, 0L);
             _quotaUpdatedAt = updated > 0 ? DateTimeOffset.FromUnixTimeSeconds(updated).ToLocalTime() : DateTimeOffset.MinValue;
+            _backupQuotaTotal = Math.Max(1, SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockBackupQuotaTotal, DefaultDailyQuota));
+            _backupQuotaUsed = Math.Max(0, SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockBackupQuotaUsed, 0));
+            _backupQuotaUnlimited = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockBackupQuotaUnlimited, false);
+            var backupUpdated = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockBackupQuotaUpdated, 0L);
+            _backupQuotaUpdatedAt = backupUpdated > 0 ? DateTimeOffset.FromUnixTimeSeconds(backupUpdated).ToLocalTime() : DateTimeOffset.MinValue;
+            _backupQuotaAvailable = backupUpdated > 0;
             _quotaLoaded = true;
         }
     }
@@ -135,12 +146,57 @@ internal static class QualityUnlockService
         }
     }
 
+    public static int BackupQuotaTotal
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _backupQuotaTotal;
+        }
+    }
+
+    public static int BackupQuotaUsed
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _backupQuotaUsed;
+        }
+    }
+
+    public static bool BackupQuotaUnlimited
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _backupQuotaUnlimited;
+        }
+    }
+
+    public static bool BackupQuotaAvailable
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _backupQuotaAvailable;
+        }
+    }
+
+    public static DateTimeOffset BackupQuotaUpdatedAt
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _backupQuotaUpdatedAt;
+        }
+    }
+
     /// <summary>
     /// 解析解锁服务器 /api/bzusta 的额度字段。
     /// MXD 返回 today（今日已用次数，满 100 提示上限），bilihelper 返回 remainingParses/unlimited；
     /// 两种格式都归一成「总额度 / 已用额度」.
     /// </summary>
-    internal static void ApplyQuotaResponse(string text)
+    internal static void ApplyQuotaResponse(string text, bool backup = false)
     {
         try
         {
@@ -186,18 +242,41 @@ internal static class QualityUnlockService
 
             lock (QuotaLock)
             {
-                _quotaTotal = nextTotal;
-                _quotaUsed = nextUsed;
-                _quotaUnlimited = unlimited;
-                _quotaCoinResetAvailable = coin;
-                _quotaUpdatedAt = DateTimeOffset.Now;
+                if (backup)
+                {
+                    _backupQuotaTotal = nextTotal;
+                    _backupQuotaUsed = nextUsed;
+                    _backupQuotaUnlimited = unlimited;
+                    _backupQuotaAvailable = true;
+                    _backupQuotaUpdatedAt = DateTimeOffset.Now;
+                }
+                else
+                {
+                    _quotaTotal = nextTotal;
+                    _quotaUsed = nextUsed;
+                    _quotaUnlimited = unlimited;
+                    _quotaCoinResetAvailable = coin;
+                    _quotaUpdatedAt = DateTimeOffset.Now;
+                }
+
                 _quotaLoaded = true;
             }
 
-            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaTotal, nextTotal);
-            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUsed, nextUsed);
-            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUnlimited, unlimited);
-            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUpdated, DateTimeOffset.Now.ToUnixTimeSeconds());
+            if (backup)
+            {
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockBackupQuotaTotal, nextTotal);
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockBackupQuotaUsed, nextUsed);
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockBackupQuotaUnlimited, unlimited);
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockBackupQuotaUpdated, DateTimeOffset.Now.ToUnixTimeSeconds());
+            }
+            else
+            {
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaTotal, nextTotal);
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUsed, nextUsed);
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUnlimited, unlimited);
+                SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUpdated, DateTimeOffset.Now.ToUnixTimeSeconds());
+            }
+
             QuotaChanged?.Invoke(null, EventArgs.Empty);
         }
         catch (Exception ex)
@@ -229,7 +308,7 @@ internal static class QualityUnlockService
         return null;
     }
 
-    /// <summary>主动查询一次当前服务器的额度（设置页刷新按钮 / 打开设置页时调用）.</summary>
+    /// <summary>主动查询主服务器与 bilihelper 备用源的额度（设置页刷新按钮 / 打开设置页时调用）.</summary>
     public static async Task<bool> RefreshQuotaAsync(ILogger? logger = null)
     {
         try
@@ -245,8 +324,22 @@ internal static class QualityUnlockService
             var csrf = ExtractCookieValue(cookie, "bili_jct");
             var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
             var uiPair = await BuildUiPairAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
-            var ui = uiPair.Ui;
-            var server = Server;
+            var primary = QueryQuotaAsync(uiPair.Ui, Server, backup: false, logger);
+            var backup = QueryQuotaAsync(uiPair.RichUi, BackupServer, backup: true, logger);
+            var results = await Task.WhenAll(primary, backup).ConfigureAwait(false);
+            return results[0] || results[1];
+        }
+        catch (Exception ex)
+        {
+            logger?.LogDebug(ex, "画质解锁额度查询失败");
+            return false;
+        }
+    }
+
+    private static async Task<bool> QueryQuotaAsync(string ui, string server, bool backup, ILogger? logger)
+    {
+        try
+        {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(14));
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{server}/api/bzusta")
             {
@@ -255,20 +348,26 @@ internal static class QualityUnlockService
             request.Headers.TryAddWithoutValidation("Origin", server);
             request.Headers.TryAddWithoutValidation("Referer", $"{server}/hd2a/");
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-            using var response = await Client.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            var client = backup ? BackupClient : Client;
+            logger?.LogInformation("画质解锁额度请求：源={Source} url={Url}", backup ? "bilihelper" : "primary", request.RequestUri);
+            using var response = await client.SendAsync(request, timeout.Token).ConfigureAwait(false);
             var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            logger?.LogInformation("画质解锁额度查询：HTTP {Status}", (int)response.StatusCode);
+            logger?.LogInformation(
+                "画质解锁额度响应：源={Source} HTTP={Status} body={Body}",
+                backup ? "bilihelper" : "primary",
+                (int)response.StatusCode,
+                Shorten(text, 500));
             if (!response.IsSuccessStatusCode)
             {
                 return false;
             }
 
-            ApplyQuotaResponse(text);
+            ApplyQuotaResponse(text, backup);
             return true;
         }
         catch (Exception ex)
         {
-            logger?.LogDebug(ex, "画质解锁额度查询失败");
+            logger?.LogWarning(ex, "画质解锁额度查询失败：源={Source}", backup ? "bilihelper" : "primary");
             return false;
         }
     }
