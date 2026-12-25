@@ -106,8 +106,14 @@ public sealed partial class DownloadViewModel : ViewModelBase
             basicCommand += $" --select-page {_currentPartIndex}";
         }
 
-        var quality = UseExternal() ? format.Description : format.Quality.ToString();
-        var command = $"{basicCommand} -q \"{quality}\" \"{_currentUrl}\"";
+        // BBDown 的 -q/--dfn-priority 接收的是画质描述文本（如 "4K 超清" / "1080P 高码率"），
+        // 传入数字 ID（如 "116"）不会匹配任何档位，会导致回落到默认低画质.
+        var quality = !string.IsNullOrWhiteSpace(format?.Description)
+            ? format!.Description
+            : format?.Quality.ToString() ?? string.Empty;
+        var command = string.IsNullOrWhiteSpace(quality)
+            ? $"{basicCommand} \"{_currentUrl}\""
+            : $"{basicCommand} -q \"{quality}\" \"{_currentUrl}\"";
         LaunchDownloadProcess(command);
     }
 
@@ -178,12 +184,25 @@ public sealed partial class DownloadViewModel : ViewModelBase
         var withoutCredential = SettingsToolkit.ReadLocalSetting(SettingNames.WithoutCredentialWhenGenDownloadCommand, false);
         if (!UseExternal())
         {
-            cmd += $" -app --ffmpeg-path \"{_ffmpegPath}\"";
+            cmd += $" --ffmpeg-path \"{_ffmpegPath}\"";
+            // 仅有有效 AccessToken 时才切 APP API 模式；否则保持网页接口 + Cookie，避免空 token 导致无法识别会员高画质.
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                cmd += " -app";
+            }
         }
 
         if (!(UseExternal() && withoutCredential))
         {
-            cmd += $" --cookie \"{cookie}\" -token \"{token}\"";
+            if (!string.IsNullOrWhiteSpace(cookie))
+            {
+                cmd += $" --cookie \"{cookie}\"";
+            }
+
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                cmd += $" -token \"{token}\"";
+            }
         }
 
         if (danmakuEnabled)

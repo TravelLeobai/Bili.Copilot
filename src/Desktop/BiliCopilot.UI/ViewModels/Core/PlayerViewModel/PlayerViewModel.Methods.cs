@@ -345,6 +345,25 @@ public sealed partial class PlayerViewModel
 
                 var audioExclusive = SettingsToolkit.ReadLocalSetting(SettingNames.AudioExclusiveEnabled, false);
                 await Client.SetAudioExclusiveAsync(audioExclusive);
+
+                var audioSpdif = SettingsToolkit.ReadLocalSetting(SettingNames.AudioPassthroughFormats, string.Empty);
+                if (!string.IsNullOrWhiteSpace(audioSpdif))
+                {
+                    var spdifPath = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "scripts", "bili-audio-spdif.lua");
+                    Directory.CreateDirectory(Path.GetDirectoryName(spdifPath)!);
+                    var escaped = audioSpdif.Trim().Replace("\\", string.Empty, StringComparison.Ordinal).Replace("'", string.Empty, StringComparison.Ordinal);
+                    await File.WriteAllTextAsync(spdifPath, $"local mp = require 'mp'\npcall(function() mp.set_property('audio-spdif', '{escaped}') end)\n");
+                    await Client.LoadScriptAsync(spdifPath);
+                }
+
+                var rtxHdr = SettingsToolkit.ReadLocalSetting(SettingNames.NvidiaRtxHdrEnabled, false);
+                var rtxHdrPath = Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "scripts", "bili-rtx-hdr.lua");
+                Directory.CreateDirectory(Path.GetDirectoryName(rtxHdrPath)!);
+                var rtxHdrLua = rtxHdr && !IsLive
+                    ? "local mp = require 'mp'\npcall(function() mp.commandv('vf', 'remove', '@bili-rtx-hdr') end)\npcall(function() mp.commandv('vf', 'add', '@bili-rtx-hdr:d3d11vpp=nvidia-true-hdr=yes') end)\n"
+                    : "local mp = require 'mp'\npcall(function() mp.commandv('vf', 'remove', '@bili-rtx-hdr') end)\n";
+                await File.WriteAllTextAsync(rtxHdrPath, rtxHdrLua);
+                await Client.LoadScriptAsync(rtxHdrPath);
             }
 
             // 直播临时开 Info，方便看视频轨为什么起不来.

@@ -169,6 +169,10 @@ public enum SettingNames
     Nnedi3Mode,
     RavuMode,
     NvidiaVsrScale,
+    /// <summary>
+    /// NVIDIA RTX Video HDR（d3d11vpp=nvidia-true-hdr=yes）.
+    /// </summary>
+    NvidiaRtxHdrEnabled,
 
     /// <summary>
     /// 帧插值（补帧）模式，见 FrameInterpolationMode.
@@ -205,6 +209,10 @@ public enum SettingNames
     /// </summary>
     SubscribedSeasonIds,
     AudioExclusiveEnabled,
+    /// <summary>
+    /// 音频直通/透传格式（mpv --audio-spdif，如 "ac3,eac3,dts,dts-hd,truehd"；空串表示不透传）.
+    /// </summary>
+    AudioPassthroughFormats,
     MaxVolume,
     HrSeek,
     MpvBuiltInProfile,

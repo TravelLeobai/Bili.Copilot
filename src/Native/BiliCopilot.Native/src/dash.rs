@@ -826,6 +826,25 @@ fn collect_reps(dash: &Value) -> Vec<RepOwned> {
             push_set(item, DASH_KIND_AUDIO, &mut reps);
         }
     }
+    // B 站杜比全景声（30250）位于 dash.dolby.audio[]，Hi-Res 无损（30251）位于 dash.flac.audio（对象或数组）.
+    if let Some(dolby_audios) = dash
+        .get("dolby")
+        .and_then(|d| d.get("audio"))
+        .and_then(|v| v.as_array())
+    {
+        for item in dolby_audios {
+            push_set(item, DASH_KIND_AUDIO, &mut reps);
+        }
+    }
+    if let Some(flac_audio) = dash.get("flac").and_then(|f| f.get("audio")) {
+        if let Some(arr) = flac_audio.as_array() {
+            for item in arr {
+                push_set(item, DASH_KIND_AUDIO, &mut reps);
+            }
+        } else if matches!(flac_audio, Value::Object(_)) {
+            push_set(flac_audio, DASH_KIND_AUDIO, &mut reps);
+        }
+    }
     reps
 }
 
@@ -1043,6 +1062,25 @@ mod tests {
     #[test]
     fn abi_version_is_stable() {
         assert_eq!(bili_dash_abi_version(), 1);
+    }
+
+    #[test]
+    fn parses_dolby_and_flac_hires_audio_representations() {
+        let json = r#"{
+            "data": {
+                "dash": {
+                    "video": [{"id": 80, "baseUrl": "https://x/v.m4s", "width": 1920, "height": 1080, "bandwidth": 2000000}],
+                    "audio": [{"id": 30280, "baseUrl": "https://x/a.m4s", "bandwidth": 192000}],
+                    "dolby": {"type": 2, "audio": [{"id": 30250, "baseUrl": "https://x/dolby.m4s", "bandwidth": 384000, "codecs": "ec-3"}]},
+                    "flac": {"display": true, "audio": {"id": 30251, "baseUrl": "https://x/hires.m4s", "bandwidth": 1200000, "codecs": "fLaC"}}
+                }
+            }
+        }"#;
+        let p = parse(json);
+        let audios: Vec<_> = p.reps.iter().filter(|r| r.kind == DASH_KIND_AUDIO).collect();
+        assert_eq!(audios.len(), 3);
+        assert!(audios.iter().any(|a| a.id == 30250 && text(&p, a.codecs) == "ec-3"));
+        assert!(audios.iter().any(|a| a.id == 30251 && text(&p, a.codecs) == "fLaC"));
     }
 
     #[test]

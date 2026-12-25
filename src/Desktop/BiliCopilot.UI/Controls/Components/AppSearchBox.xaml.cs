@@ -314,11 +314,8 @@ public sealed partial class AppSearchBox : AppSearchBoxBase
 
     private void OnBoxGettingFocus(UIElement sender, Microsoft.UI.Xaml.Input.GettingFocusEventArgs args)
     {
-        if (!Box.IsSuggestionListOpen)
-        {
-            ViewModel.Keyword = " ";
-            ViewModel.Keyword = string.Empty;
-        }
+        // 不再写 " " 再写 "" 清空 ViewModel.Keyword：那会在第二次聚焦搜索框时把文本清空并打断建议请求.
+        EnsureListSources();
     }
 
     private void OnHotSearchFlyoutOpened(object sender, object e)

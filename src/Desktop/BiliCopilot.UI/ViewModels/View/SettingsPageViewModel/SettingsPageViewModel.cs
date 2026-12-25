@@ -168,6 +168,8 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         HrSeek = SettingsToolkit.ReadLocalSetting(SettingNames.HrSeek, HrSeekType.Default);
         MaxVolume = SettingsToolkit.ReadLocalSetting(SettingNames.MaxVolume, 100d);
         AudioExclusiveEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AudioExclusiveEnabled, false);
+        AudioPassthroughFormats = SettingsToolkit.ReadLocalSetting(SettingNames.AudioPassthroughFormats, string.Empty);
+        NvidiaRtxHdrEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.NvidiaRtxHdrEnabled, false);
         CacheOnDisk = SettingsToolkit.ReadLocalSetting(SettingNames.CacheOnDisk, false);
         var cacheDir = SettingsToolkit.ReadLocalSetting(SettingNames.CacheDir, string.Empty);
         HasCustomCacheDir = !string.IsNullOrEmpty(cacheDir);
@@ -1209,6 +1211,12 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnAudioExclusiveEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AudioExclusiveEnabled, value);
+
+    partial void OnAudioPassthroughFormatsChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AudioPassthroughFormats, value ?? string.Empty);
+
+    partial void OnNvidiaRtxHdrEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.NvidiaRtxHdrEnabled, value);
 
     partial void OnMaxBackCacheSizeChanged(double value)
     {

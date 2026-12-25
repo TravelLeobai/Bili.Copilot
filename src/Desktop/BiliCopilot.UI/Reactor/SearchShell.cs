@@ -422,16 +422,13 @@ public sealed class SearchShell : Component
     /// </summary>
     private void ApplySearchInput(string keyword)
     {
-        // 每次渲染都压一次建议浮层：它会在各种时机被重新打开，只压一次压不住.
-        // C 版 AppSearchBox 里这个方法是幂等的，并且不再动 ItemsSource.
-        _searchInput.SuppressSuggestions();
-
         if (string.Equals(keyword, _appliedKeyword, StringComparison.Ordinal))
         {
             return;
         }
 
         _appliedKeyword = keyword;
+        _searchInput.SuppressSuggestions();
 
         // 结果页这个搜索框不该在页面加载时抢焦点（会连带弹出建议浮层），
         // 从 Tab 序列里摘掉，用户点击时仍可正常输入.

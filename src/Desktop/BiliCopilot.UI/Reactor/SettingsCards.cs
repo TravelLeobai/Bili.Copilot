@@ -284,6 +284,14 @@ internal static class SettingsCards
         return CardStack(
             Toggle(FluentIcons.Common.Symbol.TopSpeed, "音频独占", "--audio-exclusive", vm.AudioExclusiveEnabled, v => vm.AudioExclusiveEnabled = v),
             Choice(FluentIcons.Common.Symbol.TopSpeed, "声道布局", "--audio-channels", audioLayouts, (int)vm.PreferAudioChannelLayout, i => vm.PreferAudioChannelLayout = (AudioChannelLayoutType)i),
+            Choice(FluentIcons.Common.Symbol.VideoClip, "音频格式透传", "--audio-spdif（需要支持对应格式的功放/回音壁，通常配合音频独占使用）", ["不透传（默认解码）", "AC3 / EAC3（杜比数字/全景声）", "AC3 / EAC3 / DTS", "AC3 / EAC3 / DTS / DTS-HD / TrueHD"], Math.Max(0, Array.IndexOf(["", "ac3,eac3", "ac3,eac3,dts", "ac3,eac3,dts,dts-hd,truehd"], vm.AudioPassthroughFormats ?? string.Empty)), i =>
+            {
+                string[] spdifValues = ["", "ac3,eac3", "ac3,eac3,dts", "ac3,eac3,dts,dts-hd,truehd"];
+                if (i >= 0 && i < spdifValues.Length)
+                {
+                    vm.AudioPassthroughFormats = spdifValues[i];
+                }
+            }),
             Card(FluentIcons.Common.Symbol.TopSpeed, "最大音量", "--volume-max", NumberBox(vm.MaxVolume, v => vm.MaxVolume = (int)Math.Round(v)).MinWidth(120).AutomationName("最大音量")));
     }
 
@@ -338,6 +346,7 @@ internal static class SettingsCards
                 Button("打开", () => vm.OpenMpvConfigInEditorCommand.Execute(null)))
                 .IsVisible(vm.IsMpvCustomOptionVisible),
             Toggle(FluentIcons.Common.Symbol.TopSpeed, "记住着色器与超分设置", "关闭后每次启动播放器都从「不启用着色器 / 不启用超分」开始", vm.RememberPlaybackEnhancements, v => vm.RememberPlaybackEnhancements = v),
+            Toggle(FluentIcons.Common.Symbol.Video, "NVIDIA RTX Video HDR", "通过 d3d11vpp=nvidia-true-hdr=yes 将 SDR 视频实时转换为 HDR（需 RTX 显卡与系统开启 HDR）", vm.NvidiaRtxHdrEnabled, v => vm.NvidiaRtxHdrEnabled = v),
             Choice(FluentIcons.Common.Symbol.Video, "适用于 D3D11 的视频输出显卡", "--d3d11-adapter", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.D3D11AdapterName)), i => vm.D3D11AdapterName = gpuDevices[i]),
             Choice(FluentIcons.Common.Symbol.Video, "适用于 Vulkan 的视频输出显卡", "--vulkan-device", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.VulkanDeviceName)), i => vm.VulkanDeviceName = gpuDevices[i]),
             Choice(FluentIcons.Common.Symbol.TopSpeed, "内置配置切换", "--profile", profiles, BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.ToComboBoxIndex(vm.MpvBuiltInProfile), i => vm.MpvBuiltInProfile = BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.FromComboBoxIndex(i)),

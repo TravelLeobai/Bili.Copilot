@@ -50,9 +50,9 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
     [RelayCommand]
     private async Task SearchAsync(string keyword)
     {
-        if (string.IsNullOrEmpty(keyword))
+        if (string.IsNullOrWhiteSpace(keyword))
         {
-            throw new ArgumentNullException(nameof(keyword));
+            return;
         }
 
         // 关键词和上次一样、而且上次确实搜出结果了，就不重复请求。

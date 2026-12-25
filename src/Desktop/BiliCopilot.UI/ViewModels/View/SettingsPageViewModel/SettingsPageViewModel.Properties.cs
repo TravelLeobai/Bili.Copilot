@@ -485,6 +485,12 @@ public sealed partial class SettingsPageViewModel
     public partial bool AudioExclusiveEnabled { get; set; }
 
     [ObservableProperty]
+    public partial string AudioPassthroughFormats { get; set; }
+
+    [ObservableProperty]
+    public partial bool NvidiaRtxHdrEnabled { get; set; }
+
+    [ObservableProperty]
     public partial string? CustomLibMpvPath { get; set; }
 
     [ObservableProperty]
