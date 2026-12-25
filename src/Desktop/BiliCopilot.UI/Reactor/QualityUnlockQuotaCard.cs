@@ -43,36 +43,46 @@ internal sealed class QualityUnlockQuotaCard : Component
             return () => QualityUnlockService.QuotaChanged -= OnQuotaChanged;
         }, []);
 
-        return VStack(
-                8,
-                Grid(
-                    columns: [GridSize.Star(), GridSize.Auto],
-                    rows: [GridSize.Auto],
-                    TextBlock("画质解锁额度").FontSize(14).SemiBold().Grid(row: 0, column: 0),
-                    BuildRefreshButton().Grid(row: 0, column: 1)),
-                Grid(
-                    columns: [GridSize.Star(), GridSize.Star()],
-                    rows: [GridSize.Auto],
-                    BuildSourceColumn(
-                            "MXD",
-                            QualityUnlockService.QuotaTotal,
-                            QualityUnlockService.QuotaUsed,
-                            QualityUnlockService.QuotaUnlimited,
-                            QualityUnlockService.QuotaUpdatedAt,
-                            available: true,
-                            QualityUnlockService.QuotaCoinResetAvailable)
-                        .Margin(0, 0, 16, 0)
-                        .Grid(row: 0, column: 0),
-                    BuildSourceColumn(
-                            "bilihelper.cv",
-                            QualityUnlockService.BackupQuotaTotal,
-                            QualityUnlockService.BackupQuotaUsed,
-                            QualityUnlockService.BackupQuotaUnlimited,
-                            QualityUnlockService.BackupQuotaUpdatedAt,
-                            QualityUnlockService.BackupQuotaAvailable,
-                            coinResetAvailable: false)
-                        .Grid(row: 0, column: 1)))
-            .Padding(16, 14, 16, 14)
+        return Grid(
+                columns: [GridSize.Auto, GridSize.Star()],
+                rows: [GridSize.Auto],
+                new XamlHostElement(
+                        () => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.ArrowTrending },
+                        _ => { })
+                    .Grid(row: 0, column: 0)
+                    .VAlign(VerticalAlignment.Center)
+                    .Margin(0, 0, 16, 0),
+                VStack(
+                        8,
+                        Grid(
+                            columns: [GridSize.Star(), GridSize.Auto],
+                            rows: [GridSize.Auto],
+                            TextBlock("画质解锁额度").FontSize(14).SemiBold().Grid(row: 0, column: 0),
+                            BuildRefreshButton().Grid(row: 0, column: 1)),
+                        Grid(
+                            columns: [GridSize.Star(), GridSize.Star()],
+                            rows: [GridSize.Auto],
+                            BuildSourceColumn(
+                                    "MXD",
+                                    QualityUnlockService.QuotaTotal,
+                                    QualityUnlockService.QuotaUsed,
+                                    QualityUnlockService.QuotaUnlimited,
+                                    QualityUnlockService.QuotaUpdatedAt,
+                                    available: true,
+                                    QualityUnlockService.QuotaCoinResetAvailable)
+                                .Margin(0, 0, 16, 0)
+                                .Grid(row: 0, column: 0),
+                            BuildSourceColumn(
+                                    "bilihelper.cv",
+                                    QualityUnlockService.BackupQuotaTotal,
+                                    QualityUnlockService.BackupQuotaUsed,
+                                    QualityUnlockService.BackupQuotaUnlimited,
+                                    QualityUnlockService.BackupQuotaUpdatedAt,
+                                    QualityUnlockService.BackupQuotaAvailable,
+                                    coinResetAvailable: false)
+                                .Grid(row: 0, column: 1)))
+                    .Grid(row: 0, column: 1))
+            .Padding(16, 12, 16, 12)
             .CornerRadius(6)
             .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
             .AutomationName("画质解锁额度");
