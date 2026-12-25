@@ -651,7 +651,9 @@ internal static class SettingsCards
     public static Element QualityUnlockPage(SettingsPageViewModel vm)
     {
         var prefs = vm.UnlockQualityPreferenceCollection;
+        RecordTitle("画质解锁额度");
         return CardStack(
+            Component<QualityUnlockQuotaCard>(),
             Toggle(FluentIcons.Common.Symbol.ArrowTrending, "启用画质解锁", "关闭后所有请求都直接走 B 站官方接口", vm.QualityUnlockEnabled, v => vm.QualityUnlockEnabled = v),
             Choice(
                 FluentIcons.Common.Symbol.Hd,

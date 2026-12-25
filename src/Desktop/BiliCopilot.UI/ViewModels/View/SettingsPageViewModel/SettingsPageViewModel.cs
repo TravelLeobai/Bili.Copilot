@@ -1325,6 +1325,10 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
     }
 
+    [RelayCommand]
+    private async Task RefreshQualityUnlockQuotaAsync()
+        => await Services.QualityUnlockService.RefreshQuotaAsync(this.Get<ILogger<SettingsPageViewModel>>());
+
     /// <summary>
     /// 取弹框用的 XamlRoot：主窗口拿不到就退回转发框记下的根.
     /// </summary>

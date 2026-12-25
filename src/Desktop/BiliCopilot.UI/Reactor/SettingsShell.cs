@@ -118,10 +118,10 @@ public sealed class SettingsShell : Component
                     new("danmaku-subtitle-subtitle", "字幕", "影响默认字幕开关、AI 字幕过滤与字号字体", [subtitleLeaf]),
                 ]),
             new("proxy-unlock", "播放代理与解锁", FluentIcons.Common.Symbol.Globe,
-                [proxyServerLeaf, qualityUnlockLeaf],
+                [qualityUnlockLeaf, proxyServerLeaf],
                 [
-                    new("proxy-unlock-proxy", "播放代理", "影响港澳台等区域内容的取流地址", [proxyServerLeaf]),
                     new("proxy-unlock-quality", "画质解锁", "影响画质解锁偏好与解析服务器", [qualityUnlockLeaf]),
+                    new("proxy-unlock-proxy", "播放代理", "影响港澳台等区域内容的取流地址", [proxyServerLeaf]),
                 ]),
             new("cdn", "CDN 加速", FluentIcons.Common.Symbol.Globe, [cdnLeaf]),
             new("prefetch", "媒体预取", FluentIcons.Common.Symbol.ArrowDownload, [prefetchLeaf]),

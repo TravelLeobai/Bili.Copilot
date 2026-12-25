@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.UI.ViewModels.Components;
@@ -40,6 +40,14 @@ public sealed partial class PgcConnectorViewModel : ViewModelBase, IPlayerConnec
     public void InitializeDownloader(List<PlayerFormatInformation> formats)
     {
         Downloader.Clear();
+        var cid = _episode.GetExtensionIfNotNull<long>(EpisodeExtensionDataId.Cid).ToString();
+        Downloader.InitializeUnlockContext(
+            _episode.Identifier.Id,
+            cid,
+            _episode.Identifier.Title,
+            isPgc: true,
+            epId: _episode.Identifier.Id,
+            seasonId: _view.Information.Identifier.Id);
         Downloader.InitializeMetas(
             GetEpisodeUrl(),
             GetSeasonUrl(),

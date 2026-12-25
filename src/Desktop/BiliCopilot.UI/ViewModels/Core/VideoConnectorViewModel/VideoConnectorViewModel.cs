@@ -95,6 +95,10 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
     public void InitializeDownloader(List<PlayerFormatInformation> formats)
     {
         Downloader.Clear();
+        Downloader.InitializeUnlockContext(
+            _view.Information.Identifier.Id,
+            _part?.Identifier.Id,
+            _view.Information.Identifier.Title);
         Downloader.InitializeMetas(
             GetWebLink(),
             formats.AsReadOnly(),

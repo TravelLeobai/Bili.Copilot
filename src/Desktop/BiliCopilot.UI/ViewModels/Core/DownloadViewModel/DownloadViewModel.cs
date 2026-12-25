@@ -1,7 +1,9 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Toolkits;
+using BiliCopilot.UI.ViewModels.Components;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Richasy.BiliKernel.Bili.Authorization;
@@ -79,6 +81,25 @@ public sealed partial class DownloadViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// 记下当前视频/番剧的标识，下载时交给画质解锁链路取高画质地址.
+    /// </summary>
+    public void InitializeUnlockContext(
+        string videoId,
+        string? cid,
+        string? title,
+        bool isPgc = false,
+        string? epId = null,
+        string? seasonId = null)
+    {
+        _unlockVideoId = videoId ?? string.Empty;
+        _unlockCid = cid ?? string.Empty;
+        _unlockTitle = title ?? string.Empty;
+        _unlockIsPgc = isPgc;
+        _unlockEpId = epId ?? string.Empty;
+        _unlockSeasonId = seasonId ?? string.Empty;
+    }
+
+    /// <summary>
     /// 清除数据.
     /// </summary>
     public void Clear()
@@ -98,8 +119,13 @@ public sealed partial class DownloadViewModel : ViewModelBase
     /// 下载视频.
     /// </summary>
     [RelayCommand]
-    private void DownloadWithFormat(PlayerFormatInformation? format = default)
+    private async Task DownloadWithFormat(PlayerFormatInformation? format = default)
     {
+        if (await TryDownloadViaQualityUnlockAsync(format, audioOnly: false))
+        {
+            return;
+        }
+
         var basicCommand = GetBasicCommand();
         if (_currentPartIndex > 1 && !_currentUrl.Contains("/ep"))
         {
@@ -132,10 +158,168 @@ public sealed partial class DownloadViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void DownloadAudioOnly()
+    private async Task DownloadAudioOnly()
     {
+        if (await TryDownloadViaQualityUnlockAsync(format: null, audioOnly: true))
+        {
+            return;
+        }
+
         var command = $"{GetBasicCommand(false)} --audio-only \"{_currentUrl}\"";
         LaunchDownloadProcess(command);
+    }
+
+    /// <summary>
+    /// 开启画质解锁时，下载器也走解锁链路：取解锁后的视频/音频 dash 地址，
+    /// 用内置 ffmpeg 直接下载（音频解析只取解锁后的音轨），不再让 BBDown 重新按普通账号解析.
+    /// </summary>
+    private async Task<bool> TryDownloadViaQualityUnlockAsync(PlayerFormatInformation? format, bool audioOnly)
+    {
+        if (!Services.QualityUnlockService.IsEnabled || !HasUnlockContext())
+        {
+            return false;
+        }
+
+        try
+        {
+            var cookie = _cookiesResolver.GetCookieString();
+            if (string.IsNullOrWhiteSpace(cookie))
+            {
+                return false;
+            }
+
+            var mid = this.Get<AccountViewModel>()?.MyProfile?.User?.Id ?? string.Empty;
+            var csrf = GetCookieValue(cookie, "bili_jct");
+            var qn = format?.Quality > 0 ? format.Quality : 116;
+            var result = _unlockIsPgc
+                ? await Services.QualityUnlockService.GetPgcPlayUrlsAsync(
+                    _unlockEpId, _unlockSeasonId, _unlockCid, qn, cookie, csrf, mid, _logger)
+                : await Services.QualityUnlockService.GetPlayUrlsAsync(
+                    _unlockVideoId, _unlockCid, qn, cookie, csrf, mid, _logger);
+            if (!result.Success)
+            {
+                _logger.LogInformation("下载：画质解锁不可用（{Message}），回退内置 BBDown 解析", result.Message);
+                return false;
+            }
+
+            if (audioOnly && string.IsNullOrEmpty(result.Audio))
+            {
+                _logger.LogWarning("下载：画质解锁未返回音频地址，回退内置 BBDown 解析");
+                return false;
+            }
+
+            if (!audioOnly && string.IsNullOrEmpty(result.Video) && string.IsNullOrEmpty(result.Audio))
+            {
+                return false;
+            }
+
+            return StartUnlockFfmpegDownload(result, audioOnly, qn);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "下载：画质解锁下载准备失败，回退内置 BBDown 解析");
+            return false;
+        }
+    }
+
+    private bool HasUnlockContext()
+        => _unlockIsPgc
+            ? !string.IsNullOrEmpty(_unlockEpId)
+            : !string.IsNullOrEmpty(_unlockVideoId) && !string.IsNullOrEmpty(_unlockCid);
+
+    private bool StartUnlockFfmpegDownload(QualityUnlockResult result, bool audioOnly, int qn)
+    {
+        if (string.IsNullOrWhiteSpace(_ffmpegPath) || !File.Exists(_ffmpegPath))
+        {
+            _logger.LogWarning("下载：找不到内置 ffmpeg，回退内置 BBDown 解析");
+            return false;
+        }
+
+        var baseName = SanitizeFileName(string.IsNullOrWhiteSpace(_unlockTitle) ? $"bili_{_unlockVideoId}_{qn}" : _unlockTitle);
+        if (baseName.Length > 80)
+        {
+            baseName = baseName[..80];
+        }
+
+        var extension = audioOnly ? ".m4a" : ".mkv";
+        var output = Path.Combine(_downloadPath, $"{baseName}_{qn}{(audioOnly ? "_audio" : string.Empty)}{extension}");
+        var escape = (string value) => value.Replace("\"", "\\\"");
+        var args = $"-hide_banner -y -user_agent \"{VideoUserAgent}\" -referer \"https://www.bilibili.com/\" ";
+        if (audioOnly)
+        {
+            args += $"-i \"{escape(result.Audio!)}\" -vn -c:a copy \"{escape(output)}\"";
+        }
+        else if (string.IsNullOrEmpty(result.Audio))
+        {
+            args += $"-i \"{escape(result.Video!)}\" -c copy \"{escape(output)}\"";
+        }
+        else
+        {
+            args += $"-i \"{escape(result.Video!)}\" -i \"{escape(result.Audio!)}\" -map 0:v:0? -map 1:a:0? -c copy \"{escape(output)}\"";
+        }
+
+        _logger.LogInformation("下载：画质解锁直下 qn={Quality} audioOnly={AudioOnly} output={Output}", qn, audioOnly, output);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var startInfo = new ProcessStartInfo(_ffmpegPath, args)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                using var process = Process.Start(startInfo);
+                if (process is null)
+                {
+                    _logger.LogWarning("下载：启动 ffmpeg 失败");
+                    return;
+                }
+
+                var error = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode == 0)
+                {
+                    _logger.LogInformation("下载：画质解锁直下完成 {Output}", output);
+                    if (_openFolderAfterDownload)
+                    {
+                        Process.Start("explorer.exe", _downloadPath);
+                    }
+                }
+                else
+                {
+                    _logger.LogWarning("下载：ffmpeg 退出码 {Code}：{Error}", process.ExitCode, error.Length > 400 ? error[^400..] : error);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "下载：ffmpeg 直下异常");
+            }
+        });
+        return true;
+    }
+
+    private static string? GetCookieValue(string cookie, string name)
+    {
+        foreach (var part in cookie.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length == 2 && pair[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return pair[1].Trim();
+            }
+        }
+
+        return null;
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = name.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
+        var value = new string(chars).Trim();
+        return string.IsNullOrEmpty(value) ? "bili_download" : value;
     }
 
     [RelayCommand]

@@ -12,6 +12,7 @@ using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Richasy.BiliKernel.Bili.Authorization;
 
 namespace BiliCopilot.UI.Services;
 
@@ -53,6 +54,224 @@ internal static class QualityUnlockService
     private static readonly ConcurrentDictionary<string, (string Name, string Face, bool Vip, int Level, int Money, string Region, long Ticks)> ProfileCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, Task<(string Name, string Face, bool Vip, int Level, int Money, string Region)>> ProfileInFlight = new(StringComparer.Ordinal);
     private static readonly TimeSpan ProfileCacheTtl = TimeSpan.FromMinutes(2);
+
+    private const int DefaultDailyQuota = 100;
+    private static readonly Lock QuotaLock = new();
+    private static bool _quotaLoaded;
+    private static int _quotaTotal = DefaultDailyQuota;
+    private static int _quotaUsed;
+    private static bool _quotaUnlimited;
+    private static bool _quotaCoinResetAvailable;
+    private static DateTimeOffset _quotaUpdatedAt = DateTimeOffset.MinValue;
+
+    /// <summary>画质解锁额度/使用量变化时触发（UI 订阅后刷新额度卡片）.</summary>
+    public static event EventHandler? QuotaChanged;
+
+    private static void EnsureQuotaLoaded()
+    {
+        if (_quotaLoaded)
+        {
+            return;
+        }
+
+        lock (QuotaLock)
+        {
+            if (_quotaLoaded)
+            {
+                return;
+            }
+
+            _quotaTotal = Math.Max(1, SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockQuotaTotal, DefaultDailyQuota));
+            _quotaUsed = Math.Max(0, SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockQuotaUsed, 0));
+            _quotaUnlimited = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockQuotaUnlimited, false);
+            var updated = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockQuotaUpdated, 0L);
+            _quotaUpdatedAt = updated > 0 ? DateTimeOffset.FromUnixTimeSeconds(updated).ToLocalTime() : DateTimeOffset.MinValue;
+            _quotaLoaded = true;
+        }
+    }
+
+    public static int QuotaTotal
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _quotaTotal;
+        }
+    }
+
+    public static int QuotaUsed
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _quotaUsed;
+        }
+    }
+
+    public static bool QuotaUnlimited
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _quotaUnlimited;
+        }
+    }
+
+    public static bool QuotaCoinResetAvailable
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _quotaCoinResetAvailable;
+        }
+    }
+
+    public static DateTimeOffset QuotaUpdatedAt
+    {
+        get
+        {
+            EnsureQuotaLoaded();
+            return _quotaUpdatedAt;
+        }
+    }
+
+    /// <summary>
+    /// 解析解锁服务器 /api/bzusta 的额度字段。
+    /// MXD 返回 today（今日已用次数，满 100 提示上限），bilihelper 返回 remainingParses/unlimited；
+    /// 两种格式都归一成「总额度 / 已用额度」.
+    /// </summary>
+    internal static void ApplyQuotaResponse(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            if (root.TryGetProperty("code", out var codeNode)
+                && codeNode.TryGetInt32(out var code) && code != 0)
+            {
+                return;
+            }
+
+            var data = root.TryGetProperty("data", out var dataNode) && dataNode.ValueKind == JsonValueKind.Object
+                ? dataNode
+                : root;
+            var unlimited = data.TryGetProperty("unlimited", out var unlimitedNode)
+                && unlimitedNode.ValueKind == JsonValueKind.True;
+            var remaining = ReadQuotaInt(data, "remainingParses", "remaining_parses", "remaining");
+            var today = ReadQuotaInt(data, "today", "used", "usedCount", "used_count");
+            var total = ReadQuotaInt(data, "total", "limit", "dailyLimit", "daily_limit", "quota", "max");
+            var coin = ReadQuotaInt(data, "coin") == 1;
+
+            int nextTotal;
+            int nextUsed;
+            if (unlimited)
+            {
+                nextTotal = 0;
+                nextUsed = 0;
+            }
+            else if (remaining.HasValue)
+            {
+                nextTotal = Math.Max(1, total ?? DefaultDailyQuota);
+                nextUsed = Math.Clamp(nextTotal - remaining.Value, 0, nextTotal);
+            }
+            else if (today.HasValue)
+            {
+                nextTotal = Math.Max(today.Value, total ?? DefaultDailyQuota);
+                nextUsed = Math.Max(0, today.Value);
+            }
+            else
+            {
+                return;
+            }
+
+            lock (QuotaLock)
+            {
+                _quotaTotal = nextTotal;
+                _quotaUsed = nextUsed;
+                _quotaUnlimited = unlimited;
+                _quotaCoinResetAvailable = coin;
+                _quotaUpdatedAt = DateTimeOffset.Now;
+                _quotaLoaded = true;
+            }
+
+            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaTotal, nextTotal);
+            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUsed, nextUsed);
+            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUnlimited, unlimited);
+            SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockQuotaUpdated, DateTimeOffset.Now.ToUnixTimeSeconds());
+            QuotaChanged?.Invoke(null, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "画质解锁额度解析失败");
+        }
+    }
+
+    private static int? ReadQuotaInt(JsonElement element, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!element.TryGetProperty(name, out var value))
+            {
+                continue;
+            }
+
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
+            {
+                return number;
+            }
+
+            if (value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), out var parsed))
+            {
+                return parsed;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>主动查询一次当前服务器的额度（设置页刷新按钮 / 打开设置页时调用）.</summary>
+    public static async Task<bool> RefreshQuotaAsync(ILogger? logger = null)
+    {
+        try
+        {
+            var cookie = GlobalDependencies.Kernel.GetRequiredService<IBiliCookiesResolver>().GetCookieString();
+            if (string.IsNullOrWhiteSpace(cookie))
+            {
+                return false;
+            }
+
+            var account = GlobalDependencies.Kernel.GetRequiredService<AccountViewModel>();
+            var mid = account.MyProfile?.User?.Id ?? string.Empty;
+            var csrf = ExtractCookieValue(cookie, "bili_jct");
+            var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
+            var uiPair = await BuildUiPairAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
+            var ui = uiPair.Ui;
+            var server = Server;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{server}/api/bzusta")
+            {
+                Content = new StringContent($"{{\"ui\":{ui}}}", System.Text.Encoding.UTF8, "application/json"),
+            };
+            request.Headers.TryAddWithoutValidation("Origin", server);
+            request.Headers.TryAddWithoutValidation("Referer", $"{server}/hd2a/");
+            request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            using var response = await Client.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            logger?.LogInformation("画质解锁额度查询：HTTP {Status}", (int)response.StatusCode);
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            ApplyQuotaResponse(text);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogDebug(ex, "画质解锁额度查询失败");
+            return false;
+        }
+    }
 
     private static bool TryTakeServerBudget(string bvid, string cid, ILogger? logger)
     {
@@ -1165,6 +1384,10 @@ internal static class QualityUnlockService
             using var response = await Client.SendAsync(request, token).ConfigureAwait(false);
             var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             logger?.LogInformation("画质解锁服务器登记：HTTP {Status} {Body}", (int)response.StatusCode, text.Length > 200 ? text[..200] : text);
+            if (response.IsSuccessStatusCode)
+            {
+                ApplyQuotaResponse(text);
+            }
         }
         catch (Exception ex)
         {

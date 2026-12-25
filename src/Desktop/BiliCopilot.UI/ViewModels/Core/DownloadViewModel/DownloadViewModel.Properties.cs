@@ -24,6 +24,12 @@ public sealed partial class DownloadViewModel
     private string _currentUrl;
     private string _parentUrl;
     private int _currentPartIndex;
+    private string _unlockVideoId = string.Empty;
+    private string _unlockCid = string.Empty;
+    private string _unlockTitle = string.Empty;
+    private string _unlockEpId = string.Empty;
+    private string _unlockSeasonId = string.Empty;
+    private bool _unlockIsPgc;
 
     [ObservableProperty]
     public partial List<PlayerFormatInformation> Formats { get; set; }
