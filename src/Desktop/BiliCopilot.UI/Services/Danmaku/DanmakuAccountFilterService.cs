@@ -6,12 +6,15 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
+using Windows.Storage;
 
 namespace BiliCopilot.UI.Services.Danmaku;
 
 /// <summary>
 /// 从 B 站账号同步官方弹幕屏蔽规则（<c>x/dm/filter/user</c>）并在本地过滤弹幕.
 /// <para>
+/// 规则列表持久化在 <c>LocalFolder/danmaku-account-filters.json</c>（避免触发
+/// <c>ApplicationData.LocalSettings</c> 单个值 8 KB 上限导致崩溃）.
 /// 支持规则类型：<c>0</c> = 关键词（不区分大小写子串）、<c>1</c> = 正则表达式、<c>2</c> = 发送者 UID 哈希（仅记录数量，因当前 BiliKernel 弹幕模型未暴露 midHash）.
 /// </para>
 /// </summary>
@@ -31,11 +34,13 @@ internal static class DanmakuAccountFilterService
     };
 
     private static readonly Lock Gate = new();
-    private static string _cachedJson = string.Empty;
     private static bool _cacheLoaded;
     private static string[] _keywords = [];
     private static Regex[] _regexes = [];
     private static int _userHashCount;
+
+    private static string RulesFilePath
+        => Path.Combine(ApplicationData.Current.LocalFolder.Path, "danmaku-account-filters.json");
 
     /// <summary>单条账号屏蔽规则.</summary>
     internal sealed class RuleEntry
@@ -135,11 +140,22 @@ internal static class DanmakuAccountFilterService
     /// <summary>清空本地已同步的账号屏蔽规则.</summary>
     public static void ClearLocalRules()
     {
+        try
+        {
+            if (File.Exists(RulesFilePath))
+            {
+                File.Delete(RulesFilePath);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "删除本地弹幕屏蔽规则文件失败");
+        }
+
         SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, string.Empty);
         SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterSyncTime, string.Empty);
         lock (Gate)
         {
-            _cachedJson = string.Empty;
             _keywords = [];
             _regexes = [];
             _userHashCount = 0;
@@ -150,18 +166,30 @@ internal static class DanmakuAccountFilterService
     /// <summary>读取当前本地保存的全部屏蔽规则（供设置页查看与编辑）.</summary>
     public static List<RuleEntry> GetRules()
     {
-        var currentJson = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, string.Empty) ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(currentJson))
-        {
-            return [];
-        }
-
         try
         {
-            return JsonSerializer.Deserialize<List<RuleEntry>>(currentJson) ?? [];
+            var path = RulesFilePath;
+            string json;
+            if (File.Exists(path))
+            {
+                json = File.ReadAllText(path);
+            }
+            else
+            {
+                // 兼容早期存在 LocalSettings 里的少量规则.
+                json = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, string.Empty) ?? string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return [];
+            }
+
+            return JsonSerializer.Deserialize<List<RuleEntry>>(json) ?? [];
         }
-        catch
+        catch (Exception ex)
         {
+            Serilog.Log.Debug(ex, "读取本地账号弹幕屏蔽规则失败");
             return [];
         }
     }
@@ -207,12 +235,28 @@ internal static class DanmakuAccountFilterService
 
     private static void SaveRules(List<RuleEntry> entries)
     {
-        var savedJson = JsonSerializer.Serialize(entries);
-        SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, savedJson);
+        try
+        {
+            var path = RulesFilePath;
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            var savedJson = JsonSerializer.Serialize(entries);
+            File.WriteAllText(path, savedJson);
+            // 清空旧 LocalSettings 槽位，避免超过 8KB 上限报错.
+            SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, string.Empty);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "保存本地弹幕屏蔽规则文件失败");
+        }
+
         var (kw, rx, hashCount) = RebuildMatchers(entries);
         lock (Gate)
         {
-            _cachedJson = savedJson;
             _keywords = kw;
             _regexes = rx;
             _userHashCount = hashCount;
@@ -221,7 +265,7 @@ internal static class DanmakuAccountFilterService
     }
 
     /// <summary>
-    /// 从 B 站账号拉取弹幕屏蔽规则并保存到本地设置.
+    /// 从 B 站账号拉取弹幕屏蔽规则并保存到本地文件.
     /// 只读 GET 请求，不会修改账号端规则.
     /// </summary>
     public static async Task<(bool Ok, int KeywordCount, int RegexCount, int UserHashCount, string Message)> SyncAsync(
@@ -279,22 +323,14 @@ internal static class DanmakuAccountFilterService
                 }
             }
 
-            var savedJson = JsonSerializer.Serialize(entries);
+            SaveRules(entries);
             var syncTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-            SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, savedJson);
             SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterSyncTime, syncTime);
 
-            var (kw, rx, hashCount) = RebuildMatchers(entries);
             lock (Gate)
             {
-                _cachedJson = savedJson;
-                _keywords = kw;
-                _regexes = rx;
-                _userHashCount = hashCount;
-                _cacheLoaded = true;
+                return (true, _keywords.Length, _regexes.Length, _userHashCount, GetStatusSummary());
             }
-
-            return (true, kw.Length, rx.Length, hashCount, GetStatusSummary());
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -309,36 +345,16 @@ internal static class DanmakuAccountFilterService
 
     private static void EnsureCacheLoaded()
     {
-        var currentJson = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, string.Empty) ?? string.Empty;
         lock (Gate)
         {
-            if (_cacheLoaded && string.Equals(_cachedJson, currentJson, StringComparison.Ordinal))
+            if (_cacheLoaded)
             {
                 return;
             }
 
-            _cachedJson = currentJson;
+            var entries = GetRules();
+            (_keywords, _regexes, _userHashCount) = RebuildMatchers(entries);
             _cacheLoaded = true;
-            if (string.IsNullOrWhiteSpace(currentJson))
-            {
-                _keywords = [];
-                _regexes = [];
-                _userHashCount = 0;
-                return;
-            }
-
-            try
-            {
-                var entries = JsonSerializer.Deserialize<List<RuleEntry>>(currentJson) ?? [];
-                (_keywords, _regexes, _userHashCount) = RebuildMatchers(entries);
-            }
-            catch (Exception ex)
-            {
-                Serilog.Log.Debug(ex, "解析本地账号弹幕屏蔽规则缓存失败");
-                _keywords = [];
-                _regexes = [];
-                _userHashCount = 0;
-            }
         }
     }
 
@@ -371,7 +387,6 @@ internal static class DanmakuAccountFilterService
                     }
                     catch (ArgumentException)
                     {
-                        // 忽略账号端保存的无效正则，避免影响正常弹幕渲染.
                     }
 
                     break;

@@ -482,12 +482,14 @@ internal static class SettingsCards
                 FluentIcons.Common.Symbol.TextBold,
                 "弹幕动态字重（wght）",
                 vm.DanmakuVariationWeight <= 0 ? "当前：自动（跟随字体默认）" : $"当前：{vm.DanmakuVariationWeight:0}",
-                Slider(vm.DanmakuVariationWeight, 0.0, 900.0, v => vm.DanmakuVariationWeight = v < 100 ? 0 : Math.Round(v)).MinWidth(180).AutomationName("弹幕动态字重")),
+                Slider(vm.DanmakuVariationWeight, 0.0, 900.0, v => vm.DanmakuVariationWeight = v < 100 ? 0 : Math.Round(v)).MinWidth(180).AutomationName("弹幕动态字重"))
+                .IsVisible(vm.DanmakuHasWeightAxis),
             Card(
                 FluentIcons.Common.Symbol.TextFontSize,
                 "弹幕动态字宽（wdth）",
                 vm.DanmakuVariationWidth <= 0 ? "当前：自动（跟随字体默认）" : $"当前：{vm.DanmakuVariationWidth:0}",
-                Slider(vm.DanmakuVariationWidth, 0.0, 200.0, v => vm.DanmakuVariationWidth = v < 50 ? 0 : Math.Round(v)).MinWidth(180).AutomationName("弹幕动态字宽")),
+                Slider(vm.DanmakuVariationWidth, 0.0, 200.0, v => vm.DanmakuVariationWidth = v < 50 ? 0 : Math.Round(v)).MinWidth(180).AutomationName("弹幕动态字宽"))
+                .IsVisible(vm.DanmakuHasWidthAxis),
             Choice(
                 FluentIcons.Common.Symbol.TextFont,
                 "弹幕静态字重",
@@ -501,7 +503,8 @@ internal static class SettingsCards
                     {
                         vm.DanmakuStaticWeight = weights[i];
                     }
-                }),
+                })
+                .IsVisible(vm.DanmakuHasStaticWeightVariants),
             Toggle(FluentIcons.Common.Symbol.ArrowRight, "显示滚动弹幕", "启用从右向左滚动的常规弹幕", vm.IsRollingDanmakuEnabled, v => vm.IsRollingDanmakuEnabled = v),
             Toggle(FluentIcons.Common.Symbol.AlignTop, "显示顶部弹幕", "启用固定在画面顶部的弹幕", vm.IsTopDanmakuEnabled, v => vm.IsTopDanmakuEnabled = v),
             Toggle(FluentIcons.Common.Symbol.AlignBottom, "显示底部弹幕", "启用固定在画面底部的弹幕", vm.IsBottomDanmakuEnabled, v => vm.IsBottomDanmakuEnabled = v),

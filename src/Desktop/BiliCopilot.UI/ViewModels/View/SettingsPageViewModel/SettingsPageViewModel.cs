@@ -284,22 +284,60 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     [RelayCommand]
     private async Task ClearCacheAsync()
     {
-        var dialog = new ContentDialog
+        try
         {
-            Title = ResourceToolkit.GetLocalizedString(StringNames.ClearCache),
-            Content = ResourceToolkit.GetLocalizedString(StringNames.ClearCacheTip),
-            PrimaryButtonText = ResourceToolkit.GetLocalizedString(StringNames.Confirm),
-            CloseButtonText = ResourceToolkit.GetLocalizedString(StringNames.Cancel),
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = this.Get<IXamlRootProvider>().XamlRoot,
-        };
-        var result = await dialog.ShowAsync();
-        if (result == ContentDialogResult.Primary)
-        {
+            var xamlRoot = this.Get<IXamlRootProvider>()?.XamlRoot
+                ?? this.Get<AppViewModel>().ActivatedWindow?.Content?.XamlRoot;
+            var confirmed = true;
+            if (xamlRoot is not null)
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = ResourceToolkit.GetLocalizedString(StringNames.ClearCache),
+                    Content = ResourceToolkit.GetLocalizedString(StringNames.ClearCacheTip),
+                    PrimaryButtonText = ResourceToolkit.GetLocalizedString(StringNames.Confirm),
+                    CloseButtonText = ResourceToolkit.GetLocalizedString(StringNames.Cancel),
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = xamlRoot,
+                };
+                confirmed = await dialog.ShowAsync() == ContentDialogResult.Primary;
+            }
+
+            if (!confirmed)
+            {
+                return;
+            }
+
             var cacheFolder = await Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalCacheFolder.CreateFolderAsync("ImageExCache", CreationCollisionOption.OpenIfExists);
-            await cacheFolder.DeleteAsync(StorageDeleteOption.PermanentDelete);
+            var cachePath = cacheFolder.Path;
+            await Task.Run(() =>
+            {
+                if (!Directory.Exists(cachePath))
+                {
+                    return;
+                }
+
+                foreach (var file in Directory.EnumerateFiles(cachePath, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        File.Delete(file);
+                    }
+                    catch
+                    {
+                        // 被当前可见图片占用的文件跳过，不让整个清理过程崩溃.
+                    }
+                }
+            });
+
             this.Get<IInvalidFavoriteRestoreService>().ClearCache();
             await LoadCacheSizeAsync();
+            this.Get<AppViewModel>().ShowTipCommand.Execute(("缓存已清理", InfoType.Success));
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "清理图像缓存失败");
+            this.Get<AppViewModel>().ShowTipCommand.Execute(($"清理失败：{ex.Message}", InfoType.Error));
         }
     }
 
@@ -828,6 +866,19 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     partial void OnCdnAutoSelectChanged(bool value)
     {
         SettingsToolkit.WriteLocalSetting(SettingNames.CdnAutoSelect, value);
+        if (value)
+        {
+            CdnServerIndex = 0;
+            CdnAccelerator.RequestForceProbe();
+            CdnStatusBus.Report("CDN 自动优选与切换已开启");
+        }
+        else
+        {
+            RebuildCdnServerList();
+            CdnStatusBus.Report($"CDN 已切换为手动节点：{CdnServerSelected}");
+        }
+
+        CdnAccelerator.RaiseHostChanged();
         Serilog.Log.Information("CDN 自动优选已保存：{Value}", value);
     }
 
@@ -1658,18 +1709,20 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     [RelayCommand]
     private async Task SyncAccountDanmakuFiltersAsync()
     {
-        DanmakuAccountFilterStatusText = "正在从账号同步弹幕屏蔽规则…";
-        var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString();
-        var (ok, _, _, _, message) = await Services.Danmaku.DanmakuAccountFilterService.SyncAsync(cookie);
-        DanmakuAccountFilterStatusText = message;
-        RefreshDanmakuFilterRuleItems();
-        if (ok)
+        try
         {
-            this.Get<AppViewModel>().ShowTipCommand.Execute(("已同步账号弹幕屏蔽规则", InfoType.Success));
+            DanmakuAccountFilterStatusText = "正在从账号同步弹幕屏蔽规则…";
+            var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString();
+            var (ok, _, _, _, message) = await Services.Danmaku.DanmakuAccountFilterService.SyncAsync(cookie);
+            DanmakuAccountFilterStatusText = message;
+            RefreshDanmakuFilterRuleItems();
+            this.Get<AppViewModel>().ShowTipCommand.Execute((ok ? "已同步账号弹幕屏蔽规则" : message, ok ? InfoType.Success : InfoType.Warning));
         }
-        else
+        catch (Exception ex)
         {
-            this.Get<AppViewModel>().ShowTipCommand.Execute((message, InfoType.Warning));
+            Serilog.Log.Warning(ex, "同步账号弹幕屏蔽规则异常");
+            DanmakuAccountFilterStatusText = $"同步失败：{ex.Message}";
+            this.Get<AppViewModel>().ShowTipCommand.Execute((DanmakuAccountFilterStatusText, InfoType.Error));
         }
     }
 
@@ -1737,6 +1790,17 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
         var idx = Array.FindIndex(options, f => string.Equals(f, DanmakuFontFamily, StringComparison.OrdinalIgnoreCase));
         DanmakuFontFamilyIndex = idx >= 0 ? idx : 0;
+        RefreshDanmakuFontAxes();
+    }
+
+    private void RefreshDanmakuFontAxes()
+    {
+        var hasWeight = Toolkits.DirectWriteOpsz.HasWeightAxis(DanmakuFontFamily);
+        var hasWidth = Toolkits.DirectWriteOpsz.GetWidthAxisRange(DanmakuFontFamily).HasValue;
+        var staticWeights = Toolkits.DirectWriteOpsz.GetAvailableWeights(DanmakuFontFamily);
+        DanmakuHasWeightAxis = hasWeight;
+        DanmakuHasWidthAxis = hasWidth;
+        DanmakuHasStaticWeightVariants = !hasWeight && staticWeights.Length > 1;
     }
 
     public void SetDanmakuFontByIndex(int index)
@@ -1752,7 +1816,10 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     }
 
     partial void OnDanmakuFontFamilyChanged(string value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuFontFamily, value ?? string.Empty);
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuFontFamily, value ?? string.Empty);
+        RefreshDanmakuFontAxes();
+    }
 
     partial void OnDanmakuVariationWeightChanged(double value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuVariationWeight, value <= 0d ? 0d : Math.Clamp(value, 100d, 900d));

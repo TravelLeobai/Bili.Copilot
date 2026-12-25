@@ -743,6 +743,15 @@ public sealed partial class SettingsPageViewModel
     public partial int DanmakuStaticWeight { get; set; }
 
     [ObservableProperty]
+    public partial bool DanmakuHasWeightAxis { get; set; }
+
+    [ObservableProperty]
+    public partial bool DanmakuHasWidthAxis { get; set; }
+
+    [ObservableProperty]
+    public partial bool DanmakuHasStaticWeightVariants { get; set; }
+
+    [ObservableProperty]
     public partial bool IsSubtitleEnabled { get; set; } = true;
 
     [ObservableProperty]
