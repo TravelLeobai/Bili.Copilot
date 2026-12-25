@@ -474,6 +474,35 @@ internal static class SettingsCards
                 "弹幕描边粗细",
                 $"当前：{vm.DanmakuOutlineSize:0.0}",
                 Slider(vm.DanmakuOutlineSize, 0.1, 10.0, v => vm.DanmakuOutlineSize = Math.Round(v, 1)).MinWidth(180).AutomationName("弹幕描边粗细")),
+            Card(
+                FluentIcons.Common.Symbol.TextFont,
+                "弹幕字体",
+                "选择弹幕渲染使用的系统已安装字体（点播与直播共用）",
+                ComboBox(vm.UiFontFamilyOptions ?? [], vm.DanmakuFontFamilyIndex, vm.SetDanmakuFontByIndex).MinWidth(220).AutomationName("弹幕字体")),
+            Card(
+                FluentIcons.Common.Symbol.TextBold,
+                "弹幕动态字重（wght）",
+                vm.DanmakuVariationWeight <= 0 ? "当前：自动（跟随字体默认）" : $"当前：{vm.DanmakuVariationWeight:0}",
+                Slider(vm.DanmakuVariationWeight, 0.0, 900.0, v => vm.DanmakuVariationWeight = v < 100 ? 0 : Math.Round(v)).MinWidth(180).AutomationName("弹幕动态字重")),
+            Card(
+                FluentIcons.Common.Symbol.TextFontSize,
+                "弹幕动态字宽（wdth）",
+                vm.DanmakuVariationWidth <= 0 ? "当前：自动（跟随字体默认）" : $"当前：{vm.DanmakuVariationWidth:0}",
+                Slider(vm.DanmakuVariationWidth, 0.0, 200.0, v => vm.DanmakuVariationWidth = v < 50 ? 0 : Math.Round(v)).MinWidth(180).AutomationName("弹幕动态字宽")),
+            Choice(
+                FluentIcons.Common.Symbol.TextFont,
+                "弹幕静态字重",
+                "非可变字体时选用的静态字重档位",
+                ["自动", "300 · Light", "400 · Regular", "500 · Medium", "600 · SemiBold", "700 · Bold", "800 · ExtraBold", "900 · Black"],
+                Math.Max(0, Array.IndexOf([0, 300, 400, 500, 600, 700, 800, 900], vm.DanmakuStaticWeight)),
+                i =>
+                {
+                    int[] weights = [0, 300, 400, 500, 600, 700, 800, 900];
+                    if (i >= 0 && i < weights.Length)
+                    {
+                        vm.DanmakuStaticWeight = weights[i];
+                    }
+                }),
             Toggle(FluentIcons.Common.Symbol.ArrowRight, "显示滚动弹幕", "启用从右向左滚动的常规弹幕", vm.IsRollingDanmakuEnabled, v => vm.IsRollingDanmakuEnabled = v),
             Toggle(FluentIcons.Common.Symbol.AlignTop, "显示顶部弹幕", "启用固定在画面顶部的弹幕", vm.IsTopDanmakuEnabled, v => vm.IsTopDanmakuEnabled = v),
             Toggle(FluentIcons.Common.Symbol.AlignBottom, "显示底部弹幕", "启用固定在画面底部的弹幕", vm.IsBottomDanmakuEnabled, v => vm.IsBottomDanmakuEnabled = v),
@@ -512,6 +541,16 @@ internal static class SettingsCards
                     8,
                     Button("从账号同步", () => vm.SyncAccountDanmakuFiltersCommand.Execute(null)),
                     Button("清空本地", () => vm.ClearAccountDanmakuFiltersCommand.Execute(null)))),
+            Card(
+                FluentIcons.Common.Symbol.Add,
+                "添加本地屏蔽规则",
+                "支持添加关键词、正则表达式或发送者用户哈希（仅保存在本地）",
+                HStack(
+                    6,
+                    ComboBox(["关键词", "正则", "用户哈希"], vm.DanmakuFilterRuleTypeIndex, i => vm.DanmakuFilterRuleTypeIndex = i).MinWidth(92).AutomationName("屏蔽规则类型"),
+                    TextBox(vm.NewDanmakuFilterText, t => vm.NewDanmakuFilterText = t ?? string.Empty).MinWidth(130).AutomationName("屏蔽规则内容"),
+                    Button("添加", () => vm.AddDanmakuFilterRuleCommand.Execute(null)))),
+            BuildDanmakuFilterRuleList(vm),
             Toggle(
                 FluentIcons.Common.Symbol.PresenceBlocked,
                 "直播屏蔽低等级弹幕",
@@ -524,6 +563,42 @@ internal static class SettingsCards
                 "在直播互动栏隐藏未佩戴粉丝牌的观众弹幕",
                 vm.LiveDanmakuMedalFilter,
                 v => vm.LiveDanmakuMedalFilter = v));
+
+    private static Element BuildDanmakuFilterRuleList(SettingsPageViewModel vm)
+    {
+        var items = vm.DanmakuFilterRuleDisplayItems ?? [];
+        if (items.Length == 0 || IsFilteredOut("已保存的屏蔽规则", string.Empty))
+        {
+            return VStack(0, TextBlock(string.Empty).IsVisible(false)).IsVisible(false);
+        }
+
+        RecordTitle("已保存的屏蔽规则");
+        var rows = new Element[items.Length];
+        for (var i = 0; i < items.Length; i++)
+        {
+            var index = i;
+            rows[i] = Grid(
+                columns: [GridSize.Star(), GridSize.Auto],
+                rows: [GridSize.Auto],
+                TextBlock(items[i])
+                    .FontSize(12)
+                    .VAlign(VerticalAlignment.Center)
+                    .TextWrapping(TextWrapping.Wrap)
+                    .Grid(row: 0, column: 0),
+                Button("删除", () => vm.RemoveDanmakuFilterRuleCommand.Execute(index))
+                    .SubtleButton()
+                    .Grid(row: 0, column: 1));
+        }
+
+        return Border(
+                VStack(
+                    6,
+                    TextBlock($"已保存的屏蔽规则（{items.Length} 条）").FontSize(13).SemiBold(),
+                    VStack(4, rows)))
+            .Padding(16, 12, 16, 12)
+            .CornerRadius(6)
+            .Background(Brush("CardBackgroundFillColorDefaultBrush"));
+    }
 
     public static Element SubtitlePage(SettingsPageViewModel vm)
         => CardStack(

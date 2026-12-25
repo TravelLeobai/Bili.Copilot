@@ -147,6 +147,79 @@ internal static class DanmakuAccountFilterService
         }
     }
 
+    /// <summary>读取当前本地保存的全部屏蔽规则（供设置页查看与编辑）.</summary>
+    public static List<RuleEntry> GetRules()
+    {
+        var currentJson = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, string.Empty) ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(currentJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<RuleEntry>>(currentJson) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    /// <summary>在本地新增一条屏蔽规则（type: 0=关键词, 1=正则, 2=用户哈希）.</summary>
+    public static bool AddLocalRule(int type, string filter)
+    {
+        var trimmed = filter?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmed) || type is < 0 or > 2)
+        {
+            return false;
+        }
+
+        var rules = GetRules();
+        if (rules.Any(r => r.Type == type && string.Equals(r.Filter, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        rules.Add(new RuleEntry
+        {
+            Id = -DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Type = type,
+            Filter = trimmed,
+        });
+        SaveRules(rules);
+        return true;
+    }
+
+    /// <summary>删除指定下标的本地屏蔽规则.</summary>
+    public static bool RemoveLocalRule(int index)
+    {
+        var rules = GetRules();
+        if ((uint)index >= (uint)rules.Count)
+        {
+            return false;
+        }
+
+        rules.RemoveAt(index);
+        SaveRules(rules);
+        return true;
+    }
+
+    private static void SaveRules(List<RuleEntry> entries)
+    {
+        var savedJson = JsonSerializer.Serialize(entries);
+        SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, savedJson);
+        var (kw, rx, hashCount) = RebuildMatchers(entries);
+        lock (Gate)
+        {
+            _cachedJson = savedJson;
+            _keywords = kw;
+            _regexes = rx;
+            _userHashCount = hashCount;
+            _cacheLoaded = true;
+        }
+    }
+
     /// <summary>
     /// 从 B 站账号拉取弹幕屏蔽规则并保存到本地设置.
     /// 只读 GET 请求，不会修改账号端规则.

@@ -719,6 +719,30 @@ public sealed partial class SettingsPageViewModel
     public partial string DanmakuAccountFilterStatusText { get; set; } = "尚未同步账号屏蔽规则";
 
     [ObservableProperty]
+    public partial int DanmakuFilterRuleTypeIndex { get; set; }
+
+    [ObservableProperty]
+    public partial string NewDanmakuFilterText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string[] DanmakuFilterRuleDisplayItems { get; set; } = [];
+
+    [ObservableProperty]
+    public partial int DanmakuFontFamilyIndex { get; set; }
+
+    [ObservableProperty]
+    public partial string DanmakuFontFamily { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial double DanmakuVariationWeight { get; set; }
+
+    [ObservableProperty]
+    public partial double DanmakuVariationWidth { get; set; }
+
+    [ObservableProperty]
+    public partial int DanmakuStaticWeight { get; set; }
+
+    [ObservableProperty]
     public partial bool IsSubtitleEnabled { get; set; } = true;
 
     [ObservableProperty]

@@ -1373,15 +1373,43 @@ public sealed partial class PlayerViewModel
     /// </summary>
     private static int ReadEnhancementInt(SettingNames key, int defaultValue)
     {
-        var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
-        return int.TryParse(raw, out var value) ? value : defaultValue;
+        try
+        {
+            var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
+            return int.TryParse(raw, out var value) ? value : defaultValue;
+        }
+        catch (InvalidCastException)
+        {
+            try
+            {
+                return SettingsToolkit.ReadLocalSetting(key, defaultValue);
+            }
+            catch
+            {
+                return defaultValue;
+            }
+        }
     }
 
     private static T ReadEnhancement<T>(SettingNames key, T defaultValue)
         where T : struct, Enum
     {
-        var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
-        return !string.IsNullOrEmpty(raw) && Enum.TryParse<T>(raw, true, out var value) ? value : defaultValue;
+        try
+        {
+            var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
+            return !string.IsNullOrEmpty(raw) && Enum.TryParse<T>(raw, true, out var value) ? value : defaultValue;
+        }
+        catch (InvalidCastException)
+        {
+            try
+            {
+                return SettingsToolkit.ReadLocalSetting(key, defaultValue);
+            }
+            catch
+            {
+                return defaultValue;
+            }
+        }
     }
 
     /// <summary>旧设置兼容：把旧的 Lite/Fast/Quality 归一到新的 FP16 显式档位.</summary>

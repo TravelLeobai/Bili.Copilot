@@ -239,6 +239,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
 
         await InitializeUiFontsAsync();
+        SyncDanmakuFontSelection();
         _isInitialized = true;
         RefreshPrefetchStatus();
     }
@@ -1540,12 +1541,39 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
     }
 
+    private static T ReadEnumSettingSafely<T>(SettingNames key, T defaultValue)
+        where T : struct, Enum
+    {
+        try
+        {
+            var raw = SettingsToolkit.ReadLocalSetting(key, string.Empty);
+            if (!string.IsNullOrEmpty(raw) && Enum.TryParse<T>(raw, true, out var parsed))
+            {
+                return parsed;
+            }
+        }
+        catch (InvalidCastException)
+        {
+            try
+            {
+                var value = SettingsToolkit.ReadLocalSetting(key, defaultValue);
+                SettingsToolkit.WriteLocalSetting(key, value.ToString());
+                return value;
+            }
+            catch
+            {
+            }
+        }
+
+        return defaultValue;
+    }
+
     private void LoadFrameInterpolationSettings()
     {
-        FrameInterpolationMode = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
-        var savedFactor = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
+        FrameInterpolationMode = ReadEnumSettingSafely(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
+        var savedFactor = ReadEnumSettingSafely(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
         FrameInterpolationFactor = savedFactor == FrameInterpolationFactor.X1_5 ? FrameInterpolationFactor.X2 : savedFactor;
-        FrameInterpolationModel = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationModel, FrameInterpolationModel.LiteFp16);
+        FrameInterpolationModel = ReadEnumSettingSafely(SettingNames.FrameInterpolationModel, FrameInterpolationModel.LiteFp16);
         FrameInterpolationPreScale = ReadIntSettingSafely(SettingNames.FrameInterpolationPreScale, 0);
         FrameInterpolationGpu = ReadIntSettingSafely(SettingNames.FrameInterpolationGpu, 0);
         FrameInterpolationOnnxModel = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationOnnxModel, string.Empty);
@@ -1566,19 +1594,24 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     }
 
     partial void OnFrameInterpolationModeChanged(FrameInterpolationMode value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolation, value);
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolation, value.ToString());
 
     partial void OnFrameInterpolationFactorChanged(FrameInterpolationFactor value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationFactor, value);
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationFactor, value.ToString());
 
     partial void OnFrameInterpolationModelChanged(FrameInterpolationModel value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationModel, value);
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationModel, value.ToString());
+        // 与播放器右键菜单保持一致：显式选择内置模型时清空自定义 ONNX 路径，避免旧路径覆盖设置.
+        SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationOnnxModel, string.Empty);
+        FrameInterpolationOnnxModel = string.Empty;
+    }
 
     partial void OnFrameInterpolationPreScaleChanged(int value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationPreScale, value);
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationPreScale, value.ToString());
 
     partial void OnFrameInterpolationGpuChanged(int value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationGpu, Math.Max(0, value));
+        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationGpu, Math.Max(0, value).ToString());
 
     partial void OnFrameInterpolationOnnxModelChanged(string value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationOnnxModel, value ?? string.Empty);
@@ -1606,6 +1639,12 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         DanmakuAccountFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuAccountFilterEnabled, true);
         DanmakuSmartMaskEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuSmartMaskEnabled, true);
         DanmakuAccountFilterStatusText = Services.Danmaku.DanmakuAccountFilterService.GetStatusSummary();
+        RefreshDanmakuFilterRuleItems();
+        DanmakuFontFamily = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuFontFamily, Services.UiFontService.LatinFamily);
+        DanmakuVariationWeight = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuVariationWeight, 0d);
+        DanmakuVariationWidth = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuVariationWidth, 0d);
+        DanmakuStaticWeight = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuStaticWeight, 0);
+        SyncDanmakuFontSelection();
         IsSubtitleEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsSubtitleEnabled, true);
         SubtitleFontSize = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontSize, 24d);
         SubtitleFontFamily = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontFamily, string.Empty);
@@ -1618,6 +1657,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString();
         var (ok, _, _, _, message) = await Services.Danmaku.DanmakuAccountFilterService.SyncAsync(cookie);
         DanmakuAccountFilterStatusText = message;
+        RefreshDanmakuFilterRuleItems();
         if (ok)
         {
             this.Get<AppViewModel>().ShowTipCommand.Execute(("已同步账号弹幕屏蔽规则", InfoType.Success));
@@ -1633,8 +1673,90 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     {
         Services.Danmaku.DanmakuAccountFilterService.ClearLocalRules();
         DanmakuAccountFilterStatusText = Services.Danmaku.DanmakuAccountFilterService.GetStatusSummary();
+        RefreshDanmakuFilterRuleItems();
         this.Get<AppViewModel>().ShowTipCommand.Execute(("已清空本地账号弹幕屏蔽规则", InfoType.Information));
     }
+
+    [RelayCommand]
+    private void AddDanmakuFilterRule()
+    {
+        if (string.IsNullOrWhiteSpace(NewDanmakuFilterText))
+        {
+            return;
+        }
+
+        if (Services.Danmaku.DanmakuAccountFilterService.AddLocalRule(DanmakuFilterRuleTypeIndex, NewDanmakuFilterText))
+        {
+            NewDanmakuFilterText = string.Empty;
+            DanmakuAccountFilterStatusText = Services.Danmaku.DanmakuAccountFilterService.GetStatusSummary();
+            RefreshDanmakuFilterRuleItems();
+        }
+    }
+
+    [RelayCommand]
+    private void RemoveDanmakuFilterRule(int index)
+    {
+        if (Services.Danmaku.DanmakuAccountFilterService.RemoveLocalRule(index))
+        {
+            DanmakuAccountFilterStatusText = Services.Danmaku.DanmakuAccountFilterService.GetStatusSummary();
+            RefreshDanmakuFilterRuleItems();
+        }
+    }
+
+    private void RefreshDanmakuFilterRuleItems()
+    {
+        var rules = Services.Danmaku.DanmakuAccountFilterService.GetRules();
+        var items = new string[rules.Count];
+        for (var i = 0; i < rules.Count; i++)
+        {
+            var label = rules[i].Type switch
+            {
+                0 => "关键词",
+                1 => "正则",
+                2 => "用户哈希",
+                _ => "其他",
+            };
+            items[i] = $"[{label}] {rules[i].Filter}";
+        }
+
+        DanmakuFilterRuleDisplayItems = items;
+    }
+
+    private void SyncDanmakuFontSelection()
+    {
+        var options = UiFontFamilyOptions;
+        if (options is null || options.Length == 0)
+        {
+            return;
+        }
+
+        var idx = Array.FindIndex(options, f => string.Equals(f, DanmakuFontFamily, StringComparison.OrdinalIgnoreCase));
+        DanmakuFontFamilyIndex = idx >= 0 ? idx : 0;
+    }
+
+    public void SetDanmakuFontByIndex(int index)
+    {
+        var options = UiFontFamilyOptions;
+        if (options is null || (uint)index >= (uint)options.Length)
+        {
+            return;
+        }
+
+        DanmakuFontFamilyIndex = index;
+        DanmakuFontFamily = options[index];
+    }
+
+    partial void OnDanmakuFontFamilyChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuFontFamily, value ?? string.Empty);
+
+    partial void OnDanmakuVariationWeightChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuVariationWeight, value <= 0d ? 0d : Math.Clamp(value, 100d, 900d));
+
+    partial void OnDanmakuVariationWidthChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuVariationWidth, value <= 0d ? 0d : Math.Clamp(value, 50d, 200d));
+
+    partial void OnDanmakuStaticWeightChanged(int value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuStaticWeight, Math.Max(0, value));
 
     partial void OnIsDanmakuEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.IsShowDanmaku, value);

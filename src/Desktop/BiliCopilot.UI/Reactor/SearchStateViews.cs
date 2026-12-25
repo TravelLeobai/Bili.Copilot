@@ -25,16 +25,7 @@ internal static class SearchStateViews
     /// <param name="description">说明文字，取自现有资源.</param>
     /// <returns>空态占位元素.</returns>
     public static Element Empty(string description)
-        => VStack(
-                12,
-                TextBlock("\U0001F50D")
-                    .FontSize(32)
-                    .TextAlignment(TextAlignment.Center),
-                TextBlock(description)
-                    .FontSize(14)
-                    .TextAlignment(TextAlignment.Center)
-                    .Foreground(ViewLaterShell.ResolveBrush("TextFillColorSecondaryBrush")))
-            .Center();
+        => BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard(description, "search-empty");
 
     /// <summary>
     /// 加载失败：图标 + 说明文字 + 重试按钮.
@@ -44,17 +35,10 @@ internal static class SearchStateViews
     /// <param name="retry">重试动作.</param>
     /// <returns>错误态占位元素.</returns>
     public static Element Error(string description, Action retry)
-        => VStack(
-                12,
-                TextBlock("\u26A0\uFE0F")
-                    .FontSize(32)
-                    .TextAlignment(TextAlignment.Center),
-                TextBlock(description)
-                    .FontSize(14)
-                    .TextAlignment(TextAlignment.Center)
-                    .Foreground(ViewLaterShell.ResolveBrush("TextFillColorSecondaryBrush")),
-                HyperlinkButton(
-                    ResourceToolkit.GetLocalizedString(StringNames.Reload),
-                    onClick: retry))
-            .Center();
+        => BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard(
+            description,
+            "search-error",
+            HyperlinkButton(
+                ResourceToolkit.GetLocalizedString(StringNames.Reload),
+                onClick: retry));
 }

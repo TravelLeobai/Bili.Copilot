@@ -153,6 +153,57 @@ public static class BackgroundLibrary
         => Load().FirstOrDefault(entry => entry.Id == id);
 
     /// <summary>
+    /// 从当前选中的主题包目录里提取角色小图标（<c>tail_icon_*.png</c>，排除发布按钮背景），
+    /// 供缺省页 / 加载失败页替换默认 emoji。未选择主题包或无素材时返回空数组.
+    /// </summary>
+    public static IReadOnlyList<string> GetCurrentThemeTailIcons()
+    {
+        var id = CurrentId;
+        if (string.IsNullOrEmpty(id) || id == TransparentId)
+        {
+            return [];
+        }
+
+        var packageDir = Path.Combine(Root, id, "package");
+        if (!Directory.Exists(packageDir))
+        {
+            return [];
+        }
+
+        var icons = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(packageDir, "tail_icon_*.png"))
+        {
+            var name = Path.GetFileName(file);
+            if (name.Contains("pub_btn_bg", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            icons.Add(file);
+        }
+
+        icons.Sort(StringComparer.OrdinalIgnoreCase);
+        return icons;
+    }
+
+    /// <summary>
+    /// 取一张当前主题的 <c>tail_icon_*.png</c>（按 seed 稳定挑选，便于不同页面展示不同造型）.
+    /// </summary>
+    public static string? PickCurrentThemeTailIcon(string? seed = null)
+    {
+        var icons = GetCurrentThemeTailIcons();
+        if (icons.Count == 0)
+        {
+            return null;
+        }
+
+        var index = string.IsNullOrEmpty(seed)
+            ? Random.Shared.Next(icons.Count)
+            : Math.Abs(StringComparer.Ordinal.GetHashCode(seed)) % icons.Count;
+        return icons[index];
+    }
+
+    /// <summary>
     /// 当前生效的那一条.
     /// </summary>
     public static BackgroundEntry Current
