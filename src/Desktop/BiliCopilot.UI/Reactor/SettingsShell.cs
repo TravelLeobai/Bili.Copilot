@@ -55,7 +55,7 @@ public sealed class SettingsShell : Component
         var audioLeaf = new SettingLeaf("settings-audio", "音频", "音频独占、声道布局与最大音量", () => SettingsCards.AudioPage(_viewModel));
         var playbackBehaviorLeaf = new SettingLeaf("settings-player-behavior", "播放行为", "窗口与连播、播放源与过滤", () => SettingsCards.PlayerBehaviorPage(_viewModel));
         var decodeRenderLeaf = new SettingLeaf("settings-decode-render", "解码与渲染", "解码方式、MPV 配置与显卡选择", () => SettingsCards.DecodeRenderPage(_viewModel));
-        var frameInterpolationLeaf = new SettingLeaf("settings-frame-interpolation", "帧插值（补帧）", "模式、推理后端（DirectML / TensorRT-RTX）、倍数、模型与 GPU", () => SettingsCards.FrameInterpolationPage(_viewModel));
+        var frameInterpolationLeaf = new SettingLeaf("settings-frame-interpolation", "帧插值（补帧）", "模式、倍数、模型与 GPU", () => SettingsCards.FrameInterpolationPage(_viewModel));
         var proxyServerLeaf = new SettingLeaf("settings-proxy", "播放代理", "启用播放代理与解析服务器", () => SettingsCards.ProxyServerPage(_viewModel));
         var qualityUnlockLeaf = new SettingLeaf("settings-quality-unlock", "画质解锁", "画质偏好与解锁服务器", () => SettingsCards.QualityUnlockPage(_viewModel));
         var cdnLeaf = new SettingLeaf("settings-cdn", "CDN 加速", "CDN 替换与节点选择", () => SettingsCards.CdnPage(_viewModel));
@@ -107,7 +107,7 @@ public sealed class SettingsShell : Component
                 [decodeRenderLeaf, frameInterpolationLeaf],
                 [
                     new("decode-render-basic", "解码与渲染", "影响解码方式、MPV 配置与显卡选择", [decodeRenderLeaf]),
-                    new("decode-render-rife", "帧插值（补帧）", "影响补帧模式、推理后端、倍数、模型与预处理分辨率", [frameInterpolationLeaf]),
+                    new("decode-render-rife", "帧插值（补帧）", "影响补帧模式、倍数、模型与预处理分辨率", [frameInterpolationLeaf]),
                 ]),
             new("proxy-unlock", "播放代理与解锁", FluentIcons.Common.Symbol.Globe,
                 [proxyServerLeaf, qualityUnlockLeaf],

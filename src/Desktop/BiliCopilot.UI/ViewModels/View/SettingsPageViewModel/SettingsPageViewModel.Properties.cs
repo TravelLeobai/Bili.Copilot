@@ -628,9 +628,6 @@ public sealed partial class SettingsPageViewModel
     public partial FrameInterpolationMode FrameInterpolationMode { get; set; }
 
     [ObservableProperty]
-    public partial FrameInterpolationBackend FrameInterpolationBackend { get; set; }
-
-    [ObservableProperty]
     public partial FrameInterpolationFactor FrameInterpolationFactor { get; set; }
 
     [ObservableProperty]

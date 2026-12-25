@@ -1514,7 +1514,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     private void LoadFrameInterpolationSettings()
     {
         FrameInterpolationMode = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolation, FrameInterpolationMode.Off);
-        FrameInterpolationBackend = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationBackend, FrameInterpolationBackend.DirectMl);
         var savedFactor = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationFactor, FrameInterpolationFactor.X2);
         FrameInterpolationFactor = savedFactor == FrameInterpolationFactor.X1_5 ? FrameInterpolationFactor.X2 : savedFactor;
         FrameInterpolationModel = SettingsToolkit.ReadLocalSetting(SettingNames.FrameInterpolationModel, FrameInterpolationModel.LiteFp16);
@@ -1539,9 +1538,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnFrameInterpolationModeChanged(FrameInterpolationMode value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolation, value);
-
-    partial void OnFrameInterpolationBackendChanged(FrameInterpolationBackend value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationBackend, value);
 
     partial void OnFrameInterpolationFactorChanged(FrameInterpolationFactor value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationFactor, value);

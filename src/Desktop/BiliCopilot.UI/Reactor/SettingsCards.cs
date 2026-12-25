@@ -347,7 +347,6 @@ internal static class SettingsCards
     public static Element FrameInterpolationPage(SettingsPageViewModel vm)
     {
         var modes = new[] { "关闭", "mpv 内置补帧", "RIFE 神经网络补帧" };
-        var backends = new[] { "DirectML（默认，全显卡兼容）", "TensorRT-RTX（实验，需原生 TRT-RTX 后端）" };
         var factors = new[] { FrameInterpolationFactor.X2, FrameInterpolationFactor.X3 };
         var factorLabels = new[] { "2×（30→60fps）", "3×（24→72fps）" };
         var models = new[]
@@ -369,25 +368,15 @@ internal static class SettingsCards
         var preScales = new[] { 0, 720, 540 };
         var preScaleLabels = new[] { "原始分辨率（不缩放）", "720p 预处理", "540p 预处理" };
         var gpuOptions = vm.FrameInterpolationGpuOptions.Count > 0 ? vm.FrameInterpolationGpuOptions.ToArray() : ["GPU 0（默认）"];
-        var backendNote = vm.FrameInterpolationBackend == FrameInterpolationBackend.TensorRtRtx
-            ? "当前随包 libmpv-2.dll 的 vf_rife 仅编入 DirectML EP，选中 TensorRT-RTX 时会如实记录并回退 DirectML。"
-            : "通过 DirectML 在 D3D11/D3D12 上执行 ONNX 推理（默认推荐）。";
 
         return CardStack(
             Choice(
                 FluentIcons.Common.Symbol.VideoClip,
                 "帧插值模式",
-                "选择关闭、mpv 内置重采样补帧，或原生 RIFE 神经网络补帧（对下一轮应用/开关播放生效）",
+                "选择关闭、mpv 内置重采样补帧，或原生 RIFE 神经网络补帧（DirectML，对下一轮应用/开关播放生效）",
                 modes,
                 Math.Clamp((int)vm.FrameInterpolationMode, 0, modes.Length - 1),
                 i => vm.FrameInterpolationMode = (FrameInterpolationMode)Math.Clamp(i, 0, modes.Length - 1)),
-            Choice(
-                FluentIcons.Common.Symbol.TopSpeed,
-                "推理后端",
-                backendNote,
-                backends,
-                Math.Clamp((int)vm.FrameInterpolationBackend, 0, backends.Length - 1),
-                i => vm.FrameInterpolationBackend = (FrameInterpolationBackend)Math.Clamp(i, 0, backends.Length - 1)),
             Choice(
                 FluentIcons.Common.Symbol.TopSpeed,
                 "补帧倍数",
