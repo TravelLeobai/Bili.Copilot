@@ -79,6 +79,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         PreferWebEngine = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerEngine, PlayerEngineType.Mpv) == PlayerEngineType.Web;
         RememberPlaybackEnhancements = SettingsToolkit.ReadLocalSetting(SettingNames.RememberPlaybackEnhancements, true);
         LoadFrameInterpolationSettings();
+        LoadDanmakuAndSubtitleSettings();
         CdnPoolStatusText = CdnPoolService.StatusText;
         SponsorManualMode = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockManualMode, false);
         SponsorMinDuration = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockMinDuration, 3d);
@@ -1561,6 +1562,127 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnFrameInterpolationOnnxModelChanged(string value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.FrameInterpolationOnnxModel, value ?? string.Empty);
+
+    private void LoadDanmakuAndSubtitleSettings()
+    {
+        IsDanmakuEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsShowDanmaku, true);
+        DanmakuOpacity = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuOpacity, 0.8d);
+        DanmakuFontSize = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuFontSize, 1.2d);
+        DanmakuSpeed = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuSpeed, 1.2d);
+        DanmakuArea = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuArea, 1.0d);
+        DanmakuOutlineSize = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuOutlineSize, 1.0d);
+        IsRollingDanmakuEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsRollingDanmakuEnabled, true);
+        IsTopDanmakuEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsTopDanmakuEnabled, true);
+        IsBottomDanmakuEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsBottomDanmakuEnabled, true);
+        DanmakuTopToBottom = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuTopToBottom, true);
+        DanmakuTopToRolling = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuTopToRolling, true);
+        DanmakuMergeSimilar = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuMergeSimilar, false);
+        DanmakuSimilarThreshold = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuSimilarThreshold, 0.85d);
+        DanmakuMergeBadge = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuMergeBadge, true);
+        DanmakuSimilarSameType = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuSimilarSameType, true);
+        DanmakuMaxVisibleDensity = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuMaxVisibleDensity, 0d);
+        LiveDanmakuLevelFilter = SettingsToolkit.ReadLocalSetting(SettingNames.LiveDanmakuLevelFilter, false);
+        LiveDanmakuMedalFilter = SettingsToolkit.ReadLocalSetting(SettingNames.LiveDanmakuMedalFilter, false);
+        DanmakuAccountFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.DanmakuAccountFilterEnabled, true);
+        DanmakuAccountFilterStatusText = Services.Danmaku.DanmakuAccountFilterService.GetStatusSummary();
+        IsSubtitleEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsSubtitleEnabled, true);
+        SubtitleFontSize = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontSize, 24d);
+        SubtitleFontFamily = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontFamily, string.Empty);
+    }
+
+    [RelayCommand]
+    private async Task SyncAccountDanmakuFiltersAsync()
+    {
+        DanmakuAccountFilterStatusText = "正在从账号同步弹幕屏蔽规则…";
+        var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString();
+        var (ok, _, _, _, message) = await Services.Danmaku.DanmakuAccountFilterService.SyncAsync(cookie);
+        DanmakuAccountFilterStatusText = message;
+        if (ok)
+        {
+            this.Get<AppViewModel>().ShowTipCommand.Execute(("已同步账号弹幕屏蔽规则", InfoType.Success));
+        }
+        else
+        {
+            this.Get<AppViewModel>().ShowTipCommand.Execute((message, InfoType.Warning));
+        }
+    }
+
+    [RelayCommand]
+    private void ClearAccountDanmakuFilters()
+    {
+        Services.Danmaku.DanmakuAccountFilterService.ClearLocalRules();
+        DanmakuAccountFilterStatusText = Services.Danmaku.DanmakuAccountFilterService.GetStatusSummary();
+        this.Get<AppViewModel>().ShowTipCommand.Execute(("已清空本地账号弹幕屏蔽规则", InfoType.Information));
+    }
+
+    partial void OnIsDanmakuEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.IsShowDanmaku, value);
+
+    partial void OnDanmakuOpacityChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuOpacity, Math.Clamp(value, 0d, 1d));
+
+    partial void OnDanmakuFontSizeChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuFontSize, Math.Clamp(value, 0.5d, 2.5d));
+
+    partial void OnDanmakuSpeedChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuSpeed, Math.Clamp(value, 0.1d, 2d));
+
+    partial void OnDanmakuAreaChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuArea, Math.Clamp(value, 0.05d, 1d));
+
+    partial void OnDanmakuOutlineSizeChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuOutlineSize, Math.Clamp(value, 0.1d, 10d));
+
+    partial void OnIsRollingDanmakuEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.IsRollingDanmakuEnabled, value);
+
+    partial void OnIsTopDanmakuEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.IsTopDanmakuEnabled, value);
+
+    partial void OnIsBottomDanmakuEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.IsBottomDanmakuEnabled, value);
+
+    partial void OnDanmakuTopToBottomChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuTopToBottom, value);
+
+    partial void OnDanmakuTopToRollingChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuTopToRolling, value);
+
+    partial void OnDanmakuMergeSimilarChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuMergeSimilar, value);
+
+    partial void OnDanmakuSimilarThresholdChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuSimilarThreshold, Math.Clamp(value, 0.3d, 1d));
+
+    partial void OnDanmakuMergeBadgeChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuMergeBadge, value);
+
+    partial void OnDanmakuSimilarSameTypeChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuSimilarSameType, value);
+
+    partial void OnDanmakuMaxVisibleDensityChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuMaxVisibleDensity, Math.Clamp(value, 0d, 200d));
+
+    partial void OnLiveDanmakuLevelFilterChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.LiveDanmakuLevelFilter, value);
+
+    partial void OnLiveDanmakuMedalFilterChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.LiveDanmakuMedalFilter, value);
+
+    partial void OnDanmakuAccountFilterEnabledChanged(bool value)
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterEnabled, value);
+        Services.Danmaku.DanmakuAccountFilterService.InvalidateCache();
+    }
+
+    partial void OnIsSubtitleEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.IsSubtitleEnabled, value);
+
+    partial void OnSubtitleFontSizeChanged(double value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.SubtitleFontSize, Math.Clamp(value, 10d, 64d));
+
+    partial void OnSubtitleFontFamilyChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.SubtitleFontFamily, value ?? string.Empty);
 
 }
 

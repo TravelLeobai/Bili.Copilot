@@ -653,9 +653,76 @@ public sealed partial class SettingsPageViewModel
     /// </summary>
     public ObservableCollection<string> FrameInterpolationGpuOptions { get; } = [];
 
+    // ---------- 弹幕与字幕 ----------
 
+    [ObservableProperty]
+    public partial bool IsDanmakuEnabled { get; set; } = true;
 
+    [ObservableProperty]
+    public partial double DanmakuOpacity { get; set; } = 0.8;
 
+    [ObservableProperty]
+    public partial double DanmakuFontSize { get; set; } = 1.2;
+
+    [ObservableProperty]
+    public partial double DanmakuSpeed { get; set; } = 1.2;
+
+    [ObservableProperty]
+    public partial double DanmakuArea { get; set; } = 1.0;
+
+    [ObservableProperty]
+    public partial double DanmakuOutlineSize { get; set; } = 1.0;
+
+    [ObservableProperty]
+    public partial bool IsRollingDanmakuEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool IsTopDanmakuEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool IsBottomDanmakuEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool DanmakuTopToBottom { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool DanmakuTopToRolling { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool DanmakuMergeSimilar { get; set; }
+
+    [ObservableProperty]
+    public partial double DanmakuSimilarThreshold { get; set; } = 0.85;
+
+    [ObservableProperty]
+    public partial bool DanmakuMergeBadge { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool DanmakuSimilarSameType { get; set; } = true;
+
+    [ObservableProperty]
+    public partial double DanmakuMaxVisibleDensity { get; set; }
+
+    [ObservableProperty]
+    public partial bool LiveDanmakuLevelFilter { get; set; }
+
+    [ObservableProperty]
+    public partial bool LiveDanmakuMedalFilter { get; set; }
+
+    [ObservableProperty]
+    public partial bool DanmakuAccountFilterEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string DanmakuAccountFilterStatusText { get; set; } = "尚未同步账号屏蔽规则";
+
+    [ObservableProperty]
+    public partial bool IsSubtitleEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial double SubtitleFontSize { get; set; } = 24;
+
+    [ObservableProperty]
+    public partial string SubtitleFontFamily { get; set; } = string.Empty;
 
 }
 

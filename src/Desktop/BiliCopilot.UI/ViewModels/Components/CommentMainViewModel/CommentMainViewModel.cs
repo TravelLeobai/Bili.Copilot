@@ -128,7 +128,14 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
 
             if (view.TopComment is not null)
             {
-                TopItem = new CommentDetailViewModel(new CommentItemViewModel(view.TopComment, _service, SetReplyTarget, cookie), ShowMore, _service);
+                if (hiddenRpids.Contains(view.TopComment.Id))
+                {
+                    hiddenCount++;
+                }
+                else
+                {
+                    TopItem = new CommentDetailViewModel(new CommentItemViewModel(view.TopComment, _service, SetReplyTarget, cookie), ShowMore, _service);
+                }
             }
 
             foreach (var item in view.Comments)

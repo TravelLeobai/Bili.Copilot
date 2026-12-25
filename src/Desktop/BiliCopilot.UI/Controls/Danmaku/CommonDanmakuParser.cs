@@ -77,6 +77,25 @@ public static class BilibiliDanmakuParser
             return [];
         }
 
+        if (BiliCopilot.UI.Services.Danmaku.DanmakuAccountFilterService.HasActiveRules)
+        {
+            var filtered = new List<DanmakuInformation>(elems.Count);
+            for (var i = 0; i < elems.Count; i++)
+            {
+                var elem = elems[i];
+                if (!BiliCopilot.UI.Services.Danmaku.DanmakuAccountFilterService.ShouldBlock(elem.Content))
+                {
+                    filtered.Add(elem);
+                }
+            }
+
+            elems = filtered;
+            if (elems.Count == 0)
+            {
+                return [];
+            }
+        }
+
         if (NativeDanmakuEngine.Available && TryGetDanmakuListNative(elems, mergeDuplicate, out var nativeList))
         {
             return nativeList;

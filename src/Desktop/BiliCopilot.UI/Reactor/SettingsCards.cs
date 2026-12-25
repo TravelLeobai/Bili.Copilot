@@ -441,6 +441,109 @@ internal static class SettingsCards
                     .AutomationName("自定义 ONNX 模型路径")));
     }
 
+    public static Element DanmakuPage(SettingsPageViewModel vm)
+        => CardStack(
+            Toggle(
+                FluentIcons.Common.Symbol.Chat,
+                "默认显示弹幕",
+                "打开视频时默认显示弹幕（可在播放器内临时切换）",
+                vm.IsDanmakuEnabled,
+                v => vm.IsDanmakuEnabled = v),
+            Card(
+                FluentIcons.Common.Symbol.Eye,
+                "弹幕不透明度",
+                $"当前：{vm.DanmakuOpacity:P0}",
+                Slider(vm.DanmakuOpacity, 0.0, 1.0, v => vm.DanmakuOpacity = Math.Round(v, 2)).MinWidth(180).AutomationName("弹幕不透明度")),
+            Card(
+                FluentIcons.Common.Symbol.TextFontSize,
+                "弹幕字号缩放",
+                $"当前：{vm.DanmakuFontSize:0.0}×",
+                Slider(vm.DanmakuFontSize, 0.5, 2.5, v => vm.DanmakuFontSize = Math.Round(v, 1)).MinWidth(180).AutomationName("弹幕字号缩放")),
+            Card(
+                FluentIcons.Common.Symbol.TopSpeed,
+                "弹幕速度",
+                $"当前：{vm.DanmakuSpeed:0.0}×",
+                Slider(vm.DanmakuSpeed, 0.1, 2.0, v => vm.DanmakuSpeed = Math.Round(v, 1)).MinWidth(180).AutomationName("弹幕速度")),
+            Card(
+                FluentIcons.Common.Symbol.LayoutRowTwo,
+                "弹幕显示区域",
+                $"当前占画面高度：{vm.DanmakuArea:P0}",
+                Slider(vm.DanmakuArea, 0.05, 1.0, v => vm.DanmakuArea = Math.Round(v, 2)).MinWidth(180).AutomationName("弹幕显示区域")),
+            Card(
+                FluentIcons.Common.Symbol.TextBold,
+                "弹幕描边粗细",
+                $"当前：{vm.DanmakuOutlineSize:0.0}",
+                Slider(vm.DanmakuOutlineSize, 0.1, 10.0, v => vm.DanmakuOutlineSize = Math.Round(v, 1)).MinWidth(180).AutomationName("弹幕描边粗细")),
+            Toggle(FluentIcons.Common.Symbol.ArrowRight, "显示滚动弹幕", "启用从右向左滚动的常规弹幕", vm.IsRollingDanmakuEnabled, v => vm.IsRollingDanmakuEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.AlignTop, "显示顶部弹幕", "启用固定在画面顶部的弹幕", vm.IsTopDanmakuEnabled, v => vm.IsTopDanmakuEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.AlignBottom, "显示底部弹幕", "启用固定在画面底部的弹幕", vm.IsBottomDanmakuEnabled, v => vm.IsBottomDanmakuEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.ArrowDown, "顶部固定过多转到底部", "顶部固定区排满时改放到底部中心", vm.DanmakuTopToBottom, v => vm.DanmakuTopToBottom = v),
+            Toggle(FluentIcons.Common.Symbol.ArrowLeft, "顶部固定过多转为滚动", "顶部固定区排满时转为顶部滚动", vm.DanmakuTopToRolling, v => vm.DanmakuTopToRolling = v),
+            Toggle(FluentIcons.Common.Symbol.Merge, "合并相似弹幕（pakku）", "合并时间窗内内容相同或相近的弹幕，保留最早一条", vm.DanmakuMergeSimilar, v => vm.DanmakuMergeSimilar = v),
+            Card(
+                FluentIcons.Common.Symbol.Options,
+                "相似合并阈值",
+                $"当前：{vm.DanmakuSimilarThreshold:0.00}（越高越严格）",
+                Slider(vm.DanmakuSimilarThreshold, 0.3, 1.0, v => vm.DanmakuSimilarThreshold = Math.Round(v, 2)).MinWidth(180).AutomationName("相似合并阈值")),
+            Toggle(FluentIcons.Common.Symbol.Tag, "合并角标（×N）", "合并后的弹幕显示动态递增的次数角标", vm.DanmakuMergeBadge, v => vm.DanmakuMergeBadge = v),
+            Toggle(FluentIcons.Common.Symbol.TextGrammarCheckmark, "同类弹幕归并", "将 2333 / 666 / fff / hhh 等刷屏变体归并", vm.DanmakuSimilarSameType, v => vm.DanmakuSimilarSameType = v),
+            Card(
+                FluentIcons.Common.Symbol.Grid,
+                "同屏弹幕密度上限",
+                vm.DanmakuMaxVisibleDensity <= 0 ? "当前：不限（仅受轨道容量约束）" : $"当前：{vm.DanmakuMaxVisibleDensity:0} 条",
+                Slider(vm.DanmakuMaxVisibleDensity, 0.0, 200.0, v => vm.DanmakuMaxVisibleDensity = Math.Round(v / 10.0) * 10.0).MinWidth(180).AutomationName("同屏弹幕密度上限")),
+            Toggle(
+                FluentIcons.Common.Symbol.Shield,
+                "启用账号弹幕屏蔽规则",
+                "使用从 B 站账号同步到本地的关键词与正则规则过滤点播弹幕",
+                vm.DanmakuAccountFilterEnabled,
+                v => vm.DanmakuAccountFilterEnabled = v),
+            Card(
+                FluentIcons.Common.Symbol.ArrowSync,
+                "同步账号屏蔽规则",
+                vm.DanmakuAccountFilterStatusText ?? "尚未同步账号屏蔽规则",
+                HStack(
+                    8,
+                    Button("从账号同步", () => vm.SyncAccountDanmakuFiltersCommand.Execute(null)),
+                    Button("清空本地", () => vm.ClearAccountDanmakuFiltersCommand.Execute(null)))),
+            Toggle(
+                FluentIcons.Common.Symbol.PresenceBlocked,
+                "直播屏蔽低等级弹幕",
+                "在直播互动栏隐藏等级低于 3 的观众弹幕（等级未知的不受影响）",
+                vm.LiveDanmakuLevelFilter,
+                v => vm.LiveDanmakuLevelFilter = v),
+            Toggle(
+                FluentIcons.Common.Symbol.Ribbon,
+                "直播屏蔽无粉丝牌弹幕",
+                "在直播互动栏隐藏未佩戴粉丝牌的观众弹幕",
+                vm.LiveDanmakuMedalFilter,
+                v => vm.LiveDanmakuMedalFilter = v));
+
+    public static Element SubtitlePage(SettingsPageViewModel vm)
+        => CardStack(
+            Toggle(
+                FluentIcons.Common.Symbol.Subtitles,
+                "默认启用字幕",
+                "播放带字幕的视频时自动加载并显示字幕",
+                vm.IsSubtitleEnabled,
+                v => vm.IsSubtitleEnabled = v),
+            Toggle(
+                FluentIcons.Common.Symbol.Filter,
+                "过滤 AI 字幕",
+                "自动隐藏平台生成的 AI 字幕轨，优先保留人工字幕",
+                vm.FilterAISubtitle,
+                v => vm.FilterAISubtitle = v),
+            Card(
+                FluentIcons.Common.Symbol.TextFontSize,
+                "字幕字号",
+                $"当前：{vm.SubtitleFontSize:0} px",
+                NumberBox(vm.SubtitleFontSize, v => vm.SubtitleFontSize = Math.Round(v)).MinWidth(120).AutomationName("字幕字号")),
+            Card(
+                FluentIcons.Common.Symbol.TextFont,
+                "字幕字体",
+                "留空则跟随界面字体",
+                TextBox(vm.SubtitleFontFamily, t => vm.SubtitleFontFamily = t ?? string.Empty).MinWidth(220).AutomationName("字幕字体")));
+
     private static string CodecLabel(PreferCodecType codec) => codec switch
     {
         PreferCodecType.H265 => L(StringNames.H265),

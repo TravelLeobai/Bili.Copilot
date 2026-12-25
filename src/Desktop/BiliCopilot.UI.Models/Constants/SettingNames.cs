@@ -337,6 +337,21 @@ public enum SettingNames
     /// 是否自动还原收藏夹中已失效视频的标题、封面与简介.
     /// </summary>
     RestoreInvalidFavoriteVideos,
+
+    /// <summary>
+    /// 是否启用从账号同步的弹幕屏蔽规则.
+    /// </summary>
+    DanmakuAccountFilterEnabled,
+
+    /// <summary>
+    /// 从账号同步的弹幕屏蔽规则 JSON 缓存.
+    /// </summary>
+    DanmakuAccountFilterRulesJson,
+
+    /// <summary>
+    /// 上次同步账号弹幕屏蔽规则的时间文本.
+    /// </summary>
+    DanmakuAccountFilterSyncTime,
 }
 
 

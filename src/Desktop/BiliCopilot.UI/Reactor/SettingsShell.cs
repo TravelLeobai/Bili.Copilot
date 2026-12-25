@@ -56,6 +56,8 @@ public sealed class SettingsShell : Component
         var playbackBehaviorLeaf = new SettingLeaf("settings-player-behavior", "播放行为", "窗口与连播、播放源与过滤", () => SettingsCards.PlayerBehaviorPage(_viewModel));
         var decodeRenderLeaf = new SettingLeaf("settings-decode-render", "解码与渲染", "解码方式、MPV 配置与显卡选择", () => SettingsCards.DecodeRenderPage(_viewModel));
         var frameInterpolationLeaf = new SettingLeaf("settings-frame-interpolation", "帧插值（补帧）", "模式、倍数、模型与 GPU", () => SettingsCards.FrameInterpolationPage(_viewModel));
+        var danmakuLeaf = new SettingLeaf("settings-danmaku", "弹幕", "显示样式、合并、账号屏蔽规则与直播过滤", () => SettingsCards.DanmakuPage(_viewModel));
+        var subtitleLeaf = new SettingLeaf("settings-subtitle", "字幕", "默认开关、AI 字幕过滤与字体字号", () => SettingsCards.SubtitlePage(_viewModel));
         var proxyServerLeaf = new SettingLeaf("settings-proxy", "播放代理", "启用播放代理与解析服务器", () => SettingsCards.ProxyServerPage(_viewModel));
         var qualityUnlockLeaf = new SettingLeaf("settings-quality-unlock", "画质解锁", "画质偏好与解锁服务器", () => SettingsCards.QualityUnlockPage(_viewModel));
         var cdnLeaf = new SettingLeaf("settings-cdn", "CDN 加速", "CDN 替换与节点选择", () => SettingsCards.CdnPage(_viewModel));
@@ -108,6 +110,12 @@ public sealed class SettingsShell : Component
                 [
                     new("decode-render-basic", "解码与渲染", "影响解码方式、MPV 配置与显卡选择", [decodeRenderLeaf]),
                     new("decode-render-rife", "帧插值（补帧）", "影响补帧模式、倍数、模型与预处理分辨率", [frameInterpolationLeaf]),
+                ]),
+            new("danmaku-subtitle", "弹幕与字幕", FluentIcons.Common.Symbol.Chat,
+                [danmakuLeaf, subtitleLeaf],
+                [
+                    new("danmaku-subtitle-danmaku", "弹幕", "影响弹幕样式、合并规则、账号屏蔽同步与直播过滤", [danmakuLeaf]),
+                    new("danmaku-subtitle-subtitle", "字幕", "影响默认字幕开关、AI 字幕过滤与字号字体", [subtitleLeaf]),
                 ]),
             new("proxy-unlock", "播放代理与解锁", FluentIcons.Common.Symbol.Globe,
                 [proxyServerLeaf, qualityUnlockLeaf],
