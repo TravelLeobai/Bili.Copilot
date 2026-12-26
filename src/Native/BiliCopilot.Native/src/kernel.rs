@@ -12,9 +12,11 @@
 //!   调用方用 `bilicopilot_kernel_free` 释放；
 //! - 凭据（Cookie）由调用方每次传入，内核不落盘。
 
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, CStr, CString};
+use std::future::Future;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use bili_kernel::core::{BiliAuthenticator, BiliHttpClient};
@@ -23,6 +25,99 @@ use bili_kernel::services::search::SearchService;
 use bili_kernel::services::video::VideoService;
 use bili_kernel::services::user::UserService;
 use serde_json::{json, Value};
+use tokio::sync::watch;
+
+const MAX_EARLY_CANCELS: usize = 64;
+
+#[derive(Default)]
+struct CancelRegistry {
+    in_flight: HashMap<u64, watch::Sender<bool>>,
+    early_cancels: VecDeque<u64>,
+}
+
+static CANCELS: OnceLock<Mutex<CancelRegistry>> = OnceLock::new();
+
+fn cancels() -> &'static Mutex<CancelRegistry> {
+    CANCELS.get_or_init(|| Mutex::new(CancelRegistry::default()))
+}
+
+struct RequestCancelGuard {
+    req_id: u64,
+    rx: watch::Receiver<bool>,
+}
+
+impl RequestCancelGuard {
+    fn register(req_id: u64) -> Option<Self> {
+        if req_id == 0 {
+            return None;
+        }
+
+        let (tx, rx) = watch::channel(false);
+        let mut reg = cancels().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = reg.early_cancels.iter().position(|id| *id == req_id) {
+            reg.early_cancels.remove(pos);
+            let _ = tx.send(true);
+        } else {
+            reg.in_flight.insert(req_id, tx);
+        }
+        Some(Self { req_id, rx })
+    }
+}
+
+impl Drop for RequestCancelGuard {
+    fn drop(&mut self) {
+        let mut reg = cancels().lock().unwrap_or_else(|e| e.into_inner());
+        reg.in_flight.remove(&self.req_id);
+        if let Some(pos) = reg.early_cancels.iter().position(|id| *id == self.req_id) {
+            reg.early_cancels.remove(pos);
+        }
+    }
+}
+
+enum RunOutcome<T> {
+    Ok(T),
+    Err(String),
+    Timeout,
+    Cancelled,
+}
+
+fn run_with_cancel<F, T>(req_id: u64, fut: F) -> RunOutcome<T>
+where
+    F: Future<Output = bili_kernel::KernelResult<T>>,
+{
+    let mut guard = RequestCancelGuard::register(req_id);
+    if let Some(g) = &guard {
+        if *g.rx.borrow() {
+            return RunOutcome::Cancelled;
+        }
+    }
+
+    runtime().block_on(async move {
+        if let Some(g) = guard.as_mut() {
+            let rx = &mut g.rx;
+            tokio::select! {
+                _ = async {
+                    while !*rx.borrow() {
+                        if rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                } => RunOutcome::Cancelled,
+                res = tokio::time::timeout(REQUEST_TIMEOUT, fut) => match res {
+                    Ok(Ok(val)) => RunOutcome::Ok(val),
+                    Ok(Err(e)) => RunOutcome::Err(e.to_string()),
+                    Err(_) => RunOutcome::Timeout,
+                },
+            }
+        } else {
+            match tokio::time::timeout(REQUEST_TIMEOUT, fut).await {
+                Ok(Ok(val)) => RunOutcome::Ok(val),
+                Ok(Err(e)) => RunOutcome::Err(e.to_string()),
+                Err(_) => RunOutcome::Timeout,
+            }
+        }
+    })
+}
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
@@ -83,6 +178,37 @@ pub extern "C" fn bilicopilot_kernel_ping() -> i32 {
     1
 }
 
+/// 内核子模块 ABI 版本。
+/// - v1：仅提供同步阻塞导出；
+/// - v2：新增 `bilicopilot_kernel_cancel` 与高频接口 `*_cancellable` 变体。
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_abi_version() -> u32 {
+    2
+}
+
+/// 取消指定 `req_id` 的在途内核请求（返回 1 表示命中在途请求并发送取消，0 表示未命中或已结束）。
+/// 若在 Rust 进入请求注册之前被提前调用，会写入有限队列防止竞态漏取消。
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_cancel(req_id: u64) -> i32 {
+    if req_id == 0 {
+        return 0;
+    }
+
+    let mut reg = cancels().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(tx) = reg.in_flight.remove(&req_id) {
+        let _ = tx.send(true);
+        return 1;
+    }
+
+    if !reg.early_cancels.contains(&req_id) {
+        if reg.early_cancels.len() >= MAX_EARLY_CANCELS {
+            reg.early_cancels.pop_front();
+        }
+        reg.early_cancels.push_back(req_id);
+    }
+    0
+}
+
 /// 热搜榜.
 #[no_mangle]
 pub extern "C" fn bilicopilot_kernel_hot_search(cookie: *const c_char, limit: i32) -> *mut c_char {
@@ -118,26 +244,37 @@ pub extern "C" fn bilicopilot_kernel_hot_search(cookie: *const c_char, limit: i3
 /// 搜索联想词.
 #[no_mangle]
 pub extern "C" fn bilicopilot_kernel_search_suggest(cookie: *const c_char, term: *const c_char) -> *mut c_char {
+    bilicopilot_kernel_search_suggest_cancellable(cookie, term, 0)
+}
+
+/// 搜索联想词（支持通过 `bilicopilot_kernel_cancel(req_id)` 原生取消）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_search_suggest_cancellable(
+    cookie: *const c_char,
+    term: *const c_char,
+    req_id: u64,
+) -> *mut c_char {
     guard(|| {
         let cookie = unsafe { cstr(cookie) }.to_string();
         let term = unsafe { cstr(term) }.to_string();
         if term.trim().is_empty() {
             return ok_json(json!([]));
         }
-        let outcome = runtime().block_on(async move {
+        let outcome = run_with_cancel(req_id, async move {
             let client = BiliHttpClient::with_cookies(&cookie);
             let service = SearchService::new(client, BiliAuthenticator::new());
-            tokio::time::timeout(REQUEST_TIMEOUT, service.get_suggest(&term)).await
+            service.get_suggest(&term).await
         });
         match outcome {
-            Ok(Ok(items)) => ok_json(Value::Array(
+            RunOutcome::Ok(items) => ok_json(Value::Array(
                 items
                     .into_iter()
                     .map(|it| json!({ "text": it.text, "keyword": it.keyword }))
                     .collect(),
             )),
-            Ok(Err(e)) => err_json(e.to_string()),
-            Err(_) => err_json("timeout"),
+            RunOutcome::Err(e) => err_json(e),
+            RunOutcome::Timeout => err_json("timeout"),
+            RunOutcome::Cancelled => err_json("cancelled"),
         }
     })
 }
@@ -149,6 +286,18 @@ pub extern "C" fn bilicopilot_kernel_search_video(
     keyword: *const c_char,
     page: i32,
     sort: i32,
+) -> *mut c_char {
+    bilicopilot_kernel_search_video_cancellable(cookie, keyword, page, sort, 0)
+}
+
+/// 视频综合搜索（WBI 签名，支持通过 `bilicopilot_kernel_cancel(req_id)` 原生取消）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_search_video_cancellable(
+    cookie: *const c_char,
+    keyword: *const c_char,
+    page: i32,
+    sort: i32,
+    req_id: u64,
 ) -> *mut c_char {
     guard(|| {
         let cookie = unsafe { cstr(cookie) }.to_string();
@@ -163,13 +312,13 @@ pub extern "C" fn bilicopilot_kernel_search_video(
             3 => SearchSortType::Newest,
             _ => SearchSortType::Default,
         };
-        let outcome = runtime().block_on(async move {
+        let outcome = run_with_cancel(req_id, async move {
             let client = BiliHttpClient::with_cookies(&cookie);
             let mut service = SearchService::new(client, BiliAuthenticator::new());
-            tokio::time::timeout(REQUEST_TIMEOUT, service.search_video(&keyword, page, sort)).await
+            service.search_video(&keyword, page, sort).await
         });
         match outcome {
-            Ok(Ok((videos, next_page))) => ok_json(json!({
+            RunOutcome::Ok((videos, next_page)) => ok_json(json!({
                 "items": videos.into_iter().map(|v| json!({
                     "aid": v.aid,
                     "bvid": v.bvid,
@@ -191,8 +340,9 @@ pub extern "C" fn bilicopilot_kernel_search_video(
                 })).collect::<Vec<_>>(),
                 "next_page": next_page,
             })),
-            Ok(Err(e)) => err_json(e.to_string()),
-            Err(_) => err_json("timeout"),
+            RunOutcome::Err(e) => err_json(e),
+            RunOutcome::Timeout => err_json("timeout"),
+            RunOutcome::Cancelled => err_json("cancelled"),
         }
     })
 }
@@ -351,18 +501,28 @@ pub extern "C" fn bilicopilot_kernel_user_card(cookie: *const c_char, mid: i64) 
 /// 视频详情聚合（view/detail：View/Card/Tags/Related/rights）.
 #[no_mangle]
 pub extern "C" fn bilicopilot_kernel_video_detail_composite(cookie: *const c_char, aid: i64) -> *mut c_char {
+    bilicopilot_kernel_video_detail_composite_cancellable(cookie, aid, 0)
+}
+
+/// 视频详情聚合（支持通过 `bilicopilot_kernel_cancel(req_id)` 原生取消）.
+#[no_mangle]
+pub extern "C" fn bilicopilot_kernel_video_detail_composite_cancellable(
+    cookie: *const c_char,
+    aid: i64,
+    req_id: u64,
+) -> *mut c_char {
     guard(|| {
         let cookie = unsafe { cstr(cookie) }.to_string();
         if aid <= 0 {
             return err_json("invalid aid");
         }
-        let outcome = runtime().block_on(async move {
+        let outcome = run_with_cancel(req_id, async move {
             let client = BiliHttpClient::with_cookies(&cookie);
             let service = VideoService::new(client);
-            tokio::time::timeout(REQUEST_TIMEOUT, service.get_video_detail_composite(aid)).await
+            service.get_video_detail_composite(aid).await
         });
         match outcome {
-            Ok(Ok(c)) => ok_json(json!({
+            RunOutcome::Ok(c) => ok_json(json!({
                 "view": video_info_json(&c.view),
                 "cid": c.cid,
                 "owner_mid": c.owner_mid,
@@ -371,8 +531,9 @@ pub extern "C" fn bilicopilot_kernel_video_detail_composite(cookie: *const c_cha
                 "related": c.related.iter().map(video_info_json).collect::<Vec<_>>(),
                 "is_stein_gate": c.is_stein_gate,
             })),
-            Ok(Err(e)) => err_json(e.to_string()),
-            Err(_) => err_json("timeout"),
+            RunOutcome::Err(e) => err_json(e),
+            RunOutcome::Timeout => err_json("timeout"),
+            RunOutcome::Cancelled => err_json("cancelled"),
         }
     })
 }
@@ -597,4 +758,43 @@ pub extern "C" fn bilicopilot_kernel_video_info(cookie: *const c_char, bvid: *co
             Err(_) => err_json("timeout"),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kernel_abi_version_is_2() {
+        assert_eq!(bilicopilot_kernel_abi_version(), 2);
+    }
+
+    #[test]
+    fn cancel_before_register_aborts_immediately() {
+        let req_id = 900_001;
+        assert_eq!(bilicopilot_kernel_cancel(req_id), 0);
+        let outcome = run_with_cancel(req_id, async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok::<i32, bili_kernel::KernelError>(42)
+        });
+        assert!(matches!(outcome, RunOutcome::Cancelled));
+    }
+
+    #[test]
+    fn cancel_in_flight_drops_future_quickly() {
+        let req_id = 900_002;
+        let start = std::time::Instant::now();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            bilicopilot_kernel_cancel(req_id)
+        });
+        let outcome = run_with_cancel(req_id, async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok::<i32, bili_kernel::KernelError>(42)
+        });
+        let hit = canceller.join().unwrap();
+        assert_eq!(hit, 1);
+        assert!(matches!(outcome, RunOutcome::Cancelled));
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
 }

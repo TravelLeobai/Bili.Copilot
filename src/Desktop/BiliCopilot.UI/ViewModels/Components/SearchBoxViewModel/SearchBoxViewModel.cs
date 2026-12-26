@@ -141,15 +141,15 @@ public sealed partial class SearchBoxViewModel : ViewModelBase
                 var suggestKeyword = Keyword;
                 var rustSuggest = await Task.Run(() =>
                 {
-                    var ok = RustKernelBridge.TryGetSearchSuggest(suggestCookie, suggestKeyword, out var items, out var err);
+                    var ok = RustKernelBridge.TryGetSearchSuggest(suggestCookie, suggestKeyword, out var items, out var err, token);
                     return (ok, items, err);
-                });
+                }, token);
                 if (rustSuggest.ok)
                 {
                     suggests = [.. rustSuggest.items];
                     _logger.LogInformation("Kernel 路由：search_suggest → rust（{Count} 条）", suggests.Length);
                 }
-                else
+                else if (!string.Equals(rustSuggest.err, "cancelled", StringComparison.OrdinalIgnoreCase))
                 {
                     _logger.LogWarning("Kernel 路由：search_suggest → rust 兜底也失败（{Reason}）", rustSuggest.err);
                 }

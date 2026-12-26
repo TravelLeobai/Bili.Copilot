@@ -17,7 +17,10 @@ namespace BiliCopilot.UI.Services.Kernel;
 internal static partial class RustKernelBridge
 {
     private const string Dll = "bilicopilot_native";
+    private const uint ExpectedKernelAbiVersion = 2;
     private static readonly ConcurrentDictionary<long, string> CachedBvidByAid = new();
+    private static long _nextCancelRequestId;
+    private static readonly bool CancelSupported = ProbeCancelSupport();
 
     /// <summary>
     /// 从已取回的 video_detail 里缓存 aid→bvid，供画质解锁少打一次 view 请求.
@@ -50,17 +53,29 @@ internal static partial class RustKernelBridge
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_ping")]
     private static partial int PingNative();
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_abi_version")]
+    private static partial uint KernelAbiVersionNative();
+
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_cancel")]
+    private static partial int CancelNative(ulong reqId);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_hot_search")]
     private static partial IntPtr HotSearchNative(IntPtr cookieUtf8, int limit);
 
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_video")]
     private static partial IntPtr SearchVideoNative(IntPtr cookieUtf8, IntPtr keywordUtf8, int page, int sort);
 
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_video_cancellable")]
+    private static partial IntPtr SearchVideoCancellableNative(IntPtr cookieUtf8, IntPtr keywordUtf8, int page, int sort, ulong reqId);
+
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_my_profile")]
     private static partial IntPtr MyProfileNative(IntPtr cookieUtf8);
 
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_suggest")]
     private static partial IntPtr SearchSuggestNative(IntPtr cookieUtf8, IntPtr termUtf8);
+
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_search_suggest_cancellable")]
+    private static partial IntPtr SearchSuggestCancellableNative(IntPtr cookieUtf8, IntPtr termUtf8, ulong reqId);
 
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_tags")]
     private static partial IntPtr VideoTagsNative(IntPtr cookieUtf8, IntPtr bvidUtf8);
@@ -76,6 +91,9 @@ internal static partial class RustKernelBridge
 
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_detail_composite")]
     private static partial IntPtr VideoDetailCompositeNative(IntPtr cookieUtf8, long aid);
+
+    [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_detail_composite_cancellable")]
+    private static partial IntPtr VideoDetailCompositeCancellableNative(IntPtr cookieUtf8, long aid, ulong reqId);
 
     [LibraryImport(Dll, EntryPoint = "bilicopilot_kernel_video_operation")]
     private static partial IntPtr VideoOperationNative(IntPtr cookieUtf8, long aid);
@@ -102,21 +120,68 @@ internal static partial class RustKernelBridge
         }
     }
 
+    private static bool ProbeCancelSupport()
+    {
+        try
+        {
+            return KernelAbiVersionNative() >= ExpectedKernelAbiVersion;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static (ulong ReqId, CancellationTokenRegistration Reg) BeginNativeCancelScope(CancellationToken cancellationToken)
+    {
+        if (!CancelSupported || !cancellationToken.CanBeCanceled)
+        {
+            return (0, default);
+        }
+
+        var reqId = (ulong)Interlocked.Increment(ref _nextCancelRequestId);
+        var reg = cancellationToken.Register(
+            static state =>
+            {
+                try
+                {
+                    CancelNative((ulong)state!);
+                }
+                catch
+                {
+                }
+            },
+            reqId);
+        return (reqId, reg);
+    }
+
     /// <summary>视频分 P 列表（预取路径轻量版：只调 view/detail，不查进度/操作）；失败返回 false.</summary>
     public static bool TryGetVideoParts(
         string cookie,
         long aid,
         out List<Richasy.BiliKernel.Models.Media.VideoPart> parts,
-        out string error)
+        out string error,
+        CancellationToken cancellationToken = default)
     {
         var list = new List<Richasy.BiliKernel.Models.Media.VideoPart>();
         error = string.Empty;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            parts = list;
+            error = "cancelled";
+            return false;
+        }
+
+        var (reqId, cancelReg) = BeginNativeCancelScope(cancellationToken);
+        using var cancelScope = cancelReg;
         var ok = TryCallJson(
             cookie,
             string.Empty,
             aid,
             0,
-            (c, t, a1, a2) => VideoDetailCompositeNative(c, a1),
+            (c, t, a1, a2) => reqId != 0
+                ? VideoDetailCompositeCancellableNative(c, a1, reqId)
+                : VideoDetailCompositeNative(c, a1),
             doc =>
             {
                 var data = doc.RootElement.GetProperty("data");
@@ -144,17 +209,28 @@ internal static partial class RustKernelBridge
         string cookie,
         long aid,
         out Richasy.BiliKernel.Models.Media.VideoPlayerView? view,
-        out string error)
+        out string error,
+        CancellationToken cancellationToken = default)
     {
         view = null;
         error = string.Empty;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            error = "cancelled";
+            return false;
+        }
+
         string? compositeJson = null;
+        var (reqId, cancelReg) = BeginNativeCancelScope(cancellationToken);
+        using var cancelScope = cancelReg;
         if (!TryCallJson(
             cookie,
             string.Empty,
             aid,
             0,
-            (c, t, a1, a2) => VideoDetailCompositeNative(c, a1),
+            (c, t, a1, a2) => reqId != 0
+                ? VideoDetailCompositeCancellableNative(c, a1, reqId)
+                : VideoDetailCompositeNative(c, a1),
             doc =>
             {
                 compositeJson = doc.RootElement.GetProperty("data").GetRawText();
@@ -442,18 +518,33 @@ internal static partial class RustKernelBridge
     }
 
     /// <summary>搜索联想词（Rust 内核）；失败返回 false，调用方回退原版.</summary>
-    public static bool TryGetSearchSuggest(string cookie, string term, out List<Richasy.BiliKernel.Models.Search.SearchSuggestItem> items, out string error)
+    public static bool TryGetSearchSuggest(
+        string cookie,
+        string term,
+        out List<Richasy.BiliKernel.Models.Search.SearchSuggestItem> items,
+        out string error,
+        CancellationToken cancellationToken = default)
     {
         items = [];
         error = string.Empty;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            error = "cancelled";
+            return false;
+        }
+
         IntPtr result = IntPtr.Zero;
         IntPtr cookiePtr = IntPtr.Zero;
         IntPtr termPtr = IntPtr.Zero;
+        var (reqId, cancelReg) = BeginNativeCancelScope(cancellationToken);
+        using var cancelScope = cancelReg;
         try
         {
             cookiePtr = Marshal.StringToCoTaskMemUTF8(cookie ?? string.Empty);
             termPtr = Marshal.StringToCoTaskMemUTF8(term ?? string.Empty);
-            result = SearchSuggestNative(cookiePtr, termPtr);
+            result = reqId != 0
+                ? SearchSuggestCancellableNative(cookiePtr, termPtr, reqId)
+                : SearchSuggestNative(cookiePtr, termPtr);
             if (result == IntPtr.Zero)
             {
                 error = "rust returned null";
@@ -601,19 +692,30 @@ internal static partial class RustKernelBridge
         int sort,
         out List<Richasy.BiliKernel.Models.Media.VideoInformation> videos,
         out int? nextPage,
-        out string error)
+        out string error,
+        CancellationToken cancellationToken = default)
     {
         videos = [];
         nextPage = null;
         error = string.Empty;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            error = "cancelled";
+            return false;
+        }
+
         IntPtr result = IntPtr.Zero;
         IntPtr cookiePtr = IntPtr.Zero;
         IntPtr keywordPtr = IntPtr.Zero;
+        var (reqId, cancelReg) = BeginNativeCancelScope(cancellationToken);
+        using var cancelScope = cancelReg;
         try
         {
             cookiePtr = Marshal.StringToCoTaskMemUTF8(cookie ?? string.Empty);
             keywordPtr = Marshal.StringToCoTaskMemUTF8(keyword ?? string.Empty);
-            result = SearchVideoNative(cookiePtr, keywordPtr, page, sort);
+            result = reqId != 0
+                ? SearchVideoCancellableNative(cookiePtr, keywordPtr, page, sort, reqId)
+                : SearchVideoNative(cookiePtr, keywordPtr, page, sort);
             if (result == IntPtr.Zero)
             {
                 error = "rust returned null";
