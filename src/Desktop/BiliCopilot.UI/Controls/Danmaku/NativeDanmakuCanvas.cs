@@ -1762,12 +1762,16 @@ internal sealed class NativeDanmakuCanvas : IDisposable
 
                     if (bmp is not null)
                     {
-                        var emoteSize = MathF.Ceiling(size * (seg.Size > 1 ? 1.5f : 1.25f));
-                        runLayouts.Add((true, null, bmp, emoteSize, emoteSize));
-                        totalWidth += emoteSize + 2f;
-                        if (emoteSize > maxHeight)
+                        var bmpSize = bmp.SizeInPixels;
+                        var emoteHeight = MathF.Ceiling(size * (seg.Size > 1 ? 1.45f : 1.25f));
+                        var aspect = bmpSize.Height > 0 ? (float)bmpSize.Width / bmpSize.Height : 1f;
+                        // 保留表情原始宽高比（如 [泪目] 这类横幅图不再被压成正方形）.
+                        var emoteWidth = MathF.Ceiling(emoteHeight * Math.Clamp(aspect, 0.5f, 4.0f));
+                        runLayouts.Add((true, null, bmp, emoteWidth, emoteHeight));
+                        totalWidth += emoteWidth + 2f;
+                        if (emoteHeight > maxHeight)
                         {
-                            maxHeight = emoteSize;
+                            maxHeight = emoteHeight;
                         }
 
                         continue;
