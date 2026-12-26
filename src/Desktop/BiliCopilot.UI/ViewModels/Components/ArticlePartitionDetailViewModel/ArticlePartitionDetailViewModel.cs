@@ -72,6 +72,7 @@ public sealed partial class ArticlePartitionDetailViewModel : ViewModelBase<Part
         }
 
         SelectedSortType = sortType;
+        _preventLoadMore = false;
 
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, async () =>
         {
@@ -95,6 +96,7 @@ public sealed partial class ArticlePartitionDetailViewModel : ViewModelBase<Part
         {
             _childPartitionArticleCache.Remove(CurrentPartition.Data.Id);
             _childPartitionOffsetCache.Remove(CurrentPartition.Data.Id);
+            _preventLoadMore = false;
         }
 
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, async () =>
@@ -126,6 +128,7 @@ public sealed partial class ArticlePartitionDetailViewModel : ViewModelBase<Part
         }
 
         CurrentPartition = partition;
+        _preventLoadMore = false;
 
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, async () =>
         {
@@ -196,6 +199,8 @@ public sealed partial class ArticlePartitionDetailViewModel : ViewModelBase<Part
         }
         catch (Exception ex)
         {
+            // 接口失败时暂停自动续页，避免滚动/空列表触发每秒重试风暴；手动刷新或切换分区会重新开启.
+            _preventLoadMore = true;
             _logger.LogError(ex, $"尝试加载 {Data.Data.Name} 分区推荐文章列表时出错.");
         }
     }
@@ -216,6 +221,7 @@ public sealed partial class ArticlePartitionDetailViewModel : ViewModelBase<Part
         }
         catch (Exception ex)
         {
+            _preventLoadMore = true;
             _logger.LogError(ex, $"尝试加载 {Data.Data.Name}/{CurrentPartition.Data.Name} 分区文章时出错.");
         }
     }
