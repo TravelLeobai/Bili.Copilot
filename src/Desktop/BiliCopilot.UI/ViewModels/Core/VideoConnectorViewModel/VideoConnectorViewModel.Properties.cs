@@ -17,6 +17,7 @@ public sealed partial class VideoConnectorViewModel
     public event EventHandler<PlayerInformationUpdatedEventArgs> PropertiesUpdated;
 
     private readonly CommentMainViewModel _comments;
+    private CancellationTokenSource? _detailCts;
     private MediaSnapshot _snapshot;
     internal VideoPlayerView _view;
     internal VideoPart? _part;

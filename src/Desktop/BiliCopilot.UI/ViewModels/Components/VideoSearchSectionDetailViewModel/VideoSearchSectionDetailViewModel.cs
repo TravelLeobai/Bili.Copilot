@@ -52,9 +52,25 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         _isPreventLoadMore = false;
         _canRequest = false;
 
-        // 代次 +1：在飞的那次响应回来会被判定为过时并丢弃.
+        // 代次 +1：在飞的那次响应回来会被判定为过时并丢弃，同时触发原生取消释放 Rust 请求.
         // 刷新路径会自己把 _currentPage 归 1，这里只负责作废旧响应.
         _loadToken++;
+        var prevCts = Interlocked.Exchange(ref _loadCts, null);
+        if (prevCts is not null)
+        {
+            try
+            {
+                prevCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                prevCts.Dispose();
+            }
+        }
+
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, Items.Clear);
     }
 
@@ -161,6 +177,10 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 }
             });
         }
+        catch (OperationCanceledException)
+        {
+            // 刷新或切换排序时主动取消.
+        }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "搜索结果 AI 过滤异常");
@@ -179,37 +199,48 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         }
 
         var token = _loadToken;
+        _loadCts ??= new CancellationTokenSource();
+        var ct = _loadCts.Token;
         try
         {
             IsLoading = true;
             // 统一三层路由：翻页/排序的视频搜索也优先走 Rust BiliKernel，失败回退原版.
-        IReadOnlyList<VideoInformation> videos;
-        int? nextOffset;
-        var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
-        var rustSort = Sort switch
-        {
-            ComprehensiveSearchSortType.Play => 1,
-            ComprehensiveSearchSortType.Danmaku => 2,
-            ComprehensiveSearchSortType.Newest => 3,
-            _ => 0,
-        };
-        var rustPage = _currentPage ?? 1;
-        var rustHandled = await Task.Run(() =>
-        {
-            var ok = RustKernelBridge.TrySearchVideo(cookie, _keyword, rustPage, rustSort, out var rustVideos, out var rustNext, out var rustError);
-            return (ok, rustVideos, rustNext, rustError);
-        });
-        if (rustHandled.ok)
-        {
-            videos = rustHandled.rustVideos;
-            nextOffset = rustHandled.rustNext;
-            _logger.LogInformation("Kernel 路由：search_video(page={Page},sort={Sort}) → rust（{Count} 条，next={Next}）", rustPage, rustSort, videos.Count, nextOffset);
-        }
-        else
-        {
-            _logger.LogWarning("Kernel 路由：search_video(page={Page}) → legacy（rust 不可用：{Reason}）", rustPage, rustHandled.rustError);
-            (videos, nextOffset) = await _service.GetComprehensiveSearchResultAsync(_keyword, _currentPage, Sort);
-        }
+            IReadOnlyList<VideoInformation> videos;
+            int? nextOffset;
+            var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
+            var rustSort = Sort switch
+            {
+                ComprehensiveSearchSortType.Play => 1,
+                ComprehensiveSearchSortType.Danmaku => 2,
+                ComprehensiveSearchSortType.Newest => 3,
+                _ => 0,
+            };
+            var rustPage = _currentPage ?? 1;
+            var rustHandled = await Task.Run(() =>
+            {
+                var ok = RustKernelBridge.TrySearchVideo(cookie, _keyword, rustPage, rustSort, out var rustVideos, out var rustNext, out var rustError, ct);
+                return (ok, rustVideos, rustNext, rustError);
+            }, ct);
+            if (ct.IsCancellationRequested || token != _loadToken)
+            {
+                return;
+            }
+
+            if (rustHandled.ok)
+            {
+                videos = rustHandled.rustVideos;
+                nextOffset = rustHandled.rustNext;
+                _logger.LogInformation("Kernel 路由：search_video(page={Page},sort={Sort}) → rust（{Count} 条，next={Next}）", rustPage, rustSort, videos.Count, nextOffset);
+            }
+            else if (string.Equals(rustHandled.rustError, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            else
+            {
+                _logger.LogWarning("Kernel 路由：search_video(page={Page}) → legacy（rust 不可用：{Reason}）", rustPage, rustHandled.rustError);
+                (videos, nextOffset) = await _service.GetComprehensiveSearchResultAsync(_keyword, _currentPage, Sort);
+            }
 
             // 期间用户点了刷新 / 切了排序：这份响应已经过时，整段丢掉.
             if (token != _loadToken)
@@ -222,6 +253,10 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
             var added = AppendFilteredVideos(videos);
             ListUpdated?.Invoke(this, EventArgs.Empty);
             ScheduleAiFilterIfNeeded(added, token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 刷新或切换排序时主动取消，不锁死 _isPreventLoadMore.
         }
         catch (Exception ex)
         {

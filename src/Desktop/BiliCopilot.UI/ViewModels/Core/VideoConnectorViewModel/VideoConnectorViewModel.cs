@@ -34,6 +34,7 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
 
     public async Task InitializeAsync(MediaSnapshot snapshot, IMpvMediaSourceResolver sourceResolver)
     {
+        CancelPendingDetailLoad();
         var isSameVideoPartSwitch = _view is not null
             && snapshot.Video is not null
             && !string.IsNullOrEmpty(_view.Information.Identifier.Id)
@@ -204,8 +205,31 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
         NewMediaRequest?.Invoke(this, vm.Data);
     }
 
+    private void CancelPendingDetailLoad()
+    {
+        var prevCts = Interlocked.Exchange(ref _detailCts, null);
+        if (prevCts is not null)
+        {
+            try
+            {
+                prevCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                prevCts.Dispose();
+            }
+        }
+    }
+
     private async Task LoadItemDetailAsync()
     {
+        CancelPendingDetailLoad();
+        var detailCts = new CancellationTokenSource();
+        _detailCts = detailCts;
+        var ct = detailCts.Token;
         var service = this.Get<IPlayerService>();
         var networkWatch = VideoPlayerInfoSectionDetailViewModel.BeginNetworkProbe();
         try
@@ -214,60 +238,74 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
             {
                 // 只把这一次 await 算进网络耗时，后面的填充/切区块不算.
                 // 统一三层路由：视频详情优先走 Rust（view/detail + archive/relation + player/wbi/v2），失败回退原版.
-            var usedRust = false;
-            var videoId = _snapshot.Video.Identifier.Id;
-            if (!long.TryParse(videoId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var aid) && videoId.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
-            {
-                try
+                var usedRust = false;
+                var videoId = _snapshot.Video.Identifier.Id;
+                if (!long.TryParse(videoId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var aid) && videoId.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
                 {
-                    aid = IdToolkit.Bv2Av(videoId);
-                }
-                catch (Exception)
-                {
-                    aid = 0;
-                }
-            }
-
-            if (aid > 0)
-            {
-                var cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
-                // 与 Rust video_detail 并行预热解锁要用的 nav 资料（2 分钟缓存、单飞），
-                // 首次起播可省掉解锁阶段的资料请求.
-                var account = this.Get<AccountViewModel>();
-                var prefetchMid = account.MyProfile?.User.Id ?? string.Empty;
-                if (account.MyProfile?.User is { Name: { Length: > 0 } accountName } accountUser)
-                {
-                    QualityUnlockService.RememberAccountProfile(
-                        prefetchMid,
-                        cookie,
-                        accountName,
-                        accountUser.Avatar?.Uri?.ToString() ?? string.Empty,
-                        account.MyProfile.IsVip == true,
-                        account.MyProfile.Level ?? 2);
+                    try
+                    {
+                        aid = IdToolkit.Bv2Av(videoId);
+                    }
+                    catch (Exception)
+                    {
+                        aid = 0;
+                    }
                 }
 
-                _ = QualityUnlockService.PrefetchProfileAsync(cookie, prefetchMid, this.Get<ILogger<VideoConnectorViewModel>>());
-                var rustResult = await Task.Run(() =>
+                if (aid > 0)
                 {
-                    var ok = RustKernelBridge.TryGetVideoDetail(cookie, aid, out var rv, out var err);
-                    return (ok, rv, err);
-                });
-                if (rustResult.ok && rustResult.rv is not null)
-                {
-                    _view = rustResult.rv;
-                    usedRust = true;
-                    this.Get<ILogger<VideoConnectorViewModel>>().LogInformation("Kernel 路由：video_detail → rust（aid={Aid}）", aid);
-                }
-                else
-                {
-                    this.Get<ILogger<VideoConnectorViewModel>>().LogWarning("Kernel 路由：video_detail → legacy（rust 不可用：{Reason}）", rustResult.err);
-                }
-            }
+                    var cookie = this.Get<IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
+                    // 与 Rust video_detail 并行预热解锁要用的 nav 资料（2 分钟缓存、单飞），
+                    // 首次起播可省掉解锁阶段的资料请求.
+                    var account = this.Get<AccountViewModel>();
+                    var prefetchMid = account.MyProfile?.User.Id ?? string.Empty;
+                    if (account.MyProfile?.User is { Name: { Length: > 0 } accountName } accountUser)
+                    {
+                        QualityUnlockService.RememberAccountProfile(
+                            prefetchMid,
+                            cookie,
+                            accountName,
+                            accountUser.Avatar?.Uri?.ToString() ?? string.Empty,
+                            account.MyProfile.IsVip == true,
+                            account.MyProfile.Level ?? 2);
+                    }
 
-            if (!usedRust)
-            {
-                _view = await service.GetVideoPageDetailAsync(_snapshot.Video.Identifier);
-            }
+                    _ = QualityUnlockService.PrefetchProfileAsync(cookie, prefetchMid, this.Get<ILogger<VideoConnectorViewModel>>());
+                    var rustResult = await Task.Run(() =>
+                    {
+                        var ok = RustKernelBridge.TryGetVideoDetail(cookie, aid, out var rv, out var err, ct);
+                        return (ok, rv, err);
+                    }, ct);
+                    if (ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    if (rustResult.ok && rustResult.rv is not null)
+                    {
+                        _view = rustResult.rv;
+                        usedRust = true;
+                        this.Get<ILogger<VideoConnectorViewModel>>().LogInformation("Kernel 路由：video_detail → rust（aid={Aid}）", aid);
+                    }
+                    else if (string.Equals(rustResult.err, "cancelled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                    else
+                    {
+                        this.Get<ILogger<VideoConnectorViewModel>>().LogWarning("Kernel 路由：video_detail → legacy（rust 不可用：{Reason}）", rustResult.err);
+                    }
+                }
+
+                if (!usedRust)
+                {
+                    _view = await service.GetVideoPageDetailAsync(_snapshot.Video.Identifier, ct);
+                }
+
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
             }
             finally
             {
@@ -289,6 +327,10 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
             VideoPlayerInfoSectionDetailViewModel.BeginPanelMountProbe();
             VideoPlayerInfoSectionDetailViewModel.CompleteFirstLoadProbe(Tags?.Count ?? 0);
             AI.InjectVideoAsync(_view, _part);
+        }
+        catch (OperationCanceledException)
+        {
+            VideoPlayerInfoSectionDetailViewModel.AbortFirstLoadProbe();
         }
         catch (Exception ex)
         {

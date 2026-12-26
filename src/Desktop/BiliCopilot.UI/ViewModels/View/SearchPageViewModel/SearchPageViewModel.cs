@@ -97,8 +97,25 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
         // 请求失败时再清（见 catch 里的 HasError 分支），避免旧分区挂在新关键词下。
         HasError = false;
 
-        // 抢一次令牌：连续输入/连续点重试时，后发起的那个才算数.
+        // 抢一次令牌：连续输入/连续点重试时，后发起的那个才算数，同时原生取消上一轮 Rust 搜索请求.
         var token = ++_searchToken;
+        var prevCts = Interlocked.Exchange(ref _searchCts, new CancellationTokenSource());
+        if (prevCts is not null)
+        {
+            try
+            {
+                await prevCts.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                prevCts.Dispose();
+            }
+        }
+
+        var ct = _searchCts!.Token;
 
         try
         {
@@ -109,14 +126,23 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
             var cookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
             var rustHandled = await Task.Run(() =>
             {
-                var ok = RustKernelBridge.TrySearchVideo(cookie, keyword, 1, 0, out var rustVideos, out var rustNext, out var rustError);
+                var ok = RustKernelBridge.TrySearchVideo(cookie, keyword, 1, 0, out var rustVideos, out var rustNext, out var rustError, ct);
                 return (ok, rustVideos, rustNext, rustError);
-            });
+            }, ct);
+            if (ct.IsCancellationRequested || token != _searchToken)
+            {
+                return;
+            }
+
             if (rustHandled.ok)
             {
                 videos = rustHandled.rustVideos;
                 nextVideoOffset = rustHandled.rustNext;
                 _logger.LogInformation("Kernel 路由：search_video(first) → rust（{Count} 条，next={Next}）", videos.Count, nextVideoOffset);
+            }
+            else if (string.Equals(rustHandled.rustError, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
             }
             else
             {
@@ -142,6 +168,10 @@ public sealed partial class SearchPageViewModel : LayoutPageViewModelBase
             Sections = [.. sections];
             SelectSection(Sections.FirstOrDefault());
             SectionInitialized?.Invoke(this, EventArgs.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户重新搜索或离开页面时主动取消，不点亮错误态.
         }
         catch (Exception ex)
         {

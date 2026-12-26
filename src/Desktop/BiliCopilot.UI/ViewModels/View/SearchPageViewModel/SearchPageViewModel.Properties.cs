@@ -14,6 +14,7 @@ public sealed partial class SearchPageViewModel
 {
     private readonly ISearchService _service;
     private readonly ILogger<SearchPageViewModel> _logger;
+    private CancellationTokenSource? _searchCts;
 
     [ObservableProperty]
     public partial string Keyword { get; set; }

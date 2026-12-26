@@ -208,9 +208,15 @@ internal sealed class MediaPreResolver
             var preCookie = _cookiesResolver?.GetCookieString() ?? string.Empty;
             var rustParts = await Task.Run(() =>
             {
-                var ok = BiliCopilot.UI.Services.Kernel.RustKernelBridge.TryGetVideoParts(preCookie, preAid, out var items, out var err);
+                var ok = BiliCopilot.UI.Services.Kernel.RustKernelBridge.TryGetVideoParts(preCookie, preAid, out var items, out var err, cancellationToken);
                 return (ok, items, err);
-            }).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested || string.Equals(rustParts.err, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return null;
+            }
+
             if (rustParts.ok && rustParts.items.Count > 0)
             {
                 parts = rustParts.items;
