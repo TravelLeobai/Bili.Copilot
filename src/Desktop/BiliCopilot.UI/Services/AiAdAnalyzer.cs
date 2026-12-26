@@ -76,9 +76,14 @@ public static class AiAdAnalyzer
     /// <param name="subtitleText">字幕文本（含时间轴）.</param>
     /// <param name="logger">日志.</param>
     /// <param name="onStage">过程回调，用来把每步写进界面日志.</param>
-    public static async Task<IReadOnlyList<SponsorSegment>> AnalyzeSubtitleAsync(string subtitleText, ILogger? logger = null, Action<string>? onStage = null)
+    /// <param name="cancellationToken">取消令牌（切视频时取消旧请求）.</param>
+    public static async Task<IReadOnlyList<SponsorSegment>> AnalyzeSubtitleAsync(
+        string subtitleText,
+        ILogger? logger = null,
+        Action<string>? onStage = null,
+        CancellationToken cancellationToken = default)
     {
-        if (!IsEnabled || string.IsNullOrWhiteSpace(subtitleText))
+        if (!IsEnabled || string.IsNullOrWhiteSpace(subtitleText) || cancellationToken.IsCancellationRequested)
         {
             return Array.Empty<SponsorSegment>();
         }
@@ -123,8 +128,10 @@ public static class AiAdAnalyzer
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
             request.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
 
-            using var response = await Client.SendAsync(request);
-            var content = await response.Content.ReadAsStringAsync();
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestCts.CancelAfter(TimeSpan.FromSeconds(60));
+            using var response = await Client.SendAsync(request, requestCts.Token).ConfigureAwait(false);
+            var content = await response.Content.ReadAsStringAsync(requestCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 logger?.LogWarning("AI 广告识别失败：{Status} {Body}", (int)response.StatusCode, content.Length > 200 ? content[..200] : content);
@@ -136,6 +143,17 @@ public static class AiAdAnalyzer
             var ads = ParseAds(content, logger);
             onStage?.Invoke($"AI 字幕：{model} 返回 {ads.Count} 段");
             return ads;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger?.LogInformation("AI 广告识别已取消（切换视频）");
+            return Array.Empty<SponsorSegment>();
+        }
+        catch (OperationCanceledException)
+        {
+            logger?.LogWarning("AI 广告识别超时（60s）");
+            onStage?.Invoke("AI 字幕：请求超时（60s）");
+            return Array.Empty<SponsorSegment>();
         }
         catch (Exception ex)
         {
@@ -151,9 +169,15 @@ public static class AiAdAnalyzer
     /// <param name="cookie">B 站 Cookie.</param>
     /// <param name="logger">日志.</param>
     /// <param name="onStage">过程回调，用来把每步写进界面日志.</param>
-    public static async Task<IReadOnlyList<SponsorSegment>> AnalyzeAudioAsync(string audioUrl, string cookie, ILogger? logger = null, Action<string>? onStage = null)
+    /// <param name="cancellationToken">取消令牌（切视频时取消旧请求）.</param>
+    public static async Task<IReadOnlyList<SponsorSegment>> AnalyzeAudioAsync(
+        string audioUrl,
+        string cookie,
+        ILogger? logger = null,
+        Action<string>? onStage = null,
+        CancellationToken cancellationToken = default)
     {
-        if (!IsEnabled || !IsAudioEnabled || string.IsNullOrWhiteSpace(audioUrl))
+        if (!IsEnabled || !IsAudioEnabled || string.IsNullOrWhiteSpace(audioUrl) || cancellationToken.IsCancellationRequested)
         {
             return Array.Empty<SponsorSegment>();
         }
@@ -193,7 +217,12 @@ public static class AiAdAnalyzer
             }
 
             onStage?.Invoke($"音频：转写得到 {transcript.Length} 字，交给 {CurrentSubtitleModel}");
-            return await AnalyzeSubtitleAsync(transcript, logger, onStage);
+            return await AnalyzeSubtitleAsync(transcript, logger, onStage, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger?.LogInformation("音频广告识别已取消（切换视频）");
+            return Array.Empty<SponsorSegment>();
         }
         catch (Exception ex)
         {

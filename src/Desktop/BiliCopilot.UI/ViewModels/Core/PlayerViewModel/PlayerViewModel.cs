@@ -2045,12 +2045,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 AiAdAnalyzer.IsAudioEnabled,
                 AdCloudService.IsEnabled);
 
-            // 四路来源并行查：SponsorBlock（可换镜像）、云端广告库、Bilijump 数据库、AI 识别.
-            // 并行是为了不让最慢的一路（AI）拖住其它来源，谁先回来先并入.
-            // cid 必须一起带上：缓存键与 Bilijump 查询都是按分 P 的，只用 bvid 会在换 P 时命中上一 P 的数据.
+            // 三路快查并行走 SponsorSourceGate；AI 识别独立并发运行（不占快查槽位、不阻塞跳过点生效），
+            // 谁先回来先并入 _sponsorSegments，切视频时由 sponsorToken 立即取消旧 AI 请求.
             var currentCid = ResolveCurrentCid(snapshot);
             var segments = new List<SponsorSegment>();
-            // 旁路四路来源共用一个独立闸门（最多 2 路并发），不再和起播抢线程池/带宽.
             var sponsorTask = RunSponsorSourceAsync(() => SponsorBlockService.GetSegmentsAsync(videoId, currentCid, logger), sponsorToken);
             var cloudTask = AdCloudService.IsEnabled
                 ? RunSponsorSourceAsync(() => AdCloudService.GetSegmentsAsync(videoId, logger), sponsorToken)
@@ -2059,10 +2057,10 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 ? RunSponsorSourceAsync(() => QueryBiliJumpAsync(videoId, currentCid), sponsorToken)
                 : Task.FromResult<IReadOnlyList<SponsorSegment>>([]);
             var aiTask = AiAdAnalyzer.IsEnabled
-                ? RunSponsorSourceAsync(() => AnalyzeAdsWithAiAsync(videoId, snapshot), sponsorToken)
+                ? AnalyzeAdsWithAiAsync(videoId, snapshot, sponsorToken)
                 : Task.FromResult<IReadOnlyList<SponsorSegment>>([]);
 
-            await Task.WhenAll(sponsorTask, cloudTask, bilijumpTask, aiTask);
+            await Task.WhenAll(sponsorTask, cloudTask, bilijumpTask);
             if (loadGeneration != _mediaGeneration)
             {
                 return;
@@ -2107,12 +2105,33 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 PushAdSkipLog("来源 Bilijump：未启用，跳过", TimeSpan.FromSeconds(10));
             }
 
+            // 自检开关按视频刷新一次，播放位置回调里只读字段（见 CheckSponsorBlock 的说明）.
+            RefreshAdSkipTestFlags();
+            var testRanges = ReadSegmentRangeTest();
+
+            // 快查来源先落表生效，不等慢速 AI 返回.
+            var mediaDuration = Player?.Duration ?? 0;
+            _sponsorSegments = testRanges.Count > 0
+                ? SegmentPlanner.Plan(testRanges, mediaDuration)
+                : SegmentPlanner.Plan(segments, mediaDuration, enabledCategories: SponsorBlockService.GetPlanCategoryAllowList());
+            logger.LogInformation("快查跳过片段已生效：{Count} 段", _sponsorSegments.Count);
+
             if (AiAdAnalyzer.IsEnabled)
             {
                 var aiSegments = await aiTask;
+                if (loadGeneration != _mediaGeneration)
+                {
+                    return;
+                }
+
                 segments.AddRange(aiSegments);
                 logger.LogInformation("片段来源 AI 识别：{Count} 段（音频分析 {Audio}）", aiSegments.Count, AiAdAnalyzer.IsAudioEnabled ? "开" : "关");
                 PushAdSkipLog($"来源 AI 识别：{aiSegments.Count} 段（模型 {AiAdAnalyzer.CurrentSubtitleModel}）", TimeSpan.FromSeconds(10));
+                if (aiSegments.Count > 0 && testRanges.Count == 0)
+                {
+                    mediaDuration = Player?.Duration ?? 0;
+                    _sponsorSegments = SegmentPlanner.Plan(segments, mediaDuration, enabledCategories: SponsorBlockService.GetPlanCategoryAllowList());
+                }
             }
             else
             {
@@ -2120,17 +2139,6 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 PushAdSkipLog("来源 AI 识别：未启用，跳过", TimeSpan.FromSeconds(10));
             }
 
-            // 自检开关按视频刷新一次，播放位置回调里只读字段（见 CheckSponsorBlock 的说明）.
-            RefreshAdSkipTestFlags();
-            var testRanges = ReadSegmentRangeTest();
-
-            // 合并 + 校验统一走 SegmentPlanner（纯函数，见 tests 里的 6 个边界）：
-            // 重叠/相邻合并、倒挂与负数丢弃、超出时长的丢弃、用户禁用的类别过滤.
-            // 时长拿不到（Player.Duration <= 0）时不做时长校验，避免把有效片段全丢掉.
-            var mediaDuration = Player?.Duration ?? 0;
-            _sponsorSegments = testRanges.Count > 0
-                ? SegmentPlanner.Plan(testRanges, mediaDuration)
-                : SegmentPlanner.Plan(segments, mediaDuration, enabledCategories: SponsorBlockService.GetPlanCategoryAllowList());
             logger.LogInformation("跳过片段检查完成：{Count} 段", _sponsorSegments.Count);
             PushAdSkipLog($"检查完成：共 {_sponsorSegments.Count} 段", TimeSpan.FromSeconds(8));
             if (_sponsorSegments.Count > 0)
@@ -2223,12 +2231,17 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             _ => "未知来源",
         };
 
-    private async Task<IReadOnlyList<SponsorSegment>> AnalyzeAdsWithAiAsync(string videoId, MediaSnapshot snapshot)
+    private async Task<IReadOnlyList<SponsorSegment>> AnalyzeAdsWithAiAsync(string videoId, MediaSnapshot snapshot, CancellationToken cancellationToken)
     {
         var stageLife = TimeSpan.FromSeconds(12);
 
         // 自检：LocalState 下放 adskip-ai-test.txt，内容当作字幕直接喂给 AI，用来验证识别流程.
-        var subtitleText = ReadAiTestSubtitle() ?? await GetSubtitleTextAsync(snapshot);
+        var subtitleText = ReadAiTestSubtitle() ?? await GetSubtitleTextAsync(snapshot, cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Array.Empty<SponsorSegment>();
+        }
+
         if (!string.IsNullOrWhiteSpace(subtitleText))
         {
             // 对齐 bilijump-ai：带上视频标题，帮助模型区分测评视频与植入广告.
@@ -2245,7 +2258,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             var result = await AiAdAnalyzer.AnalyzeSubtitleAsync(
                 subtitleText,
                 logger,
-                text => PushAdSkipLog(text, stageLife));
+                text => PushAdSkipLog(text, stageLife),
+                cancellationToken);
             logger.LogInformation("AI 字幕识别结果：{Count} 段", result.Count);
             if (result.Count > 0)
             {
@@ -2258,7 +2272,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             PushAdSkipLog("字幕素材：没有字幕，改走音频识别", stageLife);
         }
 
-        if (!AiAdAnalyzer.IsAudioEnabled || _sourceResolver is null)
+        if (cancellationToken.IsCancellationRequested || !AiAdAnalyzer.IsAudioEnabled || _sourceResolver is null)
         {
             logger.LogInformation("音频识别未启用或没有播放源，跳过");
             PushAdSkipLog("音频识别：未启用或没有播放源，跳过", TimeSpan.FromSeconds(10));
@@ -2289,7 +2303,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 audioUrl,
                 cookie,
                 logger,
-                text => PushAdSkipLog(text, TimeSpan.FromSeconds(12)));
+                text => PushAdSkipLog(text, TimeSpan.FromSeconds(12)),
+                cancellationToken);
         }
         catch (Exception ex)
         {
@@ -2299,7 +2314,14 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
     }
 
-    private async Task<string?> GetSubtitleTextAsync(MediaSnapshot snapshot)
+    private static bool IsChineseLanguageName(string? name)
+        => !string.IsNullOrWhiteSpace(name)
+            && (name.Contains("中文", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("zh", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("国语", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("普通话", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<string?> GetSubtitleTextAsync(MediaSnapshot snapshot, CancellationToken cancellationToken)
     {
         try
         {
@@ -2311,19 +2333,23 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             var aid = videoVM._view.Information.Identifier.Id;
             var cid = videoVM._part.Identifier.Id;
             var service = this.Get<Richasy.BiliKernel.Bili.Media.ISubtitleService>();
-            var metas = await service.GetSubtitleMetasAsync(aid, cid);
+            var metas = await service.GetSubtitleMetasAsync(aid, cid, cancellationToken);
             if (metas is null || metas.Count == 0)
             {
-                logger.LogInformation("BiliKernel 没有字幕元数据，改走 player/v2 接口");
-                return await GetSubtitleTextFromApiAsync(aid, cid);
+                logger.LogInformation("BiliKernel 没有字幕元数据，改走 player/wbi/v2 接口");
+                return await GetSubtitleTextFromApiAsync(aid, cid, cancellationToken);
             }
 
-            var meta = metas.FirstOrDefault(p => !p.IsAI) ?? metas[0];
+            // 优先中文（先人工后 AI），避免同时有中文 AI 字幕和外语人工字幕时误选外语.
+            var meta = metas.FirstOrDefault(p => !p.IsAI && IsChineseLanguageName(p.LanguageName))
+                ?? metas.FirstOrDefault(p => p.IsAI && IsChineseLanguageName(p.LanguageName))
+                ?? metas.FirstOrDefault(p => !p.IsAI)
+                ?? metas[0];
             var url = meta.Url?.ToString();
             if (string.IsNullOrEmpty(url))
             {
-                logger.LogInformation("字幕元数据没有地址，改走 player/v2 接口");
-                return await GetSubtitleTextFromApiAsync(aid, cid);
+                logger.LogInformation("字幕元数据没有地址，改走 player/wbi/v2 接口");
+                return await GetSubtitleTextFromApiAsync(aid, cid, cancellationToken);
             }
 
             if (url.StartsWith("//", StringComparison.Ordinal))
@@ -2334,12 +2360,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
             client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
-            var content = await client.GetStringAsync(url);
+            var content = await client.GetStringAsync(url, cancellationToken);
             using var document = System.Text.Json.JsonDocument.Parse(content);
             if (!document.RootElement.TryGetProperty("body", out var body) || body.ValueKind != System.Text.Json.JsonValueKind.Array)
             {
-                logger.LogWarning("字幕文件缺少 body 数组，改走 player/v2 接口：{Url}", url);
-                return await GetSubtitleTextFromApiAsync(aid, cid);
+                logger.LogWarning("字幕文件缺少 body 数组，改走 player/wbi/v2 接口：{Url}", url);
+                return await GetSubtitleTextFromApiAsync(aid, cid, cancellationToken);
             }
 
             var builder = new System.Text.StringBuilder();
@@ -2357,14 +2383,18 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 builder.AppendLine(text);
             }
 
-            return builder.Length > 0 ? builder.ToString() : await GetSubtitleTextFromApiAsync(aid, cid);
+            return builder.Length > 0 ? builder.ToString() : await GetSubtitleTextFromApiAsync(aid, cid, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "主通道获取字幕文本失败，尝试 player/v2 接口");
+            logger.LogWarning(ex, "主通道获取字幕文本失败，尝试备用字幕接口");
             if (Connector is VideoConnectorViewModel fallbackVm)
             {
-                return await GetSubtitleTextFromApiAsync(fallbackVm._view.Information.Identifier.Id, fallbackVm._part.Identifier.Id);
+                return await GetSubtitleTextFromApiAsync(fallbackVm._view.Information.Identifier.Id, fallbackVm._part.Identifier.Id, cancellationToken);
             }
 
             return null;
@@ -2372,10 +2402,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     }
 
     /// <summary>
-    /// 备用字幕通道：直接打 B 站 player/wbi/v2 接口拿字幕地址（对齐 bilijump-ai 的做法）.
-    /// BiliKernel 的 ISubtitleService 拿不到时用这条路.
+    /// 备用字幕通道：先尝试 player/wbi/v2（对齐 bilijump-ai），失败或为空再回退 player/v2.
     /// </summary>
-    private async Task<string?> GetSubtitleTextFromApiAsync(string aid, string cid)
+    private async Task<string?> GetSubtitleTextFromApiAsync(string aid, string cid, CancellationToken cancellationToken)
     {
         try
         {
@@ -2388,46 +2417,83 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 client.DefaultRequestHeaders.TryAddWithoutValidation("Cookie", cookie);
             }
 
-            var metaJson = await client.GetStringAsync($"https://api.bilibili.com/x/player/wbi/v2?aid={aid}&cid={cid}");
-            using var metaDocument = System.Text.Json.JsonDocument.Parse(metaJson);
-            if (!metaDocument.RootElement.TryGetProperty("data", out var data) ||
-                !data.TryGetProperty("subtitle", out var subtitle) ||
-                !subtitle.TryGetProperty("subtitles", out var subtitles) ||
-                subtitles.ValueKind != System.Text.Json.JsonValueKind.Array)
+            var endpoints = new[]
             {
-                return null;
-            }
+                $"https://api.bilibili.com/x/player/wbi/v2?aid={aid}&cid={cid}",
+                $"https://api.bilibili.com/x/player/v2?aid={aid}&cid={cid}",
+            };
 
-            var candidates = new List<(string Url, double Weight)>();
-            foreach (var item in subtitles.EnumerateArray())
+            foreach (var endpoint in endpoints)
             {
-                var url = item.TryGetProperty("subtitle_url", out var urlNode) ? urlNode.GetString() : null;
-                if (string.IsNullOrWhiteSpace(url))
+                try
                 {
-                    continue;
-                }
+                    var metaJson = await client.GetStringAsync(endpoint, cancellationToken);
+                    using var metaDocument = System.Text.Json.JsonDocument.Parse(metaJson);
+                    if (!metaDocument.RootElement.TryGetProperty("data", out var data) ||
+                        !data.TryGetProperty("subtitle", out var subtitle) ||
+                        !subtitle.TryGetProperty("subtitles", out var subtitles) ||
+                        subtitles.ValueKind != System.Text.Json.JsonValueKind.Array)
+                    {
+                        continue;
+                    }
 
-                if (url.StartsWith("//", StringComparison.Ordinal))
+                    var candidates = new List<(string Url, bool IsChinese, bool IsAi, double Weight)>();
+                    foreach (var item in subtitles.EnumerateArray())
+                    {
+                        var url = item.TryGetProperty("subtitle_url", out var urlNode) ? urlNode.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(url))
+                        {
+                            continue;
+                        }
+
+                        if (url.StartsWith("//", StringComparison.Ordinal))
+                        {
+                            url = "https:" + url;
+                        }
+
+                        var lanDoc = item.TryGetProperty("lan_doc", out var lanDocNode) ? lanDocNode.GetString() : null;
+                        var lan = item.TryGetProperty("lan", out var lanNode) ? lanNode.GetString() : null;
+                        var isChinese = IsChineseLanguageName(lanDoc) || IsChineseLanguageName(lan);
+                        var isAi = url.Contains("ai_subtitle", StringComparison.OrdinalIgnoreCase);
+                        var weight = item.TryGetProperty("weight", out var weightNode) && weightNode.TryGetDouble(out var w) ? w : 0;
+                        candidates.Add((Url: url, IsChinese: isChinese, IsAi: isAi, Weight: weight));
+                    }
+
+                    if (candidates.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var ordered = candidates
+                        .OrderByDescending(p => p.IsChinese)
+                        .ThenBy(p => p.IsAi)
+                        .ThenByDescending(p => p.Weight)
+                        .Select(p => (p.Url, p.Weight))
+                        .ToList();
+
+                    var content = await FetchSubtitleBodyAsync(client, ordered);
+                    if (content is not null)
+                    {
+                        return content;
+                    }
+
+                    logger.LogInformation("字幕接口 {Endpoint} 有 {Count} 条字幕地址，但都没取到内容", endpoint, candidates.Count);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    url = "https:" + url;
+                    return null;
                 }
-
-                var weight = item.TryGetProperty("weight", out var weightNode) && weightNode.TryGetDouble(out var w) ? w : 0;
-                candidates.Add((Url: url, Weight: weight));
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "备用字幕接口请求失败：{Endpoint}", endpoint);
+                }
             }
 
-            var content = await FetchSubtitleBodyAsync(client, candidates);
-            if (content is null)
-            {
-                logger.LogInformation("字幕接口有 {Count} 条字幕地址，但都没取到内容", candidates.Count);
-                return null;
-            }
-
-            return content;
+            return null;
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "备用字幕接口失败");
+            logger.LogWarning(ex, "备用字幕接口失败");
             return null;
         }
     }
