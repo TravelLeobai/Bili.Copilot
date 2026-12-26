@@ -252,6 +252,26 @@ public partial class App : Application
     /// </remarks>
     private void TryOpenBvFromEnvironment()
     {
+        var liveRoom = Environment.GetEnvironmentVariable("BILICOPILOT_OPEN_LIVE");
+        if (!string.IsNullOrWhiteSpace(liveRoom))
+        {
+            Serilog.Log.Information("CLI 激活：BILICOPILOT_OPEN_LIVE={Room}，直接进直播间", liveRoom);
+            var liveIdentifier = new MediaIdentifier(liveRoom.Trim(), "直播间", default);
+            _dispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    this.Get<AppViewModel>().OpenPlayerCommand.Execute(
+                        new MediaSnapshot(new LiveInformation(liveIdentifier, default!)));
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "CLI 激活直播间失败");
+                }
+            });
+            return;
+        }
+
         var bv = Environment.GetEnvironmentVariable("BILICOPILOT_OPEN_BV");
         if (string.IsNullOrWhiteSpace(bv))
         {

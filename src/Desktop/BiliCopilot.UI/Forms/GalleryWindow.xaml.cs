@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Pages;
@@ -45,9 +45,22 @@ public sealed partial class GalleryWindow : WindowBase, ITipWindow
         var popup = new TipPopup() { Text = text };
         TipContainer.Visibility = Visibility.Visible;
         TipContainer.Children.Add(popup);
-        await popup.ShowAsync(type);
-        TipContainer.Children.Remove(popup);
-        TipContainer.Visibility = Visibility.Collapsed;
+        try
+        {
+            await popup.ShowAsync(type);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "画廊窗口提示显示失败：{Text}", text);
+        }
+        finally
+        {
+            TipContainer.Children.Remove(popup);
+            if (TipContainer.Children.Count == 0)
+            {
+                TipContainer.Visibility = Visibility.Collapsed;
+            }
+        }
     }
 
     private static PointInt32 GetSavedWindowPosition()

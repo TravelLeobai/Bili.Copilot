@@ -76,9 +76,24 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         var popup = new TipPopup() { Text = text };
         TipContainer.Visibility = Visibility.Visible;
         TipContainer.Children.Add(popup);
-        await popup.ShowAsync(type);
-        TipContainer.Children.Remove(popup);
-        TipContainer.Visibility = Visibility.Collapsed;
+        try
+        {
+            await popup.ShowAsync(type);
+        }
+        catch (Exception ex)
+        {
+            // 打开直播/视频时主窗口会被隐藏，TipPopup.ShowAsync 可能抛 RO_E_CLOSED(0x802b000a)；
+            // 这是 async 命令回调，漏出去会直接把进程崩掉.
+            Serilog.Log.Warning(ex, "主窗口提示显示失败：{Text}", text);
+        }
+        finally
+        {
+            TipContainer.Children.Remove(popup);
+            if (TipContainer.Children.Count == 0)
+            {
+                TipContainer.Visibility = Visibility.Collapsed;
+            }
+        }
     }
 
     /// <summary>

@@ -201,16 +201,9 @@ public sealed partial class LiveSectionCardViewModel : ViewModelBase
     {
         var player = this.Get<AppViewModel>();
 
-        // 打开播放器要等一下（解析地址、建 mpv），先把「加载中」提示挂出来，
-        // 用的是和别处一致的 TipPopup 效果.
-        try
-        {
-            player.ShowTipCommand.Execute((ResourceToolkit.GetLocalizedString(StringNames.LoadingAndWait), InfoType.Loading));
-        }
-        catch
-        {
-        }
-
+        // 不在主窗口挂加载提示：打开播放器会立刻隐藏主窗口，TipPopup.ShowAsync 在隐藏时
+        // 抛 RO_E_CLOSED(0x802b000a) 会把进程带走（20:55~21:19 多次直播点击闪退）.
+        // 播放器窗口自带 IsConnecting 加载态，不需要主窗口这份提示.
         if (IsLive)
         {
             var identifier = new MediaIdentifier(RoomId.ToString(), Title, default);
