@@ -30,6 +30,10 @@ public sealed class SettingsShell : Component
     private int _crumbCount;
     private Action<int>? _crumbClicked;
     private bool _summariesReady;
+    private Button? _searchIconButton;
+    private AnimatedIcon? _searchAnimatedIcon;
+    private readonly Dictionary<string, Grid> _stickyCategoryViews = new();
+    private static readonly Microsoft.UI.Xaml.Controls.AnimatedVisuals.AnimatedFindVisualSource FindVisualSource = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsShell"/> class.
@@ -216,11 +220,49 @@ public sealed class SettingsShell : Component
         var nav = ScrollView(VStack(8, navCells).Padding(0, 0, 0, 8))
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
 
-        var searchBox = TextBox(query, q => setQuery(q ?? string.Empty), placeholderText: "搜索设置")
-            .Padding(12, 3, 12, 3)
+        var searchInput = TextBox(query, q => setQuery(q ?? string.Empty), placeholderText: "搜索设置")
+            .Padding(12, 3, 32, 3)
             .MinHeight(32)
-            .Margin(0, 4, 0, 10)
             .AutomationName("搜索设置");
+        var searchIconElement = new XamlHostElement(
+            () =>
+            {
+                if (_searchIconButton is null)
+                {
+                    _searchAnimatedIcon = new AnimatedIcon
+                    {
+                        Width = 14,
+                        Height = 14,
+                        Source = FindVisualSource,
+                        FallbackIconSource = new SymbolIconSource { Symbol = Symbol.Find },
+                    };
+                    _searchIconButton = new Button
+                    {
+                        Width = 28,
+                        Height = 28,
+                        MinWidth = 0,
+                        MinHeight = 0,
+                        Padding = new Thickness(0),
+                        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                        BorderThickness = new Thickness(0),
+                        Content = _searchAnimatedIcon,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 2, 0),
+                    };
+                    BiliCopilot.UI.Extensions.AnimatedIconHelper.Attach(_searchIconButton, _searchAnimatedIcon);
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_searchIconButton, "搜索设置");
+                }
+
+                return _searchIconButton;
+            },
+            _ => { }).WithKey("settings-search-animated-icon");
+        var searchBox = Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Auto],
+            searchInput.Grid(row: 0),
+            searchIconElement.Grid(row: 0))
+            .Margin(0, 4, 0, 10);
         var sidebar = Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star()],
@@ -376,7 +418,7 @@ public sealed class SettingsShell : Component
     private static Element BuildNavItem(string title, FluentIcons.Common.Symbol icon, bool selected, Action onClick)
     {
         var iconElement = new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { });
-        var item = Button(HStack(10, iconElement, TextBlock(title).FontSize(14)), onClick)
+        var item = Button(HStack(10, iconElement, TextBlock(title).FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14)), onClick)
             .AutomationName(title)
             .SubtleButton()
             .HAlign(HorizontalAlignment.Stretch)
@@ -402,8 +444,8 @@ public sealed class SettingsShell : Component
                     12,
                     new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { }),
                     VStack(2,
-                        TextBlock(title).FontSize(14).SemiBold(),
-                        TextBlock(description).FontSize(12).Opacity(0.7))),
+                        TextBlock(title).FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14).SemiBold(),
+                        TextBlock(description).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.7))),
                 onClick)
             .AutomationName(title)
             .SubtleButton()
@@ -422,15 +464,8 @@ public sealed class SettingsShell : Component
     {
         if (category.Groups is { Length: > 0 } groups)
         {
-            var sections = new Element[groups.Length];
-            for (var i = 0; i < groups.Length; i++)
-            {
-                sections[i] = BuildGroupSection(groups[i]).WithKey("group-" + groups[i].Key);
-            }
-
-            return ScrollView(VStack(12, sections))
-                .Padding(16, 0, 16, 16)
-                .VerticalScrollMode(ScrollingScrollMode.Enabled);
+            return new XamlHostElement(() => GetOrCreateStickyCategoryView(category, groups), _ => { })
+                .WithKey("category-sticky-" + category.Key);
         }
 
         return ScrollView(VStack(8, BuildCategoryItems(category)))
@@ -438,22 +473,185 @@ public sealed class SettingsShell : Component
             .VerticalScrollMode(ScrollingScrollMode.Enabled);
     }
 
-    private static Element BuildGroupSection(SettingGroup group)
+    private Grid GetOrCreateStickyCategoryView(SettingCategory category, SettingGroup[] groups)
     {
-        var cards = new Element[group.Leaves.Length];
-        for (var i = 0; i < cards.Length; i++)
+        if (_stickyCategoryViews.TryGetValue(category.Key, out var cached))
         {
-            var leaf = group.Leaves[i];
-            cards[i] = leaf.Builder().WithKey(leaf.Key);
+            return cached;
         }
 
-        return VStack(
-            6,
-            VStack(
-                0,
-                TextBlock(group.Title).FontSize(13).SemiBold(),
-                TextBlock(group.Description).FontSize(11).Opacity(0.65).TextWrapping(TextWrapping.Wrap)),
-            VStack(8, cards));
+        var root = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+
+        var contentStack = new StackPanel
+        {
+            Spacing = 14,
+            Padding = new Thickness(16, 0, 16, 16),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+
+        var groupHeaders = new List<(SettingGroup Group, FrameworkElement Section)>(groups.Length);
+        foreach (var group in groups)
+        {
+            var section = new StackPanel
+            {
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+
+            var headerText = new StackPanel { Spacing = 1 };
+            headerText.Children.Add(new TextBlock
+            {
+                Text = group.Title,
+                FontFamily = new FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString),
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            });
+            headerText.Children.Add(new TextBlock
+            {
+                Text = group.Description,
+                FontFamily = new FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()),
+                FontSize = 11,
+                Opacity = 0.65,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            section.Children.Add(headerText);
+
+            var groupHost = new ReactorHostControl
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            groupHost.Mount(new SettingsGroupHostComponent(group, _viewModel));
+            section.Children.Add(groupHost);
+
+            groupHeaders.Add((group, section));
+            contentStack.Children.Add(section);
+        }
+
+        var scrollViewer = new ScrollViewer
+        {
+            Content = contentStack,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollMode = ScrollMode.Disabled,
+        };
+
+        var stickyTitle = new TextBlock
+        {
+            Text = groups[0].Title,
+            FontFamily = new FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString),
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        };
+        var stickyDesc = new TextBlock
+        {
+            Text = groups[0].Description,
+            FontFamily = new FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()),
+            FontSize = 11,
+            Opacity = 0.65,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var stickyStack = new StackPanel { Spacing = 1 };
+        stickyStack.Children.Add(stickyTitle);
+        stickyStack.Children.Add(stickyDesc);
+
+        var stickyHeader = new Border
+        {
+            Child = stickyStack,
+            Padding = new Thickness(16, 8, 16, 8),
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = ResolveBrush("LayerOnMicaBaseAltFillColorDefaultBrush"),
+            BorderBrush = ResolveBrush("DividerStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+        };
+
+        void UpdateStickyHeader()
+        {
+            var offset = scrollViewer.VerticalOffset;
+            if (offset <= 4 || groupHeaders.Count == 0)
+            {
+                stickyHeader.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            SettingGroup activeGroup = groupHeaders[0].Group;
+            foreach (var (group, section) in groupHeaders)
+            {
+                try
+                {
+                    var top = section.TransformToVisual(contentStack).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+                    if (top <= offset + 4)
+                    {
+                        activeGroup = group;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+                catch
+                {
+                    break;
+                }
+            }
+
+            stickyTitle.Text = activeGroup.Title;
+            stickyDesc.Text = activeGroup.Description;
+            stickyHeader.Visibility = Visibility.Visible;
+        }
+
+        scrollViewer.ViewChanged += (_, _) => UpdateStickyHeader();
+        scrollViewer.Loaded += (_, _) => UpdateStickyHeader();
+
+        root.Children.Add(scrollViewer);
+        root.Children.Add(stickyHeader);
+
+        _stickyCategoryViews[category.Key] = root;
+        return root;
+    }
+
+    private sealed class SettingsGroupHostComponent : Component
+    {
+        private readonly SettingGroup _group;
+        private readonly SettingsPageViewModel _viewModel;
+
+        public SettingsGroupHostComponent(SettingGroup group, SettingsPageViewModel viewModel)
+        {
+            _group = group;
+            _viewModel = viewModel;
+        }
+
+        public override Element Render()
+        {
+            var (tick, setTick) = UseState(0);
+            _ = UseColorScheme();
+            UseEffect(
+                () =>
+                {
+                    var revision = tick;
+                    void OnVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+                        => setTick(System.Threading.Interlocked.Increment(ref revision));
+                    _viewModel.PropertyChanged += OnVmChanged;
+                    return () => _viewModel.PropertyChanged -= OnVmChanged;
+                },
+                Array.Empty<object>());
+
+            var cards = new Element[_group.Leaves.Length];
+            for (var i = 0; i < cards.Length; i++)
+            {
+                var leaf = _group.Leaves[i];
+                cards[i] = leaf.Builder().WithKey(leaf.Key);
+            }
+
+            return VStack(8, cards);
+        }
     }
 
     private static Element[] BuildCategoryItems(SettingCategory category)
