@@ -79,41 +79,17 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
 
         var summaryText = $"今日 {AiBalanceService.FormatMoney(currency, todayTotal)} · 近 {displayDays} 天 {AiBalanceService.FormatMoney(currency, periodTotal)}";
 
-        return Grid(
-                columns: [GridSize.Auto, GridSize.Star()],
-                rows: [GridSize.Auto, GridSize.Auto],
-                new XamlHostElement(
-                        () => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.DataHistogram },
-                        _ => { })
-                    .Grid(row: 0, column: 0)
-                    .VAlign(VerticalAlignment.Center)
-                    .Margin(0, 0, 16, 0),
-                Grid(
-                        columns: [GridSize.Star(), GridSize.Auto],
-                        rows: [GridSize.Auto],
-                        TextBlock("每日 AI 使用跟踪")
-                            .FontSize(14)
-                            .SemiBold()
-                            .FontFamily(bodyFamily)
-                            .Grid(row: 0, column: 0),
-                        TextBlock(summaryText)
-                            .FontSize(12)
-                            .Opacity(0.72)
-                            .FontFamily(smallFamily)
-                            .VAlign(VerticalAlignment.Center)
-                            .Grid(row: 0, column: 1))
-                    .Grid(row: 0, column: 1)
-                    .VAlign(VerticalAlignment.Center),
-                new XamlHostElement(
-                        () => CreateGrid(),
-                        element => ApplyData((GitHubActivityGrid)element, days, isDark))
-                    .WithKey("ai-usage-activity-grid")
-                    .Grid(row: 1, column: 1)
-                    .Margin(0, 10, 0, 0))
-            .Padding(16, 12, 16, 12)
-            .CornerRadius(6)
-            .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
-            .AutomationName("每日 AI 使用跟踪");
+        return VStack(
+            6,
+            TextBlock(summaryText)
+                .FontSize(12)
+                .Opacity(0.72)
+                .FontFamily(smallFamily)
+                .HAlign(HorizontalAlignment.Right),
+            new XamlHostElement(
+                    () => CreateGrid(),
+                    element => ApplyData((GitHubActivityGrid)element, days, isDark))
+                .WithKey("ai-usage-activity-grid"));
     }
 
     private GitHubActivityGrid CreateGrid()

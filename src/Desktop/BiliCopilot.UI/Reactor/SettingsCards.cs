@@ -1159,7 +1159,6 @@ internal static class SettingsCards
 
         return CardStack(
             Component<AiBalanceCard>(),
-            Component<AiUsageActivityCard>(),
             Card(FluentIcons.Common.Symbol.Globe, "AI 接口地址", "OpenAI 兼容接口地址（如 DeepSeek / OpenRouter / SiliconFlow / Moonshot / AiHubMix）", TextBox(vm.AiAdEndpoint, t => vm.AiAdEndpoint = t ?? string.Empty).MinWidth(320).AutomationName("AI 接口地址")),
             Card(FluentIcons.Common.Symbol.Key, "AI 密钥", "AI 接口密钥（供全部 AI 功能共用）", PasswordBox(vm.AiAdKey, t => vm.AiAdKey = t ?? string.Empty).MinWidth(280).AutomationName("AI 密钥")),
             Card(FluentIcons.Common.Symbol.Sparkle, "AI 模型",

@@ -79,13 +79,27 @@ internal sealed class AiBalanceCard : ReactiveComponentBase
                         BuildRefreshButton().Grid(row: 0, column: 1))
                     .Grid(row: 0, column: 1)
                     .VAlign(VerticalAlignment.Center),
-                BuildBody(smallFamily, displayFamily, bodyFamily)
+                Grid(
+                        columns: [GridSize.Star(1), GridSize.Px(1), GridSize.Star(1)],
+                        rows: [GridSize.Auto],
+                        BuildBody(smallFamily, displayFamily, bodyFamily)
+                            .Grid(row: 0, column: 0)
+                            .Margin(0, 0, 16, 0)
+                            .VAlign(VerticalAlignment.Center),
+                        Rectangle()
+                            .Fill(ResolveBrush("DividerStrokeColorDefaultBrush"))
+                            .Grid(row: 0, column: 1)
+                            .Margin(0, 2, 0, 2),
+                        Component<AiUsageActivityCard>()
+                            .Grid(row: 0, column: 2)
+                            .Margin(16, 0, 0, 0)
+                            .VAlign(VerticalAlignment.Center))
                     .Grid(row: 1, column: 1)
                     .Margin(0, 8, 0, 0))
             .Padding(16, 12, 16, 12)
             .CornerRadius(6)
             .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
-            .AutomationName("AI 提供商余额");
+            .AutomationName("AI 提供商余额与每日使用跟踪");
     }
 
     private static Element BuildBody(string smallFamily, string displayFamily, string bodyFamily)
