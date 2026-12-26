@@ -176,12 +176,12 @@ internal sealed class DanmakuListLoader
                     continue;
                 }
 
-                if (!TryParseAttribute(attribute.AsSpan(), out var uid, out var seconds))
+                if (!TryParseAttribute(attribute.AsSpan(), out var uid, out var dmid, out var seconds))
                 {
                     continue;
                 }
 
-                result.Add(new DanmakuListEntry(uid, content, seconds));
+                result.Add(new DanmakuListEntry(uid, content, seconds, dmid));
             }
         }
         catch (Exception)
@@ -197,12 +197,13 @@ internal sealed class DanmakuListLoader
         => c is ' ' or '\t' or '\r' or '\n';
 
     /// <summary>
-    /// 解析弹幕 XML 的 <c>p</c> 属性（逗号分隔）：只取第 0 段时间与第 6 段 uid，
-    /// 不再 <c>Split(',')</c> 物化整个 string[] 和 7 个子串.
+    /// 解析弹幕 XML 的 <c>p</c> 属性（逗号分隔）：取第 0 段时间、第 6 段 uid（midHash）以及可选的第 7 段 dmid，
+    /// 不再 <c>Split(',')</c> 物化整个 string[] 和 8 个子串.
     /// </summary>
-    private static bool TryParseAttribute(ReadOnlySpan<char> span, out string uid, out double seconds)
+    private static bool TryParseAttribute(ReadOnlySpan<char> span, out string uid, out string dmid, out double seconds)
     {
         uid = string.Empty;
+        dmid = string.Empty;
         seconds = 0;
         var comma = span.IndexOf(',');
         if (comma < 0)
@@ -230,7 +231,16 @@ internal sealed class DanmakuListLoader
 
         var rest = span[pos..];
         var end = rest.IndexOf(',');
-        uid = (end < 0 ? rest : rest[..end]).ToString();
+        if (end < 0)
+        {
+            uid = rest.ToString();
+            return true;
+        }
+
+        uid = rest[..end].ToString();
+        var afterUid = rest[(end + 1)..];
+        var dmidEnd = afterUid.IndexOf(',');
+        dmid = (dmidEnd < 0 ? afterUid : afterUid[..dmidEnd]).ToString();
         return true;
     }
 
@@ -257,4 +267,4 @@ internal sealed class DanmakuListLoader
 /// <summary>
 /// 一条弹幕的原始信息.
 /// </summary>
-internal readonly record struct DanmakuListEntry(string Uid, string Content, double PositionSeconds);
+internal readonly record struct DanmakuListEntry(string Uid, string Content, double PositionSeconds, string DmId = "");

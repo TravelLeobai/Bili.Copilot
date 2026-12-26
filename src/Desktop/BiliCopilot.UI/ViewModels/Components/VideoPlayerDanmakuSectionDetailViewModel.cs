@@ -4,12 +4,15 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
 using BiliCopilot.UI.Services;
+using BiliCopilot.UI.Services.Danmaku;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using Richasy.BiliKernel.Bili.Authorization;
 using Richasy.BiliKernel.Bili.User;
+using Richasy.WinUIKernel.Share.Base;
 using Richasy.WinUIKernel.Share.ViewModels;
 
 namespace BiliCopilot.UI.ViewModels.Components;
@@ -91,7 +94,51 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
     }
 
     /// <summary>
-    /// 屏蔽弹幕.
+    /// 弹幕点赞 / 屏蔽状态变化，触发列表刷新.
+    /// </summary>
+    public event EventHandler? ItemStateChanged;
+
+    /// <summary>
+    /// 点赞或取消点赞弹幕（调用 B 站 x/v2/dm/thumbup/add）.
+    /// </summary>
+    [RelayCommand]
+    private async Task ToggleLikeAsync(DanmakuListItemViewModel item)
+    {
+        if (item is null || item.IsLiking)
+        {
+            return;
+        }
+
+        var prevLiked = item.IsLiked;
+        var prevCount = item.LikeCount;
+        var targetLiked = !prevLiked;
+
+        item.IsLiking = true;
+        item.IsLiked = targetLiked;
+        item.LikeCount = Math.Max(0, prevCount + (targetLiked ? 1 : -1));
+        ItemStateChanged?.Invoke(this, EventArgs.Empty);
+
+        try
+        {
+            var cookie = GetCookieString();
+            var logger = this.Get<ILogger<VideoPlayerDanmakuSectionDetailViewModel>>();
+            var (ok, message) = await DanmakuActionService.LikeDanmakuAsync(_cid, item.DmId, targetLiked, cookie, logger);
+            if (!ok)
+            {
+                item.IsLiked = prevLiked;
+                item.LikeCount = prevCount;
+                TryShowTip(message, InfoType.Warning);
+            }
+        }
+        finally
+        {
+            item.IsLiking = false;
+            ItemStateChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>
+    /// 屏蔽弹幕：立即从列表移除、持久化写入本地屏蔽规则，并在已登录时同步到 B 站账号屏蔽列表.
     /// </summary>
     [RelayCommand]
     private void Block(DanmakuListItemViewModel item)
@@ -111,6 +158,47 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
         }
 
         IsEmpty = Items.Count == 0;
+        DanmakuAccountFilterService.AddLocalRule(0, item.Content);
+
+        var cookie = GetCookieString();
+        if (!string.IsNullOrWhiteSpace(cookie))
+        {
+            _ = SyncBlockRuleToCloudAsync(item.Content, cookie);
+        }
+        else
+        {
+            TryShowTip("已在本地屏蔽该弹幕", InfoType.Success);
+        }
+    }
+
+    private async Task SyncBlockRuleToCloudAsync(string content, string cookie)
+    {
+        var logger = this.Get<ILogger<VideoPlayerDanmakuSectionDetailViewModel>>();
+        var (ok, message) = await DanmakuActionService.AddCloudFilterRuleAsync(0, content, cookie, logger);
+        TryShowTip(message, ok ? InfoType.Success : InfoType.Warning);
+    }
+
+    private string? GetCookieString()
+    {
+        try
+        {
+            return this.Get<IBiliCookiesResolver>()?.GetCookieString();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void TryShowTip(string message, InfoType type)
+    {
+        try
+        {
+            this.Get<AppViewModel>()?.ShowTipCommand.Execute((message, type));
+        }
+        catch
+        {
+        }
     }
 
     private async Task LoadItemsAsync()
@@ -120,7 +208,7 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
         {
             var entries = await _loader.LoadAsync(_cid);
             var filtered = entries
-                .Where(p => !_blockedContents.Contains(p.Content))
+                .Where(p => !_blockedContents.Contains(p.Content) && !DanmakuAccountFilterService.ShouldBlock(p.Content))
                 .OrderBy(p => p.PositionSeconds)
                 .Take(MaxItems)
                 .ToList();
@@ -128,7 +216,7 @@ public sealed partial class VideoPlayerDanmakuSectionDetailViewModel : ViewModel
             Items.Clear();
             foreach (var entry in filtered)
             {
-                Items.Add(new DanmakuListItemViewModel(entry.Uid, entry.Content, entry.PositionSeconds));
+                Items.Add(new DanmakuListItemViewModel(entry.Uid, entry.Content, entry.PositionSeconds, entry.DmId));
             }
 
             IsEmpty = Items.Count == 0;

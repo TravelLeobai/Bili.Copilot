@@ -6,10 +6,14 @@ using BiliCopilot.UI.ViewModels.Items;
 using BiliCopilot.UI.Extensions;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using static Microsoft.UI.Reactor.Factories;
 using System.Collections.Frozen;
+using BiliCopilot.UI.Controls.Components;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -103,8 +107,8 @@ public sealed class DanmakuPanel : ReactiveComponentBase
 
     private static string BuildCardMemoKey(string baseKey, DanmakuListItemViewModel item, string bodyFamily, string smallFamily)
         => item.IsUserResolved
-            ? $"{baseKey}|r|{item.UserName}|{item.Avatar?.OriginalString}|{item.Level}|{item.SenderTag}|{bodyFamily}|{smallFamily}"
-            : $"{baseKey}|{bodyFamily}|{smallFamily}";
+            ? $"{baseKey}|r|{item.UserName}|{item.Avatar?.OriginalString}|{item.Level}|{item.SenderTag}|{item.IsLiked}|{item.LikeCount}|{bodyFamily}|{smallFamily}"
+            : $"{baseKey}|{item.IsLiked}|{item.LikeCount}|{bodyFamily}|{smallFamily}";
 
     private static Element CreateCard(
         VideoPlayerDanmakuSectionDetailViewModel viewModel,
@@ -189,22 +193,131 @@ public sealed class DanmakuPanel : ReactiveComponentBase
             .TextWrapping(TextWrapping.Wrap)
             .Margin(0, 4, 0, 0);
 
-        var blockButton = Button(
-            TextBlock("屏蔽").FontFamily(smallFamily).FontSize(11),
+        var likeButton = new XamlHostElement(
             () =>
             {
-                viewModel.BlockCommand.Execute(item);
-                refresh();
+                var label = new TextBlock
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 12,
+                };
+                var icon = new FluentIcons.WinUI.SymbolIcon
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 12,
+                    Symbol = FluentIcons.Common.Symbol.ThumbLike,
+                };
+                var panel = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                };
+                panel.Children.Add(icon);
+                panel.Children.Add(label);
+
+                var btn = new ToggleButton
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Content = panel,
+                    Tag = (icon, label, (DanmakuListItemViewModel?)null),
+                };
+                LikeButtonWeightAnimator.Attach(btn, label);
+                btn.Click += (_, _) =>
+                {
+                    if (btn.Tag is ValueTuple<FluentIcons.WinUI.SymbolIcon, TextBlock, DanmakuListItemViewModel?> state
+                        && state.Item3 is { } target)
+                    {
+                        viewModel.ToggleLikeCommand.Execute(target);
+                        refresh();
+                    }
+                };
+                return btn;
+            },
+            element =>
+            {
+                var btn = (ToggleButton)element;
+                if (btn.Tag is ValueTuple<FluentIcons.WinUI.SymbolIcon, TextBlock, DanmakuListItemViewModel?> state)
+                {
+                    btn.Tag = (state.Item1, state.Item2, item);
+                    btn.IsChecked = item.IsLiked;
+                    btn.IsEnabled = !string.IsNullOrWhiteSpace(item.DmId);
+                    state.Item1.IconVariant = item.IsLiked
+                        ? FluentIcons.Common.IconVariant.Filled
+                        : FluentIcons.Common.IconVariant.Regular;
+                    state.Item2.Text = item.LikeCount > 0
+                        ? item.LikeCount.ToString()
+                        : (item.IsLiked ? "已赞" : "点赞");
+                    if (!string.IsNullOrEmpty(smallFamily))
+                    {
+                        state.Item2.FontFamily = new FontFamily(smallFamily);
+                    }
+                }
             })
-            .AutomationName("屏蔽")
-            .SubtleButton()
-            .Padding(8, 4, 8, 4);
+            .Height(32)
+            .AutomationName("点赞");
+
+        var blockButton = new XamlHostElement(
+            () =>
+            {
+                var label = new TextBlock
+                {
+                    Text = "屏蔽",
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 12,
+                };
+                var icon = new FluentIcons.WinUI.SymbolIcon
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 12,
+                    Symbol = FluentIcons.Common.Symbol.Prohibited,
+                };
+                var panel = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                };
+                panel.Children.Add(icon);
+                panel.Children.Add(label);
+
+                var btn = new Microsoft.UI.Xaml.Controls.Button
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Content = panel,
+                    Tag = (label, (DanmakuListItemViewModel?)null),
+                };
+                LikeButtonWeightAnimator.Attach(btn, label);
+                btn.Click += (_, _) =>
+                {
+                    if (btn.Tag is ValueTuple<TextBlock, DanmakuListItemViewModel?> state
+                        && state.Item2 is { } target)
+                    {
+                        viewModel.BlockCommand.Execute(target);
+                        refresh();
+                    }
+                };
+                return btn;
+            },
+            element =>
+            {
+                var btn = (Microsoft.UI.Xaml.Controls.Button)element;
+                if (btn.Tag is ValueTuple<TextBlock, DanmakuListItemViewModel?> state)
+                {
+                    btn.Tag = (state.Item1, item);
+                    if (!string.IsNullOrEmpty(smallFamily))
+                    {
+                        state.Item1.FontFamily = new FontFamily(smallFamily);
+                    }
+                }
+            })
+            .Height(32)
+            .AutomationName("屏蔽");
 
         var actionRow = Grid(
-            columns: new[] { GridSize.Star(), GridSize.Auto },
+            columns: new[] { GridSize.Auto, GridSize.Star(), GridSize.Auto },
             rows: new[] { GridSize.Auto },
-            TextBlock(string.Empty).Grid(row: 0, column: 0),
-            blockButton.Grid(row: 0, column: 1))
+            likeButton.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
+            TextBlock(string.Empty).Grid(row: 0, column: 1),
+            blockButton.Grid(row: 0, column: 2).VAlign(VerticalAlignment.Center))
             .Margin(0, 6, 0, 0);
         var body = Grid(
             columns: new[] { GridSize.Star() },
@@ -235,7 +348,12 @@ public sealed class DanmakuPanel : ReactiveComponentBase
             {
                 void OnUsersResolved(object? sender, EventArgs e) => BumpSubscriptionVersion(setVersion);
                 viewModel.UsersResolved += OnUsersResolved;
-                return () => viewModel.UsersResolved -= OnUsersResolved;
+                viewModel.ItemStateChanged += OnUsersResolved;
+                return () =>
+                {
+                    viewModel.UsersResolved -= OnUsersResolved;
+                    viewModel.ItemStateChanged -= OnUsersResolved;
+                };
             },
             viewModel);
     }

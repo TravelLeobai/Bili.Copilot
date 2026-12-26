@@ -29,16 +29,26 @@ public sealed partial class DanmakuListItemViewModel : ObservableObject
     public partial bool IsBlocked { get; set; }
 
     [ObservableProperty]
+    public partial bool IsLiked { get; set; }
+
+    [ObservableProperty]
+    public partial int LikeCount { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLiking { get; set; }
+
+    [ObservableProperty]
     public partial string SenderTag { get; set; } = string.Empty;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DanmakuListItemViewModel"/> class.
     /// </summary>
-    public DanmakuListItemViewModel(string uid, string content, double positionSeconds)
+    public DanmakuListItemViewModel(string uid, string content, double positionSeconds, string dmId = "")
     {
         Uid = uid;
         Content = content;
         PositionSeconds = positionSeconds;
+        DmId = dmId;
         UserName = FormatUnresolvedName(uid);
     }
 
@@ -61,6 +71,11 @@ public sealed partial class DanmakuListItemViewModel : ObservableObject
     /// 弹幕内容.
     /// </summary>
     public string Content { get; }
+
+    /// <summary>
+    /// 弹幕唯一 ID（用于点赞接口 dmid）.
+    /// </summary>
+    public string DmId { get; }
 
     /// <summary>
     /// 出现时间（秒）.
