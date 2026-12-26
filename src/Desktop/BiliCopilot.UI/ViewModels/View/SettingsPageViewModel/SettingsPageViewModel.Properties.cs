@@ -760,5 +760,11 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial string SubtitleFontFamily { get; set; } = string.Empty;
 
+    [ObservableProperty]
+    public partial int SubtitleFontFamilyIndex { get; set; }
+
+    [ObservableProperty]
+    public partial string[] SubtitleFontFamilyOptions { get; set; } = ["跟随界面字体"];
+
 }
 

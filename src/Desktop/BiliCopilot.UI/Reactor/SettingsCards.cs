@@ -624,8 +624,8 @@ internal static class SettingsCards
             Card(
                 FluentIcons.Common.Symbol.TextFont,
                 "字幕字体",
-                "留空则跟随界面字体",
-                TextBox(vm.SubtitleFontFamily, t => vm.SubtitleFontFamily = t ?? string.Empty).MinWidth(220).AutomationName("字幕字体")));
+                "选择字幕渲染使用的系统已安装字体",
+                ComboBox(vm.SubtitleFontFamilyOptions ?? ["跟随界面字体"], vm.SubtitleFontFamilyIndex, vm.SetSubtitleFontByIndex).MinWidth(220).AutomationName("字幕字体")));
 
     private static string CodecLabel(PreferCodecType codec) => codec switch
     {

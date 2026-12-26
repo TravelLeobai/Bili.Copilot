@@ -242,6 +242,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
         await InitializeUiFontsAsync();
         SyncDanmakuFontSelection();
+        SyncSubtitleFontSelection();
         _isInitialized = true;
         RefreshPrefetchStatus();
     }
@@ -1706,6 +1707,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         IsSubtitleEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsSubtitleEnabled, true);
         SubtitleFontSize = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontSize, 24d);
         SubtitleFontFamily = SettingsToolkit.ReadLocalSetting(SettingNames.SubtitleFontFamily, string.Empty);
+        SyncSubtitleFontSelection();
     }
 
     [RelayCommand]
@@ -1904,6 +1906,39 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnSubtitleFontSizeChanged(double value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.SubtitleFontSize, Math.Clamp(value, 10d, 64d));
+
+    private void SyncSubtitleFontSelection()
+    {
+        var baseOptions = UiFontFamilyOptions ?? [];
+        var options = new string[baseOptions.Length + 1];
+        options[0] = "跟随界面字体";
+        if (baseOptions.Length > 0)
+        {
+            Array.Copy(baseOptions, 0, options, 1, baseOptions.Length);
+        }
+
+        SubtitleFontFamilyOptions = options;
+        if (string.IsNullOrWhiteSpace(SubtitleFontFamily))
+        {
+            SubtitleFontFamilyIndex = 0;
+            return;
+        }
+
+        var idx = Array.FindIndex(baseOptions, f => string.Equals(f, SubtitleFontFamily, StringComparison.OrdinalIgnoreCase));
+        SubtitleFontFamilyIndex = idx >= 0 ? idx + 1 : 0;
+    }
+
+    public void SetSubtitleFontByIndex(int index)
+    {
+        var options = SubtitleFontFamilyOptions;
+        if (options is null || (uint)index >= (uint)options.Length)
+        {
+            return;
+        }
+
+        SubtitleFontFamilyIndex = index;
+        SubtitleFontFamily = index == 0 ? string.Empty : options[index];
+    }
 
     partial void OnSubtitleFontFamilyChanged(string value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.SubtitleFontFamily, value ?? string.Empty);
