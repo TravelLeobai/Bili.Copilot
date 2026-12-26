@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -37,12 +38,14 @@ namespace BiliCopilot.UI.Pages.Overlay;
 public sealed record MomentDetailNavigationArgs(MomentItemViewModel Moment, int InitialIndex = 0);
 
 /// <summary>
-/// 动态图片详情页（左侧中位色背景 + StoriesViewer + hover 左右切换 + 右下角自适应点赞/转发；右侧正文 + SelectorBar 评论/点赞/转发）.
+/// 动态图片详情浮窗页（居中浮窗 + 压暗背景 + 外侧关闭按钮 + StoriesViewer 图片舞台 + 顶部/底部可显隐渐变阴影 + 左上作者/左下全文/右下自适应按钮 + 右侧评论/点赞/转发）.
 /// </summary>
 public sealed partial class MomentDetailPage : Page, IParameterPage
 {
     private const double SwipeDistanceThreshold = 48.0;
+    private const double TapMoveThreshold = 8.0;
     private const double LightSurfaceLuminanceThreshold = 0.54;
+    private const double FloatingCornerRadius = 16.0;
 
     private readonly ObservableCollection<MomentReactionUser> _likes = [];
     private readonly ObservableCollection<MomentReactionUser> _forwards = [];
@@ -60,7 +63,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private bool _isLoadingReactions;
     private int _currentIndex;
     private Color _currentBackdropColor = Color.FromArgb(255, 240, 240, 243);
-    private bool _isLightActionSurface = true;
+    private bool _isChromeVisible = true;
+    private bool _isLightActionSurface;
     private bool _isStageHovered;
     private bool _isDraggingImage;
     private uint _dragPointerId;
@@ -80,8 +84,12 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ActualThemeChanged += OnActualThemeChanged;
         Unloaded += OnUnloaded;
         ImageStoriesViewer.StoryChanged += OnStoriesStoryChanged;
-        ImageStageHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnStagePointerPressed), handledEventsToo: true);
-        ImageStageHost.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnStagePointerReleased), handledEventsToo: true);
+
+        // 透明手势拦截层置于 StoriesViewer 之上：屏蔽组件内置的点击左右切图，仅响应单击显隐阴影与滑动切图.
+        ImageGestureOverlay.PointerPressed += OnGesturePointerPressed;
+        ImageGestureOverlay.PointerReleased += OnGesturePointerReleased;
+        ImageGestureOverlay.PointerCanceled += OnGesturePointerCanceled;
+        ImageGestureOverlay.PointerCaptureLost += OnGesturePointerCanceled;
     }
 
     /// <inheritdoc/>
@@ -115,17 +123,20 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         _forwardOffset = null;
         _reactionHasMore = false;
         _forwardHasMore = false;
+        _isChromeVisible = true;
         _likes.Clear();
         _forwards.Clear();
         _imageAnalyses.Clear();
         _images.Clear();
 
+        SetChromeVisible(true, animate: false);
         ApplyDefaultBackdropForTheme(animate: false);
         BindMomentHeaderAndActions(moment);
         BindStoriesImages(moment, initialIndex);
         InitializeComments(moment);
         DetailTabBar.SelectedItem = CommentsTab;
         SwitchPane("comments");
+        UpdateFloatingLayout(OverlayRoot.ActualWidth, OverlayRoot.ActualHeight);
         _ = LoadReactionsAsync(moment.Data.Id, initialLoad: true, fetchReaction: true, fetchForward: true);
     }
 
@@ -135,6 +146,48 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         _analysisCts?.Dispose();
         _analysisCts = null;
         ImageStoriesViewer.ItemsSource = null;
+    }
+
+    private void OnOverlayRootSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateFloatingLayout(e.NewSize.Width, e.NewSize.Height);
+    }
+
+    /// <summary>
+    /// 按当前窗口内容区宽度响应式调整浮窗宽高与右栏宽度，并让关闭按钮始终留在安全可见区域.
+    /// </summary>
+    private void UpdateFloatingLayout(double hostWidth, double hostHeight)
+    {
+        if (hostWidth <= 0 || hostHeight <= 0)
+        {
+            return;
+        }
+
+        // 外侧关闭按钮占 50px（40px 宽 + 10px 间距），窄屏时收回卡片内右上角避免裁切.
+        var placeCloseInside = hostWidth < 780;
+        var closeReserve = placeCloseInside ? 0 : 100;
+        var horizontalMargin = hostWidth >= 1100 ? 64 : 24;
+        var verticalMargin = hostHeight >= 760 ? 52 : 24;
+
+        var cardWidth = Math.Clamp(hostWidth - (horizontalMargin * 2) - closeReserve, Math.Min(560, hostWidth - 24), 1240);
+        var cardHeight = Math.Clamp(hostHeight - (verticalMargin * 2), Math.Min(420, hostHeight - 24), 840);
+
+        FloatingCard.Width = cardWidth;
+        FloatingCard.Height = cardHeight;
+
+        var rightPaneWidth = cardWidth >= 1060 ? 380 : (cardWidth >= 820 ? 340 : Math.Clamp(cardWidth * 0.4, 240, 320));
+        RightPaneColumn.Width = new GridLength(rightPaneWidth);
+
+        if (placeCloseInside)
+        {
+            Grid.SetColumn(CloseButton, 0);
+            CloseButton.Margin = new Thickness(0, 10, 10, 0);
+        }
+        else
+        {
+            Grid.SetColumn(CloseButton, 1);
+            CloseButton.Margin = new Thickness(10, 0, 0, 0);
+        }
     }
 
     private void OnActualThemeChanged(FrameworkElement sender, object args)
@@ -148,7 +201,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             ApplyDefaultBackdropForTheme(animate: true);
         }
 
-        ApplyStoriesCaptionContrast();
+        ApplyStoriesChromeContrast();
     }
 
     private void ApplyDefaultBackdropForTheme(bool animate)
@@ -156,7 +209,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         var isDark = ActualTheme == ElementTheme.Dark;
         var color = isDark ? Color.FromArgb(255, 22, 22, 26) : Color.FromArgb(255, 240, 240, 243);
         SetBackdropColor(color, animate);
-        ApplyAdaptiveActionButtons(isLightSurface: !isDark);
+        ApplyAdaptiveActionButtons(_isChromeVisible ? false : !isDark);
     }
 
     private void BindMomentHeaderAndActions(MomentItemViewModel moment)
@@ -168,12 +221,12 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         if (moment.Description is not null && !string.IsNullOrWhiteSpace(moment.Description.Text))
         {
             DescriptionBlock.Text = moment.Description;
-            DescriptionBlock.Visibility = Visibility.Visible;
+            DescriptionScroll.Visibility = Visibility.Visible;
         }
         else
         {
             DescriptionBlock.Text = null!;
-            DescriptionBlock.Visibility = Visibility.Collapsed;
+            DescriptionScroll.Visibility = Visibility.Collapsed;
         }
 
         SyncLikeVisual(moment);
@@ -201,7 +254,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             {
                 Id = $"{moment.Data.Id}-{i}",
                 ImageUri = display,
-                Caption = rawImages.Count > 1 ? $"{i + 1} / {rawImages.Count}" : string.Empty,
+                Caption = string.Empty,
             });
         }
 
@@ -214,7 +267,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             {
                 ImageStoriesViewer.SelectedIndex = _currentIndex;
                 ClearStoriesViewerOpaqueBackground();
-                ApplyStoriesCaptionContrast();
+                ApplyStoriesChromeContrast();
             });
             _ = AnalyzeAndApplyImageAsync(_currentIndex);
             PrefetchNeighborAnalysis(_currentIndex);
@@ -229,7 +282,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private void OnStoriesViewerLoaded(object sender, RoutedEventArgs e)
     {
         ClearStoriesViewerOpaqueBackground();
-        ApplyStoriesCaptionContrast();
+        ApplyStoriesChromeContrast();
     }
 
     /// <summary>
@@ -270,46 +323,20 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     }
 
     /// <summary>
-    /// 让 StoriesViewer 内部的页码角标（如 2 / 2）在亮色中位色背景上同样清晰可读.
+    /// 让顶部进度条在有阴影时保持高对比白色，在隐藏阴影后按背景亮度自动适配.
     /// </summary>
-    private void ApplyStoriesCaptionContrast()
+    private void ApplyStoriesChromeContrast()
     {
-        var lum = ImageColorAnalyzer.ComputeLuminance(_currentBackdropColor);
-        var captionFg = lum >= LightSurfaceLuminanceThreshold
-            ? Color.FromArgb(0xDD, 0x16, 0x16, 0x1A)
-            : Color.FromArgb(0xEE, 0xFF, 0xFF, 0xFF);
-        var trackColor = lum >= LightSurfaceLuminanceThreshold
+        var isLightBg = !_isChromeVisible && ImageColorAnalyzer.ComputeLuminance(_currentBackdropColor) >= LightSurfaceLuminanceThreshold;
+        var trackColor = isLightBg
             ? Color.FromArgb(0x33, 0x00, 0x00, 0x00)
-            : Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF);
-        var progressColor = lum >= LightSurfaceLuminanceThreshold
+            : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF);
+        var progressColor = isLightBg
             ? Color.FromArgb(0xCC, 0x16, 0x16, 0x1A)
-            : Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
+            : Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF);
 
         ImageStoriesViewer.TrackBrush = new SolidColorBrush(trackColor);
         ImageStoriesViewer.ProgressBrush = new SolidColorBrush(progressColor);
-
-        UpdateCaptionForegroundRecursive(ImageStoriesViewer, captionFg, depth: 0, maxDepth: 6);
-    }
-
-    private static void UpdateCaptionForegroundRecursive(DependencyObject node, Color foreground, int depth, int maxDepth)
-    {
-        if (depth > maxDepth)
-        {
-            return;
-        }
-
-        var count = VisualTreeHelper.GetChildrenCount(node);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(node, i);
-            if (child is TextBlock tb && (tb.Name.Contains("Caption", StringComparison.OrdinalIgnoreCase) || tb.Text.Contains(" / ", StringComparison.Ordinal)))
-            {
-                tb.Foreground = new SolidColorBrush(foreground);
-                continue;
-            }
-
-            UpdateCaptionForegroundRecursive(child, foreground, depth + 1, maxDepth);
-        }
     }
 
     private void OnStoriesStoryChanged(object? sender, int index)
@@ -394,11 +421,14 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     {
         var backdrop = ImageColorAnalyzer.AdaptBackdropColor(analysis.MedianColor, ActualTheme);
         SetBackdropColor(backdrop, animate);
+        RefreshActionButtonsForCurrentState();
+        ApplyStoriesChromeContrast();
+    }
 
-        var stageSize = new Size(ImageStageHost.ActualWidth, ImageStageHost.ActualHeight);
-        var overlayLum = ImageColorAnalyzer.SampleBottomRightLuminance(analysis, stageSize, backdrop);
-        ApplyAdaptiveActionButtons(overlayLum >= LightSurfaceLuminanceThreshold);
-        ApplyStoriesCaptionContrast();
+    private void RefreshActionButtonsForCurrentState()
+    {
+        // 顶部/底部渐变阴影在显示时为深色渐变，此时使用亮色文字按钮保证可读性.
+        ApplyAdaptiveActionButtons(isLightSurface: false);
     }
 
     private void SetBackdropColor(Color target, bool animate)
@@ -433,7 +463,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             : Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF);
         var bgColor = isLightSurface
             ? Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)
-            : Color.FromArgb(0x52, 0x14, 0x14, 0x18);
+            : Color.FromArgb(0x4D, 0x14, 0x14, 0x18);
         var borderColor = isLightSurface
             ? Color.FromArgb(0x2E, 0x00, 0x00, 0x00)
             : Color.FromArgb(0x3D, 0xFF, 0xFF, 0xFF);
@@ -463,13 +493,105 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ForwardText.Foreground = fg;
     }
 
+    private void ToggleChrome()
+    {
+        SetChromeVisible(!_isChromeVisible, animate: true);
+    }
+
+    private void SetChromeVisible(bool visible, bool animate)
+    {
+        _isChromeVisible = visible;
+        var targetOpacity = visible ? 1.0 : 0.0;
+
+        TopAuthorHeader.IsHitTestVisible = visible;
+        BottomChromeContent.IsHitTestVisible = visible;
+        DescriptionScroll.IsHitTestVisible = visible;
+        ActionOverlayPanel.IsHitTestVisible = visible;
+
+        AnimateChromeElement(TopScrimBorder, TopScrimTranslate, targetOpacity, visible ? 0.0 : -44.0, animate, visible);
+        AnimateChromeElement(TopAuthorHeader, TopAuthorTranslate, targetOpacity, visible ? 0.0 : -32.0, animate, visible);
+        AnimateChromeElement(BottomScrimBorder, BottomScrimTranslate, targetOpacity, visible ? 0.0 : 48.0, animate, visible);
+        AnimateChromeElement(BottomChromeContent, BottomChromeTranslate, targetOpacity, visible ? 0.0 : 36.0, animate, visible);
+
+        ApplyStoriesChromeContrast();
+    }
+
+    private static void AnimateChromeElement(
+        UIElement element,
+        TranslateTransform transform,
+        double targetOpacity,
+        double targetOffsetY,
+        bool animate,
+        bool entering)
+    {
+        if (!animate)
+        {
+            element.Opacity = targetOpacity;
+            transform.Y = targetOffsetY;
+            return;
+        }
+
+        // 临界阻尼平滑曲线：进入略长并柔和收尾，撤离干净利落无回弹抖动.
+        var duration = TimeSpan.FromMilliseconds(entering ? 320 : 250);
+        EasingFunctionBase easing = entering
+            ? new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 4.2 }
+            : new CubicEase { EasingMode = EasingMode.EaseInOut };
+
+        var opacityAnim = new DoubleAnimation
+        {
+            To = targetOpacity,
+            Duration = new Duration(duration),
+            EasingFunction = easing,
+        };
+        var moveAnim = new DoubleAnimation
+        {
+            To = targetOffsetY,
+            Duration = new Duration(duration),
+            EasingFunction = easing,
+        };
+
+        var sb = new Storyboard();
+        Storyboard.SetTarget(opacityAnim, element);
+        Storyboard.SetTargetProperty(opacityAnim, nameof(UIElement.Opacity));
+        Storyboard.SetTarget(moveAnim, transform);
+        Storyboard.SetTargetProperty(moveAnim, nameof(TranslateTransform.Y));
+        sb.Children.Add(opacityAnim);
+        sb.Children.Add(moveAnim);
+        sb.Begin();
+    }
+
+    private static void AnimateOpacity(UIElement element, double targetOpacity, bool animate)
+    {
+        if (!animate)
+        {
+            element.Opacity = targetOpacity;
+            return;
+        }
+
+        var animation = new DoubleAnimation
+        {
+            To = targetOpacity,
+            Duration = new Duration(TimeSpan.FromMilliseconds(180)),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        var sb = new Storyboard();
+        Storyboard.SetTarget(animation, element);
+        Storyboard.SetTargetProperty(animation, nameof(UIElement.Opacity));
+        sb.Children.Add(animation);
+        sb.Begin();
+    }
+
     private void OnStageSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_imageAnalyses.TryGetValue(_currentIndex, out var analysis))
-        {
-            var overlayLum = ImageColorAnalyzer.SampleBottomRightLuminance(analysis, e.NewSize, _currentBackdropColor);
-            ApplyAdaptiveActionButtons(overlayLum >= LightSurfaceLuminanceThreshold);
-        }
+        // 用 Composition RoundedRectangleGeometry 硬件裁剪，确保 StoriesViewer 图片与渐变阴影严格贴合浮窗左侧圆角.
+        var visual = ElementCompositionPreview.GetElementVisual(ImageStageHost);
+        var compositor = visual.Compositor;
+        var geom = compositor.CreateRoundedRectangleGeometry();
+        geom.Size = new System.Numerics.Vector2((float)(e.NewSize.Width + FloatingCornerRadius), (float)e.NewSize.Height);
+        geom.CornerRadius = new System.Numerics.Vector2((float)FloatingCornerRadius, (float)FloatingCornerRadius);
+        visual.Clip = compositor.CreateGeometricClip(geom);
+
+        RefreshActionButtonsForCurrentState();
     }
 
     private void OnStagePointerEntered(object sender, PointerRoutedEventArgs e)
@@ -485,22 +607,6 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         UpdateNavButtonsVisibility();
     }
 
-    private void OnStagePointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (_images.Count <= 1 || IsInsideInteractiveOverlay(e.OriginalSource as DependencyObject))
-        {
-            return;
-        }
-
-        var point = e.GetCurrentPoint(ImageStageHost);
-        if (point.Properties.IsLeftButtonPressed || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch)
-        {
-            _isDraggingImage = true;
-            _dragPointerId = e.Pointer.PointerId;
-            _dragStartPoint = point.Position;
-        }
-    }
-
     private void OnStagePointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_isStageHovered)
@@ -510,7 +616,20 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
     }
 
-    private void OnStagePointerReleased(object sender, PointerRoutedEventArgs e)
+    private void OnGesturePointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(ImageGestureOverlay);
+        if (point.Properties.IsLeftButtonPressed || e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch)
+        {
+            _isDraggingImage = true;
+            _dragPointerId = e.Pointer.PointerId;
+            _dragStartPoint = point.Position;
+            ImageGestureOverlay.CapturePointer(e.Pointer);
+            e.Handled = true;
+        }
+    }
+
+    private void OnGesturePointerReleased(object sender, PointerRoutedEventArgs e)
     {
         if (!_isDraggingImage || e.Pointer.PointerId != _dragPointerId)
         {
@@ -518,13 +637,30 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
 
         _isDraggingImage = false;
-        var end = e.GetCurrentPoint(ImageStageHost).Position;
+        ImageGestureOverlay.ReleasePointerCapture(e.Pointer);
+
+        var end = e.GetCurrentPoint(ImageGestureOverlay).Position;
         var dx = end.X - _dragStartPoint.X;
         var dy = end.Y - _dragStartPoint.Y;
-        if (Math.Abs(dx) >= SwipeDistanceThreshold && Math.Abs(dx) > Math.Abs(dy) * 1.15)
+
+        if (_images.Count > 1 && Math.Abs(dx) >= SwipeDistanceThreshold && Math.Abs(dx) > Math.Abs(dy) * 1.15)
         {
             StepImage(dx < 0 ? 1 : -1);
             e.Handled = true;
+        }
+        else if (Math.Abs(dx) <= TapMoveThreshold && Math.Abs(dy) <= TapMoveThreshold)
+        {
+            // 单击图片只显隐顶部/底部阴影与叠加文字，不再切换图片.
+            ToggleChrome();
+            e.Handled = true;
+        }
+    }
+
+    private void OnGesturePointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerId == _dragPointerId)
+        {
+            _isDraggingImage = false;
         }
     }
 
@@ -561,24 +697,6 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         e.Handled = true;
     }
 
-    private bool IsInsideInteractiveOverlay(DependencyObject? source)
-    {
-        var current = source;
-        while (current is not null && !ReferenceEquals(current, ImageStageHost))
-        {
-            if (ReferenceEquals(current, ActionOverlayPanel)
-                || ReferenceEquals(current, PrevImageButton)
-                || ReferenceEquals(current, NextImageButton))
-            {
-                return true;
-            }
-
-            current = VisualTreeHelper.GetParent(current);
-        }
-
-        return false;
-    }
-
     private void UpdateNavButtonsVisibility()
     {
         var hasMultiple = _images.Count > 1;
@@ -600,17 +718,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             return;
         }
 
-        var animation = new DoubleAnimation
-        {
-            To = targetOpacity,
-            Duration = new Duration(TimeSpan.FromMilliseconds(150)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        var sb = new Storyboard();
-        Storyboard.SetTarget(animation, button);
-        Storyboard.SetTargetProperty(animation, nameof(UIElement.Opacity));
-        sb.Children.Add(animation);
-        sb.Begin();
+        AnimateOpacity(button, targetOpacity, animate: true);
     }
 
     private void StepImage(int delta)
@@ -649,6 +757,40 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private void OnPrevImageClick(object sender, RoutedEventArgs e) => StepImage(-1);
 
     private void OnNextImageClick(object sender, RoutedEventArgs e) => StepImage(1);
+
+    private void OnCloseClick(object sender, RoutedEventArgs e)
+    {
+        CloseFloatingOverlay();
+    }
+
+    private void OnBackdropTapped(object sender, TappedRoutedEventArgs e)
+    {
+        CloseFloatingOverlay();
+    }
+
+    private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            CloseFloatingOverlay();
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Left)
+        {
+            StepImage(-1);
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Right)
+        {
+            StepImage(1);
+            e.Handled = true;
+        }
+    }
+
+    private void CloseFloatingOverlay()
+    {
+        this.Get<NavigationViewModel>().Back();
+    }
 
     private void OnImageContextMenuOpening(object sender, object e)
     {

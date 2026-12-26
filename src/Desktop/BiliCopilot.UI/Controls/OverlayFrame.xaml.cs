@@ -23,13 +23,9 @@ public sealed partial class OverlayFrame : LayoutUserControlBase
     private void SyncOverlayBackground()
     {
         var hasOverlay = RootGrid.Children.Count > 0;
-        if (hasOverlay == _hasOverlay)
-        {
-            return;
-        }
-
-        _hasOverlay = hasOverlay;
-        RootGrid.Background = hasOverlay ? ResolveOverlayBackground() : null;
+        var isTransparentTop = hasOverlay && RootGrid.Children[^1] is Pages.Overlay.MomentDetailPage;
+        _hasOverlay = hasOverlay && !isTransparentTop;
+        RootGrid.Background = _hasOverlay ? ResolveOverlayBackground() : null;
     }
 
     private Microsoft.UI.Xaml.Media.Brush ResolveOverlayBackground()
@@ -161,6 +157,8 @@ public sealed partial class OverlayFrame : LayoutUserControlBase
             // �� targetElement �ƶ������
             RootGrid.Children.Move(Convert.ToUInt32(RootGrid.Children.IndexOf(targetElement)), Convert.ToUInt32(RootGrid.Children.Count - 1));
         }
+
+        SyncOverlayBackground();
 
         // ���ÿɼ���
         foreach (var child in RootGrid.Children)

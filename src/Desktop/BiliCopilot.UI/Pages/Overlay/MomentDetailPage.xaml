@@ -12,412 +12,536 @@
     xmlns:ic="using:FluentIcons.WinUI"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:services="using:BiliCopilot.UI.Services"
+    Background="Transparent"
+    KeyDown="OnPageKeyDown"
     mc:Ignorable="d">
 
-    <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="1" />
-            <ColumnDefinition Width="400" />
-        </Grid.ColumnDefinitions>
+    <Grid
+        x:Name="OverlayRoot"
+        Background="Transparent"
+        SizeChanged="OnOverlayRootSizeChanged">
+        <!--  半透明压暗背景，点击卡片外区域关闭浮窗  -->
+        <Border
+            x:Name="BackdropDimmer"
+            Background="#80000000"
+            Tapped="OnBackdropTapped" />
 
-        <!--  左侧：自适应中位色背景 + StoriesViewer 图片 + hover 左右圆形切换 + 右下角无底栏自适应点赞/转发  -->
+        <!--  居中浮窗容器 + 右上角外侧圆形关闭按钮  -->
         <Grid
-            x:Name="ImageStageHost"
-            Grid.Column="0"
-            Background="Transparent"
-            ManipulationMode="System"
-            PointerEntered="OnStagePointerEntered"
-            PointerExited="OnStagePointerExited"
-            PointerMoved="OnStagePointerMoved"
-            PointerWheelChanged="OnStagePointerWheelChanged"
-            SizeChanged="OnStageSizeChanged">
-            <Grid.ContextFlyout>
-                <MenuFlyout x:Name="ImageContextMenu" Opening="OnImageContextMenuOpening">
-                    <MenuFlyoutItem Click="OnSaveImageClick" Text="保存图片...">
-                        <MenuFlyoutItem.Icon>
-                            <ic:SymbolIcon Symbol="Save" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem Click="OnCopyImageClick" Text="复制图片">
-                        <MenuFlyoutItem.Icon>
-                            <ic:SymbolIcon Symbol="Copy" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem Click="OnCopyImageLinkClick" Text="复制图片链接">
-                        <MenuFlyoutItem.Icon>
-                            <ic:SymbolIcon Symbol="Link" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem Click="OnOpenOriginalInBrowserClick" Text="在浏览器中打开原图">
-                        <MenuFlyoutItem.Icon>
-                            <ic:SymbolIcon Symbol="Open" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem Click="OnOpenLightboxClick" Text="灯箱查看原图">
-                        <MenuFlyoutItem.Icon>
-                            <ic:SymbolIcon Symbol="FullScreenMaximize" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutSeparator x:Name="ImageNavMenuSeparator" />
-                    <MenuFlyoutItem
-                        x:Name="MenuPrevImage"
-                        Click="OnPrevImageClick"
-                        Text="上一张">
-                        <MenuFlyoutItem.Icon>
-                            <ic:SymbolIcon Symbol="ChevronLeft" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutItem
-                        x:Name="MenuNextImage"
-                        Click="OnNextImageClick"
-                        Text="下一张">
-                        <MenuFlyoutItem.Icon>
-                            <ic:SymbolIcon Symbol="ChevronRight" />
-                        </MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                </MenuFlyout>
-            </Grid.ContextFlyout>
+            x:Name="FloatingShell"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-            <!--  中位色动态背景层（随图片与亮/暗模式平滑过渡）  -->
-            <Border x:Name="ImageBackdrop">
-                <Border.Background>
-                    <SolidColorBrush x:Name="ImageBackdropBrush" Color="#F0F0F3" />
-                </Border.Background>
+            <!--  响应式浮窗卡片  -->
+            <Border
+                x:Name="FloatingCard"
+                Grid.Column="0"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="16">
+                <Grid x:Name="FloatingCardContent">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="1" />
+                        <ColumnDefinition x:Name="RightPaneColumn" Width="360" />
+                    </Grid.ColumnDefinitions>
+
+                    <!--  左侧：StoriesViewer 图片舞台（中位色背景 + 顶部/底部渐变阴影 + 左上作者 + 左下全文 + 右下自适应按钮）  -->
+                    <Grid
+                        x:Name="ImageStageHost"
+                        Grid.Column="0"
+                        Background="Transparent"
+                        PointerEntered="OnStagePointerEntered"
+                        PointerExited="OnStagePointerExited"
+                        PointerMoved="OnStagePointerMoved"
+                        PointerWheelChanged="OnStagePointerWheelChanged"
+                        SizeChanged="OnStageSizeChanged">
+                        <Grid.ContextFlyout>
+                            <MenuFlyout x:Name="ImageContextMenu" Opening="OnImageContextMenuOpening">
+                                <MenuFlyoutItem Click="OnSaveImageClick" Text="保存图片...">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="Save" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Click="OnCopyImageClick" Text="复制图片">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="Copy" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Click="OnCopyImageLinkClick" Text="复制图片链接">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="Link" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Click="OnOpenOriginalInBrowserClick" Text="在浏览器中打开原图">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="Open" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Click="OnOpenLightboxClick" Text="灯箱查看原图">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="FullScreenMaximize" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator x:Name="ImageNavMenuSeparator" />
+                                <MenuFlyoutItem
+                                    x:Name="MenuPrevImage"
+                                    Click="OnPrevImageClick"
+                                    Text="上一张">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="ChevronLeft" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem
+                                    x:Name="MenuNextImage"
+                                    Click="OnNextImageClick"
+                                    Text="下一张">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="ChevronRight" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </Grid.ContextFlyout>
+
+                        <!--  中位色动态背景层（随图片与亮/暗模式平滑过渡）  -->
+                        <Border x:Name="ImageBackdrop" CornerRadius="16,0,0,16">
+                            <Border.Background>
+                                <SolidColorBrush x:Name="ImageBackdropBrush" Color="#F0F0F3" />
+                            </Border.Background>
+                        </Border>
+
+                        <dev:StoriesViewer
+                            x:Name="ImageStoriesViewer"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            AutoPlay="False"
+                            BackTapFraction="0"
+                            Background="Transparent"
+                            CloseOnSwipeDown="False"
+                            ImageStretch="Uniform"
+                            IsCloseButtonVisible="False"
+                            Loaded="OnStoriesViewerLoaded"
+                            Loop="False" />
+
+                        <!--  透明手势拦截层：屏蔽 StoriesViewer 默认点击左右切图，统一由本层处理单击显隐阴影 + 滑动/横滚切图  -->
+                        <Grid
+                            x:Name="ImageGestureOverlay"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            Background="Transparent" />
+
+                        <!--  顶部渐变阴影 + 左上角用户信息（头像 / 昵称 / 发布时间）  -->
+                        <Border
+                            x:Name="TopScrimBorder"
+                            Height="120"
+                            VerticalAlignment="Top"
+                            CornerRadius="16,0,0,0"
+                            IsHitTestVisible="False">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="TopScrimTranslate" />
+                            </Border.RenderTransform>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Offset="0.0" Color="#99000000" />
+                                    <GradientStop Offset="0.6" Color="#44000000" />
+                                    <GradientStop Offset="1.0" Color="#00000000" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+
+                        <Grid
+                            x:Name="TopAuthorHeader"
+                            Margin="16,24,16,0"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Top">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="TopAuthorTranslate" />
+                            </Grid.RenderTransform>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                Grid.Column="0"
+                                Padding="4,4,10,4"
+                                HorizontalAlignment="Left"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Click="OnAuthorClick"
+                                CornerRadius="20"
+                                RequestedTheme="Dark">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <controls:BasicCoverImage
+                                        x:Name="AuthorAvatar"
+                                        Width="36"
+                                        Height="36"
+                                        CornerRadius="18"
+                                        DecodeWidth="100" />
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock
+                                            x:Name="AuthorNameText"
+                                            FontFamily="{ThemeResource ContentControlThemeFontFamily}"
+                                            FontSize="14"
+                                            FontWeight="SemiBold"
+                                            Foreground="#F5FFFFFF"
+                                            MaxLines="1"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            x:Name="PublishTipText"
+                                            FontFamily="{ThemeResource ContentSmallFontFamily}"
+                                            FontSize="11"
+                                            Foreground="#CCFFFFFF"
+                                            MaxLines="1"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!--  底部渐变阴影  -->
+                        <Border
+                            x:Name="BottomScrimBorder"
+                            Height="170"
+                            VerticalAlignment="Bottom"
+                            CornerRadius="0,0,0,16"
+                            IsHitTestVisible="False">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="BottomScrimTranslate" />
+                            </Border.RenderTransform>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Offset="0.0" Color="#00000000" />
+                                    <GradientStop Offset="0.45" Color="#55000000" />
+                                    <GradientStop Offset="1.0" Color="#A8000000" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+
+                        <!--  左下动态全文 + 右下点赞/转发按钮（直接浮于图片上，无底部白栏）  -->
+                        <Grid
+                            x:Name="BottomChromeContent"
+                            Margin="16,0,16,16"
+                            VerticalAlignment="Bottom"
+                            ColumnSpacing="12">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="BottomChromeTranslate" />
+                            </Grid.RenderTransform>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ScrollViewer
+                                x:Name="DescriptionScroll"
+                                Grid.Column="0"
+                                MaxHeight="128"
+                                VerticalAlignment="Bottom"
+                                RequestedTheme="Dark"
+                                VerticalScrollBarVisibility="Auto">
+                                <components:EmoteTextBlock
+                                    x:Name="DescriptionBlock"
+                                    AllowOverflowFlyout="False"
+                                    FontSize="13"
+                                    Foreground="#F5FFFFFF"
+                                    MaxLines="0" />
+                            </ScrollViewer>
+
+                            <StackPanel
+                                x:Name="ActionOverlayPanel"
+                                Grid.Column="1"
+                                VerticalAlignment="Bottom"
+                                Orientation="Horizontal"
+                                Spacing="8">
+                                <ToggleButton
+                                    x:Name="LikeButton"
+                                    MinWidth="74"
+                                    Padding="12,7"
+                                    BorderThickness="1"
+                                    Click="OnLikeClick"
+                                    CornerRadius="18">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <ic:SymbolIcon
+                                            x:Name="LikeIcon"
+                                            FontSize="14"
+                                            Symbol="ThumbLike" />
+                                        <TextBlock
+                                            x:Name="LikeCountText"
+                                            FontFamily="{ThemeResource ContentSmallFontFamily}"
+                                            FontSize="13"
+                                            Text="点赞" />
+                                    </StackPanel>
+                                </ToggleButton>
+                                <Button
+                                    x:Name="ForwardButton"
+                                    MinWidth="74"
+                                    Padding="12,7"
+                                    BorderThickness="1"
+                                    Click="OnForwardClick"
+                                    CornerRadius="18">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <ic:SymbolIcon
+                                            x:Name="ForwardIcon"
+                                            FontSize="14"
+                                            Symbol="Share" />
+                                        <TextBlock
+                                            x:Name="ForwardText"
+                                            FontFamily="{ThemeResource ContentSmallFontFamily}"
+                                            FontSize="13"
+                                            Text="转发" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <!--  左右 hover 圆形切换按钮（随亮暗模式自动适配）  -->
+                        <Button
+                            x:Name="PrevImageButton"
+                            Width="42"
+                            Height="42"
+                            Margin="14,0,0,0"
+                            Padding="0"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="上一张图片"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Click="OnPrevImageClick"
+                            CornerRadius="21"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            IsHitTestVisible="False"
+                            Opacity="0"
+                            Visibility="Collapsed">
+                            <ic:SymbolIcon FontSize="18" Symbol="ChevronLeft" />
+                        </Button>
+
+                        <Button
+                            x:Name="NextImageButton"
+                            Width="42"
+                            Height="42"
+                            Margin="0,0,14,0"
+                            Padding="0"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="下一张图片"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Click="OnNextImageClick"
+                            CornerRadius="21"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            IsHitTestVisible="False"
+                            Opacity="0"
+                            Visibility="Collapsed">
+                            <ic:SymbolIcon FontSize="18" Symbol="ChevronRight" />
+                        </Button>
+                    </Grid>
+
+                    <!--  分隔线  -->
+                    <Rectangle Grid.Column="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <!--  右侧：SelectorBar（评论含输入框 / 点赞 / 转发）  -->
+                    <Grid Grid.Column="2" Background="Transparent">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="1" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <SelectorBar
+                            x:Name="DetailTabBar"
+                            Grid.Row="0"
+                            Padding="10,8,10,6"
+                            SelectionChanged="OnDetailTabChanged">
+                            <SelectorBarItem
+                                x:Name="CommentsTab"
+                                IsSelected="True"
+                                Tag="comments"
+                                Text="评论" />
+                            <SelectorBarItem
+                                x:Name="LikesTab"
+                                Tag="likes"
+                                Text="点赞" />
+                            <SelectorBarItem
+                                x:Name="ForwardsTab"
+                                Tag="forwards"
+                                Text="转发" />
+                        </SelectorBar>
+
+                        <Rectangle Grid.Row="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <!--  评论区（自带底部评论输入框）  -->
+                        <Grid x:Name="CommentsPane" Grid.Row="2">
+                            <comment:CommentMainPanel x:Name="CommentPanel" />
+                        </Grid>
+
+                        <!--  点赞的人列表  -->
+                        <Grid
+                            x:Name="LikesPane"
+                            Grid.Row="2"
+                            Visibility="Collapsed">
+                            <ListView
+                                x:Name="LikesListView"
+                                Padding="8,4"
+                                IsItemClickEnabled="True"
+                                ItemClick="OnReactionUserClick"
+                                SelectionMode="None">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="services:MomentReactionUser">
+                                        <Grid Padding="8,6" ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <controls:BasicCoverImage
+                                                Width="32"
+                                                Height="32"
+                                                CornerRadius="16"
+                                                DecodeWidth="64"
+                                                Source="{x:Bind Avatar}" />
+                                            <StackPanel
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Spacing="1">
+                                                <TextBlock
+                                                    FontFamily="{ThemeResource ContentControlThemeFontFamily}"
+                                                    FontSize="13"
+                                                    MaxLines="1"
+                                                    Text="{x:Bind Name}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    FontFamily="{ThemeResource ContentSmallFontFamily}"
+                                                    FontSize="11"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    MaxLines="1"
+                                                    Text="{x:Bind ActionText}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                                <ListView.Footer>
+                                    <Button
+                                        x:Name="LikesLoadMoreButton"
+                                        Margin="0,8,0,12"
+                                        HorizontalAlignment="Center"
+                                        Click="OnLoadMoreLikesClick"
+                                        Content="加载更多"
+                                        Visibility="Collapsed" />
+                                </ListView.Footer>
+                            </ListView>
+                            <base:EmptyHolder
+                                x:Name="LikesEmptyHolder"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Description="暂无点赞记录"
+                                Emoji="&#x1F440;"
+                                Visibility="Collapsed" />
+                        </Grid>
+
+                        <!--  转发的人列表  -->
+                        <Grid
+                            x:Name="ForwardsPane"
+                            Grid.Row="2"
+                            Visibility="Collapsed">
+                            <ListView
+                                x:Name="ForwardsListView"
+                                Padding="8,4"
+                                IsItemClickEnabled="True"
+                                ItemClick="OnReactionUserClick"
+                                SelectionMode="None">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="services:MomentReactionUser">
+                                        <Grid Padding="8,6" ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <controls:BasicCoverImage
+                                                Width="32"
+                                                Height="32"
+                                                CornerRadius="16"
+                                                DecodeWidth="64"
+                                                Source="{x:Bind Avatar}" />
+                                            <StackPanel
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Spacing="1">
+                                                <TextBlock
+                                                    FontFamily="{ThemeResource ContentControlThemeFontFamily}"
+                                                    FontSize="13"
+                                                    MaxLines="1"
+                                                    Text="{x:Bind Name}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    FontFamily="{ThemeResource ContentSmallFontFamily}"
+                                                    FontSize="11"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    MaxLines="2"
+                                                    Text="{x:Bind ActionText}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                                <ListView.Footer>
+                                    <Button
+                                        x:Name="ForwardsLoadMoreButton"
+                                        Margin="0,8,0,12"
+                                        HorizontalAlignment="Center"
+                                        Click="OnLoadMoreForwardsClick"
+                                        Content="加载更多"
+                                        Visibility="Collapsed" />
+                                </ListView.Footer>
+                            </ListView>
+                            <base:EmptyHolder
+                                x:Name="ForwardsEmptyHolder"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Description="暂无转发记录"
+                                Emoji="&#x1F440;"
+                                Visibility="Collapsed" />
+                        </Grid>
+
+                        <ProgressRing
+                            x:Name="ReactionsLoadingRing"
+                            Grid.Row="2"
+                            Width="28"
+                            Height="28"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            IsActive="False"
+                            Visibility="Collapsed" />
+                    </Grid>
+                </Grid>
             </Border>
 
-            <dev:StoriesViewer
-                x:Name="ImageStoriesViewer"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
-                AutoPlay="False"
-                Background="Transparent"
-                CloseOnSwipeDown="False"
-                ImageStretch="Uniform"
-                IsCloseButtonVisible="False"
-                Loaded="OnStoriesViewerLoaded"
-                Loop="False" />
-
-            <!--  左右 hover 圆形切换按钮（随亮暗模式自动适配）  -->
+            <!--  右上角外侧圆形关闭按钮（随亮暗模式自动适配，窄屏自动贴内）  -->
             <Button
-                x:Name="PrevImageButton"
-                Width="42"
-                Height="42"
-                Margin="16,0,0,0"
+                x:Name="CloseButton"
+                Grid.Column="1"
+                Width="40"
+                Height="40"
+                Margin="10,0,0,0"
                 Padding="0"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Center"
-                AutomationProperties.Name="上一张图片"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                AutomationProperties.Name="关闭动态浮窗"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
-                Click="OnPrevImageClick"
-                CornerRadius="21"
+                Click="OnCloseClick"
+                CornerRadius="20"
                 Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                IsHitTestVisible="False"
-                Opacity="0"
-                Visibility="Collapsed">
-                <ic:SymbolIcon FontSize="18" Symbol="ChevronLeft" />
+                ToolTipService.ToolTip="关闭 (Esc)">
+                <ic:SymbolIcon FontSize="16" Symbol="Dismiss" />
             </Button>
-
-            <Button
-                x:Name="NextImageButton"
-                Width="42"
-                Height="42"
-                Margin="0,0,16,0"
-                Padding="0"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Center"
-                AutomationProperties.Name="下一张图片"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                Click="OnNextImageClick"
-                CornerRadius="21"
-                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                IsHitTestVisible="False"
-                Opacity="0"
-                Visibility="Collapsed">
-                <ic:SymbolIcon FontSize="18" Symbol="ChevronRight" />
-            </Button>
-
-            <!--  直接浮在图片右下角的点赞 / 转发按钮（无底部填充栏，根据内容亮度自适应亮/暗样式）  -->
-            <StackPanel
-                x:Name="ActionOverlayPanel"
-                Margin="0,0,18,18"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Bottom"
-                Orientation="Horizontal"
-                Spacing="8">
-                <ToggleButton
-                    x:Name="LikeButton"
-                    MinWidth="76"
-                    Padding="14,7"
-                    BorderThickness="1"
-                    Click="OnLikeClick"
-                    CornerRadius="18">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <ic:SymbolIcon
-                            x:Name="LikeIcon"
-                            FontSize="14"
-                            Symbol="ThumbLike" />
-                        <TextBlock
-                            x:Name="LikeCountText"
-                            FontFamily="{ThemeResource ContentSmallFontFamily}"
-                            FontSize="13"
-                            Text="点赞" />
-                    </StackPanel>
-                </ToggleButton>
-                <Button
-                    x:Name="ForwardButton"
-                    MinWidth="76"
-                    Padding="14,7"
-                    BorderThickness="1"
-                    Click="OnForwardClick"
-                    CornerRadius="18">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <ic:SymbolIcon
-                            x:Name="ForwardIcon"
-                            FontSize="14"
-                            Symbol="Share" />
-                        <TextBlock
-                            x:Name="ForwardText"
-                            FontFamily="{ThemeResource ContentSmallFontFamily}"
-                            FontSize="13"
-                            Text="转发" />
-                    </StackPanel>
-                </Button>
-            </StackPanel>
-        </Grid>
-
-        <!--  分隔线  -->
-        <Rectangle Grid.Column="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-        <!--  右侧：上方动态正文 + 下方 SelectorBar（评论含输入框 / 点赞 / 转发）  -->
-        <Grid Grid.Column="2" Background="{ThemeResource LayerFillColorDefaultBrush}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="1" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-
-            <!--  作者与完整正文  -->
-            <StackPanel
-                Grid.Row="0"
-                Padding="16,14"
-                Spacing="10">
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Button
-                        Padding="0"
-                        Click="OnAuthorClick"
-                        Style="{StaticResource AvatarButtonStyle}">
-                        <controls:BasicCoverImage
-                            x:Name="AuthorAvatar"
-                            Width="36"
-                            Height="36"
-                            CornerRadius="18"
-                            DecodeWidth="100" />
-                    </Button>
-                    <StackPanel
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        Spacing="2">
-                        <TextBlock
-                            x:Name="AuthorNameText"
-                            FontFamily="{ThemeResource ContentControlThemeFontFamily}"
-                            FontSize="14"
-                            FontWeight="SemiBold"
-                            MaxLines="1"
-                            TextTrimming="CharacterEllipsis" />
-                        <TextBlock
-                            x:Name="PublishTipText"
-                            FontFamily="{ThemeResource ContentSmallFontFamily}"
-                            FontSize="11"
-                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                            MaxLines="1"
-                            TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                </Grid>
-
-                <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
-                    <components:EmoteTextBlock
-                        x:Name="DescriptionBlock"
-                        AllowOverflowFlyout="False"
-                        MaxLines="0" />
-                </ScrollViewer>
-            </StackPanel>
-
-            <Rectangle Grid.Row="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-            <!--  SelectorBar 切换评论 / 点赞 / 转发  -->
-            <SelectorBar
-                x:Name="DetailTabBar"
-                Grid.Row="2"
-                Padding="8,4"
-                SelectionChanged="OnDetailTabChanged">
-                <SelectorBarItem
-                    x:Name="CommentsTab"
-                    IsSelected="True"
-                    Tag="comments"
-                    Text="评论" />
-                <SelectorBarItem
-                    x:Name="LikesTab"
-                    Tag="likes"
-                    Text="点赞" />
-                <SelectorBarItem
-                    x:Name="ForwardsTab"
-                    Tag="forwards"
-                    Text="转发" />
-            </SelectorBar>
-
-            <!--  评论区（自带底部评论输入框）  -->
-            <Grid x:Name="CommentsPane" Grid.Row="3">
-                <comment:CommentMainPanel x:Name="CommentPanel" />
-            </Grid>
-
-            <!--  点赞的人列表  -->
-            <Grid
-                x:Name="LikesPane"
-                Grid.Row="3"
-                Visibility="Collapsed">
-                <ListView
-                    x:Name="LikesListView"
-                    Padding="8,4"
-                    IsItemClickEnabled="True"
-                    ItemClick="OnReactionUserClick"
-                    SelectionMode="None">
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="services:MomentReactionUser">
-                            <Grid Padding="8,6" ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <controls:BasicCoverImage
-                                    Width="32"
-                                    Height="32"
-                                    CornerRadius="16"
-                                    DecodeWidth="64"
-                                    Source="{x:Bind Avatar}" />
-                                <StackPanel
-                                    Grid.Column="1"
-                                    VerticalAlignment="Center"
-                                    Spacing="1">
-                                    <TextBlock
-                                        FontFamily="{ThemeResource ContentControlThemeFontFamily}"
-                                        FontSize="13"
-                                        MaxLines="1"
-                                        Text="{x:Bind Name}"
-                                        TextTrimming="CharacterEllipsis" />
-                                    <TextBlock
-                                        FontFamily="{ThemeResource ContentSmallFontFamily}"
-                                        FontSize="11"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        MaxLines="1"
-                                        Text="{x:Bind ActionText}"
-                                        TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                    <ListView.Footer>
-                        <Button
-                            x:Name="LikesLoadMoreButton"
-                            Margin="0,8,0,12"
-                            HorizontalAlignment="Center"
-                            Click="OnLoadMoreLikesClick"
-                            Content="加载更多"
-                            Visibility="Collapsed" />
-                    </ListView.Footer>
-                </ListView>
-                <base:EmptyHolder
-                    x:Name="LikesEmptyHolder"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Description="暂无点赞记录"
-                    Emoji="&#x1F440;"
-                    Visibility="Collapsed" />
-            </Grid>
-
-            <!--  转发的人列表  -->
-            <Grid
-                x:Name="ForwardsPane"
-                Grid.Row="3"
-                Visibility="Collapsed">
-                <ListView
-                    x:Name="ForwardsListView"
-                    Padding="8,4"
-                    IsItemClickEnabled="True"
-                    ItemClick="OnReactionUserClick"
-                    SelectionMode="None">
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="services:MomentReactionUser">
-                            <Grid Padding="8,6" ColumnSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <controls:BasicCoverImage
-                                    Width="32"
-                                    Height="32"
-                                    CornerRadius="16"
-                                    DecodeWidth="64"
-                                    Source="{x:Bind Avatar}" />
-                                <StackPanel
-                                    Grid.Column="1"
-                                    VerticalAlignment="Center"
-                                    Spacing="1">
-                                    <TextBlock
-                                        FontFamily="{ThemeResource ContentControlThemeFontFamily}"
-                                        FontSize="13"
-                                        MaxLines="1"
-                                        Text="{x:Bind Name}"
-                                        TextTrimming="CharacterEllipsis" />
-                                    <TextBlock
-                                        FontFamily="{ThemeResource ContentSmallFontFamily}"
-                                        FontSize="11"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        MaxLines="2"
-                                        Text="{x:Bind ActionText}"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                    <ListView.Footer>
-                        <Button
-                            x:Name="ForwardsLoadMoreButton"
-                            Margin="0,8,0,12"
-                            HorizontalAlignment="Center"
-                            Click="OnLoadMoreForwardsClick"
-                            Content="加载更多"
-                            Visibility="Collapsed" />
-                    </ListView.Footer>
-                </ListView>
-                <base:EmptyHolder
-                    x:Name="ForwardsEmptyHolder"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Description="暂无转发记录"
-                    Emoji="&#x1F440;"
-                    Visibility="Collapsed" />
-            </Grid>
-
-            <ProgressRing
-                x:Name="ReactionsLoadingRing"
-                Grid.Row="3"
-                Width="28"
-                Height="28"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                IsActive="False"
-                Visibility="Collapsed" />
         </Grid>
     </Grid>
 </Page>
