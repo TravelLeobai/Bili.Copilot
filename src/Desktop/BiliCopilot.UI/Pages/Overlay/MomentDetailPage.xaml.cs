@@ -74,7 +74,9 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private Color _currentBackdropColor = Color.FromArgb(255, 240, 240, 243);
     private Storyboard? _backdropStoryboard;
     private bool _isChromeVisible = true;
+    private bool _autoLoopSettingEnabled;
     private bool _autoLoopEnabled;
+    private bool _isAutoPlayPaused;
     private bool _isLightActionSurface;
     private bool _isStageHovered;
     private bool _isDraggingImage;
@@ -139,9 +141,11 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         _isForwardsFullySettled = false;
         _currentProgress = 0;
         _isChromeVisible = true;
-        _autoLoopEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.MomentDetailAutoLoop, false);
-        ImageStoriesViewer.Loop = _autoLoopEnabled;
-        ImageStoriesViewer.AutoPlay = _autoLoopEnabled;
+        _isAutoPlayPaused = false;
+        _autoLoopSettingEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.MomentDetailAutoLoop, false);
+        _autoLoopEnabled = false;
+        ImageStoriesViewer.Loop = false;
+        ImageStoriesViewer.AutoPlay = false;
         _likes.Clear();
         _forwards.Clear();
         _imageAnalyses.Clear();
@@ -281,6 +285,20 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
 
         ImageStoriesViewer.ItemsSource = stories;
+
+        // 单张图片自动关闭轮播，多张图片且设置项开启时自动启用轮播.
+        _autoLoopEnabled = _autoLoopSettingEnabled && stories.Count > 1;
+        ImageStoriesViewer.Loop = _autoLoopEnabled;
+        ImageStoriesViewer.AutoPlay = _autoLoopEnabled;
+        if (_autoLoopEnabled && !_isAutoPlayPaused)
+        {
+            ImageStoriesViewer.Resume();
+        }
+        else
+        {
+            ImageStoriesViewer.Pause();
+        }
+
         if (stories.Count > 0)
         {
             _currentIndex = Math.Clamp(initialIndex, 0, stories.Count - 1);
@@ -576,7 +594,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
 
     private void ApplyImageVisualAdaptation(ImageColorAnalysis analysis, bool animate)
     {
-        var backdrop = ImageColorAnalyzer.AdaptBackdropColor(analysis.BalancedColor, ActualTheme);
+        var backdrop = ImageColorAnalyzer.AdaptBackdropColor(analysis, ActualTheme);
         SetBackdropColor(backdrop, animate, delayForImageLead: animate);
         RefreshActionButtonsForCurrentState();
         ApplyStoriesChromeContrast();
@@ -994,6 +1012,29 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         MenuNextImage.Visibility = hasMultiple ? Visibility.Visible : Visibility.Collapsed;
         MenuPrevImage.IsEnabled = _autoLoopEnabled || _currentIndex > 0;
         MenuNextImage.IsEnabled = _autoLoopEnabled || _currentIndex < _images.Count - 1;
+        MenuToggleAutoPlay.Visibility = _autoLoopEnabled ? Visibility.Visible : Visibility.Collapsed;
+        MenuToggleAutoPlay.Text = _isAutoPlayPaused ? "继续轮播" : "暂停轮播";
+        MenuToggleAutoPlayIcon.Symbol = _isAutoPlayPaused
+            ? FluentIcons.Common.Symbol.Play
+            : FluentIcons.Common.Symbol.Pause;
+    }
+
+    private void OnToggleAutoPlayClick(object sender, RoutedEventArgs e)
+    {
+        if (!_autoLoopEnabled)
+        {
+            return;
+        }
+
+        _isAutoPlayPaused = !_isAutoPlayPaused;
+        if (_isAutoPlayPaused)
+        {
+            ImageStoriesViewer.Pause();
+        }
+        else
+        {
+            ImageStoriesViewer.Resume();
+        }
     }
 
     private async void OnSaveImageClick(object sender, RoutedEventArgs e)

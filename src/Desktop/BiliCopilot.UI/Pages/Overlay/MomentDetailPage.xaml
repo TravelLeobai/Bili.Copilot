@@ -100,6 +100,15 @@
                                         <ic:SymbolIcon Symbol="ChevronRight" />
                                     </MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
+                                <MenuFlyoutItem
+                                    x:Name="MenuToggleAutoPlay"
+                                    Click="OnToggleAutoPlayClick"
+                                    Text="暂停轮播"
+                                    Visibility="Collapsed">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon x:Name="MenuToggleAutoPlayIcon" Symbol="Pause" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
                             </MenuFlyout>
                         </Grid.ContextFlyout>
 

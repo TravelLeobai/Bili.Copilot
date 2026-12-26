@@ -21,6 +21,7 @@ internal sealed record ImageColorAnalysis(
     Color MedianColor,
     Color EdgeColor,
     Color BalancedColor,
+    bool HasDarkBorder,
     byte[] ThumbBgra,
     int ThumbWidth,
     int ThumbHeight);
@@ -97,6 +98,32 @@ internal static class ImageColorAnalyzer
         }
 
         return analysis;
+    }
+
+    /// <summary>
+    /// 将图片色彩适配为亮/暗模式下的柔和背景色；
+    /// 特例：亮色模式下若检测到图片四周大面积接近纯黑，则直接采用贴合边缘的深色背景，避免黑图配白边割裂.
+    /// </summary>
+    public static Color AdaptBackdropColor(ImageColorAnalysis analysis, ElementTheme theme)
+    {
+        if (theme != ElementTheme.Dark && analysis.HasDarkBorder)
+        {
+            var e = analysis.EdgeColor;
+            var edgeLum = ComputeLuminance(e);
+            if (edgeLum > 0.10)
+            {
+                var scale = 0.10 / edgeLum;
+                return Color.FromArgb(
+                    255,
+                    (byte)Math.Clamp(Math.Round(e.R * scale), 0, 255),
+                    (byte)Math.Clamp(Math.Round(e.G * scale), 0, 255),
+                    (byte)Math.Clamp(Math.Round(e.B * scale), 0, 255));
+            }
+
+            return Color.FromArgb(255, e.R, e.G, e.B);
+        }
+
+        return AdaptBackdropColor(analysis.BalancedColor, theme);
     }
 
     /// <summary>
@@ -364,11 +391,11 @@ internal static class ImageColorAnalyzer
 
             var pixels = pixelData.DetachPixelData();
             var median = ComputeMedianColor(pixels);
-            var edge = ComputeEdgeAverageColor(pixels, thumbW, thumbH, median);
+            var (edge, hasDarkBorder) = AnalyzeEdges(pixels, thumbW, thumbH, median);
             // 结合 DevWinUI ColorHelperEx.GetBalancedImageColorAsync 的思路：
             // 以边缘均值色（权重 0.55）贴合图片四边留白，再用整体中位色（0.45）保持画面主色调一致.
             var balanced = BlendBalancedColor(edge, median, edgeWeight: 0.55);
-            return new ImageColorAnalysis(bytes, resolvedUri, origW, origH, median, edge, balanced, pixels, thumbW, thumbH);
+            return new ImageColorAnalysis(bytes, resolvedUri, origW, origH, median, edge, balanced, hasDarkBorder, pixels, thumbW, thumbH);
         }
         catch
         {
@@ -387,24 +414,35 @@ internal static class ImageColorAnalyzer
             (byte)Math.Clamp(Math.Round((edge.B * w) + (median.B * inv)), 0, 255));
     }
 
-    private static Color ComputeEdgeAverageColor(byte[] bgra, int width, int height, Color fallback)
+    private static (Color EdgeColor, bool HasDarkBorder) AnalyzeEdges(byte[] bgra, int width, int height, Color fallback)
     {
         if (width <= 0 || height <= 0)
         {
-            return fallback;
+            return (fallback, false);
         }
 
-        // 取上下左右外圈各 2px 的不透明像素均值（对齐 ColorHelperEx.GetEdgeAverage 策略）.
+        // 取上下左右外圈各 2px 的不透明像素均值（对齐 ColorHelperEx.GetEdgeAverage 策略），
+        // 同时统计四条边的深黑像素占比，用于识别“黑底/暗边框图片”.
+        const double darkPixelLuminance = 0.14;
         var rim = Math.Clamp(Math.Min(width, height) / 16, 1, 2);
         long sumR = 0, sumG = 0, sumB = 0;
         var count = 0;
+        var darkCount = 0;
+
+        int topTotal = 0, topDark = 0;
+        int bottomTotal = 0, bottomDark = 0;
+        int leftTotal = 0, leftDark = 0;
+        int rightTotal = 0, rightDark = 0;
 
         for (var y = 0; y < height; y++)
         {
-            var isTopOrBottom = y < rim || y >= height - rim;
+            var isTop = y < rim;
+            var isBottom = y >= height - rim;
             for (var x = 0; x < width; x++)
             {
-                if (!isTopOrBottom && x >= rim && x < width - rim)
+                var isLeft = x < rim;
+                var isRight = x >= width - rim;
+                if (!isTop && !isBottom && !isLeft && !isRight)
                 {
                     continue;
                 }
@@ -415,23 +453,66 @@ internal static class ImageColorAnalyzer
                     continue;
                 }
 
-                sumB += bgra[offset];
-                sumG += bgra[offset + 1];
-                sumR += bgra[offset + 2];
+                var b = bgra[offset];
+                var g = bgra[offset + 1];
+                var r = bgra[offset + 2];
+                var isDark = ComputeLuminance(r, g, b) <= darkPixelLuminance;
+
+                sumB += b;
+                sumG += g;
+                sumR += r;
                 count++;
+                if (isDark)
+                {
+                    darkCount++;
+                }
+
+                if (isTop)
+                {
+                    topTotal++;
+                    if (isDark) topDark++;
+                }
+
+                if (isBottom)
+                {
+                    bottomTotal++;
+                    if (isDark) bottomDark++;
+                }
+
+                if (isLeft)
+                {
+                    leftTotal++;
+                    if (isDark) leftDark++;
+                }
+
+                if (isRight)
+                {
+                    rightTotal++;
+                    if (isDark) rightDark++;
+                }
             }
         }
 
         if (count == 0)
         {
-            return fallback;
+            return (fallback, false);
         }
 
-        return Color.FromArgb(
+        var darkEdgeSides = 0;
+        if (topTotal > 0 && (double)topDark / topTotal >= 0.55) darkEdgeSides++;
+        if (bottomTotal > 0 && (double)bottomDark / bottomTotal >= 0.55) darkEdgeSides++;
+        if (leftTotal > 0 && (double)leftDark / leftTotal >= 0.55) darkEdgeSides++;
+        if (rightTotal > 0 && (double)rightDark / rightTotal >= 0.55) darkEdgeSides++;
+
+        var overallDarkRatio = (double)darkCount / count;
+        var hasDarkBorder = overallDarkRatio >= 0.70 && darkEdgeSides >= 3;
+
+        var edgeColor = Color.FromArgb(
             255,
             (byte)(sumR / count),
             (byte)(sumG / count),
             (byte)(sumB / count));
+        return (edgeColor, hasDarkBorder);
     }
 
     private static Color ComputeMedianColor(byte[] bgra)
