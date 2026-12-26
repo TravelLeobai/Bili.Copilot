@@ -12,6 +12,8 @@ using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
 using Richasy.BiliKernel.Models.Media;
 using Microsoft.UI.Dispatching;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -624,18 +626,43 @@ public sealed partial class CommandDanmakuCard : Grid
         body.Children.Add(textPanel);
 
         var scoreBrush = new SolidColorBrush(ScoreRed);
-        var scoreText = new TextBlock
+        var currentScoreText = "0.0";
+        CanvasTextFormat? scoreFormat = null;
+        var scoreCanvas = new CanvasControl
         {
-            Text = "0.0",
-            FontSize = 48,
-            // Bricolage Grotesque 可变字体：opsz 12–96（96pt Display 档），wdth 75–100（Condensed 对应最低宽度 75）.
-            FontFamily = new FontFamily("ms-appx:///Assets/Fonts/BricolageGrotesque-VF.ttf#Bricolage Grotesque 96pt ExtraBold"),
-            FontStretch = Windows.UI.Text.FontStretch.Condensed,
-            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            Foreground = BodyBrush,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 2, 0, 0),
+            Width = 78,
+            Height = 78,
+            ClearColor = Microsoft.UI.Colors.Transparent,
+        };
+        scoreCanvas.Draw += (_, args) =>
+        {
+            if (scoreFormat is null)
+            {
+                // Bricolage Grotesque 打包可变字体：name[16] = "Bricolage Grotesque"，
+                // 命名实例全是 opsz=14/wdth=100，必须通过 IDWriteTextFormat3 显式写入 opsz=96/wdth=75/wght=800.
+                scoreFormat = new CanvasTextFormat
+                {
+                    FontFamily = "ms-appx:///Assets/Fonts/BricolageGrotesque-VF.ttf#Bricolage Grotesque",
+                    FontSize = 46f,
+                    FontWeight = new Windows.UI.Text.FontWeight { Weight = 800 },
+                    FontStretch = Windows.UI.Text.FontStretch.Condensed,
+                    HorizontalAlignment = CanvasHorizontalAlignment.Center,
+                    VerticalAlignment = CanvasVerticalAlignment.Center,
+                    WordWrapping = CanvasWordWrapping.NoWrap,
+                };
+                Toolkits.DirectWriteOpsz.TrySetExactFontAxes(scoreFormat, weight: 800f, widthValue: 75f, opszValue: 96f);
+            }
+
+            args.DrawingSession.DrawText(
+                currentScoreText,
+                new System.Numerics.Vector2(39f, 40f),
+                Microsoft.UI.Colors.White,
+                scoreFormat);
+        };
+        scoreCanvas.Unloaded += (_, _) =>
+        {
+            scoreFormat?.Dispose();
+            scoreFormat = null;
         };
         var scoreBox = new Border
         {
@@ -645,7 +672,7 @@ public sealed partial class CommandDanmakuCard : Grid
             Background = scoreBrush,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Child = scoreText,
+            Child = scoreCanvas,
         };
         Grid.SetColumn(scoreBox, 1);
         body.Children.Add(scoreBox);
@@ -714,8 +741,9 @@ public sealed partial class CommandDanmakuCard : Grid
         {
             var clamped = Math.Clamp(value, 0d, 5d);
             lastValue = clamped;
-            scoreText.Text = clamped.ToString("0.0", CultureInfo.InvariantCulture);
+            currentScoreText = clamped.ToString("0.0", CultureInfo.InvariantCulture);
             scoreBrush.Color = GetMetacriticColor(clamped);
+            scoreCanvas.Invalidate();
             UpdateBar(clamped);
         }
 

@@ -311,6 +311,45 @@ internal static class DirectWriteOpsz
     }
 
     /// <summary>
+    /// 直接给 Win2D 文本格式写入精确的可变字体轴值（wght / wdth / opsz），不依赖系统字体集查询，
+    /// 适用于打包在 <c>ms-appx:///</c> 下的可变字体（如 Bricolage Grotesque）.
+    /// </summary>
+    public static unsafe bool TrySetExactFontAxes(CanvasTextFormat format, float weight, float widthValue, float opszValue)
+    {
+        try
+        {
+            if (!TryGetTextFormat3(format, out var textFormat3))
+            {
+                return false;
+            }
+
+            var values = stackalloc DWRITE_FONT_AXIS_VALUE[3];
+            values[0] = new DWRITE_FONT_AXIS_VALUE
+            {
+                axisTag = DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WEIGHT,
+                value = weight,
+            };
+            values[1] = new DWRITE_FONT_AXIS_VALUE
+            {
+                axisTag = DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_WIDTH,
+                value = widthValue,
+            };
+            values[2] = new DWRITE_FONT_AXIS_VALUE
+            {
+                axisTag = DWRITE_FONT_AXIS_TAG.DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE,
+                value = opszValue,
+            };
+            textFormat3!.SetFontAxisValues(values, 3);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "精确字体轴写入失败");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 给 Win2D 文本格式写 opsz：字号按 DIP→pt（×0.75）换成 opsz，clamp 到该字族 DirectWrite 报的轴范围；
     /// 没有 opsz 轴的字体直接返回 false.
     /// </summary>
