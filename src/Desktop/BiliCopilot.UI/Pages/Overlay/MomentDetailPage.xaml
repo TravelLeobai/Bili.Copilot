@@ -150,11 +150,11 @@
                             </Border.Background>
                         </Border>
 
-                        <!--  静态实心分段指示条（置顶于阴影之上，未开自动轮播时选中第 N 张则前 N 段实心纯白）  -->
+                        <!--  统一分段进度条（置顶于阴影之上 ZIndex=10，支持静态实心与自动轮播实时进度）  -->
                         <Grid
                             x:Name="StaticSegmentBar"
                             Height="3.5"
-                            Margin="14,8,14,0"
+                            Margin="14,10,14,0"
                             VerticalAlignment="Top"
                             Canvas.ZIndex="10"
                             ColumnSpacing="4"
@@ -167,7 +167,7 @@
 
                         <Grid
                             x:Name="TopAuthorHeader"
-                            Margin="16,22,16,0"
+                            Margin="16,24,16,0"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Top"
                             Canvas.ZIndex="5">

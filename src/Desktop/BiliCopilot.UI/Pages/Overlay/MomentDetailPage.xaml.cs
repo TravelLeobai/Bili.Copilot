@@ -66,6 +66,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private string? _forwardOffset;
     private bool _reactionHasMore;
     private bool _forwardHasMore;
+    private readonly List<ScaleTransform> _segmentFills = [];
+    private double _currentProgress;
     private bool _isLoadingReactions;
     private bool _isForwardsFullySettled;
     private int _currentIndex;
@@ -93,6 +95,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ActualThemeChanged += OnActualThemeChanged;
         Unloaded += OnUnloaded;
         ImageStoriesViewer.StoryChanged += OnStoriesStoryChanged;
+        ImageStoriesViewer.ProgressChanged += OnStoriesProgressChanged;
         LikeButtonWeightAnimator.Attach(LikeButton, LikeCountText);
 
         // 透明手势拦截层置于 StoriesViewer 之上：屏蔽组件内置的点击左右切图，仅响应单击显隐阴影与滑动切图.
@@ -134,6 +137,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         _reactionHasMore = false;
         _forwardHasMore = false;
         _isForwardsFullySettled = false;
+        _currentProgress = 0;
         _isChromeVisible = true;
         _autoLoopEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.MomentDetailAutoLoop, false);
         ImageStoriesViewer.Loop = _autoLoopEnabled;
@@ -325,19 +329,13 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         for (var i = 0; i < count; i++)
         {
             var child = VisualTreeHelper.GetChild(node, i);
-            if (child is FrameworkElement fe && fe.Name == "PART_SegmentHost")
+            if (child is FrameworkElement fe
+                && (fe.Name == "PART_SegmentHost" || fe.Name.Contains("SegmentHost", StringComparison.OrdinalIgnoreCase)))
             {
-                if (_autoLoopEnabled)
-                {
-                    fe.Opacity = 1;
-                    fe.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    fe.Opacity = 0;
-                    fe.Visibility = Visibility.Collapsed;
-                }
-
+                // 始终隐藏 StoriesViewer 内置进度条：它位于 ZIndex=0，会被外层 TopScrimBorder 盖住发灰，
+                // 统一改由置顶在阴影之上的 StaticSegmentBar（ZIndex=10）绘制静态实心与自动轮播实时进度.
+                fe.Opacity = 0;
+                fe.Visibility = Visibility.Collapsed;
                 continue;
             }
 
@@ -377,8 +375,9 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     {
         StaticSegmentBar.Children.Clear();
         StaticSegmentBar.ColumnDefinitions.Clear();
+        _segmentFills.Clear();
 
-        if (_autoLoopEnabled || _images.Count <= 1)
+        if (_images.Count <= 1)
         {
             StaticSegmentBar.Visibility = Visibility.Collapsed;
             return;
@@ -388,34 +387,63 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         for (var i = 0; i < _images.Count; i++)
         {
             StaticSegmentBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var seg = new Border
+            var track = new Border
             {
                 Height = 3.5,
                 CornerRadius = new CornerRadius(1.75),
-                Background = new SolidColorBrush(i <= _currentIndex
-                    ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)
-                    : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+                Background = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
             };
-            Grid.SetColumn(seg, i);
-            StaticSegmentBar.Children.Add(seg);
+            var scale = new ScaleTransform { ScaleX = 0.0 };
+            var fill = new Border
+            {
+                Height = 3.5,
+                CornerRadius = new CornerRadius(1.75),
+                Background = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)),
+                RenderTransformOrigin = new Point(0, 0.5),
+                RenderTransform = scale,
+            };
+            track.Child = fill;
+            Grid.SetColumn(track, i);
+            StaticSegmentBar.Children.Add(track);
+            _segmentFills.Add(scale);
         }
+
+        UpdateStaticSegmentBarFill();
     }
 
     private void UpdateStaticSegmentBarFill()
     {
-        if (_autoLoopEnabled || StaticSegmentBar.Visibility != Visibility.Visible)
+        if (StaticSegmentBar.Visibility != Visibility.Visible)
         {
             return;
         }
 
-        for (var i = 0; i < StaticSegmentBar.Children.Count; i++)
+        for (var i = 0; i < _segmentFills.Count; i++)
         {
-            if (StaticSegmentBar.Children[i] is Border seg)
+            double value;
+            if (i < _currentIndex)
             {
-                seg.Background = new SolidColorBrush(i <= _currentIndex
-                    ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)
-                    : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+                value = 1.0;
             }
+            else if (i == _currentIndex)
+            {
+                value = _autoLoopEnabled ? Math.Clamp(_currentProgress, 0.0, 1.0) : 1.0;
+            }
+            else
+            {
+                value = 0.0;
+            }
+
+            _segmentFills[i].ScaleX = value;
+        }
+    }
+
+    private void OnStoriesProgressChanged(object? sender, double progress)
+    {
+        _currentProgress = progress;
+        if (_autoLoopEnabled)
+        {
+            UpdateStaticSegmentBarFill();
         }
     }
 
@@ -450,6 +478,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
 
         _currentIndex = index;
+        _currentProgress = 0;
         ClearStoriesViewerBuiltInChrome();
         UpdateStaticSegmentBarFill();
         UpdateNavButtonsVisibility();
@@ -869,6 +898,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
 
         _currentIndex = target;
+        _currentProgress = 0;
         ImageStoriesViewer.GoTo(target);
         if (ImageStoriesViewer.SelectedIndex != target)
         {
