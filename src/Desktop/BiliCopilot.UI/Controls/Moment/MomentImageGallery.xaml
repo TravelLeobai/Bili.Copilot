@@ -3,49 +3,14 @@
     x:Class="BiliCopilot.UI.Controls.Moment.MomentImageGallery"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:appearance="using:Richasy.BiliKernel.Models.Appearance"
     xmlns:base="using:Richasy.WinUIKernel.Share.Base"
-    xmlns:controls="using:BiliCopilot.UI.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:local="using:BiliCopilot.UI.Controls.Moment"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
     <!--
-        九宫格随卡片宽度自适应：列数与格子尺寸由代码按可用宽度算，
-        这里只给 UniformGridLayout 一个初值（ItemsStretch=Fill 让格子铺满整行）。
-        格子不再写死 120×120 —— 固定尺寸正是「窄卡片里图片被裁掉、宽卡片里留大片空白」的原因.
+        显式列宽/行高网格，避免 UniformGridLayout 因 0.5px 舍入误差把双图意外折成两行，
+        同时在赋 Source 前先剥离 B 站 @240w_240h_1c 方形裁剪参数，按原图真实纵横比排布。
     -->
-    <Grid>
-        <ItemsRepeater x:Name="ImageRepeater" ItemsSource="{x:Bind ItemsSource, Mode=OneWay}">
-            <ItemsRepeater.ItemTemplate>
-                <DataTemplate x:DataType="appearance:BiliImage">
-                    <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                        <controls:BasicCoverImage
-                            HorizontalAlignment="Stretch"
-                            VerticalAlignment="Stretch"
-                            CornerRadius="{StaticResource ControlCornerRadius}"
-                            DecodeWidth="300"
-                            ImageLoaded="OnItemImageLoaded"
-                            PreserveSourceAspect="True"
-                            Source="{x:Bind Uri}"
-                            Tag="{x:Bind}"
-                            Tapped="OnImageTapped" />
-                    </Grid>
-                </DataTemplate>
-            </ItemsRepeater.ItemTemplate>
-            <ItemsRepeater.Layout>
-                <UniformGridLayout
-                    x:Name="ImageLayout"
-                    ItemsJustification="Start"
-                    ItemsStretch="Fill"
-                    MaximumRowsOrColumns="3"
-                    MinColumnSpacing="4"
-                    MinItemHeight="120"
-                    MinItemWidth="120"
-                    MinRowSpacing="4"
-                    Orientation="Horizontal" />
-            </ItemsRepeater.Layout>
-        </ItemsRepeater>
-    </Grid>
+    <Grid x:Name="GalleryGrid" HorizontalAlignment="Stretch" VerticalAlignment="Top" />
 </base:LayoutUserControlBase>

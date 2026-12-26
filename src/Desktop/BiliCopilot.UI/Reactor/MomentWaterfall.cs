@@ -107,9 +107,10 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         {
             var bucket = buckets[i];
             Element column = new XamlHostElement(
-                () => new StackPanel(),
+                () => new StackPanel { VerticalAlignment = VerticalAlignment.Top },
                 element => SyncColumn((StackPanel)element, bucket))
                 .WithKey("column-" + i)
+                .VAlign(VerticalAlignment.Top)
                 .Margin(0, 0, i < columnCount - 1 ? CardGap : 0, 0)
                 .Grid(row: 0, column: i);
             columnElements.Add(column);
@@ -267,6 +268,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                 card = new MomentCardControl
                 {
                     Margin = new Thickness(0, 6, 0, 6),
+                    VerticalAlignment = VerticalAlignment.Top,
                     Style = ResolveCardStyle(),
                 };
 
