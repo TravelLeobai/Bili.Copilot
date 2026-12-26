@@ -86,6 +86,11 @@ public sealed partial class MomentItemViewModel : ViewModelBase<MomentInformatio
     }
 
     /// <summary>
+    /// 是否为纯文本动态（只有纯文本动态允许显示展开全文浮层按钮）.
+    /// </summary>
+    public bool IsTextOnly => NoData;
+
+    /// <summary>
     /// 转发到自己的动态：动态直接转，视频按视频动态发（带 link 兜底）.
     /// </summary>
     /// <returns>任务.</returns>
@@ -208,7 +213,14 @@ public sealed partial class MomentItemViewModel : ViewModelBase<MomentInformatio
         {
             await Launcher.LaunchUriAsync(new Uri($"https://live.bilibili.com/{linfo.Identifier.Id}"));
         }
-        else if (FindInnerContent<IEnumerable<BiliImage>>() is not IEnumerable<BiliImage>)
+        else if (FindInnerContent<IEnumerable<BiliImage>>() is IEnumerable<BiliImage> images && images.Any())
+        {
+            _openedAction?.Invoke(this);
+            this.Get<NavigationViewModel>().NavigateToOver(
+                typeof(MomentDetailPage),
+                new MomentDetailNavigationArgs(this, 0));
+        }
+        else
         {
             OpenInBroswerCommand.Execute(default);
         }
