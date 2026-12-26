@@ -6,6 +6,7 @@
     xmlns:converters="using:Richasy.WinUIKernel.Share.Converters"
     xmlns:base="using:Richasy.WinUIKernel.Share.Base"
     xmlns:controls="using:BiliCopilot.UI.Controls"
+    xmlns:dev="using:DevWinUI"
     xmlns:local="using:BiliCopilot.UI"
     xmlns:localConverters="using:BiliCopilot.UI.Converters"
     xmlns:media="using:Microsoft.UI.Xaml.Media">
@@ -67,6 +68,21 @@
 
             <Style TargetType="base:EmptyHolder">
                 <Setter Property="controls:EmptyStateThemeHelper.UseThemeIcon" Value="True" />
+            </Style>
+
+            <Style BasedOn="{StaticResource DefaultBackToTopStyle}" TargetType="dev:BackToTop">
+                <Setter Property="BackToTopText" Value="回到顶部" />
+                <Setter Property="BackToStartText" Value="回到起点" />
+                <Setter Property="GoToBottomText" Value="前往底部" />
+                <Setter Property="GoToEndText" Value="前往末尾" />
+                <Setter Property="ToolTipText" Value="回到顶部" />
+                <Setter Property="ReturnToolTipText" Value="返回上次位置" />
+                <Setter Property="ReadingTimeLessThanMinuteText" Value="不足 1 分钟" />
+                <Setter Property="ReadingTimeFormat" Value="约剩 {0} 分钟" />
+                <Setter Property="ProgressAnnouncementFormat" Value="已滚动 {0}%" />
+                <Setter Property="NewContentAnnouncementFormat" Value="{}{0} 条新内容" />
+                <Setter Property="BadgeNameFormat" Value="{}{0} 条未读" />
+                <Setter Property="ShortcutToolTipFormat" Value="{}{0}（{1}）" />
             </Style>
 
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
