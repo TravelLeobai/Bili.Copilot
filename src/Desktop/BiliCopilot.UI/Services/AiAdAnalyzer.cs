@@ -25,16 +25,18 @@ public static class AiAdAnalyzer
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>
-    /// 默认提示词（取自 bilijump-ai，按纯文本字幕做适配）.
+    /// 默认提示词（对齐 bilijump-ai 的 prompt.txt，适配纯文本字幕）.
     /// </summary>
     public const string DefaultPrompt =
-        "你是视频广告识别助手。下面是一个 B 站视频的字幕，每行格式为「开始秒 --> 结束秒\\n字幕文本」。\n" +
-        "请找出其中的植入广告段落：\n" +
-        "1. 直接推广（赞助、促销、限时优惠、点击链接、关注公众号、下载 App）\n" +
-        "2. 口播提及品牌或产品参数（非测评内容）\n" +
-        "3. 片头/片尾的固定赞助模板\n" +
-        "注意：测评类视频中只提到一两个产品属于正常内容，不要判定为广告；少于 10 秒的片段忽略。\n" +
-        "只返回 JSON，不要任何解释，格式：\n" +
+        "请分析下面提供的 B 站视频字幕内容（包含视频标题、时间轴和文本），识别其中的植入广告段落：\n" +
+        "1. 直接推广（赞助、促销、限时优惠、点击下方链接、关注公众号、下载 App、官网/二维码/400电话）\n" +
+        "2. 软性植入与固定模板（如「本节目由...赞助」、片头/片中转场突兀插入产品功能或参数介绍、≥3次非常规提及品牌）\n" +
+        "3. 结合标题排除测评类视频（标题本身是某产品测评/开箱且仅围绕该产品展开时，不要判定为广告）\n" +
+        "4. 时间轴在字幕上方，格式为「开始秒 --> 结束秒\\n字幕文本」；若广告从单句中间开始，按字数占比线性插值：\n" +
+        "   start_time = (广告起始字符位置 / 该句总长度) * (结束秒 - 开始秒) + 开始秒\n" +
+        "5. 多段重叠或相邻广告合并为一条；少于 10 秒的片段忽略。\n" +
+        "6. 非中文内容先按中文语义理解再识别；产品名和广告摘要尽量简短。\n" +
+        "只返回纯 JSON，不要任何解释，格式：\n" +
         "{\"ads\":[{\"start_time\":335.88,\"end_time\":425.34,\"product_name\":\"产品名\",\"ad_content\":\"广告内容摘要\"}]}\n" +
         "没有广告时返回 {\"ads\":[]}。";
 
@@ -108,7 +110,8 @@ public static class AiAdAnalyzer
         {
             // 注意：裁剪后的程序里 JsonSerializer 禁止反射序列化（匿名对象会直接抛异常），
             // 这里用 JsonSerializer 的 source-gen 不可行，手工拼 JSON 最稳.
-            var payloadJson = BuildChatPayload(model, 0.2, prompt, subtitleText);
+            // 对齐 bilijump-ai：预留 max_tokens=8192，避免推理模型把预算耗尽在 reasoning_content 导致 content 为空.
+            var payloadJson = BuildChatPayload(model, 0.2, 8192, prompt, subtitleText);
 
             var url = endpoint.TrimEnd('/');
             if (!url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
@@ -209,22 +212,48 @@ public static class AiAdAnalyzer
 
             // OpenAI 兼容响应：choices[0].message.content 里是模型回答.
             var text = content;
+            var finishReason = "unknown";
+            var hasReasoning = false;
             if (root.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0)
             {
-                var message = choices[0].GetProperty("message");
-                text = message.GetProperty("content").GetString() ?? string.Empty;
+                var choice = choices[0];
+                if (choice.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
+                {
+                    finishReason = fr.GetString() ?? "unknown";
+                }
+
+                if (choice.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
+                {
+                    text = message.TryGetProperty("content", out var contentNode) && contentNode.ValueKind == JsonValueKind.String
+                        ? contentNode.GetString() ?? string.Empty
+                        : string.Empty;
+                    hasReasoning = message.TryGetProperty("reasoning_content", out var rc)
+                        && rc.ValueKind == JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(rc.GetString());
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                logger?.LogWarning(
+                    "AI 广告识别返回内容为空（finish={Finish} hasReasoning={HasReasoning}）",
+                    finishReason,
+                    hasReasoning);
+                return result;
             }
 
             var jsonStart = text.IndexOf('{');
             var jsonEnd = text.LastIndexOf('}');
             if (jsonStart < 0 || jsonEnd <= jsonStart)
             {
+                logger?.LogWarning("AI 广告识别返回中未找到 JSON 对象：{Text}", text.Length > 200 ? text[..200] : text);
                 return result;
             }
 
             using var adsDocument = JsonDocument.Parse(text[jsonStart..(jsonEnd + 1)]);
             if (!adsDocument.RootElement.TryGetProperty("ads", out var ads) || ads.ValueKind != JsonValueKind.Array)
             {
+                logger?.LogWarning("AI 广告识别返回 JSON 缺少 ads 数组：{Text}", text.Length > 200 ? text[..200] : text);
                 return result;
             }
 
@@ -237,18 +266,29 @@ public static class AiAdAnalyzer
                     continue;
                 }
 
+                // 对齐 bilijump-ai：过滤短于 10 秒的误报片段.
+                if (end.Value - start.Value < 10d)
+                {
+                    logger?.LogInformation("AI 广告识别：忽略过短片段 {Start:F1}-{End:F1}s", start.Value, end.Value);
+                    continue;
+                }
+
+                var productName = ReadString(item, "product_name");
+                var adContent = ReadString(item, "ad_content");
+                var note = !string.IsNullOrWhiteSpace(productName) ? productName : adContent;
                 result.Add(new SponsorSegment
                 {
                     Start = start.Value,
                     End = end.Value,
                     Category = "ai",
                     Source = "ai",
+                    Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
                 });
             }
         }
         catch (Exception ex)
         {
-            logger?.LogDebug(ex, "AI 返回内容解析失败");
+            logger?.LogWarning(ex, "AI 返回内容解析失败");
         }
 
         return result;
@@ -584,6 +624,11 @@ public static class AiAdAnalyzer
         return bytes;
     }
 
+    private static string ReadString(JsonElement item, string name)
+        => item.TryGetProperty(name, out var node) && node.ValueKind == JsonValueKind.String
+            ? node.GetString() ?? string.Empty
+            : string.Empty;
+
     private static double? ReadDouble(JsonElement item, string name)
     {
         if (!item.TryGetProperty(name, out var node))
@@ -611,7 +656,7 @@ public static class AiAdAnalyzer
     /// <summary>
     /// 手工拼 chat/completions 请求体（避开裁剪程序的反射序列化限制）.
     /// </summary>
-    private static string BuildChatPayload(string model, double temperature, string systemPrompt, string userContent)
+    private static string BuildChatPayload(string model, double temperature, int maxTokens, string systemPrompt, string userContent)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
@@ -619,6 +664,7 @@ public static class AiAdAnalyzer
             writer.WriteStartObject();
             writer.WriteString("model", model);
             writer.WriteNumber("temperature", temperature);
+            writer.WriteNumber("max_tokens", maxTokens);
             writer.WriteStartArray("messages");
             writer.WriteStartObject();
             writer.WriteString("role", "system");

@@ -110,6 +110,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
     }
 
+    private bool _holdingBackgroundVsrSuspend;
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -119,6 +121,11 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
 
         _disposed = true;
+        if (_holdingBackgroundVsrSuspend)
+        {
+            _holdingBackgroundVsrSuspend = false;
+            Services.BackgroundVsrPlayer.ReleaseVideoPlaybackGuard();
+        }
 
         // 先把在飞的初始化/加载取消掉，再拆东西：反过来的话，那些 await 的续体
         // 会在 mpv 已经拆完之后继续跑，直接撞原生层（关窗即崩就是这么来的）.
@@ -649,6 +656,12 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _vsrDeviceLostCount = 0;
         _vsrSuspendedForSession = false;
 
+        if (!_holdingBackgroundVsrSuspend)
+        {
+            _holdingBackgroundVsrSuspend = true;
+            Services.BackgroundVsrPlayer.AcquireVideoPlaybackGuard();
+        }
+
         // 诊断会话跟着播放会话走：新 id、旧监视器停掉（Debug 下才有监视器）.
         BeginPlaybackDiagnosticsSession();
         HookCdnStatus();
@@ -890,33 +903,25 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             await InitializeWebEngineAsync();
             logger.LogInformation("本次播放使用网页播放器（Shaka）");
         }
-        else if (reusePlayer && Player is { IsWebEngine: false, Mpv: not null })
+        else if (reusePlayer && !_mpvDeviceLost && Player is { IsWebEngine: false, Mpv: not null })
         {
             // 收尾时换视频（结束页点推荐）走这条路：不重建 mpv，只把解析器换成新视频的，
             // 后面再让现有播放器重新加载媒体。重建实例就是白屏卡死的根源，重播按钮能稳
             // 也是因为它全程没碰播放器实例.
+            // 注：一旦 _mpvDeviceLost=true（如 887a0005 / AVHWFramesContext 失败），旧 D3D11 设备与硬解上下文已坏，
+            // 复用 surface 只调 SetVideoOutputAsync(GpuNext) 无法重建 AVHWDeviceContext，下一集仍会 h264: no frame!；
+            // 因此设备丢失时改为走下方 else 分支：先排空（QuiesceKernelAsync）再拆 surface 并重建全新 MpvClient。
             await DetachRifeBeforeReloadAsync("复用现有 mpv 重载");
             logger.LogInformation("初始化：复用现有 mpv（不重建实例）");
             Services.PlayerLifecycle.Log("reuse", $"PlayerVM#{LifecycleId}", $"mpv stays, surface regenerated? no, id={Player?.GetHashCode():X}");
             Player.Mpv.UpdateResolvers(_sourceResolver, _historyResolver);
-
-            if (_mpvDeviceLost)
-            {
-                // 【关键】设备丢失后也刻意**不** Dispose surface.
-                // 机制（t29 实测 + 反编译）：内核里 MpvPlayer 与 MpvClient 共用同一个 mpv_handle，
-                // PlayerSurface.DisposeAsync 最终走到 libmpv 的 mpv_destroy，而 mpv_destroy 销毁的是
-                // 「最后一个强引用对应的 core」（client.h: If the last mpv_handle is detached, the core
-                // player is destroyed）。所以「拆旧 surface」等于把共用 client 一起判死，日志就是：
-                //   拆旧 surface 完成：Client.IsDisposed=true → 拒绝建 surface → 回落网页播放器
-                // （log-2026-12-01 09:14:08 / 09:14:21 / 09:14:34 连续三次，用户换三集掉三次网页播放器）
-                // 这里改成复用同一 surface，只把视频输出重新指一遍，让 mpv 在活着的 core 上重建 vo。
-                // 顺带省掉一次完整 mpv 初始化（t28 基线 Load.MpvInit p50 4288ms）。
-                logger.LogWarning("初始化：设备丢失后复用现有 surface（不 Dispose，避免连带销毁共用 client）");
-                await TryInvokeClientAsync(c => c.SetVideoOutputAsync(VideoOutputType.GpuNext), nameof(MpvClient.SetVideoOutputAsync));
-            }
         }
         else
         {
+            if (reusePlayer && _mpvDeviceLost)
+            {
+                logger.LogWarning("初始化：检测到设备丢失（_mpvDeviceLost=true），放弃复用旧 surface，改为排空重建 mpv client（避免 887a0005 / AVHWFramesContext 死循环）");
+            }
             // 注意：设备丢失那条路已经改走「复用 surface」（见上面的分支），不会落到这里。
             // 能走到这里的是真正的重建（换清晰度/换源/首次创建）：此时拆 surface 会连带销毁共用 client，
             // 所以下面拆完必须检查 IsDisposed 并重建 client，不能直接拿 Client! 建新 surface.
@@ -2226,7 +2231,14 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         var subtitleText = ReadAiTestSubtitle() ?? await GetSubtitleTextAsync(snapshot);
         if (!string.IsNullOrWhiteSpace(subtitleText))
         {
-            logger.LogInformation("字幕识别素材：{Length} 字", subtitleText.Length);
+            // 对齐 bilijump-ai：带上视频标题，帮助模型区分测评视频与植入广告.
+            var videoTitle = (Connector as VideoConnectorViewModel)?._view?.Information.Identifier.Title;
+            if (!string.IsNullOrWhiteSpace(videoTitle) && !subtitleText.StartsWith("标题:", StringComparison.Ordinal))
+            {
+                subtitleText = $"标题: {videoTitle}\n\n内容:\n\n{subtitleText}";
+            }
+
+            logger.LogInformation("字幕识别素材：{Length} 字（含标题上下文）", subtitleText.Length);
             PushAdSkipLog(
                 $"字幕素材：{subtitleText.Length} 字 → {AiAdAnalyzer.CurrentSubtitleModel}",
                 stageLife);
@@ -2314,12 +2326,20 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 return await GetSubtitleTextFromApiAsync(aid, cid);
             }
 
+            if (url.StartsWith("//", StringComparison.Ordinal))
+            {
+                url = "https:" + url;
+            }
+
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
             var content = await client.GetStringAsync(url);
             using var document = System.Text.Json.JsonDocument.Parse(content);
             if (!document.RootElement.TryGetProperty("body", out var body) || body.ValueKind != System.Text.Json.JsonValueKind.Array)
             {
-                return null;
+                logger.LogWarning("字幕文件缺少 body 数组，改走 player/v2 接口：{Url}", url);
+                return await GetSubtitleTextFromApiAsync(aid, cid);
             }
 
             var builder = new System.Text.StringBuilder();
@@ -2337,17 +2357,22 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 builder.AppendLine(text);
             }
 
-            return builder.Length > 0 ? builder.ToString() : null;
+            return builder.Length > 0 ? builder.ToString() : await GetSubtitleTextFromApiAsync(aid, cid);
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "获取字幕文本失败");
+            logger.LogWarning(ex, "主通道获取字幕文本失败，尝试 player/v2 接口");
+            if (Connector is VideoConnectorViewModel fallbackVm)
+            {
+                return await GetSubtitleTextFromApiAsync(fallbackVm._view.Information.Identifier.Id, fallbackVm._part.Identifier.Id);
+            }
+
             return null;
         }
     }
 
     /// <summary>
-    /// 备用字幕通道：直接打 B 站 player/v2 接口拿字幕地址（对齐 bilijump-ai 的做法）.
+    /// 备用字幕通道：直接打 B 站 player/wbi/v2 接口拿字幕地址（对齐 bilijump-ai 的做法）.
     /// BiliKernel 的 ISubtitleService 拿不到时用这条路.
     /// </summary>
     private async Task<string?> GetSubtitleTextFromApiAsync(string aid, string cid)
@@ -2363,7 +2388,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 client.DefaultRequestHeaders.TryAddWithoutValidation("Cookie", cookie);
             }
 
-            var metaJson = await client.GetStringAsync($"https://api.bilibili.com/x/player/v2?aid={aid}&cid={cid}");
+            var metaJson = await client.GetStringAsync($"https://api.bilibili.com/x/player/wbi/v2?aid={aid}&cid={cid}");
             using var metaDocument = System.Text.Json.JsonDocument.Parse(metaJson);
             if (!metaDocument.RootElement.TryGetProperty("data", out var data) ||
                 !data.TryGetProperty("subtitle", out var subtitle) ||

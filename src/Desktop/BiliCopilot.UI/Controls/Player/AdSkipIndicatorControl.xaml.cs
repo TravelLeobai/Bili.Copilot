@@ -72,6 +72,7 @@ public sealed partial class AdSkipIndicatorControl : UserControl
     private void OnAiToggleClick(object sender, RoutedEventArgs e)
     {
         SettingsToolkit.WriteLocalSetting(SettingNames.AiAdEnabled, AiToggleItem.IsChecked);
+        Serilog.Log.Information("空降助手：播放器菜单切换 AI 识别广告 = {Enabled}", AiToggleItem.IsChecked);
         Refresh();
     }
 
