@@ -1491,9 +1491,11 @@ fn guard_ptr<T, F: FnOnce() -> *mut T>(body: F) -> *mut T {
 }
 
 /// 弹幕引擎子模块 ABI 版本。
+/// - v2：`bili_danmaku_merge_similar_sorted` 新增 `same_type: u8` 参数（eaf6a5d），
+///   防止新版托管端误加载旧版 DLL 时因签名不一致导致栈/寄存器参数错位。
 #[no_mangle]
 pub extern "C" fn bili_danmaku_abi_version() -> u32 {
-    1
+    2
 }
 
 /// 创建持久化弹幕计算引擎实例；调用方负责在结束时调用 [`bili_danmaku_engine_destroy`]。
@@ -2727,5 +2729,10 @@ mod tests {
                 ERR_NULL
             );
         }
+    }
+
+    #[test]
+    fn danmaku_abi_version_is_2() {
+        assert_eq!(bili_danmaku_abi_version(), 2);
     }
 }

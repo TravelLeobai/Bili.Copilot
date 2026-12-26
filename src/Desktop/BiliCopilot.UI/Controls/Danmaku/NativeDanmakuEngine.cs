@@ -25,6 +25,7 @@ namespace BiliCopilot.UI.Controls.Danmaku;
 internal sealed partial class NativeDanmakuEngine : IDisposable
 {
     internal const uint ExpectedAbiVersion = 1;
+    internal const uint ExpectedDanmakuAbiVersion = 2;
     internal const uint DuplicateMergeWindowMs = 20_000;
 
     internal const byte ModeUnknown = 0;
@@ -741,7 +742,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         try
         {
             return NativeGlobalAbiVersion() == ExpectedAbiVersion
-                && NativeDanmakuAbiVersion() == ExpectedAbiVersion;
+                && NativeDanmakuAbiVersion() == ExpectedDanmakuAbiVersion;
         }
         catch (Exception ex) when (IsNativeLoadException(ex))
         {
