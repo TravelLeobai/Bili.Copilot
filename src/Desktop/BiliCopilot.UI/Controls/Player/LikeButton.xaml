@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:base="using:Richasy.WinUIKernel.Share.Base"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:dev="using:DevWinUI"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
     xmlns:ic="using:FluentIcons.WinUI"
     xmlns:local="using:BiliCopilot.UI.Controls.Player"
@@ -13,24 +14,46 @@
 
     <Grid>
         <StackPanel Spacing="8">
-            <ToggleButton
-                x:Name="Btn"
+            <Grid
                 Width="48"
                 Height="48"
-                Padding="0"
-                HorizontalAlignment="Center"
-                HorizontalContentAlignment="Center"
-                VerticalContentAlignment="Center"
-                Click="OnLikeButtonClick"
-                Command="{x:Bind Command, Mode=OneWay}"
-                CornerRadius="24"
-                IsChecked="{x:Bind IsLiked, Mode=OneWay}"
-                ToolTipService.ToolTip="{ext:Locale Name=Like}">
-                <ic:SymbolIcon
-                    FontSize="16"
-                    IconVariant="{x:Bind IsLiked, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
-                    Symbol="ThumbLike" />
-            </ToggleButton>
+                HorizontalAlignment="Center">
+                <ToggleButton
+                    x:Name="Btn"
+                    Width="48"
+                    Height="48"
+                    Padding="0"
+                    HorizontalAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    Click="OnLikeButtonClick"
+                    Command="{x:Bind Command, Mode=OneWay}"
+                    CornerRadius="24"
+                    IsChecked="{x:Bind IsLiked, Mode=OneWay}"
+                    ToolTipService.ToolTip="{ext:Locale Name=Like}">
+                    <ic:SymbolIcon
+                        FontSize="16"
+                        IconVariant="{x:Bind IsLiked, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
+                        Symbol="ThumbLike" />
+                </ToggleButton>
+                <dev:BubbleProgressButton
+                    x:Name="TripleBubbleButton"
+                    Width="48"
+                    Height="48"
+                    Padding="0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    IsHitTestVisible="False"
+                    Maximum="1"
+                    Visibility="Collapsed">
+                    <dev:BubbleProgressButton.Content>
+                        <ic:SymbolIcon
+                            FontSize="16"
+                            IconVariant="Filled"
+                            Symbol="ThumbLike" />
+                    </dev:BubbleProgressButton.Content>
+                </dev:BubbleProgressButton>
+            </Grid>
             <TextBlock
                 HorizontalAlignment="Center"
                 FontFamily="{ThemeResource ContentSmallFontFamily}"
