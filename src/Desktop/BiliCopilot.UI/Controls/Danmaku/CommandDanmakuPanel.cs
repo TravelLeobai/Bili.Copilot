@@ -97,18 +97,40 @@ public sealed partial class CommandDanmakuPanel : Panel
     }
 
     /// <summary>
-    /// 打开/关闭投票卡片的命中（只有落在 [progress-2s, progress+8s] 窗内的那张才可点）.
-    /// <para>其余卡片、其余时间里图层整层穿透，播放器的点击/双击/滚轮不受影响.</para>
+    /// 打开/关闭互动卡片的命中（只有可交互卡片才吃点击，其余时间图层整层穿透）.
     /// </summary>
-    /// <param name="interactiveItem">当前可交互的那条互动弹幕，null 表示全部不可交互.</param>
+    /// <param name="interactiveItem">当前可交互的那条互动弹幕，null 表示仅保留常驻可交互卡片.</param>
     public void SetInteractive(CommandDanmakuItem? interactiveItem)
     {
         foreach (var card in _cards)
         {
-            var alwaysInteractive = card.Item.Kind == CommandDanmakuKind.Attention;
+            var alwaysInteractive = card.Item.Kind == CommandDanmakuKind.Attention
+                || (card.Item.Kind == CommandDanmakuKind.Vote
+                    && (!string.IsNullOrEmpty(card.Item.Vote?.VoteId) || card.Item.Vote?.Options.Count > 0));
             card.SetInteractive(alwaysInteractive
+                || card.IsInteractionHeld
                 || (interactiveItem is not null && ReferenceEquals(card.Item, interactiveItem)));
         }
+    }
+
+    /// <summary>
+    /// 返回当前正在展开交互（例如投票弹出面板处于打开态）的互动弹幕，防止播放进度推进时被移除.
+    /// </summary>
+    public IReadOnlyList<CommandDanmakuItem> GetHeldItems()
+    {
+        List<CommandDanmakuItem>? held = null;
+        foreach (var card in _cards)
+        {
+            if (!card.IsInteractionHeld)
+            {
+                continue;
+            }
+
+            held ??= [];
+            held.Add(card.Item);
+        }
+
+        return held ?? [];
     }
 
     /// <summary>

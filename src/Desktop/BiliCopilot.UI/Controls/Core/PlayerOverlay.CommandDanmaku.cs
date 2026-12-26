@@ -122,15 +122,16 @@ public sealed partial class PlayerOverlay
         CommandDanmakuItem? interactive = null;
         foreach (var item in _activeCommandDanmakus)
         {
-            if (item.Kind != CommandDanmakuKind.Vote || item.Vote?.Options.Count is not > 0)
+            var hasVoteTarget = !string.IsNullOrEmpty(item.Vote?.VoteId) || item.Vote?.Options.Count > 0;
+            if (item.Kind != CommandDanmakuKind.Vote || !hasVoteTarget)
             {
                 continue;
             }
 
+            interactive = item;
             var start = item.ProgressMs;
             if (nowMs >= start - VoteWindowLeadMs && nowMs <= start + VoteWindowTailMs)
             {
-                interactive = item;
                 break;
             }
         }
@@ -344,6 +345,15 @@ public sealed partial class PlayerOverlay
             }
 
             desired.Add(item);
+        }
+
+        // 正在展开交互（如投票弹出面板打开）的卡片不能被播放进度推进时强行移除.
+        foreach (var held in layer.GetHeldItems())
+        {
+            if (!desired.Any(item => ReferenceEquals(item, held)))
+            {
+                desired.Add(held);
+            }
         }
 
         if (desired.Count != _activeCommandDanmakus.Count)

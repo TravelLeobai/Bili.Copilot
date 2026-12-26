@@ -52,10 +52,16 @@
         <Button.Flyout>
             <!--  小窗口的播放器比长投票还矮，所以允许盖到窗口外面去。  -->
             <Flyout
+                x:Name="VoteFlyout"
+                Closed="OnFlyoutClosed"
+                Opened="OnFlyoutOpened"
                 Opening="OnFlyoutOpening"
                 Placement="BottomEdgeAlignedLeft"
                 ShouldConstrainToRootBounds="False">
-                <local:CommentVotePanel Width="340" ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
+                <local:CommentVotePanel
+                    x:Name="VotePanel"
+                    Width="360"
+                    ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
             </Flyout>
         </Button.Flyout>
     </Button>

@@ -144,6 +144,14 @@ public sealed partial class CommandDanmakuCard : Grid
     /// </summary>
     public event EventHandler<int>? OptionClicked;
 
+    /// <summary>
+    /// 卡片进入或退出「正在展开交互」状态（如投票弹出面板打开），用于防止播放进度推进时收起卡片.
+    /// </summary>
+    public event EventHandler<bool>? InteractionHoldChanged;
+
+    /// <summary>Gets a value indicating whether 卡片当前是否处于展开交互保持状态.</summary>
+    public bool IsInteractionHeld { get; private set; }
+
     /// <summary>对应的互动弹幕.</summary>
     public CommandDanmakuItem Item { get; }
 
@@ -154,14 +162,15 @@ public sealed partial class CommandDanmakuCard : Grid
     public double? AnchorY { get; }
 
     /// <summary>
-    /// 打开/关闭命中：只有投票卡片在可交互时间窗内才允许吃掉鼠标，其余时间与以前一样全穿透.
+    /// 打开/关闭命中：只有可交互卡片在窗口内才允许吃掉鼠标，其余时间与以前一样全穿透.
     /// </summary>
     /// <param name="interactive">是否可交互.</param>
     public void SetInteractive(bool interactive)
     {
         var actionable = Item.Kind == CommandDanmakuKind.Attention
-            || (Item.Kind == CommandDanmakuKind.Vote && !string.IsNullOrEmpty(Item.Vote?.VoteId));
-        var target = interactive && actionable;
+            || (Item.Kind == CommandDanmakuKind.Vote
+                && (!string.IsNullOrEmpty(Item.Vote?.VoteId) || Item.Vote?.Options.Count > 0));
+        var target = (interactive && actionable) || IsInteractionHeld;
         if (IsHitTestVisible == target)
         {
             return;
@@ -367,8 +376,11 @@ public sealed partial class CommandDanmakuCard : Grid
 
         if (item.Kind == CommandDanmakuKind.Vote)
         {
-            BuildVoteGuide(panel, item);
-            return panel;
+            if (!string.IsNullOrWhiteSpace(item.Vote?.VoteId))
+            {
+                BuildVoteGuide(panel, item);
+                return panel;
+            }
         }
 
         if (item.Kind == CommandDanmakuKind.Grade)
@@ -577,14 +589,27 @@ public sealed partial class CommandDanmakuCard : Grid
         }
 
         var title = !string.IsNullOrWhiteSpace(vote?.Question) ? vote!.Question! : item.Content;
-        panel.Children.Add(new CommentVoteEntryControl
+        var entry = new CommentVoteEntryControl
         {
             HorizontalAlignment = HorizontalAlignment.Left,
             ViewModel = new CommentVoteViewModel(
                 new CommentVoteRef(voteId!, title, vote?.ParticipantCount),
                 CommentVoteService.Default,
                 GetCookie),
-        });
+        };
+        entry.SetPopupTheme(ElementTheme.Dark);
+        entry.FlyoutOpened += (_, _) =>
+        {
+            IsInteractionHeld = true;
+            SetInteractive(true);
+            InteractionHoldChanged?.Invoke(this, true);
+        };
+        entry.FlyoutClosed += (_, _) =>
+        {
+            IsInteractionHeld = false;
+            InteractionHoldChanged?.Invoke(this, false);
+        };
+        panel.Children.Add(entry);
     }
 
     private void BuildGradeGuide(StackPanel panel, CommandDanmakuItem item)
