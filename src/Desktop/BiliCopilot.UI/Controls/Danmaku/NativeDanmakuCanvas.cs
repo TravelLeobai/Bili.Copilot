@@ -1697,8 +1697,15 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _sprites[key] = sprite;
             return sprite;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            var now = Environment.TickCount64;
+            if (now - _lastDrawErrorTick > 5000)
+            {
+                _lastDrawErrorTick = now;
+                Serilog.Log.Warning(ex, "DANMAKU | sprite 生成失败 hasEmotes={HasEmotes}", hasEmotes);
+            }
+
             return null;
         }
         finally
@@ -1744,10 +1751,13 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     {
                         bmp = cachedBmp;
                     }
-                    else if (Services.Danmaku.DanmakuEmoteCatalog.TryGetOrFetchImageBytes(seg.Url, out var bytes))
+                    else if (Services.Danmaku.DanmakuEmoteCatalog.TryGetOrFetchDecodedImage(seg.Url, out var decoded))
                     {
-                        bmp = Services.Danmaku.DanmakuEmoteCatalog.CreateBitmap(sender, bytes);
-                        _emoteBitmaps[seg.Url] = bmp;
+                        bmp = Services.Danmaku.DanmakuEmoteCatalog.CreateBitmap(sender, decoded);
+                        if (bmp is not null)
+                        {
+                            _emoteBitmaps[seg.Url] = bmp;
+                        }
                     }
 
                     if (bmp is not null)

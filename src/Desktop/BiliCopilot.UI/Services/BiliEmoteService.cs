@@ -18,6 +18,7 @@ namespace BiliCopilot.UI.Services;
 internal static class BiliEmoteService
 {
     private const string PanelApi = "https://api.bilibili.com/x/emote/user/panel/web?business=reply";
+    private const string DynamicPanelApi = "https://api.bilibili.com/x/emote/user/panel/web?business=dynamic";
 
     private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
@@ -53,7 +54,12 @@ internal static class BiliEmoteService
     /// </summary>
     /// <param name="token">形如 <c>[名字]</c> 的占位文本.</param>
     public static BiliEmote? TryGet(string token)
-        => Cache.TryGetValue(token, out var emote) ? emote : null;
+    {
+        lock (Cache)
+        {
+            return Cache.TryGetValue(token, out var emote) ? emote : null;
+        }
+    }
 
     /// <summary>
     /// 确保表情已经加载（24 小时内只拉一次）.
@@ -81,29 +87,35 @@ internal static class BiliEmoteService
         try
         {
             logger?.LogInformation("表情面板：开始加载（cookie 长度 {Length}）", cookie?.Length ?? 0);
-            using var request = new HttpRequestMessage(HttpMethod.Get, PanelApi);
-            request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
-            request.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
-            if (!string.IsNullOrWhiteSpace(cookie))
+            var count = 0;
+            foreach (var api in new[] { PanelApi, DynamicPanelApi })
             {
-                request.Headers.TryAddWithoutValidation("Cookie", cookie);
+                using var request = new HttpRequestMessage(HttpMethod.Get, api);
+                request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
+                request.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
+                if (!string.IsNullOrWhiteSpace(cookie))
+                {
+                    request.Headers.TryAddWithoutValidation("Cookie", cookie);
+                }
+
+                using var response = await Client.SendAsync(request).ConfigureAwait(false);
+                var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    logger?.LogWarning("表情面板请求失败：HTTP {Status} url={Url}", (int)response.StatusCode, api);
+                    continue;
+                }
+
+                var parsed = ParsePanel(text);
+                count += parsed;
+                if (parsed == 0 && api == PanelApi)
+                {
+                    logger?.LogWarning("表情面板为空，可能是未登录或接口结构变了：{Body}", text.Length > 160 ? text[..160] : text);
+                }
             }
 
-            using var response = await Client.SendAsync(request).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                logger?.LogWarning("表情面板请求失败：HTTP {Status}", (int)response.StatusCode);
-                return;
-            }
-
-            var count = ParsePanel(text);
-            logger?.LogInformation("表情面板已加载：{Count} 个", count);
-            if (count == 0)
-            {
-                logger?.LogWarning("表情面板为空，可能是未登录或接口结构变了：{Body}", text.Length > 160 ? text[..160] : text);
-            }
-            if (count > 0)
+            logger?.LogInformation("表情面板已加载：新增 {Added} 个，总计 {Total} 个", count, Cache.Count);
+            if (Cache.Count > 0)
             {
                 _lastSync = DateTimeOffset.Now;
                 SaveToCache();
@@ -131,36 +143,44 @@ internal static class BiliEmoteService
                 return 0;
             }
 
-            Cache.Clear();
-            foreach (var package in packages.EnumerateArray())
+            var added = 0;
+            lock (Cache)
             {
-                if (!package.TryGetProperty("emote", out var emotes) || emotes.ValueKind != JsonValueKind.Array)
+                foreach (var package in packages.EnumerateArray())
                 {
-                    continue;
-                }
-
-                foreach (var emote in emotes.EnumerateArray())
-                {
-                    var token = emote.TryGetProperty("text", out var textNode) ? textNode.GetString() : null;
-                    var url = emote.TryGetProperty("url", out var urlNode) ? urlNode.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(url))
+                    if (!package.TryGetProperty("emote", out var emotes) || emotes.ValueKind != JsonValueKind.Array)
                     {
                         continue;
                     }
 
-                    var size = 1;
-                    if (emote.TryGetProperty("meta", out var meta)
-                        && meta.TryGetProperty("size", out var sizeNode)
-                        && sizeNode.TryGetInt32(out var parsed))
+                    foreach (var emote in emotes.EnumerateArray())
                     {
-                        size = parsed;
-                    }
+                        var token = emote.TryGetProperty("text", out var textNode) ? textNode.GetString() : null;
+                        var url = emote.TryGetProperty("url", out var urlNode) ? urlNode.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(url))
+                        {
+                            continue;
+                        }
 
-                    Cache[token] = new BiliEmote(token, url, size);
+                        var size = 1;
+                        if (emote.TryGetProperty("meta", out var meta)
+                            && meta.TryGetProperty("size", out var sizeNode)
+                            && sizeNode.TryGetInt32(out var parsed))
+                        {
+                            size = parsed;
+                        }
+
+                        if (!Cache.ContainsKey(token))
+                        {
+                            added++;
+                        }
+
+                        Cache[token] = new BiliEmote(token, url, size);
+                    }
                 }
             }
 
-            return Cache.Count;
+            return added;
         }
         catch (JsonException)
         {

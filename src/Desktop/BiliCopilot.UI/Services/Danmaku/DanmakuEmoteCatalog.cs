@@ -3,6 +3,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.Graphics.Canvas;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 namespace BiliCopilot.UI.Services.Danmaku;
@@ -13,10 +15,15 @@ namespace BiliCopilot.UI.Services.Danmaku;
 internal readonly record struct DanmakuSegment(bool IsEmote, string Text, string Url, int Size);
 
 /// <summary>
+/// 已在后台线程解码完成的表情像素缓冲（BGRA8 预乘）.
+/// </summary>
+internal readonly record struct DecodedEmoteImage(byte[] Pixels, int Width, int Height);
+
+/// <summary>
 /// 统一管理弹幕中的 B 站标准表情、装扮表情与直播间专属表情.
 /// <para>
-/// 查找与切分完全在内存中完成（零阻塞）；表情图片按 URL 异步下载为字节数组缓存，
-/// Win2D 渲染线程就绪后按需创建 <see cref="CanvasBitmap"/>.
+/// 查找与切分完全在内存中完成（零阻塞）；表情图片在后台线程下载并用 <see cref="BitmapDecoder"/> 解码为 BGRA8 像素，
+/// Win2D 渲染线程只需调用同步的 <c>CanvasBitmap.CreateFromBytes</c>，避免在 Draw 回调中阻塞等待 WinRT 异步操作.
 /// </para>
 /// </summary>
 internal static class DanmakuEmoteCatalog
@@ -30,10 +37,13 @@ internal static class DanmakuEmoteCatalog
     };
 
     private static readonly ConcurrentDictionary<string, (string Url, int Size)> DynamicEmotes = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, byte[]> ImageBytesCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, DecodedEmoteImage> DecodedCache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, byte> InFlightDownloads = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, long> FailedCooldown = new(StringComparer.Ordinal);
+    private static int _loggedFirstMatch;
+    private static int _loggedFirstDecode;
 
-    /// <summary>图片下载完成时触发，供画布失效相关纹理并在下一帧重绘.</summary>
+    /// <summary>图片下载并解码完成时触发，供画布失效相关纹理并在下一帧重绘.</summary>
     public static event EventHandler<string>? ImageReady;
 
     /// <summary>快速判断文本是否可能包含 `[表情名]` 占位符.</summary>
@@ -99,12 +109,25 @@ internal static class DanmakuEmoteCatalog
     public static bool TrySplit(string? text, out List<DanmakuSegment> segments)
     {
         segments = [];
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        // 直播间 dm_type=1 表情弹幕通常不带方括号（如 "喝奶茶" / "sakuna5"），优先做精确整句命中.
+        if (DynamicEmotes.TryGetValue(text, out var exact))
+        {
+            segments.Add(new DanmakuSegment(true, text, exact.Url, exact.Size));
+            LogFirstMatch(text, exact.Url);
+            return true;
+        }
+
         if (!MightContainToken(text))
         {
             return false;
         }
 
-        var s = text!;
+        var s = text;
         var pos = 0;
         var hasEmote = false;
         while (pos < s.Length)
@@ -130,6 +153,7 @@ internal static class DanmakuEmoteCatalog
                 }
 
                 segments.Add(new DanmakuSegment(true, token, url, size));
+                LogFirstMatch(token, url);
                 hasEmote = true;
                 pos = close + 1;
             }
@@ -159,25 +183,32 @@ internal static class DanmakuEmoteCatalog
         return true;
     }
 
-    /// <summary>获取已下载的表情图片字节；未下载时在后台启动下载并返回 false.</summary>
-    public static bool TryGetOrFetchImageBytes(string url, out byte[] bytes)
+    /// <summary>获取已解码的表情像素缓冲；未就绪时在后台启动下载与解码并返回 false.</summary>
+    public static bool TryGetOrFetchDecodedImage(string url, out DecodedEmoteImage image)
     {
         url = NormalizeUrl(url);
-        if (ImageBytesCache.TryGetValue(url, out bytes!))
+        if (DecodedCache.TryGetValue(url, out image))
         {
             return true;
         }
 
-        if (InFlightDownloads.TryAdd(url, 1))
+        var now = Environment.TickCount64;
+        if (FailedCooldown.TryGetValue(url, out var retryAt) && now < retryAt)
         {
-            _ = Task.Run(() => DownloadImageAsync(url));
+            image = default;
+            return false;
         }
 
-        bytes = [];
+        if (InFlightDownloads.TryAdd(url, 1))
+        {
+            _ = Task.Run(() => DownloadAndDecodeAsync(url));
+        }
+
+        image = default;
         return false;
     }
 
-    private static async Task DownloadImageAsync(string url)
+    private static async Task DownloadAndDecodeAsync(string url)
     {
         try
         {
@@ -187,21 +218,38 @@ internal static class DanmakuEmoteCatalog
             using var response = await Client.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
+                FailedCooldown[url] = Environment.TickCount64 + 60_000;
+                Serilog.Log.Warning("DANMAKU-EMOTE | 下载失败 HTTP {Code} url={Url}", (int)response.StatusCode, url);
                 return;
             }
 
             var data = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
             if (data.Length == 0 || data.Length > 2 * 1024 * 1024)
             {
+                FailedCooldown[url] = Environment.TickCount64 + 60_000;
                 return;
             }
 
-            ImageBytesCache[url] = data;
+            var decoded = await DecodeToBgra8Async(data).ConfigureAwait(false);
+            if (decoded is null)
+            {
+                FailedCooldown[url] = Environment.TickCount64 + 60_000;
+                Serilog.Log.Warning("DANMAKU-EMOTE | 解码失败 bytes={Length} url={Url}", data.Length, url);
+                return;
+            }
+
+            DecodedCache[url] = decoded.Value;
+            if (Interlocked.CompareExchange(ref _loggedFirstDecode, 1, 0) == 0)
+            {
+                Serilog.Log.Information("DANMAKU-EMOTE | 首个表情解码成功 {W}x{H} url={Url}", decoded.Value.Width, decoded.Value.Height, url);
+            }
+
             ImageReady?.Invoke(null, url);
         }
-        catch
+        catch (Exception ex)
         {
-            // 网络波动忽略，弹幕保留 [表情名] 文本兜底.
+            FailedCooldown[url] = Environment.TickCount64 + 60_000;
+            Serilog.Log.Warning(ex, "DANMAKU-EMOTE | 下载/解码异常 url={Url}", url);
         }
         finally
         {
@@ -209,28 +257,68 @@ internal static class DanmakuEmoteCatalog
         }
     }
 
-    /// <summary>将字节数组同步解码为 Win2D <see cref="CanvasBitmap"/>（只在已缓存字节上调用，不会访问网络）.</summary>
-    public static CanvasBitmap? CreateBitmap(ICanvasResourceCreator creator, byte[] bytes)
+    private static async Task<DecodedEmoteImage?> DecodeToBgra8Async(byte[] bytes)
+    {
+        using var stream = new InMemoryRandomAccessStream();
+        using (var writer = new DataWriter(stream))
+        {
+            writer.WriteBytes(bytes);
+            await writer.StoreAsync().AsTask().ConfigureAwait(false);
+            writer.DetachStream();
+        }
+
+        stream.Seek(0);
+        var decoder = await BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false);
+        var width = decoder.PixelWidth;
+        var height = decoder.PixelHeight;
+        if (width == 0 || height == 0 || width > 1024 || height > 1024)
+        {
+            return null;
+        }
+
+        var pixelData = await decoder.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            new BitmapTransform(),
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
+        var pixels = pixelData.DetachPixelData();
+        return pixels.Length >= width * height * 4
+            ? new DecodedEmoteImage(pixels, (int)width, (int)height)
+            : null;
+    }
+
+    /// <summary>同步从预解码 BGRA8 像素创建 Win2D <see cref="CanvasBitmap"/>（零异步等待、无死锁风险）.</summary>
+    public static CanvasBitmap? CreateBitmap(ICanvasResourceCreator creator, DecodedEmoteImage image)
     {
         try
         {
-            using var stream = new InMemoryRandomAccessStream();
-            using (var writer = new DataWriter(stream))
-            {
-                writer.WriteBytes(bytes);
-                writer.StoreAsync().GetResults();
-                writer.DetachStream();
-            }
-
-            stream.Seek(0);
-            return CanvasBitmap.LoadAsync(creator, stream).GetResults();
+            return CanvasBitmap.CreateFromBytes(
+                creator,
+                image.Pixels,
+                image.Width,
+                image.Height,
+                DirectXPixelFormat.B8G8R8A8UIntNormalized);
         }
-        catch
+        catch (Exception ex)
         {
+            Serilog.Log.Warning(ex, "DANMAKU-EMOTE | CreateFromBytes 失败 {W}x{H}", image.Width, image.Height);
             return null;
         }
     }
 
+    private static void LogFirstMatch(string token, string url)
+    {
+        if (Interlocked.CompareExchange(ref _loggedFirstMatch, 1, 0) == 0)
+        {
+            Serilog.Log.Information("DANMAKU-EMOTE | 首个表情命中 token={Token} url={Url}", token, url);
+        }
+    }
+
     private static string NormalizeUrl(string url)
-        => url.StartsWith("//", StringComparison.Ordinal) ? "https:" + url : url;
+        => url.StartsWith("//", StringComparison.Ordinal)
+            ? "https:" + url
+            : url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                ? "https://" + url["http://".Length..]
+                : url;
 }
