@@ -260,17 +260,55 @@ public sealed partial class ArticlePartitionDetailViewModel : ViewModelBase<Part
 
     private void TryAddArticles(IReadOnlyList<ArticleInformation> articles)
     {
-        if (articles is not null)
+        if (articles is null || articles.Count == 0)
         {
-            foreach (var item in articles)
-            {
-                if (Articles.Any(p => p.Data.Equals(item)))
-                {
-                    continue;
-                }
+            return;
+        }
 
-                Articles.Add(new ArticleItemViewModel(item, ArticleCardStyle.Partition));
+        var added = new List<ArticleInformation>(articles.Count);
+        foreach (var item in articles)
+        {
+            if (Articles.Any(p => p.Data.Equals(item)))
+            {
+                continue;
             }
+
+            Articles.Add(new ArticleItemViewModel(item, ArticleCardStyle.Partition));
+            added.Add(item);
+        }
+
+        if (added.Count > 0 && BiliCopilot.UI.Services.AiVideoFilterService.IsEnabled)
+        {
+            _ = FilterAddedArticlesAsync(added);
+        }
+    }
+
+    private async Task FilterAddedArticlesAsync(List<ArticleInformation> batch)
+    {
+        try
+        {
+            var kept = await BiliCopilot.UI.Services.AiVideoFilterService.FilterArticlesAsync(batch, _logger);
+            var keptIds = new HashSet<string>(
+                kept.Select(static a => a.Identifier.Id).Where(static id => !string.IsNullOrEmpty(id))!,
+                StringComparer.OrdinalIgnoreCase);
+
+            var dispatcher = this.Get<DispatcherQueue>();
+            dispatcher.TryEnqueue(() =>
+            {
+                for (var i = Articles.Count - 1; i >= 0; i--)
+                {
+                    var id = Articles[i].Data.Identifier.Id;
+                    if (batch.Any(b => string.Equals(b.Identifier.Id, id, StringComparison.OrdinalIgnoreCase))
+                        && !keptIds.Contains(id))
+                    {
+                        Articles.RemoveAt(i);
+                    }
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "AI 文章推荐过滤失败");
         }
     }
 }

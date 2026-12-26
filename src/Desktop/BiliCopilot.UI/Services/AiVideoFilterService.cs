@@ -147,6 +147,55 @@ internal static class AiVideoFilterService
     }
 
     /// <summary>
+    /// 异步批量过滤专栏文章推荐（复用与视频推荐过滤相同的本地规则、缓存与 AI 模型配置）.
+    /// </summary>
+    public static async Task<List<Richasy.BiliKernel.Models.Article.ArticleInformation>> FilterArticlesAsync(
+        IReadOnlyList<Richasy.BiliKernel.Models.Article.ArticleInformation> articles,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || articles.Count == 0)
+        {
+            return [.. articles];
+        }
+
+        var proxies = new List<VideoInformation>(articles.Count);
+        var map = new Dictionary<string, Richasy.BiliKernel.Models.Article.ArticleInformation>(StringComparer.OrdinalIgnoreCase);
+        foreach (var article in articles)
+        {
+            if (article?.Identifier is null || string.IsNullOrWhiteSpace(article.Identifier.Id))
+            {
+                continue;
+            }
+
+            var proxyId = "cv" + article.Identifier.Id;
+            if (map.ContainsKey(proxyId))
+            {
+                continue;
+            }
+
+            map[proxyId] = article;
+            var mediaId = new MediaIdentifier(proxyId, article.Identifier.Title ?? string.Empty, article.Identifier.Cover);
+            var author = article.Publisher is not null
+                ? new Richasy.BiliKernel.Models.User.PublisherProfile { User = article.Publisher, Role = "Publisher" }
+                : null;
+            proxies.Add(new VideoInformation(mediaId, author));
+        }
+
+        var kept = await FilterAsync(proxies, logger, cancellationToken).ConfigureAwait(false);
+        var result = new List<Richasy.BiliKernel.Models.Article.ArticleInformation>(kept.Count);
+        foreach (var item in kept)
+        {
+            if (item is not null && !string.IsNullOrEmpty(item.Identifier.Id) && map.TryGetValue(item.Identifier.Id, out var article))
+            {
+                result.Add(article);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// 异步批量过滤（先本地规则与缓存，再在开启自动 AI 监视时分批送交大模型）.
     /// </summary>
     public static async Task<List<VideoInformation>> FilterAsync(
