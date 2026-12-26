@@ -1,0 +1,358 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using System.Net;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml;
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using Windows.UI;
+
+namespace BiliCopilot.UI.Services;
+
+/// <summary>
+/// 图片色彩与缩略采样结果（用于计算背景中位色、亮暗按钮自适应以及复用下载字节保存/复制图片）.
+/// </summary>
+internal sealed record ImageColorAnalysis(
+    byte[] Bytes,
+    Uri ResolvedUri,
+    int Width,
+    int Height,
+    Color MedianColor,
+    byte[] ThumbBgra,
+    int ThumbWidth,
+    int ThumbHeight);
+
+/// <summary>
+/// 图片中位色与局部亮度分析器（带小容量内存缓存，避免重复下载）.
+/// </summary>
+internal static class ImageColorAnalyzer
+{
+    private const int MaxCacheEntries = 20;
+    private const int MaxThumbDimension = 64;
+    private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    {
+        AutomaticDecompression = DecompressionMethods.All,
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15),
+    };
+
+    private static readonly Lock CacheLock = new();
+    private static readonly Dictionary<string, ImageColorAnalysis> Cache = new(StringComparer.Ordinal);
+    private static readonly Queue<string> CacheOrder = new();
+
+    /// <summary>
+    /// 下载并分析图片（优先使用缓存）；若主地址失败且提供了回退地址则自动回退.
+    /// </summary>
+    public static async Task<ImageColorAnalysis?> DownloadAndAnalyzeAsync(
+        Uri primaryUri,
+        Uri? fallbackUri = null,
+        CancellationToken cancellationToken = default)
+    {
+        var key = primaryUri.OriginalString;
+        lock (CacheLock)
+        {
+            if (Cache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var download = await TryDownloadBytesAsync(primaryUri, cancellationToken).ConfigureAwait(false);
+        var resolvedUri = primaryUri;
+        if (download is null && fallbackUri is not null && !string.Equals(fallbackUri.OriginalString, primaryUri.OriginalString, StringComparison.Ordinal))
+        {
+            download = await TryDownloadBytesAsync(fallbackUri, cancellationToken).ConfigureAwait(false);
+            resolvedUri = fallbackUri;
+        }
+
+        if (download is null || download.Length == 0)
+        {
+            return null;
+        }
+
+        var analysis = await DecodeAndAnalyzeAsync(download, resolvedUri).ConfigureAwait(false);
+        if (analysis is null)
+        {
+            return null;
+        }
+
+        lock (CacheLock)
+        {
+            if (!Cache.ContainsKey(key))
+            {
+                Cache[key] = analysis;
+                CacheOrder.Enqueue(key);
+                while (CacheOrder.Count > MaxCacheEntries)
+                {
+                    var evicted = CacheOrder.Dequeue();
+                    Cache.Remove(evicted);
+                }
+            }
+        }
+
+        return analysis;
+    }
+
+    /// <summary>
+    /// 将图片中位色适配为亮/暗模式下的柔和背景色.
+    /// </summary>
+    public static Color AdaptBackdropColor(Color median, ElementTheme theme)
+    {
+        var isDark = theme == ElementTheme.Dark;
+
+        // 先与中性基准色混合，避免高饱和纯色在两侧留白处显得刺眼.
+        var anchorR = isDark ? 20.0 : 244.0;
+        var anchorG = isDark ? 20.0 : 244.0;
+        var anchorB = isDark ? 24.0 : 246.0;
+        const double tintWeight = 0.42;
+
+        var r = (median.R * tintWeight) + (anchorR * (1.0 - tintWeight));
+        var g = (median.G * tintWeight) + (anchorG * (1.0 - tintWeight));
+        var b = (median.B * tintWeight) + (anchorB * (1.0 - tintWeight));
+
+        var lum = ComputeLuminance(r, g, b);
+        if (isDark)
+        {
+            if (lum > 0.28)
+            {
+                var scale = 0.28 / lum;
+                r *= scale;
+                g *= scale;
+                b *= scale;
+            }
+            else if (lum < 0.08 && lum > 0.001)
+            {
+                var blend = 0.35;
+                r = (r * (1.0 - blend)) + (28.0 * blend);
+                g = (g * (1.0 - blend)) + (28.0 * blend);
+                b = (b * (1.0 - blend)) + (34.0 * blend);
+            }
+        }
+        else
+        {
+            if (lum < 0.62)
+            {
+                var lift = Math.Clamp((0.62 - lum) / Math.Max(0.01, 1.0 - lum), 0.0, 0.72);
+                r = (r * (1.0 - lift)) + (248.0 * lift);
+                g = (g * (1.0 - lift)) + (248.0 * lift);
+                b = (b * (1.0 - lift)) + (250.0 * lift);
+            }
+            else if (lum > 0.90)
+            {
+                r *= 0.94;
+                g *= 0.94;
+                b *= 0.95;
+            }
+        }
+
+        return Color.FromArgb(
+            255,
+            (byte)Math.Clamp(Math.Round(r), 0, 255),
+            (byte)Math.Clamp(Math.Round(g), 0, 255),
+            (byte)Math.Clamp(Math.Round(b), 0, 255));
+    }
+
+    /// <summary>
+    /// 计算图片以 <c>Uniform</c> 方式绘制在容器内后的实际矩形区域.
+    /// </summary>
+    public static Rect ComputeUniformImageRect(Size containerSize, double imageWidth, double imageHeight)
+    {
+        if (containerSize.Width <= 0 || containerSize.Height <= 0 || imageWidth <= 0 || imageHeight <= 0)
+        {
+            return new Rect(0, 0, Math.Max(0, containerSize.Width), Math.Max(0, containerSize.Height));
+        }
+
+        var scale = Math.Min(containerSize.Width / imageWidth, containerSize.Height / imageHeight);
+        var w = imageWidth * scale;
+        var h = imageHeight * scale;
+        var x = (containerSize.Width - w) * 0.5;
+        var y = (containerSize.Height - h) * 0.5;
+        return new Rect(x, y, w, h);
+    }
+
+    /// <summary>
+    /// 采样右下角按钮覆盖区域的平均感知亮度（若按钮跨过留白区，则自动混入背景色亮度）.
+    /// </summary>
+    public static double SampleBottomRightLuminance(
+        ImageColorAnalysis? analysis,
+        Size containerSize,
+        Color backdropColor,
+        double overlayWidth = 210,
+        double overlayHeight = 46,
+        double marginRight = 18,
+        double marginBottom = 18)
+    {
+        var backdropLum = ComputeLuminance(backdropColor);
+        if (analysis is null || containerSize.Width <= 0 || containerSize.Height <= 0
+            || analysis.ThumbWidth <= 0 || analysis.ThumbHeight <= 0)
+        {
+            return backdropLum;
+        }
+
+        var imageRect = ComputeUniformImageRect(containerSize, analysis.Width, analysis.Height);
+        var right = containerSize.Width - marginRight;
+        var bottom = containerSize.Height - marginBottom;
+        var left = Math.Max(0, right - overlayWidth);
+        var top = Math.Max(0, bottom - overlayHeight);
+
+        const int samplesX = 12;
+        const int samplesY = 5;
+        double sumLum = 0;
+        var count = 0;
+
+        for (var sy = 0; sy < samplesY; sy++)
+        {
+            var py = top + ((bottom - top) * (sy + 0.5) / samplesY);
+            for (var sx = 0; sx < samplesX; sx++)
+            {
+                var px = left + ((right - left) * (sx + 0.5) / samplesX);
+                if (px >= imageRect.X && px < imageRect.X + imageRect.Width
+                    && py >= imageRect.Y && py < imageRect.Y + imageRect.Height)
+                {
+                    var u = (px - imageRect.X) / Math.Max(1.0, imageRect.Width);
+                    var v = (py - imageRect.Y) / Math.Max(1.0, imageRect.Height);
+                    var tx = Math.Clamp((int)(u * analysis.ThumbWidth), 0, analysis.ThumbWidth - 1);
+                    var ty = Math.Clamp((int)(v * analysis.ThumbHeight), 0, analysis.ThumbHeight - 1);
+                    var offset = ((ty * analysis.ThumbWidth) + tx) * 4;
+                    var b = analysis.ThumbBgra[offset];
+                    var g = analysis.ThumbBgra[offset + 1];
+                    var r = analysis.ThumbBgra[offset + 2];
+                    var a = analysis.ThumbBgra[offset + 3] / 255.0;
+                    var pixelLum = ComputeLuminance(r, g, b);
+                    sumLum += (pixelLum * a) + (backdropLum * (1.0 - a));
+                }
+                else
+                {
+                    sumLum += backdropLum;
+                }
+
+                count++;
+            }
+        }
+
+        return count > 0 ? sumLum / count : backdropLum;
+    }
+
+    /// <summary>计算颜色的感知亮度 [0, 1].</summary>
+    public static double ComputeLuminance(Color c) => ComputeLuminance(c.R, c.G, c.B);
+
+    private static double ComputeLuminance(double r, double g, double b)
+        => ((0.2126 * r) + (0.7152 * g) + (0.0722 * b)) / 255.0;
+
+    private static async Task<byte[]?> TryDownloadBytesAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            req.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
+            using var resp = await Client.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            return await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task<ImageColorAnalysis?> DecodeAndAnalyzeAsync(byte[] bytes, Uri resolvedUri)
+    {
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(bytes.AsBuffer());
+            stream.Seek(0);
+
+            var decoder = await BitmapDecoder.CreateAsync(stream);
+            var origW = (int)decoder.PixelWidth;
+            var origH = (int)decoder.PixelHeight;
+            if (origW <= 0 || origH <= 0)
+            {
+                return null;
+            }
+
+            var scale = Math.Min(1.0, (double)MaxThumbDimension / Math.Max(origW, origH));
+            var thumbW = Math.Max(1, (int)Math.Round(origW * scale));
+            var thumbH = Math.Max(1, (int)Math.Round(origH * scale));
+
+            var transform = new BitmapTransform
+            {
+                ScaledWidth = (uint)thumbW,
+                ScaledHeight = (uint)thumbH,
+                InterpolationMode = BitmapInterpolationMode.Fant,
+            };
+
+            var pixelData = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Straight,
+                transform,
+                ExifOrientationMode.RespectExifOrientation,
+                ColorManagementMode.DoNotColorManage);
+
+            var pixels = pixelData.DetachPixelData();
+            var median = ComputeMedianColor(pixels);
+            return new ImageColorAnalysis(bytes, resolvedUri, origW, origH, median, pixels, thumbW, thumbH);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static Color ComputeMedianColor(byte[] bgra)
+    {
+        var histR = new int[256];
+        var histG = new int[256];
+        var histB = new int[256];
+        var count = 0;
+
+        for (var i = 0; i + 3 < bgra.Length; i += 4)
+        {
+            if (bgra[i + 3] < 32)
+            {
+                continue;
+            }
+
+            histB[bgra[i]]++;
+            histG[bgra[i + 1]]++;
+            histR[bgra[i + 2]]++;
+            count++;
+        }
+
+        if (count == 0)
+        {
+            return Color.FromArgb(255, 128, 128, 128);
+        }
+
+        var half = count / 2;
+        return Color.FromArgb(
+            255,
+            FindMedian(histR, half),
+            FindMedian(histG, half),
+            FindMedian(histB, half));
+    }
+
+    private static byte FindMedian(int[] hist, int half)
+    {
+        var acc = 0;
+        for (var i = 0; i < 256; i++)
+        {
+            acc += hist[i];
+            if (acc >= half)
+            {
+                return (byte)i;
+            }
+        }
+
+        return 128;
+    }
+}
