@@ -22,6 +22,7 @@
     <PackageVersion Include="Danmaku.Core" Version="0.0.1-preview6" />
     <PackageVersion Include="Danmaku.Legacy" Version="0.0.1-preview6" />
     <PackageVersion Include="Danmaku.Share" Version="0.0.1-preview6" />
+    <PackageVersion Include="DevWinUI" Version="12.1.0" />
     <PackageVersion Include="FluentIcons.WinUI" Version="2.2.345" />
     <PackageVersion Include="H.NotifyIcon.WinUI" Version="2.3.2" />
     <PackageVersion Include="HtmlAgilityPack" Version="1.12.4" />

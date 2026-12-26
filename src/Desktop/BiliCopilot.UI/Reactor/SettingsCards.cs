@@ -103,8 +103,8 @@ internal static class SettingsCards
                     .Margin(0, 0, 16, 0),
                 VStack(
                         2,
-                        TextBlock(title).FontSize(14).SemiBold(),
-                        TextBlock(description).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
+                        TextBlock(title).FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14).SemiBold(),
+                        TextBlock(description).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
                     .Grid(row: 0, column: 1)
                     .VAlign(VerticalAlignment.Center)
                     .Margin(0, 0, 12, 0),
@@ -235,9 +235,9 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.Feed, L(StringNames.DynamicFeed), L(StringNames.DynamicFeed), vm.IsMomentNavVisible, v => vm.IsMomentNavVisible = v),
             Toggle(FluentIcons.Common.Symbol.Video, L(StringNames.Video), L(StringNames.Video), vm.IsVideoNavVisible, v => vm.IsVideoNavVisible = v),
             Toggle(FluentIcons.Common.Symbol.Live, L(StringNames.Live), L(StringNames.Live), vm.IsLiveNavVisible, v => vm.IsLiveNavVisible = v),
-            Toggle(FluentIcons.Common.Symbol.ShoppingBag, L(StringNames.Anime), L(StringNames.Anime), vm.IsAnimeNavVisible, v => vm.IsAnimeNavVisible = v),
+            Toggle(FluentIcons.Common.Symbol.Dust, L(StringNames.Anime), L(StringNames.Anime), vm.IsAnimeNavVisible, v => vm.IsAnimeNavVisible = v),
             Toggle(FluentIcons.Common.Symbol.MoviesAndTv, L(StringNames.Cinema), L(StringNames.Cinema), vm.IsCinemaNavVisible, v => vm.IsCinemaNavVisible = v),
-            Toggle(FluentIcons.Common.Symbol.Document, L(StringNames.Article), L(StringNames.Article), vm.IsArticleNavVisible, v => vm.IsArticleNavVisible = v));
+            Toggle(FluentIcons.Common.Symbol.DocumentBulletList, L(StringNames.Article), L(StringNames.Article), vm.IsArticleNavVisible, v => vm.IsArticleNavVisible = v));
 
     public static Element CloseBehaviorPage(SettingsPageViewModel vm)
         => CardStack(
@@ -541,7 +541,7 @@ internal static class SettingsCards
                 vm.DanmakuAccountFilterStatusText ?? "尚未同步账号屏蔽规则",
                 HStack(
                     8,
-                    Button("从账号同步", () => vm.SyncAccountDanmakuFiltersCommand.Execute(null)),
+                    DevWinUIProgressButton.Create("btn-sync-danmaku-rules", "从账号同步", "同步中...", vm.SyncAccountDanmakuFiltersCommand, minWidth: 108),
                     Button("清空本地", () => vm.ClearAccountDanmakuFiltersCommand.Execute(null)))),
             Card(
                 FluentIcons.Common.Symbol.Add,
@@ -766,7 +766,11 @@ internal static class SettingsCards
                 .IsVisible(vm.QualityUnlockEnabled),
         Toggle(FluentIcons.Common.Symbol.Server, "允许向备用服务器发送个人数据", "MXD 没返回地址时回退 bilihelper.cv；开启后把发给 MXD 的同一份个人数据（ui 与请求体）发给它，关闭则只发匿名请求", vm.QualityUnlockShareToBackup, v => vm.QualityUnlockShareToBackup = v)
             .IsVisible(vm.QualityUnlockEnabled),
-            Card(FluentIcons.Common.Symbol.ArrowSync, "同步状态", vm.QualityUnlockStatusText, Button("同步", () => vm.SyncQualityUnlockCommand.Execute(null))));
+            Card(
+                FluentIcons.Common.Symbol.ArrowSync,
+                "同步状态",
+                vm.QualityUnlockStatusText,
+                DevWinUIProgressButton.Create("btn-sync-quality-unlock", "同步", "同步中...", vm.SyncQualityUnlockCommand, minWidth: 104)));
     }
 
     private static string UnlockPrefLabel(UnlockQualityPreference preference)
@@ -875,10 +879,10 @@ internal static class SettingsCards
                         .AccessibilityHidden(),
                     VStack(
                             4,
-                            TextBlock("哔哩助理").FontSize(30).SemiBold(),
-                            TextBlock("为 Windows 打造的哔哩哔哩客户端。").FontSize(14).Opacity(0.72),
-                            TextBlock($"版本 {version}").FontSize(12).Opacity(0.72),
-                            TextBlock("由 DSH / Codex / Antigravity 协力开发").FontSize(12).Opacity(0.72))
+                            TextBlock("哔哩助理").FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveDisplayFamilyString()).FontSize(30).SemiBold(),
+                            TextBlock("为 Windows 打造的哔哩哔哩客户端。").FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14).Opacity(0.72),
+                            TextBlock($"版本 {version}").FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72),
+                            TextBlock("由 DSH / Codex / Antigravity 协力开发").FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72))
                         .VAlign(VerticalAlignment.Center))
                 .Grid(row: 0, column: 0),
             Button(
@@ -954,7 +958,7 @@ internal static class SettingsCards
             HStack(
                     12,
                     HyperlinkButton("许可证", onClick: () => _ = OpenUriAsync("https://github.com/TravelLeobai/Bili.Copilot/blob/master/LICENSE"))),
-            TextBlock("哔哩助理是独立的第三方客户端，与哔哩哔哩官方无隶属关系。").FontSize(12).Opacity(0.72));
+            TextBlock("哔哩助理是独立的第三方客户端，与哔哩哔哩官方无隶属关系。").FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72));
 
         return VStack(
                 24,
@@ -962,8 +966,8 @@ internal static class SettingsCards
                 links,
                 VStack(
                         10,
-                        TextBlock("开源致谢").FontSize(20).SemiBold(),
-                        TextBlock("感谢为本应用提供支持的开源项目。").FontSize(12).Opacity(0.72),
+                        TextBlock("开源致谢").FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveDisplayFamilyString()).FontSize(20).SemiBold(),
+                        TextBlock("感谢为本应用提供支持的开源项目。").FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72),
                         acknowledgements),
                 footer)
             .Padding(32, 28, 32, 24);
@@ -980,8 +984,8 @@ internal static class SettingsCards
                         .Margin(0, 0, 12, 0),
                     VStack(
                             2,
-                            TextBlock(title).FontSize(14).SemiBold(),
-                            TextBlock(description).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
+                            TextBlock(title).FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14).SemiBold(),
+                            TextBlock(description).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
                         .Grid(row: 0, column: 1)
                         .VAlign(VerticalAlignment.Center),
                     new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Link }, _ => { })
@@ -1014,7 +1018,7 @@ internal static class SettingsCards
         var content = VStack(
             1,
             nameElement,
-            TextBlock(license).FontSize(10).Opacity(0.65));
+            TextBlock(license).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(10).Opacity(0.65));
         return Grid(
                 columns: [GridSize.Star()],
                 rows: [GridSize.Star(), GridSize.Px(1)],
@@ -1051,7 +1055,11 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.Globe, "改写 Akamai 节点", "把 Akamai 节点也纳入替换范围，国内一般建议关闭", vm.CdnRewriteAkamai, v => vm.CdnRewriteAkamai = v),
             Toggle(FluentIcons.Common.Symbol.Globe, "卡顿自动切节点", "播放卡住时自动切换到下一个 CDN 节点", vm.CdnStallSwitch, v => vm.CdnStallSwitch = v),
             Choice(FluentIcons.Common.Symbol.Globe, "替换 CDN 服务器", "替换后使用的 CDN 节点，可先测试延迟再选", [.. vm.CdnServerCollection], vm.CdnServerIndex, i => vm.CdnServerIndex = i),
-            Card(FluentIcons.Common.Symbol.Globe, "CDN 节点池", vm.CdnPoolStatusText ?? string.Empty, Button("刷新节点池", () => vm.RefreshCdnPoolCommand.Execute(null))),
+            Card(
+                FluentIcons.Common.Symbol.Globe,
+                "CDN 节点池",
+                vm.CdnPoolStatusText ?? string.Empty,
+                DevWinUIProgressButton.Create("btn-refresh-cdn-pool", "刷新节点池", "刷新中...", vm.RefreshCdnPoolCommand, minWidth: 108)),
             Card(FluentIcons.Common.Symbol.Globe, "CDN 节点延迟", "测试各候选节点的响应延迟", Button("测试服务器延迟", () => vm.TestCdnLatencyCommand.Execute(null))));
 
     public static Element PrefetchPage(SettingsPageViewModel vm)
@@ -1091,11 +1099,11 @@ internal static class SettingsCards
                     : vm.SponsorServerFeedbackText,
                 HStack(8,
                     ComboBox(vm.SponsorServerOptions, vm.SponsorServerIndex, i => vm.SponsorServerIndex = i).MinWidth(210).AutomationName("片段数据服务器"),
-                    Button("刷新服务器", () => vm.RefreshSponsorServerListCommand.Execute(null)))),
+                    DevWinUIProgressButton.Create("btn-refresh-sponsor-server", "刷新服务器", "刷新中...", vm.RefreshSponsorServerListCommand, minWidth: 108))),
             Toggle(FluentIcons.Common.Symbol.History, "允许只读回退官方 HTTP 镜像", "当全部官方 HTTPS 节点都不可用时，允许只读回退到官方明文镜像", vm.AllowHttpMirrorFallback, v => vm.AllowHttpMirrorFallback = v),
             Card(FluentIcons.Common.Symbol.History, "节点清单与测速", "从 BilibiliSponsorBlock/server_ 拉取节点清单并测速",
                 HStack(8,
-                    Button("刷新清单", () => vm.RefreshSponsorServerListCommand.Execute(null)),
+                    DevWinUIProgressButton.Create("btn-refresh-sponsor-list", "刷新清单", "刷新中...", vm.RefreshSponsorServerListCommand, minWidth: 104),
                     Button("测速", () => vm.BenchmarkSponsorServersCommand.Execute(null)))),
             Toggle(FluentIcons.Common.Symbol.History, "手动模式", "开启后只提示不自动跳，由你点按钮决定", vm.SponsorManualMode, v => vm.SponsorManualMode = v),
             Card(FluentIcons.Common.Symbol.History, "最短片段时长（秒）", "短于这个秒数的片段会被忽略", NumberBox(vm.SponsorMinDuration, v => vm.SponsorMinDuration = v).MinWidth(120).AutomationName("最短片段时长")),

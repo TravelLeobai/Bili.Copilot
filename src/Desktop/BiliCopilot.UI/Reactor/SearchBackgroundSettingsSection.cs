@@ -135,16 +135,15 @@ internal sealed class SearchBackgroundSettingsSection : Component
                 .Margin(0, 0, 12, 0),
             VStack(
                     2,
-                    TextBlock(CardTitle).FontSize(14).SemiBold(),
-                    TextBlock(CardDescription).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
+                    TextBlock(CardTitle).FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14).SemiBold(),
+                    TextBlock(CardDescription).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap))
                 .Grid(row: 0, column: 1)
                 .VAlign(VerticalAlignment.Center));
 
         var actions = Grid(
             columns: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
             rows: [GridSize.Auto],
-            Button("导入主题", () => _ = ImportThemeAsync())
-                .AutomationName("导入主题背景")
+            DevWinUIProgressButton.Create("btn-import-theme", "导入主题", "导入中...", ImportThemeAsync, minWidth: 104, automationName: "导入主题背景")
                 .Grid(row: 0, column: 0),
             Button("导入图片", () => _ = ImportImageAsync())
                 .AutomationName("导入图片背景")
@@ -165,7 +164,7 @@ internal sealed class SearchBackgroundSettingsSection : Component
             header,
             previewRow,
             actions,
-            TextBlock(status).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap));
+            TextBlock(status).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72).TextWrapping(TextWrapping.Wrap));
 
         return Border(body)
             .Padding(16, 14, 16, 14)
@@ -214,6 +213,7 @@ internal sealed class SearchBackgroundSettingsSection : Component
         {
             preview = Border(
                     TextBlock(entry.VideoPath is not null ? "视频" : "图片")
+                        .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                         .FontSize(12)
                         .Opacity(0.65)
                         .HAlign(HorizontalAlignment.Center)
@@ -228,6 +228,7 @@ internal sealed class SearchBackgroundSettingsSection : Component
                         6,
                         preview,
                         TextBlock(entry.Name)
+                            .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                             .FontSize(12)
                             .MaxLines(1)
                             .TextTrimming(TextTrimming.CharacterEllipsis))

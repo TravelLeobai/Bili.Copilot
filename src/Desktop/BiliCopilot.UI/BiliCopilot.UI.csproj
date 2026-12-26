@@ -44,7 +44,7 @@
     <!-- t125 第二笔：partial 属性迁移完成后 MVVMTK0045 归零，已从此处删除；MVVMTK0046（102 条，
          [RelayCommand] 与 [GeneratedBindableCustomProperty] 同类型互斥）需要手动声明命令属性，本轮不做，
          保留抑制并在严格模式下可见。 -->
-    <NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591;IDE0005;MVVMTK0046</NoWarn>
+    <NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591;CS1587;IDE0005;MVVMTK0046</NoWarn>
     <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
     <AllowUnsafe>True</AllowUnsafe>
     <!--
@@ -68,11 +68,11 @@
   <ItemGroup>
     <!--  主题包的图标和背景：复制到输出目录，用绝对路径读，不走 PRI  -->
     <Content Update="Assets\Theme\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <!--  评分弹幕数字使用的 Bebas Neue（OFL 1.1），随应用内置分发  -->
-    <Content Include="Assets\Fonts\BebasNeue-Regular.ttf">
+    <!--  评分弹幕数字使用的 Bricolage Grotesque 可变字体（OFL 1.1，opsz 12-96 / wdth 75-100 / wght 200-800），随应用内置分发  -->
+    <Content Include="Assets\Fonts\BricolageGrotesque-VF.ttf">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Assets\Fonts\BebasNeue-OFL.txt">
+    <Content Include="Assets\Fonts\BricolageGrotesque-OFL.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
@@ -353,6 +353,7 @@
     <PackageReference Include="Danmaku.Core" />
     <PackageReference Include="Danmaku.Legacy" />
     <PackageReference Include="Danmaku.Share" />
+    <PackageReference Include="DevWinUI" />
     <PackageReference Include="FluentIcons.WinUI" />
     <PackageReference Include="H.NotifyIcon.WinUI" />
     <PackageReference Include="HtmlAgilityPack" />
