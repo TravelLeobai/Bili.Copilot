@@ -22,9 +22,16 @@ namespace BiliCopilot.UI.Reactor;
 /// </summary>
 internal sealed class AiUsageActivityCard : ReactiveComponentBase
 {
-    private const int DisplayDays = 182;
+    private const int MinDisplayWeeks = 12;
+    private const int MaxDisplayWeeks = 53;
+    private const int DefaultDisplayDays = 182;
+    private const double CellSizePx = 11d;
+    private const double CellGapPx = 3d;
+    private const double LabelColumnReservePx = 44d;
 
     private int _version;
+    private int _displayDays = DefaultDisplayDays;
+    private Action<int>? _setDisplayDays;
     private GitHubActivityGrid? _grid;
     private Dictionary<string, AiDailyUsageDay> _dayLookup = new(StringComparer.Ordinal);
     private bool _templateHooked;
@@ -36,7 +43,10 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
         var (bodyFamily, smallFamily, _) = UseUiFonts();
         var colorScheme = UseColorScheme();
         var (version, setVersion) = UseState(0);
+        var (displayDays, setDisplayDays) = UseState(DefaultDisplayDays);
         _ = version;
+        _displayDays = displayDays;
+        _setDisplayDays = setDisplayDays;
 
         UseEffect(() =>
         {
@@ -61,13 +71,13 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             };
         }, []);
 
-        var days = AiDailyUsageStore.GetRecentDays(DisplayDays);
+        var days = AiDailyUsageStore.GetRecentDays(displayDays);
         var currency = string.IsNullOrWhiteSpace(AiBalanceService.Currency) ? "CNY" : AiBalanceService.Currency;
         var todayTotal = days.Count > 0 ? days[^1].Total : 0m;
         var periodTotal = days.Sum(static d => d.Total);
         var isDark = colorScheme == ColorScheme.Dark;
 
-        var summaryText = $"今日 {AiBalanceService.FormatMoney(currency, todayTotal)} · 近 {DisplayDays} 天 {AiBalanceService.FormatMoney(currency, periodTotal)}";
+        var summaryText = $"今日 {AiBalanceService.FormatMoney(currency, todayTotal)} · 近 {displayDays} 天 {AiBalanceService.FormatMoney(currency, periodTotal)}";
 
         return Grid(
                 columns: [GridSize.Auto, GridSize.Star()],
@@ -110,8 +120,8 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
     {
         var grid = new GitHubActivityGrid
         {
-            CellSize = 11,
-            CellGap = 3,
+            CellSize = CellSizePx,
+            CellGap = CellGapPx,
             LessText = "少",
             MoreText = "多",
             UnitSingular = "厘",
@@ -119,8 +129,10 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
 
+        grid.SizeChanged += (_, e) => UpdateResponsiveDayCount(e.NewSize.Width);
         grid.Loaded += (_, _) =>
         {
+            UpdateResponsiveDayCount(grid.ActualWidth);
             HookTemplateParts(grid);
             RefreshCellTooltips(grid);
         };
@@ -134,6 +146,24 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
 
         _grid = grid;
         return grid;
+    }
+
+    private void UpdateResponsiveDayCount(double availableWidth)
+    {
+        if (availableWidth <= 0d || _setDisplayDays is null)
+        {
+            return;
+        }
+
+        var step = CellSizePx + CellGapPx;
+        var weeks = (int)Math.Floor((availableWidth - LabelColumnReservePx) / step);
+        weeks = Math.Clamp(weeks, MinDisplayWeeks, MaxDisplayWeeks);
+        var targetDays = Math.Min(365, weeks * 7);
+        if (targetDays != _displayDays)
+        {
+            _displayDays = targetDays;
+            _setDisplayDays(targetDays);
+        }
     }
 
     private void ApplyData(GitHubActivityGrid grid, IReadOnlyList<AiDailyUsageDay> days, bool isDark)
