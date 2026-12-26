@@ -228,7 +228,7 @@ internal static class UserSpaceVideoSortService
             $"space-video-{id}",
             user,
             publishTime?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            new MomentCommunityInformation(id, null, comment, false),
+            new MomentCommunityInformation(id, like, comment, false),
             CommentTargetType.Video,
             id,
             MomentItemType.Video,
@@ -272,7 +272,8 @@ internal static class UserSpaceVideoSortService
     {
         var targets = moments
             .Select(moment => (Moment: moment, Video: moment.Data as VideoInformation))
-            .Where(pair => pair.Video?.CommunityInformation is { LikeCount: null })
+            .Where(pair => pair.Video?.CommunityInformation is not null
+                && (pair.Video.CommunityInformation.LikeCount is null || pair.Moment.CommunityInformation?.LikeCount is null))
             .ToList();
         if (targets.Count == 0)
         {
@@ -326,6 +327,13 @@ internal static class UserSpaceVideoSortService
                 community.FavoriteCount = ReadLong(stat, "favorite") ?? community.FavoriteCount;
                 community.CoinCount = ReadLong(stat, "coin") ?? community.CoinCount;
                 community.CommentCount = ReadLong(stat, "reply") ?? community.CommentCount;
+
+                // MomentItemViewModel 读取的是 Moment.CommunityInformation.LikeCount，
+                // 只写 Video.CommunityInformation 会导致卡片点赞量一直显示 0.
+                if (pair.Moment.CommunityInformation is not null && community.LikeCount.HasValue)
+                {
+                    pair.Moment.CommunityInformation.LikeCount = (long)Math.Round(community.LikeCount.Value);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
