@@ -541,7 +541,7 @@ internal static class SettingsCards
                 vm.DanmakuAccountFilterStatusText ?? "尚未同步账号屏蔽规则",
                 HStack(
                     8,
-                    DevWinUIProgressButton.Create("btn-sync-danmaku-rules", "从账号同步", "同步中...", vm.SyncAccountDanmakuFiltersCommand, minWidth: 108),
+                    DevWinUIProgressButton.Create("btn-sync-danmaku-rules", "从账号同步", "同步中...", vm.SyncAccountDanmakuFiltersCommand),
                     Button("清空本地", () => vm.ClearAccountDanmakuFiltersCommand.Execute(null)))),
             Card(
                 FluentIcons.Common.Symbol.Add,
@@ -770,7 +770,7 @@ internal static class SettingsCards
                 FluentIcons.Common.Symbol.ArrowSync,
                 "同步状态",
                 vm.QualityUnlockStatusText,
-                DevWinUIProgressButton.Create("btn-sync-quality-unlock", "同步", "同步中...", vm.SyncQualityUnlockCommand, minWidth: 104)));
+                DevWinUIProgressButton.Create("btn-sync-quality-unlock", "同步", "同步中...", vm.SyncQualityUnlockCommand)));
     }
 
     private static string UnlockPrefLabel(UnlockQualityPreference preference)
@@ -1059,7 +1059,7 @@ internal static class SettingsCards
                 FluentIcons.Common.Symbol.Globe,
                 "CDN 节点池",
                 vm.CdnPoolStatusText ?? string.Empty,
-                DevWinUIProgressButton.Create("btn-refresh-cdn-pool", "刷新节点池", "刷新中...", vm.RefreshCdnPoolCommand, minWidth: 108)),
+                DevWinUIProgressButton.Create("btn-refresh-cdn-pool", "刷新节点池", "刷新中...", vm.RefreshCdnPoolCommand)),
             Card(FluentIcons.Common.Symbol.Globe, "CDN 节点延迟", "测试各候选节点的响应延迟", Button("测试服务器延迟", () => vm.TestCdnLatencyCommand.Execute(null))));
 
     public static Element PrefetchPage(SettingsPageViewModel vm)
@@ -1099,11 +1099,11 @@ internal static class SettingsCards
                     : vm.SponsorServerFeedbackText,
                 HStack(8,
                     ComboBox(vm.SponsorServerOptions, vm.SponsorServerIndex, i => vm.SponsorServerIndex = i).MinWidth(210).AutomationName("片段数据服务器"),
-                    DevWinUIProgressButton.Create("btn-refresh-sponsor-server", "刷新服务器", "刷新中...", vm.RefreshSponsorServerListCommand, minWidth: 108))),
+                    DevWinUIProgressButton.Create("btn-refresh-sponsor-server", "刷新服务器", "刷新中...", vm.RefreshSponsorServerListCommand))),
             Toggle(FluentIcons.Common.Symbol.History, "允许只读回退官方 HTTP 镜像", "当全部官方 HTTPS 节点都不可用时，允许只读回退到官方明文镜像", vm.AllowHttpMirrorFallback, v => vm.AllowHttpMirrorFallback = v),
             Card(FluentIcons.Common.Symbol.History, "节点清单与测速", "从 BilibiliSponsorBlock/server_ 拉取节点清单并测速",
                 HStack(8,
-                    DevWinUIProgressButton.Create("btn-refresh-sponsor-list", "刷新清单", "刷新中...", vm.RefreshSponsorServerListCommand, minWidth: 104),
+                    DevWinUIProgressButton.Create("btn-refresh-sponsor-list", "刷新清单", "刷新中...", vm.RefreshSponsorServerListCommand),
                     Button("测速", () => vm.BenchmarkSponsorServersCommand.Execute(null)))),
             Toggle(FluentIcons.Common.Symbol.History, "手动模式", "开启后只提示不自动跳，由你点按钮决定", vm.SponsorManualMode, v => vm.SponsorManualMode = v),
             Card(FluentIcons.Common.Symbol.History, "最短片段时长（秒）", "短于这个秒数的片段会被忽略", NumberBox(vm.SponsorMinDuration, v => vm.SponsorMinDuration = v).MinWidth(120).AutomationName("最短片段时长")),

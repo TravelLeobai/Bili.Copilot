@@ -73,12 +73,20 @@ internal sealed class SearchBackgroundSettingsSection : Component
             }
         }
 
-        async Task ImportThemeAsync()
+        async Task ImportThemeAsync(Action<bool> setProgress)
         {
             var path = await PickFileAsync(".json");
             if (path is not null)
             {
-                await RunImportAsync("正在下载并解析主题包…", () => BackgroundLibrary.ImportThemeAsync(path));
+                setProgress(true);
+                try
+                {
+                    await RunImportAsync("正在下载并解析主题包…", () => BackgroundLibrary.ImportThemeAsync(path));
+                }
+                finally
+                {
+                    setProgress(false);
+                }
             }
         }
 
@@ -143,7 +151,7 @@ internal sealed class SearchBackgroundSettingsSection : Component
         var actions = Grid(
             columns: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
             rows: [GridSize.Auto],
-            DevWinUIProgressButton.Create("btn-import-theme", "导入主题", "导入中...", ImportThemeAsync, minWidth: 104, automationName: "导入主题背景")
+            DevWinUIProgressButton.CreateControlled("btn-import-theme", "导入主题", "导入中...", ImportThemeAsync, automationName: "导入主题背景")
                 .Grid(row: 0, column: 0),
             Button("导入图片", () => _ = ImportImageAsync())
                 .AutomationName("导入图片背景")
