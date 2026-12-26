@@ -93,6 +93,17 @@ public sealed partial class WebVideoPlayer : UserControl
     public async Task LoadAsync(string? videoUrl, string? audioUrl)
     {
         await InitializeAsync();
+        if (PlayerView.CoreWebView2 is not { } core)
+        {
+            _isInitialized = false;
+            await InitializeAsync();
+            core = PlayerView.CoreWebView2;
+        }
+
+        if (core is null)
+        {
+            throw new InvalidOperationException("WebView2 播放器尚未就绪，无法加载媒体地址。");
+        }
 
         var payload = $"{{\"video\":{{\"url\":\"{EscapeJson(videoUrl)}\"}},\"audio\":{{\"url\":\"{EscapeJson(audioUrl)}\"}}}}";
 
@@ -100,7 +111,7 @@ public sealed partial class WebVideoPlayer : UserControl
         Position = 0;
         Duration = -1;
         _lastState = "loading";
-        PlayerView.CoreWebView2.Navigate($"https://{PlayerHost}/index.html?view=video&playData={encoded}");
+        core.Navigate($"https://{PlayerHost}/index.html?view=video&playData={encoded}");
     }
 
     private static string EscapeJson(string? value)
@@ -305,6 +316,7 @@ public sealed partial class WebVideoPlayer : UserControl
 
     private void OnUnloaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
+        _isInitialized = false;
         try
         {
             PlayerView.Close();
