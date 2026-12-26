@@ -203,10 +203,17 @@ public sealed partial class SettingsPageViewModel
             {
                 SponsorServerFeedbackText = $"测速完成：{results.Count} 个节点均未响应，已进入冷却。";
             }
+
+            var dialogItems = results
+                .OrderBy(r => r.Success && r.LatencyMs.HasValue ? r.LatencyMs.Value : double.MaxValue)
+                .Select(r => new Items.CdnLatencyItem(r.Address.Authority, r.Success && r.LatencyMs.HasValue ? (int)Math.Round(r.LatencyMs.Value) : -1))
+                .ToList();
+            await ShowLatencyDialogAsync("空降助手节点测速", SponsorServerFeedbackText, dialogItems);
         }
         catch (Exception)
         {
             SponsorServerFeedbackText = "节点测速失败，请检查网络连接后重试。";
+            await ShowLatencyDialogAsync("空降助手节点测速", SponsorServerFeedbackText, Array.Empty<Items.CdnLatencyItem>());
         }
         finally
         {

@@ -1091,7 +1091,11 @@ internal static class SettingsCards
                 "CDN 节点池",
                 vm.CdnPoolStatusText ?? string.Empty,
                 DevWinUIProgressButton.Create("btn-refresh-cdn-pool", "刷新节点池", "刷新中...", vm.RefreshCdnPoolCommand)),
-            Card(FluentIcons.Common.Symbol.Globe, "CDN 节点延迟", "测试各候选节点的响应延迟", Button("测试服务器延迟", () => vm.TestCdnLatencyCommand.Execute(null))));
+            Card(
+                FluentIcons.Common.Symbol.Globe,
+                "CDN 节点延迟",
+                "测试各候选节点的响应延迟",
+                DevWinUIProgressButton.Create("btn-test-cdn-latency", "测试服务器延迟", "测速中...", vm.TestCdnLatencyCommand)));
 
     public static Element PrefetchPage(SettingsPageViewModel vm)
         => CardStack(
@@ -1128,14 +1132,12 @@ internal static class SettingsCards
                 string.IsNullOrWhiteSpace(vm.SponsorServerFeedbackText)
                     ? "从上游节点清单抓取并选择服务器；未选择时自动按健康度与延迟故障切换"
                     : vm.SponsorServerFeedbackText,
-                HStack(8,
-                    ComboBox(vm.SponsorServerOptions, vm.SponsorServerIndex, i => vm.SponsorServerIndex = i).MinWidth(210).AutomationName("片段数据服务器"),
-                    DevWinUIProgressButton.Create("btn-refresh-sponsor-server", "刷新服务器", "刷新中...", vm.RefreshSponsorServerListCommand))),
+                ComboBox(vm.SponsorServerOptions, vm.SponsorServerIndex, i => vm.SponsorServerIndex = i).MinWidth(210).AutomationName("片段数据服务器")),
             Toggle(FluentIcons.Common.Symbol.History, "允许只读回退官方 HTTP 镜像", "当全部官方 HTTPS 节点都不可用时，允许只读回退到官方明文镜像", vm.AllowHttpMirrorFallback, v => vm.AllowHttpMirrorFallback = v),
             Card(FluentIcons.Common.Symbol.History, "节点清单与测速", "从 BilibiliSponsorBlock/server_ 拉取节点清单并测速",
                 HStack(8,
                     DevWinUIProgressButton.Create("btn-refresh-sponsor-list", "刷新清单", "刷新中...", vm.RefreshSponsorServerListCommand),
-                    Button("测速", () => vm.BenchmarkSponsorServersCommand.Execute(null)))),
+                    DevWinUIProgressButton.Create("btn-benchmark-sponsor", "测速", "测速中...", vm.BenchmarkSponsorServersCommand))),
             Toggle(FluentIcons.Common.Symbol.History, "手动模式", "开启后只提示不自动跳，由你点按钮决定", vm.SponsorManualMode, v => vm.SponsorManualMode = v),
             Card(FluentIcons.Common.Symbol.History, "最短片段时长（秒）", "短于这个秒数的片段会被忽略", NumberBox(vm.SponsorMinDuration, v => vm.SponsorMinDuration = v).MinWidth(120).AutomationName("最短片段时长")),
             Toggle(FluentIcons.Common.Symbol.History, "包含自我推广", "除赞助片段外，还识别 UP 主自我推广", vm.SponsorIncludeSelfPromo, v => vm.SponsorIncludeSelfPromo = v),

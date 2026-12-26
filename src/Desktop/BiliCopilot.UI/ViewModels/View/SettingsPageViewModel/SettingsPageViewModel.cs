@@ -1046,7 +1046,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             {
                 CdnLatencyText = "节点池是空的，先点上面「刷新节点池」";
                 Services.CdnStatusBus.Report("CDN 延迟测试：节点池为空，先刷新节点池");
-                await ShowCdnLatencyDialogAsync(CdnLatencyText, Array.Empty<Items.CdnLatencyItem>());
+                await ShowLatencyDialogAsync("CDN 节点延迟", CdnLatencyText, Array.Empty<Items.CdnLatencyItem>());
                 return;
             }
 
@@ -1078,14 +1078,14 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             Services.CdnStatusBus.Report(best.host is null
                 ? "CDN 延迟测试：全部节点不可用"
                 : $"CDN 延迟测试完成，最快 {best.host}（{best.ms}ms）");
-            await ShowCdnLatencyDialogAsync(CdnLatencyText, CdnLatencyItems.ToList());
+            await ShowLatencyDialogAsync("CDN 节点延迟", CdnLatencyText, CdnLatencyItems.ToList());
         }
         catch (Exception ex)
         {
             CdnLatencyText = $"测试失败：{ex.Message}";
             Services.CdnStatusBus.Report(CdnLatencyText);
             this.Get<ILogger<SettingsPageViewModel>>().LogWarning(ex, "CDN 延迟测试失败");
-            await ShowCdnLatencyDialogAsync(CdnLatencyText, Array.Empty<Items.CdnLatencyItem>());
+            await ShowLatencyDialogAsync("CDN 节点延迟", CdnLatencyText, Array.Empty<Items.CdnLatencyItem>());
         }
         finally
         {
@@ -1093,7 +1093,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
     }
 
-    private async Task ShowCdnLatencyDialogAsync(string summary, IReadOnlyList<Items.CdnLatencyItem> items)
+    private async Task ShowLatencyDialogAsync(string title, string summary, IReadOnlyList<Items.CdnLatencyItem> items)
     {
         if (_cdnLatencyDialogOpen)
         {
@@ -1149,7 +1149,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
             var dialog = new ContentDialog
             {
-                Title = "CDN 节点延迟",
+                Title = title,
                 Content = panel,
                 CloseButtonText = "关闭",
                 DefaultButton = ContentDialogButton.Close,
@@ -1159,7 +1159,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
         catch (Exception ex)
         {
-            this.Get<ILogger<SettingsPageViewModel>>().LogWarning(ex, "显示 CDN 延迟测试结果对话框失败");
+            this.Get<ILogger<SettingsPageViewModel>>().LogWarning(ex, "显示节点延迟测试结果对话框失败（{Title}）", title);
         }
         finally
         {
