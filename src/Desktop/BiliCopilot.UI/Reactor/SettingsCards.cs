@@ -912,52 +912,61 @@ internal static class SettingsCards
                     "https://github.com/TravelLeobai/Bili.Copilot/issues/new")
                 .Grid(row: 0, column: 1));
 
+        var ackItems = new (string Name, string License, string? Url)[]
+        {
+            ("BiliLite（biliuwp-lite）", "未声明", "https://github.com/ywmoyue/biliuwp-lite"),
+            ("BiliFluent", "GPL-3.0", "https://github.com/Better-Native-APPs/BiliFluent"),
+            ("Richasy Bili.Copilot", "GPL-3.0", "https://github.com/Richasy/Bili.Copilot"),
+            ("Richasy Bili.Uwp", "MIT", "https://github.com/Richasy/Bili.Uwp"),
+            ("bili-kernel-rs", "GPL-3.0", "https://github.com/TravelLeobai/bili-kernel-rs"),
+            ("Richasy bili-kernel", "GPL-3.0", "https://github.com/Richasy/bili-kernel"),
+            ("Richasy.MpvKernel / WinUIKernel", "MIT", null),
+            ("Richasy.AgentKernel", "MIT", null),
+            ("DevWinUI", "MIT", "https://github.com/ghost1372/DevWinUI"),
+            ("Danmaku.Core / Legacy / Share", "MIT", null),
+            ("Rodel.Mpv / Rodel.Danmaku", "MIT", null),
+            ("H.NotifyIcon.WinUI", "MIT", "https://github.com/HavenDV/H.NotifyIcon"),
+            ("ComputeSharp.D2D1", "MIT", "https://github.com/Sergio0694/ComputeSharp"),
+            (".NET", "MIT", "https://github.com/dotnet/runtime"),
+            ("Microsoft.UI.Reactor", "MIT", "https://github.com/microsoft/microsoft-ui-reactor"),
+            ("Windows App SDK / WinUI", "MIT", "https://github.com/microsoft/WindowsAppSDK"),
+            ("Microsoft.Graphics.Win2D", "MIT", "https://github.com/microsoft/Win2D"),
+            ("Microsoft.Windows.CsWin32", "MIT", "https://github.com/microsoft/CsWin32"),
+            ("CommunityToolkit.WinUI", "MIT", "https://github.com/CommunityToolkit/Windows"),
+            ("mpv / libmpv", "GPL-2.0-or-later", "https://github.com/mpv-player/mpv"),
+            ("FFmpeg / ffprobe", "LGPL-2.1-or-later", "https://ffmpeg.org/"),
+            ("Fluent System Icons / FluentIcons", "MIT", "https://github.com/microsoft/fluentui-system-icons"),
+            ("Serilog", "Apache-2.0", "https://github.com/serilog/serilog"),
+            ("SQLitePCLRaw", "Apache-2.0", "https://github.com/ericsink/SQLitePCL.raw"),
+            ("Markdig / HtmlAgilityPack", "BSD-2-Clause / MIT", "https://github.com/xoofx/markdig"),
+            ("bilibili-ai-up-filter", "MIT", "https://github.com/Felix8686/bilibili-ai-up-filter"),
+            ("BewlyCat", "自定义协议（仅参考功能思路）", "https://github.com/keleus/BewlyCat"),
+        };
+
+        const int ackColumns = 3;
+        var ackRows = (ackItems.Length + ackColumns - 1) / ackColumns;
+        var ackChildren = new Element[ackItems.Length];
+        for (var i = 0; i < ackItems.Length; i++)
+        {
+            var r = i / ackColumns;
+            var c = i % ackColumns;
+            var entry = ackItems[i];
+            ackChildren[i] = BuildAboutAckItem(entry.Name, entry.License, entry.Url)
+                .Grid(row: r, column: c)
+                .Margin(0, 0, c < ackColumns - 1 ? 10 : 0, r < ackRows - 1 ? 10 : 0);
+        }
+
         var acknowledgements = Grid(
             columns: [GridSize.Star(), GridSize.Star(), GridSize.Star()],
-            rows: [GridSize.Auto],
-            VStack(
-                    0,
-                    BuildAboutAckItem("BiliLite（biliuwp-lite）", "未声明", "https://github.com/ywmoyue/biliuwp-lite"),
-                    BuildAboutAckItem("BiliFluent", "GPL-3.0", "https://github.com/Better-Native-APPs/BiliFluent"),
-                    BuildAboutAckItem("Richasy Bili.Copilot", "GPL-3.0", "https://github.com/Richasy/Bili.Copilot"),
-                    BuildAboutAckItem("Richasy Bili.Uwp", "MIT", "https://github.com/Richasy/Bili.Uwp"),
-                    BuildAboutAckItem("bili-kernel-rs", "GPL-3.0", "https://github.com/TravelLeobai/bili-kernel-rs"),
-                    BuildAboutAckItem("Richasy bili-kernel", "GPL-3.0", "https://github.com/Richasy/bili-kernel"),
-                    BuildAboutAckItem("Richasy.MpvKernel / WinUIKernel", "MIT"),
-                    BuildAboutAckItem("Richasy.AgentKernel", "MIT"))
-                .Grid(row: 0, column: 0)
-                .Margin(0, 0, 24, 0),
-            VStack(
-                    0,
-                    BuildAboutAckItem("Danmaku.Core / Legacy / Share", "MIT"),
-                    BuildAboutAckItem("Rodel.Mpv / Rodel.Danmaku", "MIT"),
-                    BuildAboutAckItem("H.NotifyIcon.WinUI", "MIT", "https://github.com/HavenDV/H.NotifyIcon"),
-                    BuildAboutAckItem("ComputeSharp.D2D1", "MIT", "https://github.com/Sergio0694/ComputeSharp"),
-                    BuildAboutAckItem(".NET", "MIT", "https://github.com/dotnet/runtime"),
-                    BuildAboutAckItem("Microsoft.UI.Reactor", "MIT", "https://github.com/microsoft/microsoft-ui-reactor"),
-                    BuildAboutAckItem("Windows App SDK / WinUI", "MIT", "https://github.com/microsoft/WindowsAppSDK"),
-                    BuildAboutAckItem("Microsoft.Graphics.Win2D", "MIT", "https://github.com/microsoft/Win2D"))
-                .Grid(row: 0, column: 1)
-                .Margin(0, 0, 24, 0),
-            VStack(
-                    0,
-                    BuildAboutAckItem("Microsoft.Windows.CsWin32", "MIT", "https://github.com/microsoft/CsWin32"),
-                    BuildAboutAckItem("CommunityToolkit.WinUI", "MIT", "https://github.com/CommunityToolkit/Windows"),
-                    BuildAboutAckItem("mpv / libmpv", "GPL-2.0-or-later", "https://github.com/mpv-player/mpv"),
-                    BuildAboutAckItem("FFmpeg / ffprobe", "LGPL-2.1-or-later", "https://ffmpeg.org/"),
-                    BuildAboutAckItem("Fluent System Icons / FluentIcons", "MIT", "https://github.com/microsoft/fluentui-system-icons"),
-                    BuildAboutAckItem("Serilog", "Apache-2.0", "https://github.com/serilog/serilog"),
-                    BuildAboutAckItem("SQLitePCLRaw", "Apache-2.0", "https://github.com/ericsink/SQLitePCL.raw"),
-                    BuildAboutAckItem("Markdig / HtmlAgilityPack", "BSD-2-Clause / MIT", "https://github.com/xoofx/markdig"),
-                    BuildAboutAckItem("bilibili-ai-up-filter", "MIT", "https://github.com/Felix8686/bilibili-ai-up-filter"),
-                    BuildAboutAckItem("BewlyCat", "自定义协议（仅参考功能思路）", "https://github.com/keleus/BewlyCat"))
-                .Grid(row: 0, column: 2));
+            rows: [.. Enumerable.Repeat(GridSize.Auto, ackRows)],
+            ackChildren);
 
         var footer = VStack(
             8,
             HStack(
                     12,
-                    HyperlinkButton("许可证", onClick: () => _ = OpenUriAsync("https://github.com/TravelLeobai/Bili.Copilot/blob/master/LICENSE"))),
+                    HyperlinkButton("许可证", onClick: () => _ = OpenUriAsync("https://github.com/TravelLeobai/Bili.Copilot/blob/master/LICENSE"))
+                        .Set(btn => btn.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString))),
             TextBlock("哔哩助理是独立的第三方客户端，与哔哩哔哩官方无隶属关系。").FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.72));
 
         return VStack(
@@ -1003,28 +1012,44 @@ internal static class SettingsCards
 
     private static Element BuildAboutAckItem(string name, string license, string? url = null)
     {
-        Element nameElement = url is null
-            ? TextBlock(name).FontSize(13)
-            : Button(
-                    TextBlock(name).FontSize(13),
-                    () => _ = OpenUriAsync(url))
-                .AutomationName(name)
-                .SubtleButton()
-                .Padding(0)
-                .MinWidth(0)
-                .MinHeight(0)
-                .HAlign(HorizontalAlignment.Left)
-                .HorizontalContentAlignment(HorizontalAlignment.Left);
+        var bodyFont = BiliCopilot.UI.Services.UiFontService.CurrentFamilyString;
+        var smallFont = BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString();
         var content = VStack(
-            1,
-            nameElement,
-            TextBlock(license).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(10).Opacity(0.65));
-        return Grid(
-                columns: [GridSize.Star()],
-                rows: [GridSize.Star(), GridSize.Px(1)],
-                content.Grid(row: 0, column: 0).VAlign(VerticalAlignment.Center),
-                Rectangle().Fill(Brush("DividerStrokeColorDefaultBrush")).Grid(row: 1, column: 0))
-            .Height(44);
+            4,
+            TextBlock(name)
+                .FontFamily(bodyFont)
+                .FontSize(13)
+                .SemiBold()
+                .TextTrimming(TextTrimming.CharacterEllipsis)
+                .MaxLines(1),
+            TextBlock(license)
+                .FontFamily(smallFont)
+                .FontSize(11)
+                .Opacity(0.7)
+                .TextTrimming(TextTrimming.CharacterEllipsis)
+                .MaxLines(1));
+
+        if (url is not null)
+        {
+            return Button(content, () => _ = OpenUriAsync(url))
+                .AutomationName(name)
+                .HAlign(HorizontalAlignment.Stretch)
+                .VAlign(VerticalAlignment.Stretch)
+                .HorizontalContentAlignment(HorizontalAlignment.Left)
+                .VerticalContentAlignment(VerticalAlignment.Center)
+                .Background(Brush("CardBackgroundFillColorDefaultBrush"))
+                .WithBorder(Brush("CardStrokeColorDefaultBrush"), 1)
+                .CornerRadius(6)
+                .Padding(12, 10, 12, 10);
+        }
+
+        return Border(content)
+            .HAlign(HorizontalAlignment.Stretch)
+            .VAlign(VerticalAlignment.Stretch)
+            .Background(Brush("CardBackgroundFillColorDefaultBrush"))
+            .WithBorder(Brush("CardStrokeColorDefaultBrush"), 1)
+            .CornerRadius(6)
+            .Padding(12, 10, 12, 10);
     }
 
     private static async Task OpenUriAsync(string url)
