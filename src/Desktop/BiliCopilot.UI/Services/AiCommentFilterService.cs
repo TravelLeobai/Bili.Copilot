@@ -239,8 +239,9 @@ internal static class AiCommentFilterService
 
             sb.Append("]}");
 
+            // 推理模型（如 deepseek-flash）会先占用 reasoning_content，预算过小会导致 content 为空.
             var payload = "{\"model\":\"" + EscapeJson(model)
-                + "\",\"temperature\":0,\"max_tokens\":" + Math.Clamp(batch.Count * 60 + 120, 200, 1200)
+                + "\",\"temperature\":0,\"max_tokens\":" + Math.Clamp(batch.Count * 160 + 800, 1024, 4096)
                 + ",\"messages\":[{\"role\":\"system\",\"content\":\"" + EscapeJson(prompt)
                 + "\"},{\"role\":\"user\",\"content\":\"" + EscapeJson(sb.ToString()) + "\"}]}";
 
@@ -264,7 +265,13 @@ internal static class AiCommentFilterService
             var content = ExtractAssistantJson(body);
             if (string.IsNullOrWhiteSpace(content))
             {
-                logger?.LogWarning("AI 评论过滤返回内容为空或无法提取 JSON：{Body}", body.Length > 200 ? body[..200] : body);
+                var (finishReason, hasReasoning) = ReadEmptyResponseHint(body);
+                logger?.LogWarning(
+                    "AI 评论过滤返回内容为空或无法提取 JSON（model={Model} finish={Finish} hasReasoning={HasReasoning}）：{Body}",
+                    model,
+                    finishReason,
+                    hasReasoning,
+                    body.Length > 200 ? body[..200] : body);
                 return results;
             }
 
@@ -449,6 +456,31 @@ internal static class AiCommentFilterService
         catch
         {
             return string.Empty;
+        }
+    }
+
+    private static (string FinishReason, bool HasReasoning) ReadEmptyResponseHint(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("choices", out var choices)
+                || choices.ValueKind != JsonValueKind.Array
+                || choices.GetArrayLength() == 0)
+            {
+                return ("none", false);
+            }
+
+            var choice = choices[0];
+            var finish = ReadString(choice, "finish_reason");
+            var hasReasoning = choice.TryGetProperty("message", out var message)
+                && message.ValueKind == JsonValueKind.Object
+                && !string.IsNullOrWhiteSpace(ReadString(message, "reasoning_content"));
+            return (string.IsNullOrEmpty(finish) ? "unknown" : finish, hasReasoning);
+        }
+        catch
+        {
+            return ("invalid_json", false);
         }
     }
 
