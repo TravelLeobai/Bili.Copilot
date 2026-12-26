@@ -45,14 +45,27 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             _allItems.Clear();
+            var added = new List<MomentInformation>();
+            var filterLocal = Services.AiVideoFilterService.IsEnabled;
             foreach (var item in momentView.Moments)
             {
+                if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(item, out _))
+                {
+                    continue;
+                }
+
                 _allItems.Add(new MomentItemViewModel(item, MomentCardStyle.Comprehensive, ShowComment));
+                added.Add(item);
             }
 
             _visibleCount = PageBatchSize;
             ApplyVisibleWindow();
             ListUpdated?.Invoke(this, EventArgs.Empty);
+
+            if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
+            {
+                _ = FilterAddedMomentsAsync(added);
+            }
         });
     }
 
@@ -133,13 +146,26 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
             _offset = view.Offset;
             _baseline = view.UpdateBaseline;
             _preventLoadMore = view.HasMoreMoments != true;
-            foreach (var item in view.Moments.Select(p => new MomentItemViewModel(p, MomentCardStyle.Comprehensive, ShowComment)))
+            var added = new List<MomentInformation>();
+            var filterLocal = Services.AiVideoFilterService.IsEnabled;
+            foreach (var moment in view.Moments)
             {
-                _allItems.Add(item);
+                if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(moment, out _))
+                {
+                    continue;
+                }
+
+                _allItems.Add(new MomentItemViewModel(moment, MomentCardStyle.Comprehensive, ShowComment));
+                added.Add(moment);
             }
 
             ApplyVisibleWindow();
             ListUpdated?.Invoke(this, EventArgs.Empty);
+
+            if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
+            {
+                _ = FilterAddedMomentsAsync(added);
+            }
         }
     }
 
@@ -150,13 +176,72 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
         _preventLoadMore = !hasMore || string.IsNullOrEmpty(offset);
         if (moments is not null)
         {
-            foreach (var item in moments.Select(p => new MomentItemViewModel(p, MomentCardStyle.Comprehensive, ShowComment)))
+            var added = new List<MomentInformation>();
+            var filterLocal = Services.AiVideoFilterService.IsEnabled;
+            foreach (var moment in moments)
             {
-                _allItems.Add(item);
+                if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(moment, out _))
+                {
+                    continue;
+                }
+
+                _allItems.Add(new MomentItemViewModel(moment, MomentCardStyle.Comprehensive, ShowComment));
+                added.Add(moment);
             }
 
             ApplyVisibleWindow();
             ListUpdated?.Invoke(this, EventArgs.Empty);
+
+            if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
+            {
+                _ = FilterAddedMomentsAsync(added);
+            }
+        }
+    }
+
+    private async Task FilterAddedMomentsAsync(List<MomentInformation> batch)
+    {
+        try
+        {
+            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger);
+            var keptIds = new HashSet<string>(
+                kept.Select(static m => m.Id).Where(static id => !string.IsNullOrEmpty(id))!,
+                StringComparer.OrdinalIgnoreCase);
+            var batchIds = new HashSet<string>(
+                batch.Select(static m => m.Id).Where(static id => !string.IsNullOrEmpty(id))!,
+                StringComparer.OrdinalIgnoreCase);
+
+            var removedIds = new HashSet<string>(batchIds.Where(id => !keptIds.Contains(id)), StringComparer.OrdinalIgnoreCase);
+            if (removedIds.Count == 0)
+            {
+                return;
+            }
+
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
+            {
+                for (var i = _allItems.Count - 1; i >= 0; i--)
+                {
+                    if (!string.IsNullOrEmpty(_allItems[i].Data.Id) && removedIds.Contains(_allItems[i].Data.Id))
+                    {
+                        _allItems.RemoveAt(i);
+                    }
+                }
+
+                for (var i = Items.Count - 1; i >= 0; i--)
+                {
+                    if (!string.IsNullOrEmpty(Items[i].Data.Id) && removedIds.Contains(Items[i].Data.Id))
+                    {
+                        Items.RemoveAt(i);
+                    }
+                }
+
+                ApplyVisibleWindow();
+                IsEmpty = Items.Count == 0;
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "AI 动态过滤失败");
         }
     }
 

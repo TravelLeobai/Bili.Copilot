@@ -183,12 +183,25 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
 
             if (moments is not null)
             {
-                foreach (var item in moments.Select(p => new MomentItemViewModel(p, _isVideo ? MomentCardStyle.Video : MomentCardStyle.Comprehensive, _showCommentAction)))
+                var added = new List<MomentInformation>();
+                var filterLocal = Services.AiVideoFilterService.IsEnabled;
+                foreach (var moment in moments)
                 {
-                    Items.Add(item);
+                    if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(moment, out _))
+                    {
+                        continue;
+                    }
+
+                    Items.Add(new MomentItemViewModel(moment, _isVideo ? MomentCardStyle.Video : MomentCardStyle.Comprehensive, _showCommentAction));
+                    added.Add(moment);
                 }
 
                 ListUpdated?.Invoke(this, EventArgs.Empty);
+
+                if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
+                {
+                    _ = FilterAddedMomentsAsync(added);
+                }
             }
         }
         catch (Exception ex)
@@ -200,6 +213,41 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
         {
             IsEmpty = Items.Count == 0;
             IsLoading = false;
+        }
+    }
+
+    private async Task FilterAddedMomentsAsync(List<MomentInformation> batch)
+    {
+        try
+        {
+            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger);
+            var keptIds = new HashSet<string>(
+                kept.Select(static m => m.Id).Where(static id => !string.IsNullOrEmpty(id))!,
+                StringComparer.OrdinalIgnoreCase);
+            var removedIds = new HashSet<string>(
+                batch.Select(static m => m.Id).Where(id => !string.IsNullOrEmpty(id) && !keptIds.Contains(id))!,
+                StringComparer.OrdinalIgnoreCase);
+            if (removedIds.Count == 0)
+            {
+                return;
+            }
+
+            this.Get<Microsoft.UI.Dispatching.DispatcherQueue>().TryEnqueue(() =>
+            {
+                for (var i = Items.Count - 1; i >= 0; i--)
+                {
+                    if (!string.IsNullOrEmpty(Items[i].Data.Id) && removedIds.Contains(Items[i].Data.Id))
+                    {
+                        Items.RemoveAt(i);
+                    }
+                }
+
+                IsEmpty = Items.Count == 0;
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "AI 用户动态过滤失败");
         }
     }
 }

@@ -1249,7 +1249,7 @@ internal static class SettingsCards
 
     public static Element AiVideoFilterPage(SettingsPageViewModel vm)
         => CardStack(
-            Toggle(FluentIcons.Common.Symbol.VideoOff, "启用视频推荐过滤", "开启后在首页推荐中执行本地黑白名单与缓存过滤", vm.AiVideoFilterEnabled, v => vm.AiVideoFilterEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.VideoOff, "启用视频/动态/文章推荐过滤", "开启后在首页推荐、热门、搜索、动态流与文章分区执行本地黑白名单与缓存过滤", vm.AiVideoFilterEnabled, v => vm.AiVideoFilterEnabled = v),
             Toggle(FluentIcons.Common.Symbol.Sparkle, "自动 AI 监视（默认关闭）", "开启后会将未命中本地规则与缓存的推荐视频标题和 UP 名发送给所配 AI 服务商；不发送 Cookie 或观看历史", vm.AiVideoFilterAutoMonitor, v => vm.AiVideoFilterAutoMonitor = v),
             Toggle(FluentIcons.Common.Symbol.VideoClip, "同时过滤播放页相关推荐", "对播放器右侧「推荐」列表同步应用上述规则", vm.AiVideoFilterApplyToPlayerRecommend, v => vm.AiVideoFilterApplyToPlayerRecommend = v),
             Card(FluentIcons.Common.Symbol.Chat, "过滤偏好描述", "用自然语言描述不想看到的视频类型（如：擦边、标题党、焦虑营销、AI 洗稿等）",

@@ -120,15 +120,28 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                 _offset = view.Offset;
                 _baseline = view.UpdateBaseline;
                 _preventLoadMore = view.HasMoreMoments != true;
-                foreach (var item in view.Moments.Select(p => CreateItem(p)))
+                var added = new List<Richasy.BiliKernel.Models.Moment.MomentInformation>();
+                var filterLocal = Services.AiVideoFilterService.IsEnabled;
+                foreach (var moment in view.Moments)
                 {
-                    if (_momentIds.Add(item.Data.Id))
+                    if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(moment, out _))
                     {
-                        _allItems.Add(item);
+                        continue;
+                    }
+
+                    if (_momentIds.Add(moment.Id))
+                    {
+                        _allItems.Add(CreateItem(moment));
+                        added.Add(moment);
                     }
                 }
 
                 SynchronizeWatchedItems();
+
+                if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
+                {
+                    _ = FilterAddedMomentsAsync(added);
+                }
             }
             else
             {
@@ -154,6 +167,42 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
             // 刷新后整批重来：通知界面把卡片元素从零重建，避免回收元素留着上一条的封面/头像.
             _rebuildPending = false;
             ItemsRebuilt?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task FilterAddedMomentsAsync(List<Richasy.BiliKernel.Models.Moment.MomentInformation> batch)
+    {
+        try
+        {
+            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger);
+            var keptIds = new HashSet<string>(
+                kept.Select(static m => m.Id).Where(static id => !string.IsNullOrEmpty(id))!,
+                StringComparer.OrdinalIgnoreCase);
+            var removedIds = new HashSet<string>(
+                batch.Select(static m => m.Id).Where(id => !string.IsNullOrEmpty(id) && !keptIds.Contains(id))!,
+                StringComparer.OrdinalIgnoreCase);
+            if (removedIds.Count == 0)
+            {
+                return;
+            }
+
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
+            {
+                for (var i = _allItems.Count - 1; i >= 0; i--)
+                {
+                    if (!string.IsNullOrEmpty(_allItems[i].Data.Id) && removedIds.Contains(_allItems[i].Data.Id))
+                    {
+                        _allItems.RemoveAt(i);
+                    }
+                }
+
+                SynchronizeWatchedItems();
+                IsEmpty = _allItems.Count == 0;
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "AI 视频动态过滤失败");
         }
     }
 

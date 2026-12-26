@@ -471,15 +471,158 @@ internal static class AiVideoFilterService
         return output;
     }
 
+    /// <summary>
+    /// 同步过滤单条动态（仅执行本地白/黑名单与已有决策缓存，不发网络请求）.
+    /// </summary>
+    public static bool ShouldHideMomentLocal(Richasy.BiliKernel.Models.Moment.MomentInformation moment, out string reason)
+    {
+        reason = string.Empty;
+        if (!IsEnabled || moment is null || string.IsNullOrWhiteSpace(moment.Id))
+        {
+            return false;
+        }
+
+        return ShouldHideLocal(BuildMomentProxy(moment), out reason);
+    }
+
+    /// <summary>
+    /// 异步批量过滤动态信息流（复用与视频推荐过滤相同的本地规则、缓存与 AI 模型配置）.
+    /// </summary>
+    public static async Task<List<Richasy.BiliKernel.Models.Moment.MomentInformation>> FilterMomentsAsync(
+        IReadOnlyList<Richasy.BiliKernel.Models.Moment.MomentInformation> moments,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || moments.Count == 0)
+        {
+            return [.. moments];
+        }
+
+        var proxies = new List<VideoInformation>(moments.Count);
+        var map = new Dictionary<string, Richasy.BiliKernel.Models.Moment.MomentInformation>(StringComparer.OrdinalIgnoreCase);
+        foreach (var moment in moments)
+        {
+            if (moment is null || string.IsNullOrWhiteSpace(moment.Id))
+            {
+                continue;
+            }
+
+            var proxy = BuildMomentProxy(moment);
+            var proxyId = proxy.Identifier.Id;
+            if (string.IsNullOrEmpty(proxyId) || map.ContainsKey(proxyId))
+            {
+                continue;
+            }
+
+            map[proxyId] = moment;
+            proxies.Add(proxy);
+        }
+
+        var kept = await FilterAsync(proxies, logger, cancellationToken).ConfigureAwait(false);
+        var result = new List<Richasy.BiliKernel.Models.Moment.MomentInformation>(kept.Count);
+        foreach (var item in kept)
+        {
+            if (item is not null && !string.IsNullOrEmpty(item.Identifier.Id) && map.TryGetValue(item.Identifier.Id, out var moment))
+            {
+                result.Add(moment);
+            }
+        }
+
+        return result;
+    }
+
+    private static VideoInformation BuildMomentProxy(Richasy.BiliKernel.Models.Moment.MomentInformation moment)
+    {
+        var proxyId = "dyn" + moment.Id;
+        var summary = ExtractMomentSummary(moment);
+        var mediaId = new MediaIdentifier(proxyId, summary, moment.User?.Avatar);
+        var author = moment.User is not null
+            ? new Richasy.BiliKernel.Models.User.PublisherProfile { User = moment.User, Role = "Publisher" }
+            : null;
+        return new VideoInformation(mediaId, author);
+    }
+
+    private static string ExtractMomentSummary(Richasy.BiliKernel.Models.Moment.MomentInformation moment, int depth = 0)
+    {
+        var desc = moment.Description?.Text?.Trim() ?? string.Empty;
+        var extra = string.Empty;
+        if (depth < 2)
+        {
+            if (moment.Data is VideoInformation v && !string.IsNullOrWhiteSpace(v.Identifier.Title))
+            {
+                extra = v.Identifier.Title.Trim();
+            }
+            else if (moment.Data is EpisodeInformation e && !string.IsNullOrWhiteSpace(e.Identifier.Title))
+            {
+                extra = e.Identifier.Title.Trim();
+            }
+            else if (moment.Data is Richasy.BiliKernel.Models.Article.ArticleInformation a && !string.IsNullOrWhiteSpace(a.Identifier.Title))
+            {
+                extra = a.Identifier.Title.Trim();
+            }
+            else if (moment.Data is Richasy.BiliKernel.Models.Moment.MomentInformation inner)
+            {
+                var innerSummary = ExtractMomentSummary(inner, depth + 1);
+                if (!string.IsNullOrWhiteSpace(innerSummary))
+                {
+                    extra = "转发：" + innerSummary;
+                }
+            }
+        }
+
+        string combined;
+        if (!string.IsNullOrEmpty(desc) && !string.IsNullOrEmpty(extra))
+        {
+            combined = $"{desc} | {extra}";
+        }
+        else if (!string.IsNullOrEmpty(desc))
+        {
+            combined = desc;
+        }
+        else if (!string.IsNullOrEmpty(extra))
+        {
+            combined = extra;
+        }
+        else if (moment.Data is IEnumerable<Richasy.BiliKernel.Models.Appearance.BiliImage>)
+        {
+            combined = "[图片动态]";
+        }
+        else
+        {
+            combined = string.Empty;
+        }
+
+        return combined.Length > 160 ? combined[..160] : combined;
+    }
+
     private static void RecordBlocked(VideoInformation video, string reason, double confidence)
     {
         var id = video.Identifier.Id ?? string.Empty;
-        var isArticle = id.StartsWith("cv", StringComparison.OrdinalIgnoreCase);
-        var kind = isArticle ? AiBlockedLogService.KindArticle : AiBlockedLogService.KindVideo;
-        var url = isArticle ? AiBlockedLogService.BuildArticleUrl(id) : AiBlockedLogService.BuildVideoUrl(id);
+        string kind;
+        string displayId;
+        string url;
+        if (id.StartsWith("cv", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = AiBlockedLogService.KindArticle;
+            displayId = id;
+            url = AiBlockedLogService.BuildArticleUrl(id);
+        }
+        else if (id.StartsWith("dyn", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = AiBlockedLogService.KindMoment;
+            displayId = id[3..];
+            url = AiBlockedLogService.BuildMomentUrl(displayId);
+        }
+        else
+        {
+            kind = AiBlockedLogService.KindVideo;
+            displayId = id;
+            url = AiBlockedLogService.BuildVideoUrl(id);
+        }
+
         AiBlockedLogService.Record(
             kind,
-            id,
+            displayId,
             video.Identifier.Title,
             video.Publisher?.User?.Name,
             reason,
