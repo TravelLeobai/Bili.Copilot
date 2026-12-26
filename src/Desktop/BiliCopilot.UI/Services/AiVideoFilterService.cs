@@ -35,13 +35,7 @@ internal static class AiVideoFilterService
         "格式：{\"results\":[{\"id\":\"i1\",\"match\":false,\"confidence\":0.0,\"reason\":\"\"}]}。\n" +
         "results 必须覆盖输入中的每个 id；confidence 必须是 0 到 1 的数字。";
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(25),
-    };
+    private static readonly HttpClient Client = SharedHttp.Ai;
 
     private static readonly Lock StateLock = new();
     private static bool _loaded;

@@ -17,13 +17,7 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 public sealed class VideoChapterService
 {
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(12),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     private readonly IBiliCookiesResolver _cookies;
 
@@ -63,7 +57,7 @@ public sealed class VideoChapterService
             request.Headers.TryAddWithoutValidation("Referer", $"https://www.bilibili.com/video/{videoId}");
             request.Headers.TryAddWithoutValidation(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+                SharedHttp.BrowserUserAgent);
 
             using var response = await Client.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)

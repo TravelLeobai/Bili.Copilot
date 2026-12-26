@@ -16,13 +16,7 @@ namespace BiliCopilot.UI.Services;
 /// </summary>
 internal static class AiBalanceService
 {
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(12),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     private static readonly Lock SyncRoot = new();
     private static bool _isRefreshing;

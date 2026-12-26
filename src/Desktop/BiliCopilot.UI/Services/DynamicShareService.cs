@@ -24,13 +24,7 @@ public static class DynamicShareService
     /// <summary>转发的 scene（网页端实测值）.</summary>
     private const int SceneRepost = 4;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(20),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     /// <summary>
     /// 转发一条动态（真正挂在原动态下面，不是发链接）.
@@ -217,7 +211,7 @@ public static class DynamicShareService
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
             request.Headers.TryAddWithoutValidation(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+                SharedHttp.BrowserUserAgent);
             request.Headers.TryAddWithoutValidation("Referer", "https://t.bilibili.com/");
             request.Headers.TryAddWithoutValidation("Origin", "https://t.bilibili.com");
 
@@ -286,7 +280,7 @@ public static class DynamicShareService
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
             request.Headers.TryAddWithoutValidation(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+                SharedHttp.BrowserUserAgent);
             request.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
 
             using var response = await Client.SendAsync(request).ConfigureAwait(false);
@@ -497,7 +491,7 @@ public static class DynamicShareService
         request.Headers.TryAddWithoutValidation("Cookie", cookie);
         request.Headers.TryAddWithoutValidation(
             "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+            SharedHttp.BrowserUserAgent);
         request.Headers.TryAddWithoutValidation("Referer", "https://t.bilibili.com/");
         request.Headers.TryAddWithoutValidation("Origin", "https://t.bilibili.com");
         using var response = await Client.SendAsync(request).ConfigureAwait(false);

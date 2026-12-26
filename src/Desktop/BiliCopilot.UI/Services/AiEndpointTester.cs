@@ -15,13 +15,7 @@ internal static class AiEndpointTester
 {
     private const string DashScopeBase = "https://dashscope.aliyuncs.com";
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(30),
-    };
+    private static readonly HttpClient Client = SharedHttp.Ai;
 
     /// <summary>
     /// 检查接口是否可达、密钥是否被接受.

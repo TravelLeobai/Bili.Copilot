@@ -18,13 +18,7 @@ namespace BiliCopilot.UI.Services;
 public sealed class SeasonSubscriptionService
 {
     private const string LiveReferer = "https://www.bilibili.com/";
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(15),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     private readonly IBiliCookiesResolver _cookies;
 
@@ -72,7 +66,7 @@ public sealed class SeasonSubscriptionService
             request.Headers.TryAddWithoutValidation("Referer", LiveReferer);
             request.Headers.TryAddWithoutValidation(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+                SharedHttp.BrowserUserAgent);
 
             using var response = await Client.SendAsync(request).ConfigureAwait(false);
             var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -439,7 +433,7 @@ public sealed class SeasonSubscriptionService
         request.Headers.TryAddWithoutValidation("Referer", referer ?? LiveReferer);
         request.Headers.TryAddWithoutValidation(
             "User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
+            SharedHttp.BrowserUserAgent);
 
         using var response = await Client.SendAsync(request).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)

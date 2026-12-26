@@ -32,15 +32,9 @@ internal sealed record MomentReactionsResult(
 /// </summary>
 internal static class MomentReactionService
 {
-    private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    private const string UserAgent = SharedHttp.BrowserUserAgent;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(12),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     /// <summary>
     /// 获取某条动态的点赞列表与转发列表（并行调用 reaction + forward 接口，支持分页 offset）.

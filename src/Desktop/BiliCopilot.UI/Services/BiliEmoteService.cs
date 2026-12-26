@@ -20,13 +20,7 @@ internal static class BiliEmoteService
     private const string PanelApi = "https://api.bilibili.com/x/emote/user/panel/web?business=reply";
     private const string DynamicPanelApi = "https://api.bilibili.com/x/emote/user/panel/web?business=dynamic";
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(20),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     private static readonly Dictionary<string, BiliEmote> Cache = new(StringComparer.Ordinal);
     private static DateTimeOffset _lastSync = DateTimeOffset.MinValue;

@@ -43,13 +43,7 @@ internal static class CdnPoolService
         "upos-tf-all-tx.bilivideo.com",
     };
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(20),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     /// <summary>
     /// 池子里有多少个节点.
@@ -190,7 +184,7 @@ internal static class CdnPoolService
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, SrcLabUrl);
-            request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0 Safari/537.36");
+            request.Headers.TryAddWithoutValidation("User-Agent", SharedHttp.BrowserUserAgent);
             request.Headers.TryAddWithoutValidation("Accept", "application/json");
             using var response = await Client.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)

@@ -33,13 +33,7 @@ internal static class AiCommentFilterService
     private const int MaxCacheEntries = 1000;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(25),
-    };
+    private static readonly HttpClient Client = SharedHttp.Ai;
 
     private static readonly Regex[] BuiltinRegexes =
     [

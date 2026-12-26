@@ -49,13 +49,7 @@ internal static class AiInterestAnalyzer
 
     private static bool _visionUnsupported;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(60),
-    };
+    private static readonly HttpClient Client = SharedHttp.AiLong;
 
     /// <summary>
     /// 分析观看兴趣.

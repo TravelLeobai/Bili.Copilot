@@ -34,20 +34,17 @@ internal sealed record ImageColorAnalysis(
 internal static class ImageColorAnalyzer
 {
     private const int MaxCacheEntries = 20;
+    private const long MaxCacheBytes = 48L * 1024 * 1024;
+    private const long MaxCacheEntryBytes = 12L * 1024 * 1024;
     private const int MaxThumbDimension = 64;
-    private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    private const string UserAgent = SharedHttp.BrowserUserAgent;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(15),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     private static readonly Lock CacheLock = new();
     private static readonly Dictionary<string, ImageColorAnalysis> Cache = new(StringComparer.Ordinal);
     private static readonly Queue<string> CacheOrder = new();
+    private static long _cachedBytes;
 
     /// <summary>
     /// 下载并分析图片（优先使用缓存）；若主地址失败且提供了回退地址则自动回退.
@@ -85,16 +82,23 @@ internal static class ImageColorAnalyzer
             return null;
         }
 
-        lock (CacheLock)
+        if (analysis.Bytes.LongLength <= MaxCacheEntryBytes)
         {
-            if (!Cache.ContainsKey(key))
+            lock (CacheLock)
             {
-                Cache[key] = analysis;
-                CacheOrder.Enqueue(key);
-                while (CacheOrder.Count > MaxCacheEntries)
+                if (!Cache.ContainsKey(key))
                 {
-                    var evicted = CacheOrder.Dequeue();
-                    Cache.Remove(evicted);
+                    Cache[key] = analysis;
+                    CacheOrder.Enqueue(key);
+                    _cachedBytes += analysis.Bytes.LongLength;
+                    while (CacheOrder.Count > MaxCacheEntries || (_cachedBytes > MaxCacheBytes && CacheOrder.Count > 1))
+                    {
+                        var evicted = CacheOrder.Dequeue();
+                        if (Cache.Remove(evicted, out var removed))
+                        {
+                            _cachedBytes = Math.Max(0, _cachedBytes - removed.Bytes.LongLength);
+                        }
+                    }
                 }
             }
         }

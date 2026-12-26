@@ -15,16 +15,9 @@ internal static class DanmakuActionService
     private const string AddFilterUrl = "https://api.bilibili.com/x/dm/filter/user/add";
     private const string Referer = "https://www.bilibili.com/";
     private const string Origin = "https://www.bilibili.com";
-    private const string UserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+    private const string UserAgent = SharedHttp.BrowserUserAgent;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
-    {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(12),
-    };
+    private static readonly HttpClient Client = SharedHttp.Default;
 
     /// <summary>
     /// 对单条弹幕点赞或取消点赞（<c>x/v2/dm/thumbup/add</c>）.
