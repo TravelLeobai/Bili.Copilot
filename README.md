@@ -1,8 +1,10 @@
 # 哔哩助理（Bili.Copilot 自用版）
 
+[![Telegram 交流群](https://img.shields.io/badge/Telegram-%E5%8A%A0%E5%85%A5%E4%BA%A4%E6%B5%81%E7%BE%A4-26A5E4?style=flat&logo=telegram&logoColor=white)](https://t.me/+Rr2KLJ5-_eg1Mzdl)
+
 个人自用的哔哩哔哩 Windows 桌面客户端。基于 **WinUI 3 + .NET 11（`net11.0-windows10.0.22621.0`）+ Microsoft.UI.Reactor + DevWinUI**，播放走 libmpv，热点路径接入了部分 Rust 原生库。
 
-当前版本 **2.3.68.65**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.65)。
+当前版本 **2.3.68.65**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.65)，反馈交流见 [Telegram 群](https://t.me/+Rr2KLJ5-_eg1Mzdl)。
 
 上游是 [Bili.Copilot](https://github.com/azpanel/Bili.Copilot)（作者 **云之幻**），部分 UI 性能与失效收藏机制参考并移植自同源 GPL-3.0 分支 [BiliFluent](https://github.com/Better-Native-APPs/BiliFluent)。本仓库为自用主线分支 `master`，改动与问题由本仓库自行维护。
 
