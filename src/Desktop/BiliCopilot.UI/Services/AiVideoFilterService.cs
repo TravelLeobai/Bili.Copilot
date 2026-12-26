@@ -356,7 +356,7 @@ internal static class AiVideoFilterService
             }
 
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            AiBalanceService.RecordRequestUsage(model, payload, body);
+            AiBalanceService.RecordRequestUsage(model, payload, body, "推荐过滤");
             var json = ExtractAssistantJson(body);
             if (string.IsNullOrWhiteSpace(json))
             {

@@ -574,7 +574,7 @@ internal static class AiBalanceService
     /// 在每次 AI 对话请求返回后调用，预估本次请求花费并累加到本地预估消费.
     /// 优先使用响应中的 usage token 数，缺失时按请求/响应文本估算。
     /// </summary>
-    public static void RecordRequestUsage(string? model, string? requestBody, string? responseBody)
+    public static void RecordRequestUsage(string? model, string? requestBody, string? responseBody, string feature = "AI 对话")
     {
         try
         {
@@ -602,6 +602,7 @@ internal static class AiBalanceService
                 SaveSpendStateLocked();
             }
 
+            AiDailyUsageStore.Record(feature, cost, currency);
             BalanceChanged?.Invoke(null, EventArgs.Empty);
         }
         catch (Exception ex)

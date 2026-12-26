@@ -89,6 +89,13 @@ internal static class AiCommentFilterService
         var useCustom = IsCustomRegexEnabled;
         var customRegexes = useCustom ? GetUserRegexes(CustomRegexRules) : [];
         var remaining = new List<(string Id, string Text)>();
+        var builtinHits = 0;
+        var customHits = 0;
+        var cacheHits = 0;
+        var cacheBlocks = 0;
+        var aiSent = 0;
+        var aiReturned = 0;
+        var aiBlocks = 0;
 
         foreach (var (id, rawText) in comments)
         {
@@ -106,12 +113,14 @@ internal static class AiCommentFilterService
             if (useBuiltin && MatchesAny(BuiltinRegexes, text))
             {
                 hidden.Add(id);
+                builtinHits++;
                 continue;
             }
 
             if (useCustom && customRegexes.Length > 0 && MatchesAny(customRegexes, text))
             {
                 hidden.Add(id);
+                customHits++;
                 continue;
             }
 
@@ -120,6 +129,11 @@ internal static class AiCommentFilterService
 
         if (!IsAiEnabled || remaining.Count == 0)
         {
+            logger?.LogInformation(
+                "AI 评论过滤：共 {Total} 条，内置正则隐藏 {Builtin} 条，自定义正则隐藏 {Custom} 条，AI 未启用或无待判定评论",
+                comments.Count,
+                builtinHits,
+                customHits);
             return hidden;
         }
 
@@ -128,6 +142,7 @@ internal static class AiCommentFilterService
         var model = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdModel, "gpt-4o-mini").Trim();
         if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(key))
         {
+            logger?.LogWarning("AI 评论过滤：已开启 AI 判断，但未配置 AI 接口地址或密钥，跳过 AI 请求");
             return hidden;
         }
 
@@ -150,9 +165,11 @@ internal static class AiCommentFilterService
         {
             if (Cache.TryGetValue(item.Id, out var cached))
             {
+                cacheHits++;
                 if (cached.Block && cached.Confidence >= threshold)
                 {
                     hidden.Add(item.Id);
+                    cacheBlocks++;
                 }
             }
             else
@@ -161,20 +178,35 @@ internal static class AiCommentFilterService
             }
         }
 
+        aiSent = toQuery.Count;
         for (var i = 0; i < toQuery.Count; i += MaxBatchSize)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var batch = toQuery.Skip(i).Take(MaxBatchSize).ToList();
             var verdicts = await QueryAiBatchAsync(endpoint, key, model, prompt, batch, logger, cancellationToken).ConfigureAwait(false);
+            aiReturned += verdicts.Count;
             foreach (var (id, block, confidence, reason) in verdicts)
             {
                 CacheVerdict(id, block, confidence, reason);
                 if (block && confidence >= threshold)
                 {
                     hidden.Add(id);
+                    aiBlocks++;
+                    logger?.LogInformation("AI 评论过滤命中：rpid={Id} confidence={Confidence:0.00} reason={Reason}", id, confidence, reason);
                 }
             }
         }
+
+        logger?.LogInformation(
+            "AI 评论过滤：共 {Total} 条，内置正则隐藏 {Builtin} 条，自定义正则隐藏 {Custom} 条，缓存命中 {CacheHit} 条（隐藏 {CacheBlock}），送 AI {AiSent} 条，返回 {AiReturned} 条（隐藏 {AiBlock}）",
+            comments.Count,
+            builtinHits,
+            customHits,
+            cacheHits,
+            cacheBlocks,
+            aiSent,
+            aiReturned,
+            aiBlocks);
 
         return hidden;
     }
@@ -222,21 +254,24 @@ internal static class AiCommentFilterService
             using var response = await Client.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogDebug("AI 评论过滤请求失败：HTTP {Code}", (int)response.StatusCode);
+                var errBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                logger?.LogWarning("AI 评论过滤请求失败：HTTP {Code} model={Model} body={Body}", (int)response.StatusCode, model, errBody.Length > 200 ? errBody[..200] : errBody);
                 return results;
             }
 
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            AiBalanceService.RecordRequestUsage(model, payload, body);
+            AiBalanceService.RecordRequestUsage(model, payload, body, "评论筛选");
             var content = ExtractAssistantJson(body);
             if (string.IsNullOrWhiteSpace(content))
             {
+                logger?.LogWarning("AI 评论过滤返回内容为空或无法提取 JSON：{Body}", body.Length > 200 ? body[..200] : body);
                 return results;
             }
 
             using var doc = JsonDocument.Parse(content);
             if (!doc.RootElement.TryGetProperty("results", out var array) || array.ValueKind != JsonValueKind.Array)
             {
+                logger?.LogWarning("AI 评论过滤返回 JSON 缺少 results 数组：{Content}", content.Length > 200 ? content[..200] : content);
                 return results;
             }
 
@@ -262,7 +297,7 @@ internal static class AiCommentFilterService
         }
         catch (Exception ex)
         {
-            logger?.LogDebug(ex, "AI 评论过滤解析失败");
+            logger?.LogWarning(ex, "AI 评论过滤解析失败");
         }
 
         return results;

@@ -129,7 +129,7 @@ public static class AiAdAnalyzer
                 return Array.Empty<SponsorSegment>();
             }
 
-            AiBalanceService.RecordRequestUsage(model, payloadJson, content);
+            AiBalanceService.RecordRequestUsage(model, payloadJson, content, "广告识别");
             var ads = ParseAds(content, logger);
             onStage?.Invoke($"AI 字幕：{model} 返回 {ads.Count} 段");
             return ads;
