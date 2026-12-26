@@ -76,22 +76,39 @@ internal static class DevWinUIProgressButton
                 ApplyAccentBrushes(button);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, automationName ?? content);
 
+                var idleText = content;
+                var loadingText = busyContent;
+
                 void SetBusy(bool busy)
                 {
+                    button.Tag = busy;
                     if (busy)
                     {
                         ApplyAccentBrushes(button);
+                        // 必须先清空 Content 再切换 IsChecked：DevWinUI 模板在 VisualState 过渡瞬间
+                        // 会同时显示 ContentPresenter 和 CheckedText，清空可彻底避免文字重叠.
+                        button.Content = string.Empty;
+                        button.CheckedContent = loadingText;
+                        button.IsChecked = true;
+                        button.IsEnabled = false;
                     }
-
-                    button.IsChecked = busy;
-                    button.IsEnabled = !busy;
+                    else
+                    {
+                        button.IsChecked = false;
+                        button.Content = idleText;
+                        button.IsEnabled = true;
+                    }
                 }
 
                 button.Click += async (_, _) =>
                 {
                     // ProgressButton 继承自 ToggleButton，点击本身会翻转 IsChecked；
                     // 这里立即压回 false，仅由真正的网络加载回调控制动画开关.
-                    button.IsChecked = false;
+                    if (button.Tag is not true)
+                    {
+                        button.IsChecked = false;
+                    }
+
                     await action(SetBusy);
                 };
 
@@ -101,8 +118,13 @@ internal static class DevWinUIProgressButton
             {
                 if (element is ProgressButton button)
                 {
-                    button.Content = content;
+                    var isBusy = button.Tag is true;
                     button.CheckedContent = busyContent;
+                    if (!isBusy)
+                    {
+                        button.Content = content;
+                    }
+
                     button.Padding = ResolveDefaultButtonPadding();
                     ApplyAccentBrushes(button);
                 }
@@ -116,25 +138,24 @@ internal static class DevWinUIProgressButton
 
     private static void ApplyAccentBrushes(ProgressButton button)
     {
-        if (Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var brushObj)
+        Color accentColor;
+        if (Application.Current.Resources.TryGetValue("SystemAccentColor", out var colorObj)
+            && colorObj is Color sysColor)
+        {
+            accentColor = sysColor;
+        }
+        else if (Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var brushObj)
             && brushObj is SolidColorBrush accentBrush)
         {
-            button.ProgressForeground = accentBrush;
-        }
-        else if (Application.Current.Resources.TryGetValue("SystemAccentColor", out var colorObj)
-            && colorObj is Color accentColor)
-        {
-            button.ProgressForeground = new SolidColorBrush(accentColor);
-        }
-
-        if (Application.Current.Resources.TryGetValue("SystemAccentColor", out var bgColorObj)
-            && bgColorObj is Color bgColor)
-        {
-            button.ProgressBackground = new SolidColorBrush(Color.FromArgb(0x22, bgColor.R, bgColor.G, bgColor.B));
+            accentColor = accentBrush.Color;
         }
         else
         {
-            button.ProgressBackground = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            accentColor = Color.FromArgb(255, 0, 120, 212);
         }
+
+        // 使用半透明强调色作为进度条填充，保证深浅主题下按钮文字始终清晰可读.
+        button.ProgressForeground = new SolidColorBrush(Color.FromArgb(0x55, accentColor.R, accentColor.G, accentColor.B));
+        button.ProgressBackground = new SolidColorBrush(Color.FromArgb(0x18, accentColor.R, accentColor.G, accentColor.B));
     }
 }
