@@ -22,6 +22,12 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
         DependencyProperty.Register(nameof(MaxLines), typeof(int), typeof(EmoteTextBlock), new PropertyMetadata(4));
 
     /// <summary>
+    /// 是否允许文本溢出时显示「点击展开全文」浮层按钮（非纯文本动态关闭）.
+    /// </summary>
+    public static readonly DependencyProperty AllowOverflowFlyoutProperty =
+        DependencyProperty.Register(nameof(AllowOverflowFlyout), typeof(bool), typeof(EmoteTextBlock), new PropertyMetadata(true, OnAllowOverflowFlyoutChanged));
+
+    /// <summary>
     /// <see cref="Text"/> 的依赖属性.
     /// </summary>
     public static readonly DependencyProperty TextProperty =
@@ -59,6 +65,23 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
     {
         get => (int)GetValue(MaxLinesProperty);
         set => SetValue(MaxLinesProperty, value);
+    }
+
+    /// <summary>
+    /// 是否允许文本溢出时显示全文展开浮层按钮.
+    /// </summary>
+    public bool AllowOverflowFlyout
+    {
+        get => (bool)GetValue(AllowOverflowFlyoutProperty);
+        set => SetValue(AllowOverflowFlyoutProperty, value);
+    }
+
+    private static void OnAllowOverflowFlyoutChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is EmoteTextBlock block)
+        {
+            block.CheckTextTrim();
+        }
     }
 
     /// <summary>
@@ -337,7 +360,14 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
 
     private void CheckTextTrim()
     {
-        OverflowButton.Visibility = RichBlock.IsTextTrimmed ? Visibility.Visible : Visibility.Collapsed;
+        if (OverflowButton is null || RichBlock is null)
+        {
+            return;
+        }
+
+        OverflowButton.Visibility = AllowOverflowFlyout && RichBlock.IsTextTrimmed
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private async void OnImageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)

@@ -27,6 +27,7 @@
         <local:EmoteTextBlock
             Grid.Row="1"
             Margin="0,0,0,12"
+            AllowOverflowFlyout="{x:Bind ViewModel.IsTextOnly, Mode=OneWay}"
             MaxLines="8"
             Text="{x:Bind ViewModel.Description, Mode=OneWay}"
             Visibility="{x:Bind ViewModel.Description, Converter={StaticResource ObjectToVisibilityConverter}, Mode=OneWay}" />
