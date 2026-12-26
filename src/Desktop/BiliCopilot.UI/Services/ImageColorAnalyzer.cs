@@ -22,6 +22,8 @@ internal sealed record ImageColorAnalysis(
     Color EdgeColor,
     Color BalancedColor,
     bool HasDarkBorder,
+    bool HasUniformBorder,
+    Color UniformBorderColor,
     byte[] ThumbBgra,
     int ThumbWidth,
     int ThumbHeight);
@@ -102,10 +104,20 @@ internal static class ImageColorAnalyzer
 
     /// <summary>
     /// 将图片色彩适配为亮/暗模式下的柔和背景色；
-    /// 特例：亮色模式下若检测到图片四周大面积接近纯黑，则直接采用贴合边缘的深色背景，避免黑图配白边割裂.
+    /// 特例 1：若图片四周均为同一纯色，直接使用该纯色作为背景，抛弃平衡/亮暗提压色；
+    /// 特例 2：亮色模式下若检测到图片四周大面积接近纯黑，则直接采用贴合边缘的深色背景，避免黑图配白边割裂.
     /// </summary>
     public static Color AdaptBackdropColor(ImageColorAnalysis analysis, ElementTheme theme)
     {
+        if (analysis.HasUniformBorder)
+        {
+            return Color.FromArgb(
+                255,
+                analysis.UniformBorderColor.R,
+                analysis.UniformBorderColor.G,
+                analysis.UniformBorderColor.B);
+        }
+
         if (theme != ElementTheme.Dark && analysis.HasDarkBorder)
         {
             var e = analysis.EdgeColor;
@@ -391,11 +403,24 @@ internal static class ImageColorAnalyzer
 
             var pixels = pixelData.DetachPixelData();
             var median = ComputeMedianColor(pixels);
-            var (edge, hasDarkBorder) = AnalyzeEdges(pixels, thumbW, thumbH, median);
+            var (edge, hasDarkBorder, hasUniformBorder, uniformBorderColor) = AnalyzeEdges(pixels, thumbW, thumbH, median);
             // 结合 DevWinUI ColorHelperEx.GetBalancedImageColorAsync 的思路：
             // 以边缘均值色（权重 0.55）贴合图片四边留白，再用整体中位色（0.45）保持画面主色调一致.
             var balanced = BlendBalancedColor(edge, median, edgeWeight: 0.55);
-            return new ImageColorAnalysis(bytes, resolvedUri, origW, origH, median, edge, balanced, hasDarkBorder, pixels, thumbW, thumbH);
+            return new ImageColorAnalysis(
+                bytes,
+                resolvedUri,
+                origW,
+                origH,
+                median,
+                edge,
+                balanced,
+                hasDarkBorder,
+                hasUniformBorder,
+                uniformBorderColor,
+                pixels,
+                thumbW,
+                thumbH);
         }
         catch
         {
@@ -414,20 +439,31 @@ internal static class ImageColorAnalyzer
             (byte)Math.Clamp(Math.Round((edge.B * w) + (median.B * inv)), 0, 255));
     }
 
-    private static (Color EdgeColor, bool HasDarkBorder) AnalyzeEdges(byte[] bgra, int width, int height, Color fallback)
+    private static (Color EdgeColor, bool HasDarkBorder, bool HasUniformBorder, Color UniformBorderColor) AnalyzeEdges(
+        byte[] bgra,
+        int width,
+        int height,
+        Color fallback)
     {
         if (width <= 0 || height <= 0)
         {
-            return (fallback, false);
+            return (fallback, false, false, fallback);
         }
 
-        // 取上下左右外圈各 2px 的不透明像素均值（对齐 ColorHelperEx.GetEdgeAverage 策略），
-        // 同时统计四条边的深黑像素占比，用于识别“黑底/暗边框图片”.
+        // 取上下左右外圈各 2px 的不透明像素（对齐 ColorHelperEx.GetEdgeAverage 策略），
+        // 同时统计：1) 四边中位色与一致度（识别纯色边框）；2) 深黑像素占比（黑边特例）.
         const double darkPixelLuminance = 0.14;
+        const int uniformColorDistSq = 20 * 20;
         var rim = Math.Clamp(Math.Min(width, height) / 16, 1, 2);
         long sumR = 0, sumG = 0, sumB = 0;
         var count = 0;
         var darkCount = 0;
+
+        var histR = new int[256];
+        var histG = new int[256];
+        var histB = new int[256];
+        var rimSamples = new List<(byte R, byte G, byte B, bool Top, bool Bottom, bool Left, bool Right)>(
+            (width + height) * rim * 2);
 
         int topTotal = 0, topDark = 0;
         int bottomTotal = 0, bottomDark = 0;
@@ -461,6 +497,10 @@ internal static class ImageColorAnalyzer
                 sumB += b;
                 sumG += g;
                 sumR += r;
+                histR[r]++;
+                histG[g]++;
+                histB[b]++;
+                rimSamples.Add((r, g, b, isTop, isBottom, isLeft, isRight));
                 count++;
                 if (isDark)
                 {
@@ -495,8 +535,42 @@ internal static class ImageColorAnalyzer
 
         if (count == 0)
         {
-            return (fallback, false);
+            return (fallback, false, false, fallback);
         }
+
+        var half = count / 2;
+        var uniformColor = Color.FromArgb(
+            255,
+            FindMedian(histR, half),
+            FindMedian(histG, half),
+            FindMedian(histB, half));
+
+        int matchTotal = 0;
+        int topMatch = 0, bottomMatch = 0, leftMatch = 0, rightMatch = 0;
+        foreach (var s in rimSamples)
+        {
+            var dr = s.R - uniformColor.R;
+            var dg = s.G - uniformColor.G;
+            var db = s.B - uniformColor.B;
+            if ((dr * dr) + (dg * dg) + (db * db) > uniformColorDistSq)
+            {
+                continue;
+            }
+
+            matchTotal++;
+            if (s.Top) topMatch++;
+            if (s.Bottom) bottomMatch++;
+            if (s.Left) leftMatch++;
+            if (s.Right) rightMatch++;
+        }
+
+        var overallUniformRatio = (double)matchTotal / count;
+        var uniformSides = 0;
+        if (topTotal > 0 && (double)topMatch / topTotal >= 0.75) uniformSides++;
+        if (bottomTotal > 0 && (double)bottomMatch / bottomTotal >= 0.75) uniformSides++;
+        if (leftTotal > 0 && (double)leftMatch / leftTotal >= 0.75) uniformSides++;
+        if (rightTotal > 0 && (double)rightMatch / rightTotal >= 0.75) uniformSides++;
+        var hasUniformBorder = (overallUniformRatio >= 0.86 && uniformSides == 4) || overallUniformRatio >= 0.90;
 
         var darkEdgeSides = 0;
         if (topTotal > 0 && (double)topDark / topTotal >= 0.55) darkEdgeSides++;
@@ -512,7 +586,7 @@ internal static class ImageColorAnalyzer
             (byte)(sumR / count),
             (byte)(sumG / count),
             (byte)(sumB / count));
-        return (edgeColor, hasDarkBorder);
+        return (edgeColor, hasDarkBorder, hasUniformBorder, uniformColor);
     }
 
     private static Color ComputeMedianColor(byte[] bgra)
