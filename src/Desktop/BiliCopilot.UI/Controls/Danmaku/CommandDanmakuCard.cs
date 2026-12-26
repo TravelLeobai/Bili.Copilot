@@ -628,7 +628,10 @@ public sealed partial class CommandDanmakuCard : Grid
         {
             Text = "0.0",
             FontSize = 48,
-            FontFamily = new FontFamily("ms-appx:///Assets/Fonts/BebasNeue-Regular.ttf#Bebas Neue"),
+            // Bricolage Grotesque 可变字体：opsz 12–96（96pt Display 档），wdth 75–100（Condensed 对应最低宽度 75）.
+            FontFamily = new FontFamily("ms-appx:///Assets/Fonts/BricolageGrotesque-VF.ttf#Bricolage Grotesque 96pt ExtraBold"),
+            FontStretch = Windows.UI.Text.FontStretch.Condensed,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             Foreground = BodyBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -652,63 +655,51 @@ public sealed partial class CommandDanmakuCard : Grid
         var highShare = distribution.High;
         var mediumShare = distribution.Medium;
         var lowShare = distribution.Low;
-        var greenBar = new Border
+        var greenSegment = new DevWinUI.MeterSegment
         {
-            Height = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new CornerRadius(3),
-            Background = new SolidColorBrush(ScoreGreen),
-            Width = 0,
-            Visibility = highShare > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+            Label = "好评",
+            Value = 0,
+            Fill = new SolidColorBrush(ScoreGreen),
         };
-        var yellowBar = new Border
+        var yellowSegment = new DevWinUI.MeterSegment
         {
-            Height = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new CornerRadius(3),
-            Background = new SolidColorBrush(ScoreYellow),
-            Width = 0,
-            Visibility = mediumShare > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+            Label = "中评",
+            Value = 0,
+            Fill = new SolidColorBrush(ScoreYellow),
         };
-        var redBar = new Border
+        var redSegment = new DevWinUI.MeterSegment
         {
-            Height = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            CornerRadius = new CornerRadius(3),
-            Background = new SolidColorBrush(ScoreRed),
-            Width = 0,
-            Visibility = lowShare > 0.001d ? Visibility.Visible : Visibility.Collapsed,
+            Label = "差评",
+            Value = 0,
+            Fill = new SolidColorBrush(ScoreRed),
         };
-        var bar = new StackPanel
+        var bar = new DevWinUI.SegmentedMeter
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
+            Minimum = 0d,
+            Maximum = 1d,
+            BarThickness = 6d,
+            Gap = 4d,
+            ShowLegend = false,
+            ShowValue = false,
+            Animated = false,
             Margin = new Thickness(0, 10, 0, 0),
-            Height = 6,
+            CornerRadius = new CornerRadius(3),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
-        bar.Children.Add(greenBar);
-        bar.Children.Add(yellowBar);
-        bar.Children.Add(redBar);
+        bar.Segments.Add(greenSegment);
+        bar.Segments.Add(yellowSegment);
+        bar.Segments.Add(redSegment);
         panel.Children.Add(bar);
 
-        var barWidth = 0d;
         var lastValue = 0d;
         void UpdateBar(double value)
         {
-            if (barWidth <= 0d)
-            {
-                return;
-            }
-
-            var visibleSegments = (highShare > 0.001d ? 1 : 0)
-                + (mediumShare > 0.001d ? 1 : 0)
-                + (lowShare > 0.001d ? 1 : 0);
-            var usable = Math.Max(0d, barWidth - (Math.Max(0, visibleSegments - 1) * 4d));
             var scale = Math.Clamp(value / 5d, 0d, 1d);
-            greenBar.Width = usable * highShare * scale;
-            yellowBar.Width = usable * mediumShare * scale;
-            redBar.Width = usable * lowShare * scale;
+            greenSegment.Value = highShare > 0.001d ? highShare * scale : 0d;
+            yellowSegment.Value = mediumShare > 0.001d ? mediumShare * scale : 0d;
+            redSegment.Value = lowShare > 0.001d ? lowShare * scale : 0d;
         }
 
         void ApplyDistribution(double high, double medium, double low)
@@ -716,17 +707,8 @@ public sealed partial class CommandDanmakuCard : Grid
             highShare = high;
             mediumShare = medium;
             lowShare = low;
-            greenBar.Visibility = highShare > 0.001d ? Visibility.Visible : Visibility.Collapsed;
-            yellowBar.Visibility = mediumShare > 0.001d ? Visibility.Visible : Visibility.Collapsed;
-            redBar.Visibility = lowShare > 0.001d ? Visibility.Visible : Visibility.Collapsed;
             UpdateBar(lastValue);
         }
-
-        bar.SizeChanged += (_, e) =>
-        {
-            barWidth = e.NewSize.Width;
-            UpdateBar(lastValue);
-        };
 
         void Apply(double value)
         {
