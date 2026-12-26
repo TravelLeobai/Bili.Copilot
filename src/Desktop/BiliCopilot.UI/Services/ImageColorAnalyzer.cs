@@ -239,6 +239,68 @@ internal static class ImageColorAnalyzer
         return count > 0 ? sumLum / count : backdropLum;
     }
 
+    /// <summary>
+    /// 采样顶部分段进度条区域的平均感知亮度（若进度条跨过左右留白区，则自动混入背景色亮度）.
+    /// </summary>
+    public static double SampleTopBarLuminance(
+        ImageColorAnalysis? analysis,
+        Size containerSize,
+        Color backdropColor,
+        double topOffset = 10,
+        double barHeight = 8,
+        double marginHorizontal = 14)
+    {
+        var backdropLum = ComputeLuminance(backdropColor);
+        if (analysis is null || containerSize.Width <= 0 || containerSize.Height <= 0
+            || analysis.ThumbWidth <= 0 || analysis.ThumbHeight <= 0)
+        {
+            return backdropLum;
+        }
+
+        var imageRect = ComputeUniformImageRect(containerSize, analysis.Width, analysis.Height);
+        var left = Math.Max(0, marginHorizontal);
+        var right = Math.Max(left + 1, containerSize.Width - marginHorizontal);
+        var top = Math.Max(0, topOffset);
+        var bottom = Math.Min(containerSize.Height, top + barHeight);
+
+        const int samplesX = 24;
+        const int samplesY = 3;
+        double sumLum = 0;
+        var count = 0;
+
+        for (var sy = 0; sy < samplesY; sy++)
+        {
+            var py = top + ((bottom - top) * (sy + 0.5) / samplesY);
+            for (var sx = 0; sx < samplesX; sx++)
+            {
+                var px = left + ((right - left) * (sx + 0.5) / samplesX);
+                if (px >= imageRect.X && px < imageRect.X + imageRect.Width
+                    && py >= imageRect.Y && py < imageRect.Y + imageRect.Height)
+                {
+                    var u = (px - imageRect.X) / Math.Max(1.0, imageRect.Width);
+                    var v = (py - imageRect.Y) / Math.Max(1.0, imageRect.Height);
+                    var tx = Math.Clamp((int)(u * analysis.ThumbWidth), 0, analysis.ThumbWidth - 1);
+                    var ty = Math.Clamp((int)(v * analysis.ThumbHeight), 0, analysis.ThumbHeight - 1);
+                    var offset = ((ty * analysis.ThumbWidth) + tx) * 4;
+                    var b = analysis.ThumbBgra[offset];
+                    var g = analysis.ThumbBgra[offset + 1];
+                    var r = analysis.ThumbBgra[offset + 2];
+                    var a = analysis.ThumbBgra[offset + 3] / 255.0;
+                    var pixelLum = ComputeLuminance(r, g, b);
+                    sumLum += (pixelLum * a) + (backdropLum * (1.0 - a));
+                }
+                else
+                {
+                    sumLum += backdropLum;
+                }
+
+                count++;
+            }
+        }
+
+        return count > 0 ? sumLum / count : backdropLum;
+    }
+
     /// <summary>计算颜色的感知亮度 [0, 1].</summary>
     public static double ComputeLuminance(Color c) => ComputeLuminance(c.R, c.G, c.B);
 

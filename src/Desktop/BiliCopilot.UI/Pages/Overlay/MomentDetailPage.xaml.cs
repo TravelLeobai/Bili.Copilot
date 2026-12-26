@@ -448,20 +448,49 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     }
 
     /// <summary>
-    /// 让顶部进度条在有阴影时保持高对比白色，在隐藏阴影后按背景亮度自动适配.
+    /// 让顶部分段进度条在有阴影时保持高对比白色，在隐藏阴影后按条带背后图片+背景色的实际亮度自动切换亮/暗色.
     /// </summary>
     private void ApplyStoriesChromeContrast()
     {
-        var isLightBg = !_isChromeVisible && ImageColorAnalyzer.ComputeLuminance(_currentBackdropColor) >= LightSurfaceLuminanceThreshold;
-        var trackColor = isLightBg
-            ? Color.FromArgb(0x33, 0x00, 0x00, 0x00)
-            : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF);
-        var progressColor = isLightBg
-            ? Color.FromArgb(0xCC, 0x16, 0x16, 0x1A)
-            : Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF);
+        var isLightBehindBar = false;
+        if (!_isChromeVisible)
+        {
+            if (_imageAnalyses.TryGetValue(_currentIndex, out var analysis))
+            {
+                var stageSize = new Size(ImageStageHost.ActualWidth, ImageStageHost.ActualHeight);
+                isLightBehindBar = ImageColorAnalyzer.SampleTopBarLuminance(analysis, stageSize, _currentBackdropColor)
+                    >= LightSurfaceLuminanceThreshold;
+            }
+            else
+            {
+                isLightBehindBar = ImageColorAnalyzer.ComputeLuminance(_currentBackdropColor)
+                    >= LightSurfaceLuminanceThreshold;
+            }
+        }
 
-        ImageStoriesViewer.TrackBrush = new SolidColorBrush(trackColor);
-        ImageStoriesViewer.ProgressBrush = new SolidColorBrush(progressColor);
+        var trackColor = isLightBehindBar
+            ? Color.FromArgb(0x3D, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF);
+        var progressColor = isLightBehindBar
+            ? Color.FromArgb(0xDD, 0x14, 0x14, 0x18)
+            : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+
+        var trackBrush = new SolidColorBrush(trackColor);
+        var fillBrush = new SolidColorBrush(progressColor);
+        ImageStoriesViewer.TrackBrush = trackBrush;
+        ImageStoriesViewer.ProgressBrush = fillBrush;
+
+        foreach (var child in StaticSegmentBar.Children)
+        {
+            if (child is Border track)
+            {
+                track.Background = trackBrush;
+                if (track.Child is Border fill)
+                {
+                    fill.Background = fillBrush;
+                }
+            }
+        }
     }
 
     private void OnStoriesStoryChanged(object? sender, int index)
@@ -669,7 +698,6 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ActionOverlayPanel.IsHitTestVisible = visible;
 
         AnimateChromeElement(TopScrimBorder, TopScrimTranslate, targetOpacity, visible ? 0.0 : -44.0, animate, visible);
-        AnimateChromeElement(StaticSegmentBar, StaticSegmentTranslate, targetOpacity, visible ? 0.0 : -20.0, animate, visible);
         AnimateChromeElement(TopAuthorHeader, TopAuthorTranslate, targetOpacity, visible ? 0.0 : -32.0, animate, visible);
         AnimateChromeElement(BottomScrimBorder, BottomScrimTranslate, targetOpacity, visible ? 0.0 : 48.0, animate, visible);
         AnimateChromeElement(BottomChromeContent, BottomChromeTranslate, targetOpacity, visible ? 0.0 : 36.0, animate, visible);
@@ -753,6 +781,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         visual.Clip = compositor.CreateGeometricClip(geom);
 
         RefreshActionButtonsForCurrentState();
+        ApplyStoriesChromeContrast();
     }
 
     private void OnStagePointerEntered(object sender, PointerRoutedEventArgs e)
