@@ -85,8 +85,11 @@ public sealed partial class ArticleReader : LayoutUserControlBase
     /// </summary>
     public void ClearContent()
     {
-        MainView?.CoreWebView2.NavigateToString(string.Empty);
-        MainView?.Close();
+        // 页面被浮层缓存复用：不要调用 MainView.Close()（会永久销毁 WebView2 实例）.
+        if (MainView?.CoreWebView2 is { } core)
+        {
+            core.NavigateToString(string.Empty);
+        }
     }
 
     /// <inheritdoc/>

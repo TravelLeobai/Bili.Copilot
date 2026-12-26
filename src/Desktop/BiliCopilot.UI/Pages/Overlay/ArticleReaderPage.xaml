@@ -19,7 +19,14 @@
         <article:ArticleReader
             x:Name="Reader"
             HorizontalAlignment="Stretch"
-            VerticalAlignment="Stretch" />
+            VerticalAlignment="Stretch"
+            Visibility="{x:Bind ViewModel.IsLoadFailed, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}" />
+        <base:EmptyHolder
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Description="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+            Emoji="&#x1F440;"
+            Visibility="{x:Bind ViewModel.IsLoadFailed, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
         <article:ArticleReaderToolBar
             Margin="12"
             HorizontalAlignment="Left"

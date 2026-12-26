@@ -39,6 +39,8 @@ public sealed partial class ArticleReaderPageViewModel : ViewModelBase
         Title = article.Title;
         Content = default;
         IsLoading = true;
+        IsLoadFailed = false;
+        ErrorMessage = string.Empty;
         Article = article;
         IsCommentsOpened = false;
         IsAIOverlayOpened = false;
@@ -46,14 +48,35 @@ public sealed partial class ArticleReaderPageViewModel : ViewModelBase
         try
         {
             Content = await _discoveryService.GetArticleContentAsync(article);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "主通道加载文章失败，尝试回退抓取 cv={Id}", article.Id);
+        }
+
+        if (Content is null)
+        {
+            try
+            {
+                Content = await BiliCopilot.UI.Services.ArticleFallbackLoader.TryLoadAsync(article, _logger);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "回退加载文章内容时失败 cv={Id}", article.Id);
+            }
+        }
+
+        if (Content is not null)
+        {
             AI.InjectArticleAsync(Content);
             InitializeUser();
             InitializeStats();
             ArticleInitialized?.Invoke(this, EventArgs.Empty);
         }
-        catch (Exception ex)
+        else
         {
-            _logger.LogError(ex, "加载文章内容时失败");
+            IsLoadFailed = true;
+            ErrorMessage = "文章内容加载失败，可能是新版专栏格式暂不支持或文章已被删除。";
         }
 
         IsLoading = false;

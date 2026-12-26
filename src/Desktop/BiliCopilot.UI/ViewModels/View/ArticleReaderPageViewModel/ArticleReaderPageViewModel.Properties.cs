@@ -22,6 +22,12 @@ public sealed partial class ArticleReaderPageViewModel
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
+    public partial bool IsLoadFailed { get; set; }
+
+    [ObservableProperty]
+    public partial string ErrorMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
     public partial string Title { get; set; }
 
     [ObservableProperty]
