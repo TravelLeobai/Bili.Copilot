@@ -130,11 +130,12 @@
                             VerticalAlignment="Stretch"
                             Background="Transparent" />
 
-                        <!--  顶部渐变阴影 + 分段进度条 + 左上角用户信息（头像 / 昵称 / 发布时间）  -->
+                        <!--  顶部渐变阴影（位于进度条下方，衬托作者信息）  -->
                         <Border
                             x:Name="TopScrimBorder"
-                            Height="120"
+                            Height="108"
                             VerticalAlignment="Top"
+                            Canvas.ZIndex="2"
                             CornerRadius="16,0,0,0"
                             IsHitTestVisible="False">
                             <Border.RenderTransform>
@@ -142,19 +143,20 @@
                             </Border.RenderTransform>
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Offset="0.0" Color="#99000000" />
-                                    <GradientStop Offset="0.6" Color="#44000000" />
+                                    <GradientStop Offset="0.0" Color="#80000000" />
+                                    <GradientStop Offset="0.55" Color="#3D000000" />
                                     <GradientStop Offset="1.0" Color="#00000000" />
                                 </LinearGradientBrush>
                             </Border.Background>
                         </Border>
 
-                        <!--  静态实心分段指示条（未开自动轮播时替代 StoriesViewer 空进度条，选中第 N 张则前 N 段实心）  -->
+                        <!--  静态实心分段指示条（置顶于阴影之上，未开自动轮播时选中第 N 张则前 N 段实心纯白）  -->
                         <Grid
                             x:Name="StaticSegmentBar"
-                            Height="3"
-                            Margin="14,10,14,0"
+                            Height="3.5"
+                            Margin="14,8,14,0"
                             VerticalAlignment="Top"
+                            Canvas.ZIndex="10"
                             ColumnSpacing="4"
                             IsHitTestVisible="False"
                             Visibility="Collapsed">
@@ -165,9 +167,10 @@
 
                         <Grid
                             x:Name="TopAuthorHeader"
-                            Margin="16,24,16,0"
+                            Margin="16,22,16,0"
                             HorizontalAlignment="Stretch"
-                            VerticalAlignment="Top">
+                            VerticalAlignment="Top"
+                            Canvas.ZIndex="5">
                             <Grid.RenderTransform>
                                 <TranslateTransform x:Name="TopAuthorTranslate" />
                             </Grid.RenderTransform>

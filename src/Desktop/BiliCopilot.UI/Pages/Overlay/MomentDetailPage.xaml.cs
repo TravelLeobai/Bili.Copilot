@@ -67,6 +67,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private bool _reactionHasMore;
     private bool _forwardHasMore;
     private bool _isLoadingReactions;
+    private bool _isForwardsFullySettled;
     private int _currentIndex;
     private Color _currentBackdropColor = Color.FromArgb(255, 240, 240, 243);
     private Storyboard? _backdropStoryboard;
@@ -132,6 +133,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         _forwardOffset = null;
         _reactionHasMore = false;
         _forwardHasMore = false;
+        _isForwardsFullySettled = false;
         _isChromeVisible = true;
         _autoLoopEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.MomentDetailAutoLoop, false);
         ImageStoriesViewer.Loop = _autoLoopEnabled;
@@ -148,6 +150,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         InitializeComments(moment);
         DetailTabBar.SelectedItem = CommentsTab;
         SwitchPane("comments");
+        LikesTab.Text = "点赞";
+        ForwardsTab.Text = "转发";
         UpdateFloatingLayout(OverlayRoot.ActualWidth, OverlayRoot.ActualHeight);
         _ = LoadReactionsAsync(moment.Data.Id, initialLoad: true, fetchReaction: true, fetchForward: true);
     }
@@ -307,7 +311,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     /// </summary>
     private void ClearStoriesViewerBuiltInChrome()
     {
-        ClearBuiltInChromeRecursive(ImageStoriesViewer, depth: 0, maxDepth: 6);
+        ClearBuiltInChromeRecursive(ImageStoriesViewer, depth: 0, maxDepth: 14);
     }
 
     private void ClearBuiltInChromeRecursive(DependencyObject node, int depth, int maxDepth)
@@ -323,7 +327,17 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             var child = VisualTreeHelper.GetChild(node, i);
             if (child is FrameworkElement fe && fe.Name == "PART_SegmentHost")
             {
-                fe.Visibility = _autoLoopEnabled ? Visibility.Visible : Visibility.Collapsed;
+                if (_autoLoopEnabled)
+                {
+                    fe.Opacity = 1;
+                    fe.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    fe.Opacity = 0;
+                    fe.Visibility = Visibility.Collapsed;
+                }
+
                 continue;
             }
 
@@ -376,11 +390,11 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             StaticSegmentBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var seg = new Border
             {
-                Height = 3,
-                CornerRadius = new CornerRadius(1.5),
+                Height = 3.5,
+                CornerRadius = new CornerRadius(1.75),
                 Background = new SolidColorBrush(i <= _currentIndex
-                    ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)
-                    : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
+                    ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
             };
             Grid.SetColumn(seg, i);
             StaticSegmentBar.Children.Add(seg);
@@ -399,8 +413,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             if (StaticSegmentBar.Children[i] is Border seg)
             {
                 seg.Background = new SolidColorBrush(i <= _currentIndex
-                    ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)
-                    : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+                    ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
             }
         }
     }
@@ -436,6 +450,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
 
         _currentIndex = index;
+        ClearStoriesViewerBuiltInChrome();
         UpdateStaticSegmentBarFill();
         UpdateNavButtonsVisibility();
         if (_imageAnalyses.TryGetValue(_currentIndex, out var cached))
@@ -1107,6 +1122,59 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
                 }
             }
 
+            // 首次加载时尽量把转发页一口气拉全（安全上限 20 页 / 500 条），拉完再显示转发数量.
+            if (initialLoad && fetchForward)
+            {
+                var pages = 1;
+                const int maxPages = 20;
+                const int maxItems = 500;
+                while (_forwardHasMore
+                    && !string.IsNullOrWhiteSpace(_forwardOffset)
+                    && pages < maxPages
+                    && _forwards.Count < maxItems)
+                {
+                    await Task.Delay(120);
+                    if (!string.Equals(_loadedMomentId, momentId, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    var next = await MomentReactionService.GetReactionsAsync(
+                        momentId,
+                        reactionOffset: null,
+                        forwardOffset: _forwardOffset,
+                        fetchReaction: false,
+                        fetchForward: true,
+                        logger: logger);
+                    if (!string.Equals(_loadedMomentId, momentId, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    var addedAny = false;
+                    foreach (var user in next.Forwards)
+                    {
+                        var key = $"{user.Mid}|{user.ActionText}";
+                        if (seenForwards.Add(key))
+                        {
+                            _forwards.Add(user);
+                            addedAny = true;
+                        }
+                    }
+
+                    var progressed = !string.Equals(next.ForwardOffset, _forwardOffset, StringComparison.Ordinal);
+                    _forwardOffset = next.ForwardOffset;
+                    _forwardHasMore = next.ForwardHasMore && progressed && addedAny;
+                    pages++;
+                }
+
+                _isForwardsFullySettled = true;
+            }
+            else if (fetchForward && !_forwardHasMore)
+            {
+                _isForwardsFullySettled = true;
+            }
+
             UpdateReactionsUi();
         }
         finally
@@ -1126,8 +1194,10 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ForwardsEmptyHolder.Visibility = _forwards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         LikesLoadMoreButton.Visibility = _reactionHasMore ? Visibility.Visible : Visibility.Collapsed;
         ForwardsLoadMoreButton.Visibility = _forwardHasMore ? Visibility.Visible : Visibility.Collapsed;
-        LikesTab.Text = _likes.Count > 0 ? $"点赞 ({_likes.Count}{(_reactionHasMore ? "+" : string.Empty)})" : "点赞";
-        ForwardsTab.Text = _forwards.Count > 0 ? $"转发 ({_forwards.Count}{(_forwardHasMore ? "+" : string.Empty)})" : "转发";
+        LikesTab.Text = "点赞";
+        ForwardsTab.Text = _isForwardsFullySettled && _forwards.Count > 0
+            ? $"转发 ({_forwards.Count}{(_forwardHasMore ? "+" : string.Empty)})"
+            : "转发";
     }
 
     private void OnLoadMoreLikesClick(object sender, RoutedEventArgs e)
