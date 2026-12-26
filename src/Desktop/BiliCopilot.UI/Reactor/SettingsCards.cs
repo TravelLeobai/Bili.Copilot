@@ -203,7 +203,13 @@ internal static class SettingsCards
                     {
                         vm.MomentVideoOpenedMarkStyle = styles[idx];
                     }
-                }));
+                }),
+            Toggle(
+                FluentIcons.Common.Symbol.ArrowRepeatAll,
+                "动态详情图片自动轮播",
+                "开启后在动态图片详情浮窗中自动播放并循环切换图片（同时允许首尾循环）",
+                vm.MomentDetailAutoLoop,
+                v => vm.MomentDetailAutoLoop = v));
     }
 
     public static Element ScrollPage(SettingsPageViewModel vm)

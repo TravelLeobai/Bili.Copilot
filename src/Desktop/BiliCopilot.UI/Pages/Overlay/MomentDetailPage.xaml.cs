@@ -2,9 +2,12 @@
 
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
+using BiliCopilot.UI.Controls.Components;
 using BiliCopilot.UI.Controls.Dialogs;
 using BiliCopilot.UI.Extensions;
+using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
+using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
@@ -64,6 +67,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private int _currentIndex;
     private Color _currentBackdropColor = Color.FromArgb(255, 240, 240, 243);
     private bool _isChromeVisible = true;
+    private bool _autoLoopEnabled;
     private bool _isLightActionSurface;
     private bool _isStageHovered;
     private bool _isDraggingImage;
@@ -84,6 +88,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ActualThemeChanged += OnActualThemeChanged;
         Unloaded += OnUnloaded;
         ImageStoriesViewer.StoryChanged += OnStoriesStoryChanged;
+        LikeButtonWeightAnimator.Attach(LikeButton, LikeCountText);
 
         // 透明手势拦截层置于 StoriesViewer 之上：屏蔽组件内置的点击左右切图，仅响应单击显隐阴影与滑动切图.
         ImageGestureOverlay.PointerPressed += OnGesturePointerPressed;
@@ -124,6 +129,9 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         _reactionHasMore = false;
         _forwardHasMore = false;
         _isChromeVisible = true;
+        _autoLoopEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.MomentDetailAutoLoop, false);
+        ImageStoriesViewer.Loop = _autoLoopEnabled;
+        ImageStoriesViewer.AutoPlay = _autoLoopEnabled;
         _likes.Clear();
         _forwards.Clear();
         _imageAnalyses.Clear();
@@ -263,10 +271,11 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         {
             _currentIndex = Math.Clamp(initialIndex, 0, stories.Count - 1);
             UpdateNavButtonsVisibility();
+            RebuildStaticSegmentBar();
             ImageStoriesViewer.DispatcherQueue?.TryEnqueue(() =>
             {
                 ImageStoriesViewer.SelectedIndex = _currentIndex;
-                ClearStoriesViewerOpaqueBackground();
+                ClearStoriesViewerBuiltInChrome();
                 ApplyStoriesChromeContrast();
             });
             _ = AnalyzeAndApplyImageAsync(_currentIndex);
@@ -275,25 +284,27 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         else
         {
             _currentIndex = 0;
+            RebuildStaticSegmentBar();
             UpdateNavButtonsVisibility();
         }
     }
 
     private void OnStoriesViewerLoaded(object sender, RoutedEventArgs e)
     {
-        ClearStoriesViewerOpaqueBackground();
+        ClearStoriesViewerBuiltInChrome();
         ApplyStoriesChromeContrast();
     }
 
     /// <summary>
-    /// 清除 DevWinUI.StoriesViewer 模板内部的纯黑/不透明背景，让外层中位色背景层透出.
+    /// 清除 DevWinUI.StoriesViewer 模板内部的纯黑底与内置顶部/底部渐变阴影，
+    /// 确保外层中位色背景透出且点击隐藏阴影后画面无残留暗带；未开自动轮播时隐藏其空进度条改用静态实心条.
     /// </summary>
-    private void ClearStoriesViewerOpaqueBackground()
+    private void ClearStoriesViewerBuiltInChrome()
     {
-        ClearOpaqueBackgroundRecursive(ImageStoriesViewer, depth: 0, maxDepth: 4);
+        ClearBuiltInChromeRecursive(ImageStoriesViewer, depth: 0, maxDepth: 6);
     }
 
-    private static void ClearOpaqueBackgroundRecursive(DependencyObject node, int depth, int maxDepth)
+    private void ClearBuiltInChromeRecursive(DependencyObject node, int depth, int maxDepth)
     {
         if (depth > maxDepth)
         {
@@ -304,21 +315,87 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         for (var i = 0; i < count; i++)
         {
             var child = VisualTreeHelper.GetChild(node, i);
+            if (child is FrameworkElement fe && fe.Name == "PART_SegmentHost")
+            {
+                fe.Visibility = _autoLoopEnabled ? Visibility.Visible : Visibility.Collapsed;
+                continue;
+            }
+
             if (child is ButtonBase or Image or TextBlock or ProgressBar or ProgressRing or ItemsControl)
             {
                 continue;
             }
 
-            if (child is Panel panel && panel.Background is SolidColorBrush panelBrush && panelBrush.Color.A > 200)
+            if (child is Panel panel && ShouldClearBrush(panel.Background))
             {
                 panel.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             }
-            else if (child is Border border && border.Background is SolidColorBrush borderBrush && borderBrush.Color.A > 200)
+            else if (child is Border border && ShouldClearBrush(border.Background))
             {
                 border.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             }
+            else if (child is Microsoft.UI.Xaml.Shapes.Rectangle rect && ShouldClearBrush(rect.Fill))
+            {
+                rect.Fill = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            }
 
-            ClearOpaqueBackgroundRecursive(child, depth + 1, maxDepth);
+            ClearBuiltInChromeRecursive(child, depth + 1, maxDepth);
+        }
+    }
+
+    private static bool ShouldClearBrush(Brush? brush)
+    {
+        if (brush is LinearGradientBrush)
+        {
+            return true;
+        }
+
+        return brush is SolidColorBrush solid && solid.Color.A > 10;
+    }
+
+    private void RebuildStaticSegmentBar()
+    {
+        StaticSegmentBar.Children.Clear();
+        StaticSegmentBar.ColumnDefinitions.Clear();
+
+        if (_autoLoopEnabled || _images.Count <= 1)
+        {
+            StaticSegmentBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        StaticSegmentBar.Visibility = Visibility.Visible;
+        for (var i = 0; i < _images.Count; i++)
+        {
+            StaticSegmentBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var seg = new Border
+            {
+                Height = 3,
+                CornerRadius = new CornerRadius(1.5),
+                Background = new SolidColorBrush(i <= _currentIndex
+                    ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
+            };
+            Grid.SetColumn(seg, i);
+            StaticSegmentBar.Children.Add(seg);
+        }
+    }
+
+    private void UpdateStaticSegmentBarFill()
+    {
+        if (_autoLoopEnabled || StaticSegmentBar.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        for (var i = 0; i < StaticSegmentBar.Children.Count; i++)
+        {
+            if (StaticSegmentBar.Children[i] is Border seg)
+            {
+                seg.Background = new SolidColorBrush(i <= _currentIndex
+                    ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+            }
         }
     }
 
@@ -353,6 +430,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
 
         _currentIndex = index;
+        UpdateStaticSegmentBarFill();
         UpdateNavButtonsVisibility();
         if (_imageAnalyses.TryGetValue(_currentIndex, out var cached))
         {
@@ -473,24 +551,49 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         var border = new SolidColorBrush(borderColor);
 
         var isLiked = _moment?.IsLiked == true;
-        var likeFg = isLiked
-            ? new SolidColorBrush(isLightSurface ? Color.FromArgb(0xFF, 0xD8, 0x3F, 0x6F) : Color.FromArgb(0xFF, 0xFF, 0x85, 0xA8))
-            : fg;
-        var likeBorder = isLiked
-            ? new SolidColorBrush(Color.FromArgb(0x88, 0xFB, 0x72, 0x99))
-            : border;
-
-        LikeButton.Foreground = likeFg;
-        LikeButton.Background = bg;
-        LikeButton.BorderBrush = likeBorder;
-        LikeIcon.Foreground = likeFg;
-        LikeCountText.Foreground = likeFg;
+        if (isLiked)
+        {
+            var accentBrush = ResolveThemeBrush("AccentFillColorDefaultBrush", Color.FromArgb(0xFF, 0x00, 0x78, 0xD4));
+            var onAccentBrush = ResolveThemeBrush("TextOnAccentFillColorPrimaryBrush", Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+            LikeButton.Foreground = onAccentBrush;
+            LikeButton.Background = accentBrush;
+            LikeButton.BorderBrush = accentBrush;
+            LikeIcon.Foreground = onAccentBrush;
+            LikeCountText.Foreground = onAccentBrush;
+            LikeButton.Resources["ToggleButtonBackgroundChecked"] = accentBrush;
+            LikeButton.Resources["ToggleButtonBackgroundCheckedPointerOver"] = accentBrush;
+            LikeButton.Resources["ToggleButtonBackgroundCheckedPressed"] = accentBrush;
+            LikeButton.Resources["ToggleButtonBorderBrushChecked"] = accentBrush;
+            LikeButton.Resources["ToggleButtonBorderBrushCheckedPointerOver"] = accentBrush;
+            LikeButton.Resources["ToggleButtonBorderBrushCheckedPressed"] = accentBrush;
+            LikeButton.Resources["ToggleButtonForegroundChecked"] = onAccentBrush;
+            LikeButton.Resources["ToggleButtonForegroundCheckedPointerOver"] = onAccentBrush;
+            LikeButton.Resources["ToggleButtonForegroundCheckedPressed"] = onAccentBrush;
+        }
+        else
+        {
+            LikeButton.Foreground = fg;
+            LikeButton.Background = bg;
+            LikeButton.BorderBrush = border;
+            LikeIcon.Foreground = fg;
+            LikeCountText.Foreground = fg;
+        }
 
         ForwardButton.Foreground = fg;
         ForwardButton.Background = bg;
         ForwardButton.BorderBrush = border;
         ForwardIcon.Foreground = fg;
         ForwardText.Foreground = fg;
+    }
+
+    private static Brush ResolveThemeBrush(string key, Color fallback)
+    {
+        if (Application.Current.Resources.TryGetValue(key, out var val) && val is Brush brush)
+        {
+            return brush;
+        }
+
+        return new SolidColorBrush(fallback);
     }
 
     private void ToggleChrome()
@@ -509,6 +612,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ActionOverlayPanel.IsHitTestVisible = visible;
 
         AnimateChromeElement(TopScrimBorder, TopScrimTranslate, targetOpacity, visible ? 0.0 : -44.0, animate, visible);
+        AnimateChromeElement(StaticSegmentBar, StaticSegmentTranslate, targetOpacity, visible ? 0.0 : -20.0, animate, visible);
         AnimateChromeElement(TopAuthorHeader, TopAuthorTranslate, targetOpacity, visible ? 0.0 : -32.0, animate, visible);
         AnimateChromeElement(BottomScrimBorder, BottomScrimTranslate, targetOpacity, visible ? 0.0 : 48.0, animate, visible);
         AnimateChromeElement(BottomChromeContent, BottomChromeTranslate, targetOpacity, visible ? 0.0 : 36.0, animate, visible);
@@ -700,8 +804,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private void UpdateNavButtonsVisibility()
     {
         var hasMultiple = _images.Count > 1;
-        var canPrev = hasMultiple && _currentIndex > 0;
-        var canNext = hasMultiple && _currentIndex < _images.Count - 1;
+        var canPrev = hasMultiple && (_autoLoopEnabled || _currentIndex > 0);
+        var canNext = hasMultiple && (_autoLoopEnabled || _currentIndex < _images.Count - 1);
 
         AnimateNavButton(PrevImageButton, canPrev && _isStageHovered, canPrev);
         AnimateNavButton(NextImageButton, canNext && _isStageHovered, canNext);
@@ -728,7 +832,9 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             return;
         }
 
-        var target = Math.Clamp(_currentIndex + delta, 0, _images.Count - 1);
+        var target = _autoLoopEnabled
+            ? (_currentIndex + delta + _images.Count) % _images.Count
+            : Math.Clamp(_currentIndex + delta, 0, _images.Count - 1);
         if (target == _currentIndex)
         {
             return;
@@ -741,6 +847,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             ImageStoriesViewer.SelectedIndex = target;
         }
 
+        UpdateStaticSegmentBarFill();
         UpdateNavButtonsVisibility();
         if (_imageAnalyses.TryGetValue(_currentIndex, out var cached))
         {
@@ -798,8 +905,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ImageNavMenuSeparator.Visibility = hasMultiple ? Visibility.Visible : Visibility.Collapsed;
         MenuPrevImage.Visibility = hasMultiple ? Visibility.Visible : Visibility.Collapsed;
         MenuNextImage.Visibility = hasMultiple ? Visibility.Visible : Visibility.Collapsed;
-        MenuPrevImage.IsEnabled = _currentIndex > 0;
-        MenuNextImage.IsEnabled = _currentIndex < _images.Count - 1;
+        MenuPrevImage.IsEnabled = _autoLoopEnabled || _currentIndex > 0;
+        MenuNextImage.IsEnabled = _autoLoopEnabled || _currentIndex < _images.Count - 1;
     }
 
     private async void OnSaveImageClick(object sender, RoutedEventArgs e)
@@ -914,17 +1021,6 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         }
 
         await Launcher.LaunchUriAsync(_images[_currentIndex].Original);
-    }
-
-    private async void OnOpenLightboxClick(object sender, RoutedEventArgs e)
-    {
-        if (_images.Count == 0 || XamlRoot is null)
-        {
-            return;
-        }
-
-        var uris = _images.Select(static pair => pair.Display).ToList();
-        await ImageLightboxDialog.ShowAsync(XamlRoot, uris, _currentIndex, ImageStageHost);
     }
 
     private void InitializeComments(MomentItemViewModel moment)

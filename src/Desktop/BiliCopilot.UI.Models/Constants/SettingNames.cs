@@ -240,6 +240,9 @@ public enum SettingNames
 
     /// <summary>界面中文字体（从系统已安装字体里选，默认 Microsoft YaHei UI）.</summary>
     UiChineseFontFamily,
+
+    /// <summary>动态图片详情浮窗是否自动播放并循环切换图片.</summary>
+    MomentDetailAutoLoop,
     TempPlaybackRate,
     StepBackwardSecond,
     StepForwardSecond,

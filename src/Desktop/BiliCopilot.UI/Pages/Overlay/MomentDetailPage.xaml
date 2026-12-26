@@ -36,11 +36,11 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <!--  响应式浮窗卡片  -->
+            <!--  响应式浮窗卡片（实色底，随亮/暗模式自动切换，不透出下层文字）  -->
             <Border
                 x:Name="FloatingCard"
                 Grid.Column="0"
-                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 CornerRadius="16">
@@ -81,11 +81,6 @@
                                 <MenuFlyoutItem Click="OnOpenOriginalInBrowserClick" Text="在浏览器中打开原图">
                                     <MenuFlyoutItem.Icon>
                                         <ic:SymbolIcon Symbol="Open" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Click="OnOpenLightboxClick" Text="灯箱查看原图">
-                                    <MenuFlyoutItem.Icon>
-                                        <ic:SymbolIcon Symbol="FullScreenMaximize" />
                                     </MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
                                 <MenuFlyoutSeparator x:Name="ImageNavMenuSeparator" />
@@ -135,7 +130,7 @@
                             VerticalAlignment="Stretch"
                             Background="Transparent" />
 
-                        <!--  顶部渐变阴影 + 左上角用户信息（头像 / 昵称 / 发布时间）  -->
+                        <!--  顶部渐变阴影 + 分段进度条 + 左上角用户信息（头像 / 昵称 / 发布时间）  -->
                         <Border
                             x:Name="TopScrimBorder"
                             Height="120"
@@ -153,6 +148,20 @@
                                 </LinearGradientBrush>
                             </Border.Background>
                         </Border>
+
+                        <!--  静态实心分段指示条（未开自动轮播时替代 StoriesViewer 空进度条，选中第 N 张则前 N 段实心）  -->
+                        <Grid
+                            x:Name="StaticSegmentBar"
+                            Height="3"
+                            Margin="14,10,14,0"
+                            VerticalAlignment="Top"
+                            ColumnSpacing="4"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="StaticSegmentTranslate" />
+                            </Grid.RenderTransform>
+                        </Grid>
 
                         <Grid
                             x:Name="TopAuthorHeader"

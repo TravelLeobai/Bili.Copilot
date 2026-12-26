@@ -55,6 +55,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         MomentVideoOpenedMarkStyle = SettingsToolkit.ReadLocalSetting(
             SettingNames.MomentVideoOpenedMarkStyle,
             Models.Constants.MomentVideoOpenedMarkStyle.AccentBorder);
+        MomentDetailAutoLoop = SettingsToolkit.ReadLocalSetting(SettingNames.MomentDetailAutoLoop, false);
         IsAutoPlayNextRecommendVideo = SettingsToolkit.ReadLocalSetting(SettingNames.AutoPlayNextRecommendVideo, false);
         PlayNextWithoutTip = SettingsToolkit.ReadLocalSetting(SettingNames.PlayNextWithoutTip, false);
         EndWithPlaylist = SettingsToolkit.ReadLocalSetting(SettingNames.EndWithPlaylist, true);
@@ -1216,6 +1217,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         this.Get<MomentPageViewModel>().SetVideoOpenedMarkStyle(value);
         this.Get<PopularPageViewModel>().SetVideoOpenedMarkStyle(value);
     }
+
+    partial void OnMomentDetailAutoLoopChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.MomentDetailAutoLoop, value);
 
     partial void OnMTCBehaviorChanged(MTCBehavior value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.MTCBehavior, value);

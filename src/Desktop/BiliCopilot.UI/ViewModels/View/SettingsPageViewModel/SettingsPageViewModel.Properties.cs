@@ -54,6 +54,9 @@ public sealed partial class SettingsPageViewModel
     public partial List<MomentVideoOpenedMarkStyle> MomentVideoOpenedMarkStyleCollection { get; set; }
 
     [ObservableProperty]
+    public partial bool MomentDetailAutoLoop { get; set; }
+
+    [ObservableProperty]
     public partial bool IsAutoPlayNextRecommendVideo { get; set; }
 
     [ObservableProperty]
