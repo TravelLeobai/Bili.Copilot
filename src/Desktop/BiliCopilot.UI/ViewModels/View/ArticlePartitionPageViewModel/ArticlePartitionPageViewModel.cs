@@ -44,13 +44,20 @@ public sealed partial class ArticlePartitionPageViewModel : LayoutPageViewModelB
         IsPartitionLoading = true;
         var hotPartition = new Partition("-", ResourceToolkit.GetLocalizedString(StringNames.HotArticle));
         Partitions.Add(new PartitionViewModel(hotPartition));
-        var partitions = await _service.GetPartitionsAsync();
-        if (partitions != null)
+        try
         {
-            foreach (var item in partitions)
+            var partitions = await _service.GetPartitionsAsync();
+            if (partitions != null)
             {
-                Partitions.Add(new PartitionViewModel(item));
+                foreach (var item in partitions)
+                {
+                    Partitions.Add(new PartitionViewModel(item));
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "获取专栏文章分区列表失败.");
         }
 
         IsPartitionLoading = false;

@@ -52,8 +52,12 @@ public sealed partial class ArticlePartitionSideBody : ArticlePartitionSideBodyB
     {
         if (ViewModel.SelectedPartition is not null)
         {
-            var partition = ViewModel.Partitions.FirstOrDefault(p => p.Equals(ViewModel.SelectedPartition.Data));
-            PartitionView.Select(ViewModel.Partitions.IndexOf(partition));
+            var partition = ViewModel.Partitions.FirstOrDefault(p => p.Data.Equals(ViewModel.SelectedPartition.Data));
+            var index = partition is not null ? ViewModel.Partitions.IndexOf(partition) : -1;
+            if (index >= 0)
+            {
+                PartitionView.Select(index);
+            }
         }
     }
 }

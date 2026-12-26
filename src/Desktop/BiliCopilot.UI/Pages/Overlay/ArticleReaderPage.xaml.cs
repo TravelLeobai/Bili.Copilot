@@ -45,9 +45,18 @@ public sealed partial class ArticleReaderPage : ArticleReaderPageBase, IParamete
 
     private async void OnInitializedAsync(object? sender, EventArgs e)
     {
-        if (ViewModel.Content is not null && Reader.IsInitialized)
+        try
         {
-            await Reader.LoadContentAsync(ViewModel.Content);
+            if (ViewModel.Content is not null && Reader.IsInitialized)
+            {
+                await Reader.LoadContentAsync(ViewModel.Content);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "文章阅读器渲染失败");
+            ViewModel.IsLoadFailed = true;
+            ViewModel.ErrorMessage = "文章页面渲染失败，请重试或使用浏览器打开。";
         }
     }
 }

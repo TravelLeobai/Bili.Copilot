@@ -61,6 +61,11 @@ public sealed partial class ArticlePartitionMainHeader : ArticlePartitionDetailC
 
     private void OnSortTypeSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
         if (e.AddedItems.Any()
             && e.AddedItems[0] is ArticleSortType sortType
             && sortType != ViewModel.SelectedSortType)
@@ -71,7 +76,7 @@ public sealed partial class ArticlePartitionMainHeader : ArticlePartitionDetailC
 
     private void OnSelectorChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (sender.SelectedItem is null)
+        if (ViewModel is null || sender.SelectedItem is null)
         {
             return;
         }
@@ -86,6 +91,11 @@ public sealed partial class ArticlePartitionMainHeader : ArticlePartitionDetailC
     private void InitializeChildPartitions()
     {
         Selector.Items.Clear();
+        if (ViewModel is null)
+        {
+            return;
+        }
+
         if (ViewModel.Children is not null)
         {
             foreach (var item in ViewModel.Children)

@@ -54,12 +54,19 @@ public sealed partial class AIViewModel : ViewModelBase
     /// </summary>
     public async void InjectArticleAsync(ArticleDetail article)
     {
-        Cancel();
-        _articleDetail = article;
-        SourceCover = article.Identifier.Cover?.Uri;
-        SourceTitle = article.Identifier.Title;
-        SourceSubtitle = article.Identifier.Summary;
-        await InitializeArticlePromptsAsync();
+        try
+        {
+            Cancel();
+            _articleDetail = article;
+            SourceCover = article.Identifier.Cover?.Uri;
+            SourceTitle = article.Identifier.Title;
+            SourceSubtitle = article.Identifier.Summary;
+            await InitializeArticlePromptsAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "注入文章 AI 上下文失败");
+        }
     }
 
     [RelayCommand]
