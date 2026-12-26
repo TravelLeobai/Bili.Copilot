@@ -47,7 +47,10 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
 {
     private const double SwipeDistanceThreshold = 48.0;
     private const double TapMoveThreshold = 8.0;
-    private const double LightSurfaceLuminanceThreshold = 0.54;
+    // 与 DevWinUI.ColorArchiveScroll.SetColorTargets 的感知亮度阈值保持一致.
+    private const double LightSurfaceLuminanceThreshold = 0.58;
+    private const double BackdropTransitionDelayMs = 90.0;
+    private const double BackdropTransitionDurationMs = 300.0;
     private const double FloatingCornerRadius = 16.0;
 
     private readonly ObservableCollection<MomentReactionUser> _likes = [];
@@ -66,6 +69,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
     private bool _isLoadingReactions;
     private int _currentIndex;
     private Color _currentBackdropColor = Color.FromArgb(255, 240, 240, 243);
+    private Storyboard? _backdropStoryboard;
     private bool _isChromeVisible = true;
     private bool _autoLoopEnabled;
     private bool _isLightActionSurface;
@@ -150,6 +154,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _backdropStoryboard?.Stop();
+        _backdropStoryboard = null;
         _analysisCts?.Cancel();
         _analysisCts?.Dispose();
         _analysisCts = null;
@@ -497,8 +503,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
 
     private void ApplyImageVisualAdaptation(ImageColorAnalysis analysis, bool animate)
     {
-        var backdrop = ImageColorAnalyzer.AdaptBackdropColor(analysis.MedianColor, ActualTheme);
-        SetBackdropColor(backdrop, animate);
+        var backdrop = ImageColorAnalyzer.AdaptBackdropColor(analysis.BalancedColor, ActualTheme);
+        SetBackdropColor(backdrop, animate, delayForImageLead: animate);
         RefreshActionButtonsForCurrentState();
         ApplyStoriesChromeContrast();
     }
@@ -509,25 +515,32 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         ApplyAdaptiveActionButtons(isLightSurface: false);
     }
 
-    private void SetBackdropColor(Color target, bool animate)
+    private void SetBackdropColor(Color target, bool animate, bool delayForImageLead = false)
     {
         _currentBackdropColor = target;
-        if (!animate)
+        _backdropStoryboard?.Stop();
+        _backdropStoryboard = null;
+
+        if (!animate || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
         {
             ImageBackdropBrush.Color = target;
             return;
         }
 
+        // 切图时背景色延迟 ~90ms 启动过渡，让新图片先到位、背景色随后柔和跟进.
         var animation = new ColorAnimation
         {
+            From = ImageBackdropBrush.Color,
             To = target,
-            Duration = new Duration(TimeSpan.FromMilliseconds(260)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            BeginTime = delayForImageLead ? TimeSpan.FromMilliseconds(BackdropTransitionDelayMs) : TimeSpan.Zero,
+            Duration = new Duration(TimeSpan.FromMilliseconds(BackdropTransitionDurationMs)),
+            EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 3.8 },
         };
         var sb = new Storyboard();
         Storyboard.SetTarget(animation, ImageBackdropBrush);
         Storyboard.SetTargetProperty(animation, nameof(SolidColorBrush.Color));
         sb.Children.Add(animation);
+        _backdropStoryboard = sb;
         sb.Begin();
     }
 

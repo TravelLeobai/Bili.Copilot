@@ -19,6 +19,8 @@ internal sealed record ImageColorAnalysis(
     int Width,
     int Height,
     Color MedianColor,
+    Color EdgeColor,
+    Color BalancedColor,
     byte[] ThumbBgra,
     int ThumbWidth,
     int ThumbHeight);
@@ -300,12 +302,74 @@ internal static class ImageColorAnalyzer
 
             var pixels = pixelData.DetachPixelData();
             var median = ComputeMedianColor(pixels);
-            return new ImageColorAnalysis(bytes, resolvedUri, origW, origH, median, pixels, thumbW, thumbH);
+            var edge = ComputeEdgeAverageColor(pixels, thumbW, thumbH, median);
+            // 结合 DevWinUI ColorHelperEx.GetBalancedImageColorAsync 的思路：
+            // 以边缘均值色（权重 0.55）贴合图片四边留白，再用整体中位色（0.45）保持画面主色调一致.
+            var balanced = BlendBalancedColor(edge, median, edgeWeight: 0.55);
+            return new ImageColorAnalysis(bytes, resolvedUri, origW, origH, median, edge, balanced, pixels, thumbW, thumbH);
         }
         catch
         {
             return null;
         }
+    }
+
+    private static Color BlendBalancedColor(Color edge, Color median, double edgeWeight)
+    {
+        var w = Math.Clamp(edgeWeight, 0.0, 1.0);
+        var inv = 1.0 - w;
+        return Color.FromArgb(
+            255,
+            (byte)Math.Clamp(Math.Round((edge.R * w) + (median.R * inv)), 0, 255),
+            (byte)Math.Clamp(Math.Round((edge.G * w) + (median.G * inv)), 0, 255),
+            (byte)Math.Clamp(Math.Round((edge.B * w) + (median.B * inv)), 0, 255));
+    }
+
+    private static Color ComputeEdgeAverageColor(byte[] bgra, int width, int height, Color fallback)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return fallback;
+        }
+
+        // 取上下左右外圈各 2px 的不透明像素均值（对齐 ColorHelperEx.GetEdgeAverage 策略）.
+        var rim = Math.Clamp(Math.Min(width, height) / 16, 1, 2);
+        long sumR = 0, sumG = 0, sumB = 0;
+        var count = 0;
+
+        for (var y = 0; y < height; y++)
+        {
+            var isTopOrBottom = y < rim || y >= height - rim;
+            for (var x = 0; x < width; x++)
+            {
+                if (!isTopOrBottom && x >= rim && x < width - rim)
+                {
+                    continue;
+                }
+
+                var offset = ((y * width) + x) * 4;
+                if (offset + 3 >= bgra.Length || bgra[offset + 3] < 32)
+                {
+                    continue;
+                }
+
+                sumB += bgra[offset];
+                sumG += bgra[offset + 1];
+                sumR += bgra[offset + 2];
+                count++;
+            }
+        }
+
+        if (count == 0)
+        {
+            return fallback;
+        }
+
+        return Color.FromArgb(
+            255,
+            (byte)(sumR / count),
+            (byte)(sumG / count),
+            (byte)(sumB / count));
     }
 
     private static Color ComputeMedianColor(byte[] bgra)
