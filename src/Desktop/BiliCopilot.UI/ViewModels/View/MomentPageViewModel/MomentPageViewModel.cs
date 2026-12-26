@@ -99,6 +99,30 @@ public sealed partial class MomentPageViewModel : ViewModelBase
     /// </summary>
     public void SetVideoOpenedMarkStyle(Models.Constants.MomentVideoOpenedMarkStyle style)
         => Sections?.OfType<VideoMomentSectionDetailViewModel>().FirstOrDefault()?.SetOpenedMarkStyle(style);
+
+    /// <summary>
+    /// 取消全部动态分区下尚未完成的 AI 动态过滤任务.
+    /// </summary>
+    public void CancelPendingFilters()
+    {
+        if (Sections is null)
+        {
+            return;
+        }
+
+        foreach (var section in Sections)
+        {
+            switch (section)
+            {
+                case VideoMomentSectionDetailViewModel video:
+                    video.CancelPendingFilters();
+                    break;
+                case ComprehensiveMomentSectionDetailViewModel comp:
+                    comp.CancelPendingFilters();
+                    break;
+            }
+        }
+    }
 }
 
 

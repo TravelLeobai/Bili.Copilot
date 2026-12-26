@@ -14,7 +14,11 @@ public sealed partial class UserSpacePage : UserSpacePageBase, IParameterPage
     /// <summary>
     /// Initializes a new instance of the <see cref="UserSpacePage"/> class.
     /// </summary>
-    public UserSpacePage() => InitializeComponent();
+    public UserSpacePage()
+    {
+        InitializeComponent();
+        Unloaded += (_, _) => ViewModel.CancelPendingFilters();
+    }
 
     public void SetParameter(object? parameter)
     {

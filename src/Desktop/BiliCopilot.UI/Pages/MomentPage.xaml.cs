@@ -23,6 +23,7 @@ public sealed partial class MomentPage : MomentPageBase
         _host = new ReactorHostControl();
         RootGrid.Children.Add(_host);
         _host.Mount(new MomentShell(ViewModel));
+        Unloaded += (_, _) => ViewModel.CancelPendingFilters();
     }
 
     /// <inheritdoc/>

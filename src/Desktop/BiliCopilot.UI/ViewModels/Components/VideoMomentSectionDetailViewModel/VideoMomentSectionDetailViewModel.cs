@@ -60,6 +60,7 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
             return;
         }
 
+        CancelPendingFilters();
         _offset = default;
         _baseline = default;
         IsEmpty = false;
@@ -140,7 +141,8 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
 
                 if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
                 {
-                    _ = FilterAddedMomentsAsync(added);
+                    var ct = GetOrCreateFilterToken(out var generation);
+                    _ = FilterAddedMomentsAsync(added, generation, ct);
                 }
             }
             else
@@ -170,11 +172,49 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
         }
     }
 
-    private async Task FilterAddedMomentsAsync(List<Richasy.BiliKernel.Models.Moment.MomentInformation> batch)
+    /// <summary>
+    /// 取消尚未完成的 AI 视频动态过滤任务，并使旧结果失效.
+    /// </summary>
+    public void CancelPendingFilters()
+    {
+        Interlocked.Increment(ref _filterGeneration);
+        var cts = Interlocked.Exchange(ref _filterCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    private CancellationToken GetOrCreateFilterToken(out int generation)
+    {
+        generation = Volatile.Read(ref _filterGeneration);
+        _filterCts ??= new CancellationTokenSource();
+        return _filterCts.Token;
+    }
+
+    private async Task FilterAddedMomentsAsync(
+        List<Richasy.BiliKernel.Models.Moment.MomentInformation> batch,
+        int generation,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger);
+            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _filterGeneration))
+            {
+                return;
+            }
+
             var keptIds = new HashSet<string>(
                 kept.Select(static m => m.Id).Where(static id => !string.IsNullOrEmpty(id))!,
                 StringComparer.OrdinalIgnoreCase);
@@ -188,6 +228,11 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
 
             this.Get<DispatcherQueue>().TryEnqueue(() =>
             {
+                if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _filterGeneration))
+                {
+                    return;
+                }
+
                 for (var i = _allItems.Count - 1; i >= 0; i--)
                 {
                     if (!string.IsNullOrEmpty(_allItems[i].Data.Id) && removedIds.Contains(_allItems[i].Data.Id))
@@ -199,6 +244,9 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                 SynchronizeWatchedItems();
                 IsEmpty = _allItems.Count == 0;
             });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {

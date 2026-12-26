@@ -50,6 +50,8 @@ public sealed partial class VideoMomentSectionDetailViewModel
     private bool _hasDeferredWatchedUpdate;
     private string? _interestSignature;
     private CancellationTokenSource? _interestCts;
+    private CancellationTokenSource? _filterCts;
+    private int _filterGeneration;
 
     [ObservableProperty]
     public partial bool IsEmpty { get; set; }

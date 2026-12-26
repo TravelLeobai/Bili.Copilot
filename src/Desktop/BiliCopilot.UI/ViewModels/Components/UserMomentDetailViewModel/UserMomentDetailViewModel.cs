@@ -144,6 +144,7 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
     [RelayCommand]
     private void Clear()
     {
+        CancelPendingFilters();
         _offset = default;
         _hotPage = 0;
         IsEmpty = false;
@@ -200,7 +201,8 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
 
                 if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
                 {
-                    _ = FilterAddedMomentsAsync(added);
+                    var ct = GetOrCreateFilterToken(out var generation);
+                    _ = FilterAddedMomentsAsync(added, generation, ct);
                 }
             }
         }
@@ -216,11 +218,46 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
         }
     }
 
-    private async Task FilterAddedMomentsAsync(List<MomentInformation> batch)
+    /// <summary>
+    /// 取消尚未完成的 AI 用户动态过滤任务，并使旧结果失效.
+    /// </summary>
+    public void CancelPendingFilters()
+    {
+        Interlocked.Increment(ref _filterGeneration);
+        var cts = Interlocked.Exchange(ref _filterCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    private CancellationToken GetOrCreateFilterToken(out int generation)
+    {
+        generation = Volatile.Read(ref _filterGeneration);
+        _filterCts ??= new CancellationTokenSource();
+        return _filterCts.Token;
+    }
+
+    private async Task FilterAddedMomentsAsync(List<MomentInformation> batch, int generation, CancellationToken cancellationToken)
     {
         try
         {
-            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger);
+            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _filterGeneration))
+            {
+                return;
+            }
+
             var keptIds = new HashSet<string>(
                 kept.Select(static m => m.Id).Where(static id => !string.IsNullOrEmpty(id))!,
                 StringComparer.OrdinalIgnoreCase);
@@ -234,6 +271,11 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
 
             this.Get<Microsoft.UI.Dispatching.DispatcherQueue>().TryEnqueue(() =>
             {
+                if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _filterGeneration))
+                {
+                    return;
+                }
+
                 for (var i = Items.Count - 1; i >= 0; i--)
                 {
                     if (!string.IsNullOrEmpty(Items[i].Data.Id) && removedIds.Contains(Items[i].Data.Id))
@@ -244,6 +286,9 @@ public sealed partial class UserMomentDetailViewModel : ViewModelBase
 
                 IsEmpty = Items.Count == 0;
             });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {

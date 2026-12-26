@@ -17,6 +17,8 @@ public sealed partial class MomentUperSectionViewModel
     private bool _preventLoadMore;
     private string? _offset;
     private string? _baseline;
+    private CancellationTokenSource? _filterCts;
+    private int _filterGeneration;
 
     /// <summary>
     /// 已经拉下来的全部条目，界面只铺其中前 <see cref="_visibleCount"/> 条.

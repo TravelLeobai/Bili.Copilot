@@ -25,6 +25,8 @@ public sealed partial class UserMomentDetailViewModel
     private UserVideoSortMode _videoSortMode = UserVideoSortMode.Time;
     private UserProfile _user;
     private Action<MomentItemViewModel> _showCommentAction;
+    private CancellationTokenSource? _filterCts;
+    private int _filterGeneration;
 
     [ObservableProperty]
     public partial bool IsEmpty { get; set; }

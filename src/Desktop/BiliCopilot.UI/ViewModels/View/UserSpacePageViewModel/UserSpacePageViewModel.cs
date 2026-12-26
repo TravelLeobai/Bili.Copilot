@@ -308,6 +308,22 @@ public sealed partial class UserSpacePageViewModel : ViewModelBase
         CommentModule.RefreshCommand.Execute(default);
     }
 
+    /// <summary>
+    /// 取消该用户空间全部动态分区下尚未完成的 AI 动态过滤任务.
+    /// </summary>
+    public void CancelPendingFilters()
+    {
+        if (Sections is null)
+        {
+            return;
+        }
+
+        foreach (var section in Sections)
+        {
+            section.CancelPendingFilters();
+        }
+    }
+
     private void CancelSearch()
     {
         if (_searchCancellationTokenSource is not null)

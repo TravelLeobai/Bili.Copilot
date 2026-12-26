@@ -38,12 +38,14 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
 
     internal void InjectFirstPageData(MomentView momentView)
     {
+        CancelPendingFilters();
         IsEmpty = false;
         _preventLoadMore = momentView.HasMoreMoments != true;
         _offset = momentView.Offset;
         _baseline = momentView.UpdateBaseline;
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
+            CancelPendingFilters();
             _allItems.Clear();
             var added = new List<MomentInformation>();
             var filterLocal = Services.AiVideoFilterService.IsEnabled;
@@ -64,7 +66,8 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
 
             if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
             {
-                _ = FilterAddedMomentsAsync(added);
+                var ct = GetOrCreateFilterToken(out var generation);
+                _ = FilterAddedMomentsAsync(added, generation, ct);
             }
         });
     }
@@ -88,6 +91,7 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
             throw new Exception("请在外层视图模型中刷新综合动态，以便更新 UP 列表");
         }
 
+        CancelPendingFilters();
         _offset = default;
         _baseline = default;
         IsEmpty = false;
@@ -164,7 +168,8 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
 
             if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
             {
-                _ = FilterAddedMomentsAsync(added);
+                var ct = GetOrCreateFilterToken(out var generation);
+                _ = FilterAddedMomentsAsync(added, generation, ct);
             }
         }
     }
@@ -194,16 +199,52 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
 
             if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
             {
-                _ = FilterAddedMomentsAsync(added);
+                var ct = GetOrCreateFilterToken(out var generation);
+                _ = FilterAddedMomentsAsync(added, generation, ct);
             }
         }
     }
 
-    private async Task FilterAddedMomentsAsync(List<MomentInformation> batch)
+    /// <summary>
+    /// 取消当前分区尚未完成的 AI 动态过滤任务，并使旧结果失效.
+    /// </summary>
+    public void CancelPendingFilters()
+    {
+        Interlocked.Increment(ref _filterGeneration);
+        var cts = Interlocked.Exchange(ref _filterCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    private CancellationToken GetOrCreateFilterToken(out int generation)
+    {
+        generation = Volatile.Read(ref _filterGeneration);
+        _filterCts ??= new CancellationTokenSource();
+        return _filterCts.Token;
+    }
+
+    private async Task FilterAddedMomentsAsync(List<MomentInformation> batch, int generation, CancellationToken cancellationToken)
     {
         try
         {
-            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger);
+            var kept = await Services.AiVideoFilterService.FilterMomentsAsync(batch, _logger, cancellationToken);
+            if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _filterGeneration))
+            {
+                return;
+            }
+
             var keptIds = new HashSet<string>(
                 kept.Select(static m => m.Id).Where(static id => !string.IsNullOrEmpty(id))!,
                 StringComparer.OrdinalIgnoreCase);
@@ -219,6 +260,11 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
 
             this.Get<DispatcherQueue>().TryEnqueue(() =>
             {
+                if (cancellationToken.IsCancellationRequested || generation != Volatile.Read(ref _filterGeneration))
+                {
+                    return;
+                }
+
                 for (var i = _allItems.Count - 1; i >= 0; i--)
                 {
                     if (!string.IsNullOrEmpty(_allItems[i].Data.Id) && removedIds.Contains(_allItems[i].Data.Id))
@@ -238,6 +284,9 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
                 ApplyVisibleWindow();
                 IsEmpty = Items.Count == 0;
             });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {

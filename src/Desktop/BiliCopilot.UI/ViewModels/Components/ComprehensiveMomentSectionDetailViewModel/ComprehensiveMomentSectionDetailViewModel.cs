@@ -44,11 +44,23 @@ public sealed partial class ComprehensiveMomentSectionDetailViewModel : LayoutPa
         Initialized?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// 取消全部关注分区下尚未完成的 AI 动态过滤任务.
+    /// </summary>
+    public void CancelPendingFilters()
+    {
+        foreach (var uper in Upers)
+        {
+            uper.CancelPendingFilters();
+        }
+    }
+
     [RelayCommand]
     private void Refresh()
     {
         if (SelectedUper.IsTotal)
         {
+            CancelPendingFilters();
             Upers.Clear();
             this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, async () =>
             {
@@ -69,6 +81,11 @@ public sealed partial class ComprehensiveMomentSectionDetailViewModel : LayoutPa
         if (item == null)
         {
             return;
+        }
+
+        if (SelectedUper is not null && !ReferenceEquals(SelectedUper, item))
+        {
+            SelectedUper.CancelPendingFilters();
         }
 
         SelectedUper = item;
