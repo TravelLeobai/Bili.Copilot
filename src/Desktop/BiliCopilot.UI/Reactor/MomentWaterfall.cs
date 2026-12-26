@@ -26,6 +26,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
 
     private readonly MomentUperSectionViewModel _viewModel;
     private ScrollView? _scrollView;
+    private DevWinUI.BackToTop? _backToTop;
 
     /// <summary>
     /// 集合变更的版本号。用来在 Items.CollectionChanged 里触发重绘（必须是字段自增，
@@ -143,7 +144,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         // 每次增删都会重绘，重绘时按当前 Items 重新分列铺卡，所以这里不再需要内容指纹 effect
         // （它只能在「已经重绘」时补做一次排队，救不了「根本没重绘」）.
 
-        return ScrollView(
+        var scrollElement = ScrollView(
             VStack(
                 8,
                 columnsElement,
@@ -156,6 +157,10 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                 if (element is ScrollView scroll)
                 {
                     _scrollView = scroll;
+                    if (_backToTop is not null)
+                    {
+                        _backToTop.Target = scroll;
+                    }
                     scroll.ViewChanged += OnScrollViewChanged;
                 }
             })
@@ -167,9 +172,47 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                     if (ReferenceEquals(_scrollView, scroll))
                     {
                         _scrollView = null;
+                        if (_backToTop is not null)
+                        {
+                            _backToTop.Target = null;
+                        }
                     }
                 }
             });
+
+        var backToTopElement = new XamlHostElement(
+            () =>
+            {
+                _backToTop ??= new DevWinUI.BackToTop
+                {
+                    ShowTicks = false,
+                    ShowPercentage = false,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 24, 24),
+                    Target = _scrollView,
+                };
+                return _backToTop;
+            },
+            element =>
+            {
+                if (element is DevWinUI.BackToTop btt)
+                {
+                    btt.ShowTicks = false;
+                    btt.ShowPercentage = false;
+                    if (_scrollView is not null && !ReferenceEquals(btt.Target, _scrollView))
+                    {
+                        btt.Target = _scrollView;
+                    }
+                }
+            })
+            .WithKey("moment-waterfall-back-to-top");
+
+        return Grid(
+            columns: [GridSize.Star()],
+            rows: [GridSize.Star()],
+            scrollElement.Grid(row: 0, column: 0),
+            backToTopElement.Grid(row: 0, column: 0));
     }
 
     private static int GetColumnCount(double width)

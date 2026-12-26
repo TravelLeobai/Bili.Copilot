@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:base="using:Richasy.WinUIKernel.Share.Base"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:dev="using:DevWinUI"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
     xmlns:ic="using:FluentIcons.WinUI"
     xmlns:local="using:BiliCopilot.UI.Controls.Article"
@@ -35,5 +36,23 @@
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
             DefaultBackgroundColor="Transparent" />
+        <ScrollViewer
+            x:Name="ScrollProxy"
+            Width="1"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Stretch"
+            IsHitTestVisible="False"
+            Opacity="0"
+            VerticalScrollBarVisibility="Hidden">
+            <Border x:Name="ScrollProxyContent" Width="1" Height="0" />
+        </ScrollViewer>
+        <dev:BackToTop
+            x:Name="ScrollToTopButton"
+            Margin="0,0,24,24"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            ShowPercentage="False"
+            ShowTicks="False"
+            Target="{x:Bind ScrollProxy}" />
     </Grid>
 </base:LayoutUserControlBase>

@@ -104,7 +104,9 @@ public sealed partial class ArticleReader : LayoutUserControlBase
         if (!_isHooked)
         {
             MainView.CoreWebView2.ContextMenuRequested += OnContextMenuRequested;
+            MainView.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
             MainView.WebMessageReceived += OnMessageReceivedAsync;
+            ScrollToTopButton.Invoking += OnBackToTopInvoking;
             _isHooked = true;
         }
 
@@ -118,8 +120,61 @@ public sealed partial class ArticleReader : LayoutUserControlBase
         if (_isHooked && MainView?.CoreWebView2 is { } core)
         {
             core.ContextMenuRequested -= OnContextMenuRequested;
+            core.NavigationCompleted -= OnNavigationCompleted;
             MainView.WebMessageReceived -= OnMessageReceivedAsync;
+            ScrollToTopButton.Invoking -= OnBackToTopInvoking;
             _isHooked = false;
+        }
+    }
+
+    private async void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (!args.IsSuccess || sender is null)
+        {
+            return;
+        }
+
+        try
+        {
+            const string script = """
+                (function () {
+                    if (window.__biliScrollHooked) return;
+                    window.__biliScrollHooked = true;
+                    function report() {
+                        var doc = document.documentElement;
+                        var scrollTop = window.scrollY || doc.scrollTop || 0;
+                        var maxScroll = Math.max(0, (doc.scrollHeight || 0) - window.innerHeight);
+                        var ratio = maxScroll > 0 ? Math.min(1, Math.max(0, scrollTop / maxScroll)) : 0;
+                        window.chrome.webview.postMessage({ Name: 'ScrollChanged', Data: JSON.stringify({ top: scrollTop, height: doc.scrollHeight || 0, view: window.innerHeight || 0, ratio: ratio }) });
+                    }
+                    window.addEventListener('scroll', report, { passive: true });
+                    window.addEventListener('resize', report, { passive: true });
+                    report();
+                })();
+                """;
+            await sender.ExecuteScriptAsync(script);
+        }
+        catch
+        {
+            // 忽略文章页面关闭时的脚本注入异常.
+        }
+    }
+
+    private async void OnBackToTopInvoking(object sender, DevWinUI.BackToTopInvokingEventArgs e)
+    {
+        e.Cancel = true;
+        if (MainView?.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await MainView.CoreWebView2.ExecuteScriptAsync("window.scrollTo({ top: 0, behavior: 'smooth' });");
+        }
+        catch
+        {
+            // 忽略脚本执行异常.
         }
     }
 
@@ -170,6 +225,19 @@ public sealed partial class ArticleReader : LayoutUserControlBase
             {
                 case "LinkClick":
                     _ = await Launcher.LaunchUriAsync(new Uri(data)).AsTask();
+                    break;
+                case "ScrollChanged":
+                    if (!string.IsNullOrEmpty(data))
+                    {
+                        using var doc = JsonDocument.Parse(data);
+                        var top = doc.RootElement.TryGetProperty("top", out var topEle) ? topEle.GetDouble() : 0;
+                        var height = doc.RootElement.TryGetProperty("height", out var heightEle) ? heightEle.GetDouble() : 0;
+                        if (Math.Abs(ScrollProxyContent.Height - height) > 1)
+                        {
+                            ScrollProxyContent.Height = Math.Max(0, height);
+                        }
+                        ScrollProxy.ChangeView(null, Math.Max(0, top), null, disableAnimation: true);
+                    }
                     break;
             }
         }

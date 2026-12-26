@@ -7,6 +7,7 @@
     xmlns:components="using:BiliCopilot.UI.Controls.Components"
     xmlns:controls="using:BiliCopilot.UI.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:dev="using:DevWinUI"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
     xmlns:items="using:BiliCopilot.UI.ViewModels.Items"
     xmlns:ic="using:FluentIcons.WinUI"
@@ -85,7 +86,7 @@
                                         Source="{x:Bind Avatar, Mode=OneWay}"
                                         Visibility="{x:Bind IsTotal, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}" />
                                 </Grid>
-                                <TextBlock
+                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                     Grid.Row="1"
                                     HorizontalAlignment="Center"
                                     FontSize="10"
@@ -144,6 +145,16 @@
             Text="{ext:Locale Name=MomentAllWatched}"
             TextWrapping="Wrap"
             Visibility="{x:Bind ViewModel.IsUnwatchedEmpty, Mode=OneWay}" />
+
+        <dev:BackToTop
+            Grid.Row="1"
+            Grid.Column="0"
+            Margin="0,0,24,24"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            ShowPercentage="False"
+            ShowTicks="False"
+            Target="{x:Bind View.ScrollHost}" />
 
         <Border
             Grid.RowSpan="2"
