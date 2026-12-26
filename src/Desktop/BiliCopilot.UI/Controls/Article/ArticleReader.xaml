@@ -46,6 +46,35 @@
             VerticalScrollBarVisibility="Hidden">
             <Border x:Name="ScrollProxyContent" Width="1" Height="0" />
         </ScrollViewer>
+        <Border
+            x:Name="TocContainer"
+            MaxWidth="236"
+            MaxHeight="480"
+            Margin="0,12,12,84"
+            Padding="10,12"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource OverlayCornerRadius}"
+            Visibility="Collapsed">
+            <Border.Resources>
+                <StaticResource x:Key="AnimatedTocProgressBrush" ResourceKey="AccentFillColorDefaultBrush" />
+                <StaticResource x:Key="AnimatedTocSelectedItemForeground" ResourceKey="AccentTextFillColorPrimaryBrush" />
+            </Border.Resources>
+            <ScrollViewer
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto">
+                <dev:AnimatedToc
+                    x:Name="TocControl"
+                    Indent="12"
+                    ProgressBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                    RailBrush="{ThemeResource TextFillColorTertiaryBrush}"
+                    RowHeight="30"
+                    Title="目录" />
+            </ScrollViewer>
+        </Border>
         <dev:BackToTop
             x:Name="ScrollToTopButton"
             Margin="0,0,24,24"
