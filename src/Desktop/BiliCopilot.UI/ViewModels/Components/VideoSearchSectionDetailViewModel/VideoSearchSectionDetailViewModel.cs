@@ -1,6 +1,7 @@
 ﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -61,28 +62,109 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
     {
         _canRequest = true;
         _currentPage = initialOffset;
+        var token = _loadToken;
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
+            if (token != _loadToken)
+            {
+                return;
+            }
+
             Items.Clear();
             _isPreventLoadMore = videos is null || videos.Count == 0;
 
             if (!_isPreventLoadMore)
             {
-                foreach (var item in videos)
-                {
-                    if (Items.Any(p => p.Data.Equals(item)))
-                    {
-                        continue;
-                    }
-
-                    Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search));
-                }
-
+                var added = AppendFilteredVideos(videos!);
                 ListUpdated?.Invoke(this, EventArgs.Empty);
+                ScheduleAiFilterIfNeeded(added, token);
             }
 
             IsEmpty = Items.Count == 0;
         });
+    }
+
+    private List<VideoInformation> AppendFilteredVideos(IReadOnlyList<VideoInformation> videos)
+    {
+        var added = new List<VideoInformation>();
+        var filterLocal = AiVideoFilterService.IsEnabled;
+        foreach (var item in videos)
+        {
+            if (filterLocal && AiVideoFilterService.ShouldHideLocal(item, out _))
+            {
+                continue;
+            }
+
+            if (Items.Any(p => p.Data.Equals(item)))
+            {
+                continue;
+            }
+
+            Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search));
+            added.Add(item);
+        }
+
+        return added;
+    }
+
+    private void ScheduleAiFilterIfNeeded(List<VideoInformation> batch, int token)
+    {
+        if (batch.Count == 0 || !AiVideoFilterService.IsEnabled || !AiVideoFilterService.IsAutoMonitorEnabled)
+        {
+            return;
+        }
+
+        _ = FilterAddedVideosAsync(batch, token);
+    }
+
+    private async Task FilterAddedVideosAsync(List<VideoInformation> batch, int token)
+    {
+        try
+        {
+            var kept = await AiVideoFilterService.FilterAsync(batch, _logger);
+            if (token != _loadToken)
+            {
+                return;
+            }
+
+            var keptIds = new HashSet<string>(
+                kept.Select(static v => v.Identifier.Id).Where(static id => !string.IsNullOrEmpty(id))!,
+                StringComparer.OrdinalIgnoreCase);
+
+            var batchIds = new HashSet<string>(
+                batch.Select(static v => v.Identifier.Id).Where(static id => !string.IsNullOrEmpty(id))!,
+                StringComparer.OrdinalIgnoreCase);
+
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
+            {
+                if (token != _loadToken)
+                {
+                    return;
+                }
+
+                var removed = 0;
+                for (var i = Items.Count - 1; i >= 0; i--)
+                {
+                    var id = Items[i].Data.Identifier.Id;
+                    if (!string.IsNullOrEmpty(id) && batchIds.Contains(id) && !keptIds.Contains(id))
+                    {
+                        Items.RemoveAt(i);
+                        removed++;
+                    }
+                }
+
+                if (removed > 0)
+                {
+                    _logger.LogInformation("搜索结果 AI 过滤：已隐藏 {Count} 个视频", removed);
+                    IsEmpty = Items.Count == 0;
+                    ListUpdated?.Invoke(this, EventArgs.Empty);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "搜索结果 AI 过滤异常");
+        }
     }
 
     [RelayCommand]
@@ -137,17 +219,9 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
 
             _currentPage = nextOffset;
             _canRequest = _currentPage != null;
-            foreach (var item in videos)
-            {
-                if (Items.Any(p => p.Data.Equals(item)))
-                {
-                    continue;
-                }
-
-                Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search));
-            }
-
+            var added = AppendFilteredVideos(videos);
             ListUpdated?.Invoke(this, EventArgs.Empty);
+            ScheduleAiFilterIfNeeded(added, token);
         }
         catch (Exception ex)
         {
