@@ -1114,6 +1114,9 @@
   	<Content Update="Assets\WebPlayer\*">
   		<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
   	</Content>
+  	<Content Update="Assets\Reader\*">
+  		<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+  	</Content>
   	<None Update="Assets\ArtCNN\*">
   		<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
   	</None>
