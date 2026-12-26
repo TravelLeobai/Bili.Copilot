@@ -126,7 +126,9 @@ public sealed partial class NotificationViewModel
     {
         var ids = new List<string>();
         var service = this.Get<IRelationshipService>();
-        var groups = await service.GetMyFollowUserGroupsAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        var groupsTask = service.GetMyFollowUserGroupsAsync();
+        ObserveFault(groupsTask);
+        var groups = await groupsTask.WaitAsync(TimeSpan.FromSeconds(15));
         if (groups is null)
         {
             return ids;
@@ -143,9 +145,9 @@ public sealed partial class NotificationViewModel
             // 每组最多翻 3 页，够覆盖大部分人了，也不用把所有人拉一遍.
             for (var page = 0; page < 3 && ids.Count < MaxWatchedUsers; page++)
             {
-                var (users, nextOffset) = await service
-                    .GetMyFollowUserGroupDetailAsync(group.Id, pn)
-                    .WaitAsync(TimeSpan.FromSeconds(15));
+                var detailTask = service.GetMyFollowUserGroupDetailAsync(group.Id, pn);
+                ObserveFault(detailTask);
+                var (users, nextOffset) = await detailTask.WaitAsync(TimeSpan.FromSeconds(15));
 
                 if (users is null || users.Count == 0)
                 {

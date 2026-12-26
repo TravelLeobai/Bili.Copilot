@@ -315,8 +315,13 @@ public sealed class LiveFollowService
             for (var page = 0; page < 3 && ids.Count < MaxWatchedUsers; page++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var (users, nextOffset) = await relationshipService
-                    .GetMyFollowUserGroupDetailAsync(group.Id, pn)
+                var detailTask = relationshipService.GetMyFollowUserGroupDetailAsync(group.Id, pn);
+                _ = detailTask.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                var (users, nextOffset) = await detailTask
                     .WaitAsync(TimeSpan.FromSeconds(15), cancellationToken)
                     .ConfigureAwait(false);
 

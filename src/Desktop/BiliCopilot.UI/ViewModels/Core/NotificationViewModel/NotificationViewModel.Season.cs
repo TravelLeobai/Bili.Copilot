@@ -21,6 +21,13 @@ public sealed partial class NotificationViewModel
     // 一次轮询最多看多少个合集，避免订阅几百个时把接口打爆.
     private const int MaxWatchedSeasons = 30;
 
+    private static void ObserveFault(Task task)
+        => _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
     [RelayCommand]
     private async Task TrySendSeasonUpdateNotificationsAsync()
     {
@@ -32,7 +39,9 @@ public sealed partial class NotificationViewModel
         try
         {
             var service = this.Get<IFavoriteService>();
-            var (groups, _) = await service.GetVideoFavoriteGroupsAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            var groupsTask = service.GetVideoFavoriteGroupsAsync();
+            ObserveFault(groupsTask);
+            var (groups, _) = await groupsTask.WaitAsync(TimeSpan.FromSeconds(20));
             if (groups is null)
             {
                 return;
@@ -56,9 +65,9 @@ public sealed partial class NotificationViewModel
             {
                 try
                 {
-                    var (videos, _, _) = await service
-                        .GetUgcSeasonVideosAsync(season, 0)
-                        .WaitAsync(TimeSpan.FromSeconds(20));
+                    var videosTask = service.GetUgcSeasonVideosAsync(season, 0);
+                    ObserveFault(videosTask);
+                    var (videos, _, _) = await videosTask.WaitAsync(TimeSpan.FromSeconds(20));
                     var latest = videos?
                         .Where(p => !string.IsNullOrEmpty(p.Identifier.Id))
                         .OrderByDescending(p => p.PublishTime ?? DateTimeOffset.MinValue)
