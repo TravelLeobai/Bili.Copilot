@@ -21,6 +21,7 @@ public sealed partial class CommentMainViewModel
 
     private bool _preventLoadMore;
     private CommentTargetType _targetType;
+    private string? _webUrl;
     private long _offset;
 
     private int _page;

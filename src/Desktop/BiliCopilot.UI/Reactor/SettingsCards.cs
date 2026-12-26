@@ -1191,6 +1191,11 @@ internal static class SettingsCards
                         Button("测试模型", () => vm.TestAiModelCommand.Execute(null)),
                         Button("测试音频分析", () => vm.TestAudioAnalysisCommand.Execute(null))))),
             Toggle(FluentIcons.Common.Symbol.Save, "自动保存输入内容", "编辑 AI 接口、密钥或模型时自动保存", vm.AiAutoSave, v => vm.AiAutoSave = v),
+            Card(FluentIcons.Common.Symbol.ShieldError, "已屏蔽内容记录",
+                string.IsNullOrWhiteSpace(vm.AiBlockedLogSummaryText)
+                    ? "查看被 AI 或过滤规则屏蔽的视频、文章、动态与评论，并提供网页访问链接"
+                    : vm.AiBlockedLogSummaryText,
+                Button("查看记录", () => vm.ShowAiBlockedItemsCommand.Execute(null))),
             Card(FluentIcons.Common.Symbol.History, "状态", statusText, TextBlock(string.Empty)));
     }
 
@@ -1238,7 +1243,9 @@ internal static class SettingsCards
                     .MinWidth(120)
                     .AutomationName("评论过滤置信度阈值")),
             Card(FluentIcons.Common.Symbol.Delete, "判定缓存", string.IsNullOrWhiteSpace(vm.AiCommentFilterStatusText) ? "缓存评论判定结果以减少重复请求" : vm.AiCommentFilterStatusText,
-                Button("清空缓存", () => vm.ClearAiCommentFilterCacheCommand.Execute(null))));
+                HStack(8,
+                    Button("查看屏蔽记录", () => vm.ShowAiBlockedItemsCommand.Execute(null)),
+                    Button("清空缓存", () => vm.ClearAiCommentFilterCacheCommand.Execute(null)))));
 
     public static Element AiVideoFilterPage(SettingsPageViewModel vm)
         => CardStack(
@@ -1292,7 +1299,9 @@ internal static class SettingsCards
                     .MinWidth(120)
                     .AutomationName("视频推荐过滤置信度阈值")),
             Card(FluentIcons.Common.Symbol.Delete, "决策缓存（上限 600 条）", string.IsNullOrWhiteSpace(vm.AiVideoFilterStatusText) ? "缓存已判定视频，修改模型或描述后自动失效" : vm.AiVideoFilterStatusText,
-                Button("清空缓存", () => vm.ClearAiVideoFilterCacheCommand.Execute(null))));
+                HStack(8,
+                    Button("查看屏蔽记录", () => vm.ShowAiBlockedItemsCommand.Execute(null)),
+                    Button("清空缓存", () => vm.ClearAiVideoFilterCacheCommand.Execute(null)))));
 }
 
 

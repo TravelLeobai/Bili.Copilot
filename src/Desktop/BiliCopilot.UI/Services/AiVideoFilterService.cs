@@ -120,12 +120,14 @@ internal static class AiVideoFilterService
             if (IsInUpSet(_upBlackSet, upId, upName))
             {
                 reason = "UP 主黑名单";
+                RecordBlocked(video, reason, 1d);
                 return true;
             }
 
             if (MatchesTitleRules(_titleBlackRules, title))
             {
                 reason = "标题黑名单";
+                RecordBlocked(video, reason, 1d);
                 return true;
             }
 
@@ -138,6 +140,7 @@ internal static class AiVideoFilterService
                 if (cached.Match && cached.Confidence >= ConfidenceThreshold)
                 {
                     reason = cached.Reason;
+                    RecordBlocked(video, string.IsNullOrWhiteSpace(reason) ? "AI 判定屏蔽" : reason, cached.Confidence);
                     return true;
                 }
             }
@@ -226,14 +229,20 @@ internal static class AiVideoFilterService
             var videoId = video.Identifier.Id ?? string.Empty;
 
             bool whitelisted;
-            bool blacklisted;
+            bool blacklistedByUp = false;
+            bool blacklistedByTitle = false;
             CachedDecision? cached = null;
             lock (StateLock)
             {
                 RefreshCompiledRulesLocked();
                 whitelisted = IsInUpSet(_upWhiteSet, upId, upName) || MatchesTitleRules(_titleWhiteRules, title);
-                blacklisted = !whitelisted && (IsInUpSet(_upBlackSet, upId, upName) || MatchesTitleRules(_titleBlackRules, title));
-                if (!whitelisted && !blacklisted && !string.IsNullOrEmpty(videoId)
+                if (!whitelisted)
+                {
+                    blacklistedByUp = IsInUpSet(_upBlackSet, upId, upName);
+                    blacklistedByTitle = !blacklistedByUp && MatchesTitleRules(_titleBlackRules, title);
+                }
+
+                if (!whitelisted && !blacklistedByUp && !blacklistedByTitle && !string.IsNullOrEmpty(videoId)
                     && _cache.TryGetValue(videoId, out var entry)
                     && string.Equals(entry.Fingerprint, fingerprint, StringComparison.Ordinal))
                 {
@@ -247,8 +256,15 @@ internal static class AiVideoFilterService
                 continue;
             }
 
-            if (blacklisted)
+            if (blacklistedByUp)
             {
+                RecordBlocked(video, "UP 主黑名单", 1d);
+                continue;
+            }
+
+            if (blacklistedByTitle)
+            {
+                RecordBlocked(video, "标题黑名单", 1d);
                 continue;
             }
 
@@ -257,6 +273,10 @@ internal static class AiVideoFilterService
                 if (!cached.Value.Match || cached.Value.Confidence < ConfidenceThreshold)
                 {
                     result.Add(video);
+                }
+                else
+                {
+                    RecordBlocked(video, string.IsNullOrWhiteSpace(cached.Value.Reason) ? "AI 判定屏蔽" : cached.Value.Reason, cached.Value.Confidence);
                 }
 
                 continue;
@@ -317,6 +337,11 @@ internal static class AiVideoFilterService
                 if (match && confidence >= threshold)
                 {
                     blockedIds.Add(videoId);
+                    var matchedVideo = batch.FirstOrDefault(v => string.Equals(v.Identifier.Id, videoId, StringComparison.OrdinalIgnoreCase));
+                    if (matchedVideo is not null)
+                    {
+                        RecordBlocked(matchedVideo, string.IsNullOrWhiteSpace(reason) ? "AI 判定屏蔽" : reason, confidence);
+                    }
                 }
             }
         }
@@ -444,6 +469,22 @@ internal static class AiVideoFilterService
         }
 
         return output;
+    }
+
+    private static void RecordBlocked(VideoInformation video, string reason, double confidence)
+    {
+        var id = video.Identifier.Id ?? string.Empty;
+        var isArticle = id.StartsWith("cv", StringComparison.OrdinalIgnoreCase);
+        var kind = isArticle ? AiBlockedLogService.KindArticle : AiBlockedLogService.KindVideo;
+        var url = isArticle ? AiBlockedLogService.BuildArticleUrl(id) : AiBlockedLogService.BuildVideoUrl(id);
+        AiBlockedLogService.Record(
+            kind,
+            id,
+            video.Identifier.Title,
+            video.Publisher?.User?.Name,
+            reason,
+            confidence,
+            url);
     }
 
     private static string BuildFingerprint()

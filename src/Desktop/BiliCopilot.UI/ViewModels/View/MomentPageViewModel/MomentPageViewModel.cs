@@ -86,7 +86,11 @@ public sealed partial class MomentPageViewModel : ViewModelBase
             return;
         }
 
-        CommentModule.Initialize(data.CommentId, data.CommentType!.Value, Richasy.BiliKernel.Models.CommentSortType.Hot);
+        CommentModule.Initialize(
+            data.CommentId,
+            data.CommentType!.Value,
+            Richasy.BiliKernel.Models.CommentSortType.Hot,
+            Services.AiBlockedLogService.BuildMomentUrl(data.Id));
         CommentModule.RefreshCommand.Execute(default);
     }
 

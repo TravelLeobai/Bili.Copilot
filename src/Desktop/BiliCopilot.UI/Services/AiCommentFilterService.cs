@@ -79,7 +79,19 @@ internal static class AiCommentFilterService
         ILogger? logger = null,
         CancellationToken cancellationToken = default)
     {
-        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var detailed = await EvaluateBatchDetailedAsync(comments, logger, cancellationToken).ConfigureAwait(false);
+        return new HashSet<string>(detailed.Keys, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 批量评估一页评论，返回需要隐藏的 rpid 及其原因与置信度.
+    /// </summary>
+    public static async Task<Dictionary<string, (string Reason, double Confidence)>> EvaluateBatchDetailedAsync(
+        IReadOnlyList<(string Id, string Text)> comments,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+    {
+        var hidden = new Dictionary<string, (string Reason, double Confidence)>(StringComparer.OrdinalIgnoreCase);
         if (!IsEnabled || comments.Count == 0)
         {
             return hidden;
@@ -112,14 +124,14 @@ internal static class AiCommentFilterService
 
             if (useBuiltin && MatchesAny(BuiltinRegexes, text))
             {
-                hidden.Add(id);
+                hidden[id] = ("内置正则", 1d);
                 builtinHits++;
                 continue;
             }
 
             if (useCustom && customRegexes.Length > 0 && MatchesAny(customRegexes, text))
             {
-                hidden.Add(id);
+                hidden[id] = ("自定义正则", 1d);
                 customHits++;
                 continue;
             }
@@ -168,7 +180,7 @@ internal static class AiCommentFilterService
                 cacheHits++;
                 if (cached.Block && cached.Confidence >= threshold)
                 {
-                    hidden.Add(item.Id);
+                    hidden[item.Id] = (string.IsNullOrWhiteSpace(cached.Reason) ? "AI 判定低质" : cached.Reason, cached.Confidence);
                     cacheBlocks++;
                 }
             }
@@ -190,7 +202,7 @@ internal static class AiCommentFilterService
                 CacheVerdict(id, block, confidence, reason);
                 if (block && confidence >= threshold)
                 {
-                    hidden.Add(id);
+                    hidden[id] = (string.IsNullOrWhiteSpace(reason) ? "AI 判定低质" : reason, confidence);
                     aiBlocks++;
                     logger?.LogInformation("AI 评论过滤命中：rpid={Id} confidence={Confidence:0.00} reason={Reason}", id, confidence, reason);
                 }

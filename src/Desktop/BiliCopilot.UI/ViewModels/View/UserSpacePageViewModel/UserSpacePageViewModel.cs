@@ -300,7 +300,11 @@ public sealed partial class UserSpacePageViewModel : ViewModelBase
         }
 
         IsCommentsOpened = true;
-        CommentModule.Initialize(moment.CommentId, moment.CommentType!.Value, Richasy.BiliKernel.Models.CommentSortType.Hot);
+        CommentModule.Initialize(
+            moment.CommentId,
+            moment.CommentType!.Value,
+            Richasy.BiliKernel.Models.CommentSortType.Hot,
+            Services.AiBlockedLogService.BuildMomentUrl(moment.Id));
         CommentModule.RefreshCommand.Execute(default);
     }
 

@@ -1158,7 +1158,11 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             return;
         }
 
-        _commentModule.Initialize(moment.Data.CommentId, moment.Data.CommentType.Value, CommentSortType.Hot);
+        _commentModule.Initialize(
+            moment.Data.CommentId,
+            moment.Data.CommentType.Value,
+            CommentSortType.Hot,
+            AiBlockedLogService.BuildMomentUrl(moment.Data.Id));
         _ = _commentModule.LoadItemsCommand.ExecuteAsync(default);
     }
 

@@ -67,6 +67,9 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial string AiVideoFilterStatusText { get; set; } = string.Empty;
 
+    [ObservableProperty]
+    public partial string AiBlockedLogSummaryText { get; set; } = string.Empty;
+
     private void LoadAiFilterSettings()
     {
         AiCommentFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterEnabled, false);
@@ -89,6 +92,7 @@ public sealed partial class SettingsPageViewModel
         AiVideoFilterUpWhitelist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterUpWhitelist, string.Empty);
         AiVideoFilterConfidenceThreshold = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterConfidenceThreshold, 0.8d), 0.5d, 0.99d);
         AiVideoFilterStatusText = $"当前本地缓存 {AiVideoFilterService.CacheCount} 条视频判定";
+        AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条被屏蔽内容，可点击查看表格与网页链接";
     }
 
     partial void OnAiCommentFilterEnabledChanged(bool value)
@@ -170,5 +174,20 @@ public sealed partial class SettingsPageViewModel
     private async Task RefreshAiBalanceAsync()
     {
         await AiBalanceService.RefreshAsync();
+    }
+
+    [RelayCommand]
+    private async Task ShowAiBlockedItemsAsync()
+    {
+        var xamlRoot = this.Get<Richasy.WinUIKernel.Share.IXamlRootProvider>()?.XamlRoot
+            ?? this.Get<Core.AppViewModel>().ActivatedWindow?.Content?.XamlRoot;
+        if (xamlRoot is null)
+        {
+            return;
+        }
+
+        var dialog = new Controls.Dialogs.AiBlockedItemsDialog(xamlRoot);
+        await dialog.ShowAsync();
+        AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条被屏蔽内容，可点击查看表格与网页链接";
     }
 }

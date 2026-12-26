@@ -36,12 +36,13 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
     /// <summary>
     /// 重置评论源.
     /// </summary>
-    public void Initialize(string sourceId, CommentTargetType targetType, CommentSortType sortType)
+    public void Initialize(string sourceId, CommentTargetType targetType, CommentSortType sortType, string? webUrl = null)
     {
         Clear();
         _page = 0;
         Id = sourceId;
         _targetType = targetType;
+        _webUrl = webUrl;
         SortType = sortType;
         Initialized?.Invoke(this, EventArgs.Empty);
     }
@@ -100,7 +101,8 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
             // 「屏蔽低等级用户」开着时才额外拉一次等级：内核的 UserProfile 没有等级字段，
             // 只能按同一页、同一排序取原始 JSON 拿 rpid → current_level。关着时零开销.
             var hiddenRpids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var hiddenCount = 0;
+            var levelHiddenRpids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var levelHiddenCount = 0;
             if (UserLevelFilter.IsEnabled && !string.IsNullOrEmpty(Id))
             {
                 var levels = await Services.CommentLevelEnricher.FetchAsync(
@@ -115,6 +117,7 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
                     if (UserLevelFilter.ShouldHide(pair.Value))
                     {
                         hiddenRpids.Add(pair.Key);
+                        levelHiddenRpids.Add(pair.Key);
                     }
                 }
             }
@@ -122,23 +125,37 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
             if (Services.AiCommentFilterService.IsEnabled)
             {
                 var candidates = new List<(string Id, string Text)>(view.Comments.Count + 1);
+                var commentMeta = new Dictionary<string, (string Text, string Author)>(StringComparer.OrdinalIgnoreCase);
                 if (view.TopComment is not null && !hiddenRpids.Contains(view.TopComment.Id))
                 {
-                    candidates.Add((view.TopComment.Id, view.TopComment.Content?.Text ?? string.Empty));
+                    var text = view.TopComment.Content?.Text ?? string.Empty;
+                    candidates.Add((view.TopComment.Id, text));
+                    commentMeta[view.TopComment.Id] = (text, view.TopComment.User?.User?.Name ?? string.Empty);
                 }
 
                 foreach (var item in view.Comments)
                 {
                     if (!hiddenRpids.Contains(item.Id))
                     {
-                        candidates.Add((item.Id, item.Content?.Text ?? string.Empty));
+                        var text = item.Content?.Text ?? string.Empty;
+                        candidates.Add((item.Id, text));
+                        commentMeta[item.Id] = (text, item.User?.User?.Name ?? string.Empty);
                     }
                 }
 
-                var aiHidden = await Services.AiCommentFilterService.EvaluateBatchAsync(candidates, _logger);
-                foreach (var rpid in aiHidden)
+                var aiHidden = await Services.AiCommentFilterService.EvaluateBatchDetailedAsync(candidates, _logger);
+                foreach (var pair in aiHidden)
                 {
-                    hiddenRpids.Add(rpid);
+                    hiddenRpids.Add(pair.Key);
+                    commentMeta.TryGetValue(pair.Key, out var meta);
+                    Services.AiBlockedLogService.Record(
+                        Services.AiBlockedLogService.KindComment,
+                        pair.Key,
+                        meta.Text,
+                        meta.Author,
+                        pair.Value.Reason,
+                        pair.Value.Confidence,
+                        Services.AiBlockedLogService.BuildCommentUrl(_targetType, Id, pair.Key, _webUrl));
                 }
 
                 if (aiHidden.Count > 0)
@@ -158,7 +175,10 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
             {
                 if (hiddenRpids.Contains(view.TopComment.Id))
                 {
-                    hiddenCount++;
+                    if (levelHiddenRpids.Contains(view.TopComment.Id))
+                    {
+                        levelHiddenCount++;
+                    }
                 }
                 else
                 {
@@ -170,7 +190,11 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
             {
                 if (hiddenRpids.Contains(item.Id))
                 {
-                    hiddenCount++;
+                    if (levelHiddenRpids.Contains(item.Id))
+                    {
+                        levelHiddenCount++;
+                    }
+
                     continue;
                 }
 
@@ -180,9 +204,9 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
                 }
             }
 
-            if (hiddenCount > 0)
+            if (levelHiddenCount > 0)
             {
-                _logger.LogInformation("评论：按「屏蔽低等级用户」隐藏 {Count} 条（等级 < {Min}）", hiddenCount, UserLevelFilter.MinLevel);
+                _logger.LogInformation("评论：按「屏蔽低等级用户」隐藏 {Count} 条（等级 < {Min}）", levelHiddenCount, UserLevelFilter.MinLevel);
             }
 
             _offset = view.NextOffset;
