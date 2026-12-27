@@ -174,12 +174,11 @@ public sealed class SearchShell : Component
 
         return Grid(
             [GridSize.Star()],
-            [GridSize.Px(56), GridSize.Auto, GridSize.Auto, GridSize.Px(1), GridSize.Star()],
+            [GridSize.Px(56), GridSize.Auto, GridSize.Px(1), GridSize.Star()],
             header.Grid(row: 0, column: 0),
-            BuildKeywordTitle(keyword).Grid(row: 1, column: 0),
-            tabs.Grid(row: 2, column: 0),
-            ViewLaterShell.Divider().Grid(row: 3, column: 0),
-            BuildContentArea(viewModel, keyword, isSearching, hasError, hasSection, retrySearch).Grid(row: 4, column: 0))
+            tabs.Grid(row: 1, column: 0),
+            ViewLaterShell.Divider().Grid(row: 2, column: 0),
+            BuildContentArea(viewModel, keyword, isSearching, hasError, hasSection, retrySearch).Grid(row: 3, column: 0))
             .WithKey("search-shell");
     }
 
