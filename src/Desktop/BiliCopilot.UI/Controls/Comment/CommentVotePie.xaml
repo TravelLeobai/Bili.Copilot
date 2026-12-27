@@ -31,7 +31,7 @@
                 FontSize="18"
                 FontWeight="SemiBold"
                 Text="0" />
-            <TextBlock
+            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                 x:Name="CenterLabel"
                 HorizontalAlignment="Center"
                 FontSize="10"

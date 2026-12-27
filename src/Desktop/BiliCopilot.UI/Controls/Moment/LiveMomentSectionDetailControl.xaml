@@ -66,7 +66,7 @@
                             Background="{ThemeResource AccentFillColorDefaultBrush}"
                             CornerRadius="4"
                             Visibility="{x:Bind IsLive, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
-                            <TextBlock
+                            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                 FontSize="10"
                                 Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                                 Text="{x:Bind Badge, Mode=OneWay}" />
@@ -80,7 +80,7 @@
                             BorderThickness="1"
                             CornerRadius="4"
                             Visibility="{x:Bind IsLive, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}">
-                            <TextBlock
+                            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                 FontSize="10"
                                 Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                 Text="{x:Bind Badge, Mode=OneWay}" />
@@ -110,7 +110,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock
+                        <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                             VerticalAlignment="Center"
                             FontSize="11"
                             Opacity="0.6"
@@ -188,7 +188,7 @@
                                         Source="{x:Bind Avatar, Mode=OneWay}"
                                         Visibility="{x:Bind IsTotal, Mode=OneWay, Converter={StaticResource BoolToVisibilityReverseConverter}}" />
                                 </Grid>
-                                <TextBlock
+                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                     Grid.Row="1"
                                     HorizontalAlignment="Center"
                                     FontSize="10"

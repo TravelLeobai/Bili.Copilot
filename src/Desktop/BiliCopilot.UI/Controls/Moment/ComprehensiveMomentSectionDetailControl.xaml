@@ -75,7 +75,7 @@
                                         Fill="{ThemeResource AccentFillColorDefaultBrush}"
                                         Visibility="{x:Bind HasUnread, Mode=OneWay}" />
                                 </Grid>
-                                <TextBlock
+                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                     Grid.Row="1"
                                     HorizontalAlignment="Center"
                                     FontSize="10"

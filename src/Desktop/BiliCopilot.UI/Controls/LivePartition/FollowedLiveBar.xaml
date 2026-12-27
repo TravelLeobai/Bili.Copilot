@@ -56,7 +56,7 @@
                                         VerticalAlignment="Bottom"
                                         Fill="#FFFF4D4F" />
                                 </Grid>
-                                <TextBlock
+                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                     Grid.Row="1"
                                     HorizontalAlignment="Center"
                                     FontSize="10"

@@ -101,6 +101,7 @@ public sealed class EmptyStateThemeHelper
     public static void SetUseThemeIcon(DependencyObject obj, bool value) => obj.SetValue(UseThemeIconProperty, value);
 
     private static readonly Dictionary<FrameworkElement, long> VisibilityTokens = new();
+    private static readonly Dictionary<FrameworkElement, EventHandler<object>> PendingLayoutHandlers = new();
 
     private static void OnUseThemeIconChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -136,9 +137,24 @@ public sealed class EmptyStateThemeHelper
 
     private static void OnEmptyHolderUnloaded(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement fe && VisibilityTokens.Remove(fe, out var token))
+        if (sender is not FrameworkElement fe)
+        {
+            return;
+        }
+
+        if (VisibilityTokens.Remove(fe, out var token))
         {
             fe.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+        }
+
+        DetachPendingLayout(fe);
+    }
+
+    private static void DetachPendingLayout(FrameworkElement fe)
+    {
+        if (PendingLayoutHandlers.Remove(fe, out var handler))
+        {
+            fe.LayoutUpdated -= handler;
         }
     }
 
@@ -153,24 +169,62 @@ public sealed class EmptyStateThemeHelper
     /// <summary>
     /// 统一替换 EmptyHolder 的图标为当前主题随机 tail_icon_*.png（无主题时回退 👀），
     /// 并套用圆角卡片外观，与动态/搜索等缺省页保持一致。
+    /// 若视觉树尚未 materialize（emojiBlock 为 null），则挂一次 LayoutUpdated 在首次布局完成时自动重试。
     /// </summary>
     private static void ApplyToEmptyHolder(FrameworkElement holder)
     {
         try
         {
             var emojiBlock = FindEmojiTextBlock(holder);
+            if (emojiBlock is null)
+            {
+                if (!PendingLayoutHandlers.ContainsKey(holder))
+                {
+                    EventHandler<object>? handler = null;
+                    handler = (_, _) =>
+                    {
+                        if (holder.Visibility != Visibility.Visible)
+                        {
+                            return;
+                        }
+
+                        var readyBlock = FindEmojiTextBlock(holder);
+                        if (readyBlock is not null)
+                        {
+                            DetachPendingLayout(holder);
+                            ApplyToEmptyHolder(holder);
+                        }
+                    };
+                    PendingLayoutHandlers[holder] = handler;
+                    holder.LayoutUpdated += handler;
+                }
+
+                ApplyCardStyle(holder);
+                return;
+            }
+
+            DetachPendingLayout(holder);
+
+            var currentId = BackgroundLibrary.CurrentId;
             var iconPath = BackgroundLibrary.PickCurrentThemeTailIcon(null);
             var hasThemeIcon = !string.IsNullOrEmpty(iconPath) && File.Exists(iconPath);
+
+            Serilog.Log.Information(
+                "EmptyStateThemeHelper: id={CurrentId} icon={Icon} emojiFound=true emojiParent={Parent} emojiSize={Size}",
+                currentId,
+                hasThemeIcon ? Path.GetFileName(iconPath) : "(none)",
+                emojiBlock.Parent?.GetType().Name ?? "(none)",
+                emojiBlock.FontSize);
 
             if (emojiBlock is not null)
             {
                 if (hasThemeIcon)
                 {
+                    var bitmap = new BitmapImage(new Uri(iconPath!));
                     if (emojiBlock.Parent is Panel panel)
                     {
                         var existing = panel.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
                         emojiBlock.Visibility = Visibility.Collapsed;
-                        var bitmap = new BitmapImage(new Uri(iconPath!));
                         if (existing is not null)
                         {
                             existing.Source = bitmap;
@@ -189,6 +243,19 @@ public sealed class EmptyStateThemeHelper
                                 HorizontalAlignment = HorizontalAlignment.Center,
                             });
                         }
+                    }
+                    else if (emojiBlock.Parent is Border border)
+                    {
+                        border.Child = new Image
+                        {
+                            Width = 64,
+                            Height = 64,
+                            Stretch = Stretch.Uniform,
+                            Tag = "ThemeTailIcon",
+                            Source = bitmap,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        };
                     }
                 }
                 else

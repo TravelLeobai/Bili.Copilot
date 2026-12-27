@@ -75,7 +75,7 @@
                         FontSize="10"
                         Foreground="{ThemeResource AccentTextFillColorTertiaryBrush}"
                         Symbol="Eye" />
-                    <TextBlock
+                    <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                         VerticalAlignment="Center"
                         FontSize="10"
                         Foreground="{ThemeResource TextFillColorTertiaryBrush}"

@@ -27,7 +27,7 @@
             Orientation="Horizontal"
             Spacing="8">
             <TextBlock VerticalAlignment="Center" Text="{x:Bind ViewModel.Title, Mode=OneWay}" />
-            <TextBlock
+            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                 VerticalAlignment="Bottom"
                 FontSize="10"
                 Foreground="{ThemeResource TextFillColorTertiaryBrush}"

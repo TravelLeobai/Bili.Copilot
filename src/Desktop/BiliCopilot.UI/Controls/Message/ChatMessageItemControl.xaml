@@ -50,7 +50,7 @@
         </Border>
 
 
-        <TextBlock
+        <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
             x:Name="TimeBlock"
             Grid.Row="1"
             HorizontalAlignment="Left"
