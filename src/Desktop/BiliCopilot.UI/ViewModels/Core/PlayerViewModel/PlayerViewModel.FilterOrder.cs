@@ -94,7 +94,11 @@ public sealed partial class PlayerViewModel
     /// <param name="message">mpv 日志原文.</param>
     private void OnRifeResizeLog(string message)
     {
-        if (FrameInterpolation != FrameInterpolationMode.Rife || Client is null)
+        if (FrameInterpolation != FrameInterpolationMode.Rife
+            || Client is null
+            || _mpvDeviceLost
+            || _isDeviceRecovering
+            || Player is not { IsPlaybackInitialized: true })
         {
             return;
         }
@@ -107,7 +111,7 @@ public sealed partial class PlayerViewModel
         try
         {
             var now = Environment.TickCount64;
-            if (now - Interlocked.Read(ref _lastRifeResizeRecoverTick) < 1200
+            if (now - Interlocked.Read(ref _lastRifeResizeRecoverTick) < 2500
                 || Volatile.Read(ref _rifeResizeRecoverAttempts) >= 3)
             {
                 Interlocked.Exchange(ref _rifeResizeRecoverQueued, 0);
@@ -132,7 +136,11 @@ public sealed partial class PlayerViewModel
     {
         try
         {
-            if (FrameInterpolation != FrameInterpolationMode.Rife || Client is null)
+            if (FrameInterpolation != FrameInterpolationMode.Rife
+                || Client is null
+                || _mpvDeviceLost
+                || _isDeviceRecovering
+                || Player is not { IsPlaybackInitialized: true })
             {
                 return;
             }

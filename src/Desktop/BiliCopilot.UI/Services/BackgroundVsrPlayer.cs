@@ -27,6 +27,10 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
     private const uint SwpNoActivate = 0x0010;
     private const int RgnDiff = 4;
 
+    private static readonly Lock ActiveLock = new();
+    private static readonly List<BackgroundVsrPlayer> ActivePlayers = [];
+    private static int _activeVideoPlaybackCount;
+
     private readonly IntPtr _parentWindow;
     private readonly Uri _source;
     private readonly string _sourceUri;
@@ -39,6 +43,107 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
     private bool _disposed;
     private bool _vsrApplied;
     private bool _fileLoaded;
+    private bool _suspendedForVideo;
+
+    /// <summary>
+    /// 主播放器打开时调用：引用计数 0→1 时暂停全部背景 mpv 并卸掉其 @NVvsr，
+    /// 避免背景与主播放器同时在同一块 GPU 上运行 d3d11vpp 增大 DXGI_ERROR_DEVICE_REMOVED 风险。
+    /// </summary>
+    public static void AcquireVideoPlaybackGuard()
+    {
+        var count = Interlocked.Increment(ref _activeVideoPlaybackCount);
+        if (count != 1)
+        {
+            return;
+        }
+
+        BackgroundVsrPlayer[] snapshot;
+        lock (ActiveLock)
+        {
+            snapshot = ActivePlayers.ToArray();
+        }
+
+        foreach (var player in snapshot)
+        {
+            _ = player.SuspendForVideoAsync();
+        }
+    }
+
+    /// <summary>主播放器关闭时调用：最后一个播放器退出时恢复背景 mpv 与 @NVvsr。</summary>
+    public static void ReleaseVideoPlaybackGuard()
+    {
+        var next = Interlocked.Decrement(ref _activeVideoPlaybackCount);
+        if (next < 0)
+        {
+            Interlocked.Exchange(ref _activeVideoPlaybackCount, 0);
+            return;
+        }
+
+        if (next != 0)
+        {
+            return;
+        }
+
+        BackgroundVsrPlayer[] snapshot;
+        lock (ActiveLock)
+        {
+            snapshot = ActivePlayers.ToArray();
+        }
+
+        foreach (var player in snapshot)
+        {
+            _ = player.ResumeAfterVideoAsync();
+        }
+    }
+
+    private async Task SuspendForVideoAsync()
+    {
+        if (_disposed || _suspendedForVideo || _client is null)
+        {
+            return;
+        }
+
+        _suspendedForVideo = true;
+        try
+        {
+            if (_vsrApplied)
+            {
+                await _client.SetNvidiaVsrAsync(false).ConfigureAwait(false);
+                _vsrApplied = false;
+            }
+
+            await _client.PauseAsync().ConfigureAwait(false);
+            Serilog.Log.Information("背景超分：主播放器活跃中，已暂停背景 mpv 并卸掉 @NVvsr");
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "背景超分：暂停背景 mpv 失败");
+        }
+    }
+
+    private async Task ResumeAfterVideoAsync()
+    {
+        if (_disposed || !_suspendedForVideo || _client is null || Volatile.Read(ref _activeVideoPlaybackCount) > 0)
+        {
+            return;
+        }
+
+        _suspendedForVideo = false;
+        try
+        {
+            await _client.ResumeAsync().ConfigureAwait(false);
+            if (!_disposed && Volatile.Read(ref _activeVideoPlaybackCount) == 0)
+            {
+                await _client.SetNvidiaVsrAsync(true, DefaultScale).ConfigureAwait(false);
+                _vsrApplied = true;
+                Serilog.Log.Information("背景超分：主播放器已关闭，已恢复背景 mpv 并重挂 @NVvsr");
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "背景超分：恢复背景 mpv 失败");
+        }
+    }
 
     public BackgroundVsrPlayer(IntPtr parentWindow, string videoPath)
     {
@@ -176,8 +281,32 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
                 return false;
             }
 
+            if (Volatile.Read(ref _activeVideoPlaybackCount) > 0)
+            {
+                _suspendedForVideo = true;
+                await _client.PauseAsync();
+                lock (ActiveLock)
+                {
+                    if (!ActivePlayers.Contains(this))
+                    {
+                        ActivePlayers.Add(this);
+                    }
+                }
+
+                Serilog.Log.Information("背景超分：启动时检测到主播放器活跃中，暂缓挂载 @NVvsr 并保持暂停");
+                return true;
+            }
+
             await _client.SetNvidiaVsrAsync(true, DefaultScale);
             _vsrApplied = true;
+            lock (ActiveLock)
+            {
+                if (!ActivePlayers.Contains(this))
+                {
+                    ActivePlayers.Add(this);
+                }
+            }
+
             Serilog.Log.Information(
                 "背景超分：已启动 mpv 背景播放并挂上 @NVvsr（scale={Scale}，adapter={Adapter}，hwnd={Hwnd:X}，source={Source}）",
                 DefaultScale,
@@ -364,6 +493,12 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
 
         _mpvWindow = IntPtr.Zero;
         _vsrApplied = false;
+        _suspendedForVideo = false;
+        lock (ActiveLock)
+        {
+            ActivePlayers.Remove(this);
+        }
+
         _replayGate.Dispose();
         Serilog.Log.Information("背景超分：已停止背景 mpv");
     }
