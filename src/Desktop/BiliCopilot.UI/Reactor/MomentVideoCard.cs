@@ -81,6 +81,7 @@ public sealed class MomentVideoCard : Component
                 2,
                 TextBlock(vm.Author ?? string.Empty).MaxLines(1),
                 TextBlock(vm.Tip ?? string.Empty)
+                    .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                     .FontSize(12)
                     .Foreground(Brush("TextFillColorTertiaryBrush"))
                     .MaxLines(1))
@@ -117,6 +118,7 @@ public sealed class MomentVideoCard : Component
         Element badge = vm.IsOpenedBadgeVisible
             ? Border(
                 TextBlock("最近打开")
+                    .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                     .FontSize(11)
                     .Foreground(Brush("TextOnAccentFillColorPrimaryBrush")))
                 .Background(Brush("AccentFillColorDefaultBrush"))
@@ -174,6 +176,7 @@ public sealed class MomentVideoCard : Component
             header.Margin(0, 0, 0, 12).Grid(row: 0),
             coverRow.Margin(0, 0, 0, 12).Grid(row: 1),
             TextBlock(vm.VideoTitle ?? string.Empty)
+                .FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString)
                 .FontSize(13)
                 .MaxLines(1)
                 .HAlign(HorizontalAlignment.Left)

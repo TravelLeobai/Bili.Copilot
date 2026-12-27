@@ -86,7 +86,7 @@ public sealed class VideoCardBody : Component
     private Element DurationBadge(VerticalAlignment vertical, HorizontalAlignment horizontal)
         => string.IsNullOrWhiteSpace(_viewModel.Duration)
             ? TextBlock(string.Empty)
-            : Border(TextBlock(_viewModel.Duration).FontSize(11).Foreground(Brush("TextOnAccentFillColorPrimaryBrush")))
+            : Border(TextBlock(_viewModel.Duration).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(11).Foreground(Brush("TextOnAccentFillColorPrimaryBrush")))
                 .Background(new SolidColorBrush(Microsoft.UI.Colors.Black) { Opacity = 0.6 })
                 .CornerRadius(4)
                 .Padding(4, 2, 4, 2)
@@ -99,10 +99,12 @@ public sealed class VideoCardBody : Component
         var info = VStack(
             8,
             TextBlock(_viewModel.Author ?? string.Empty)
+                .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                 .FontSize(12)
                 .Foreground(Brush("TextFillColorTertiaryBrush"))
                 .MaxLines(1),
             TextBlock(_viewModel.Title ?? string.Empty)
+                .FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString)
                 .FontSize(14)
                 .MaxLines(2),
             HStack(
@@ -119,7 +121,7 @@ public sealed class VideoCardBody : Component
 
         var reason = string.IsNullOrWhiteSpace(_viewModel.RecommendReason)
             ? (Element)TextBlock(string.Empty)
-            : Border(TextBlock(_viewModel.RecommendReason).FontSize(11).Foreground(Brush("TextOnAccentFillColorPrimaryBrush")))
+            : Border(TextBlock(_viewModel.RecommendReason).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(11).Foreground(Brush("TextOnAccentFillColorPrimaryBrush")))
                 .Background(Brush("AccentFillColorTertiaryBrush"))
                 .CornerRadius(4)
                 .Padding(4, 2, 4, 2)
@@ -145,15 +147,18 @@ public sealed class VideoCardBody : Component
         var info = VStack(
             6,
             TextBlock(_viewModel.Title ?? string.Empty)
+                .FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString)
                 .FontSize(14)
                 .SemiBold()
                 .MaxLines(2),
             HStack(
                 12,
                 TextBlock(PlayCountText(_viewModel.PlayCount))
+                    .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                     .FontSize(11)
                     .Foreground(Brush("TextFillColorTertiaryBrush")),
                 TextBlock(_viewModel.Author ?? string.Empty)
+                    .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                     .FontSize(11)
                     .Foreground(Brush("TextFillColorTertiaryBrush"))
                     .MaxLines(1)))

@@ -73,10 +73,12 @@ public sealed class SeasonDetailShell : ReactiveComponentBase
             HStack(
                 8,
                 TextBlock(string.IsNullOrEmpty(_folder.Title) ? "合集" : _folder.Title)
+                    .FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString)
                     .FontSize(15)
                     .FontWeight(Microsoft.UI.Text.FontWeights.SemiBold)
                     .VAlign(VerticalAlignment.Center),
                 TextBlock(countText)
+                    .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                     .FontSize(12)
                     .Opacity(0.6)
                     .VAlign(VerticalAlignment.Center))

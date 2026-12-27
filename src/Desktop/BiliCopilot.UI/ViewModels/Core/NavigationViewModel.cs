@@ -289,12 +289,12 @@ public sealed partial class NavigationViewModel : ViewModelBase, INavServiceView
         {
             // 搜索放第一位：侧栏项多起来之后它会掉到窗口外.
             GetItem<SearchHomePage>(StringNames.Search, FluentIcons.Common.Symbol.Search),
-            GetItem<PopularPage>(StringNames.PopularSlim, FluentIcons.Common.Symbol.Rocket),
-            GetItem<MomentPage>(StringNames.DynamicFeed, FluentIcons.Common.Symbol.DesignIdeas),
-            GetItem<VideoPartitionPage>(StringNames.Video, FluentIcons.Common.Symbol.VideoClip),
-            GetItem<LivePartitionPage>(StringNames.Live, FluentIcons.Common.Symbol.VideoChat),
+            GetItem<PopularPage>(StringNames.PopularSlim, FluentIcons.Common.Symbol.Fire),
+            GetItem<MomentPage>(StringNames.DynamicFeed, FluentIcons.Common.Symbol.Feed),
+            GetItem<VideoPartitionPage>(StringNames.Video, FluentIcons.Common.Symbol.Video),
+            GetItem<LivePartitionPage>(StringNames.Live, FluentIcons.Common.Symbol.Live),
             GetItem<AnimePage>(StringNames.Anime, FluentIcons.Common.Symbol.Dust),
-            GetItem<CinemaPage>(StringNames.Cinema, FluentIcons.Common.Symbol.FilmstripPlay),
+            GetItem<CinemaPage>(StringNames.Cinema, FluentIcons.Common.Symbol.MoviesAndTv),
             GetItem<ArticlePartitionPage>(StringNames.Article, FluentIcons.Common.Symbol.DocumentBulletList),
         };
 

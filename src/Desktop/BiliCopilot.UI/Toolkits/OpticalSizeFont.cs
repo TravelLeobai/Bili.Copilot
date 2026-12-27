@@ -15,6 +15,27 @@ namespace BiliCopilot.UI.Toolkits;
 /// 按字号换算成轴值交给 DirectWriteOpsz 写入；没有 opsz 轴的字体原样返回，不依赖轴值也不会失败.
 /// </para>
 /// </summary>
+/// <summary>
+/// 光学尺寸语义档位，用于在不知道具体字号或需要按场景指定 opsz 时统一映射.
+/// </summary>
+internal enum OpticalSizeRole
+{
+    /// <summary>极小字：角标、徽章、时间戳、次级提示（≈ 9–11 DIP / 7.5pt）.</summary>
+    Micro,
+
+    /// <summary>小字：副标题、按钮辅文、页脚说明（≈ 12–13 DIP / 9.5pt）.</summary>
+    Small,
+
+    /// <summary>正文：评论、弹幕、列表主文本（≈ 14–18 DIP / 12pt）.</summary>
+    Text,
+
+    /// <summary>小标题：卡片标题、分区标题（≈ 19–27 DIP / 17pt）.</summary>
+    Subhead,
+
+    /// <summary>大标题：页头、余额数字、播放器大字（≈ 28+ DIP / 27pt+）.</summary>
+    Display,
+}
+
 internal static class OpticalSizeFont
 {
     /// <summary>默认拉丁字族.</summary>
@@ -132,7 +153,12 @@ internal static class OpticalSizeFont
         });
 
     /// <summary>
-    /// 按字号算应该给 opsz 轴的值：字号 DIP→pt（×0.75），再 clamp 到该字族 DirectWrite 报的 opsz 轴范围；
+    /// 按字号算应该给 opsz 轴的值：自动识别字族的 opsz 轴尺度（参考 v-fonts.com/tags/C36 的三类规范）：
+    /// 1) 标准 OpenType pt 尺度（如 Segoe UI Variable 8–36、Helvetica Now 4–30、Roboto Flex 8–144、Fraunces 9–144、Newsreader 6–72）：
+    ///    直接按 DIP→pt（×0.75）再 clamp 到 [Min, Max]。
+    /// 2) 百分比归一化尺度（如 Acta/Atyp/Larga 0–100、Zénith 20–100）：按语义 pt（6–60pt）线性映射到 [Min, Max]。
+    /// 3) 宽归一化/大起点尺度（如 Degular/Swear/Sole Serif 0–1000、NewsSerif 100–900、GT Maru 25–175、Mon Nicolette 70–190）：
+    ///    按语义 pt（6–72pt）线性映射到 [Min, Max]，避免大字被锁死在微字档。
     /// 没有 opsz 轴的字体返回 null（调用方应原样用族名）.
     /// </summary>
     public static double? ResolveOpsz(string? family, double fontSize)
@@ -148,7 +174,62 @@ internal static class OpticalSizeFont
             return null;
         }
 
-        return Math.Clamp(fontSize * 0.75d, range.Value.Min, range.Value.Max);
+        var pt = fontSize * 0.75d;
+        return MapPointSizeToAxis(pt, range.Value);
+    }
+
+    /// <summary>
+    /// 按场景语义档位（Micro / Small / Text / Subhead / Display）计算目标 opsz 轴值。
+    /// </summary>
+    public static double? ResolveOpsz(string? family, OpticalSizeRole role)
+    {
+        var representativeDip = role switch
+        {
+            OpticalSizeRole.Micro => 10d,
+            OpticalSizeRole.Small => 12.5d,
+            OpticalSizeRole.Text => 16d,
+            OpticalSizeRole.Subhead => 22d,
+            OpticalSizeRole.Display => 36d,
+            _ => 16d,
+        };
+        return ResolveOpsz(family, representativeDip);
+    }
+
+    /// <summary>
+    /// 将目标点号（pt）按字族实际 DirectWrite opsz 轴范围映射到正确尺度。
+    /// </summary>
+    internal static double MapPointSizeToAxis(double pt, DirectWriteOpsz.OpticalAxisRange range)
+    {
+        var min = (double)range.Min;
+        var max = (double)range.Max;
+        if (max <= min)
+        {
+            return min;
+        }
+
+        // 1) 宽归一化尺度（0–1000 / 100–900 等，非真实 pt）
+        if (max >= 500d)
+        {
+            var t = Math.Clamp((pt - 6d) / 66d, 0d, 1d);
+            return min + (t * (max - min));
+        }
+
+        // 2) 百分比尺度（0–100 / 20–100，非真实 pt）
+        if (min >= 0d && Math.Abs(max - 100d) < 0.01d && (max - min) >= 60d)
+        {
+            var t = Math.Clamp((pt - 6d) / 54d, 0d, 1d);
+            return min + (t * (max - min));
+        }
+
+        // 3) 高起点自定义尺度（如 GT Maru VF 25–175、Mon Nicolette 70–190）
+        if (min >= 25d && (max - min) > 10d)
+        {
+            var t = Math.Clamp((pt - 6d) / 66d, 0d, 1d);
+            return min + (t * (max - min));
+        }
+
+        // 4) 标准 OpenType pt 尺度（Segoe UI Variable / Roboto Flex / Helvetica Now / Newsreader / Fraunces 等）
+        return Math.Clamp(pt, min, max);
     }
 
     /// <summary>

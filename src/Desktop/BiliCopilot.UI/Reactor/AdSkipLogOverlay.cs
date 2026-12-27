@@ -61,7 +61,7 @@ internal sealed class AdSkipLogOverlay : Component
     }
 
     private static Element BuildRow(AdSkipLogItem item, int index)
-        => Border(TextBlock(item.Text).FontSize(12).Foreground(new SolidColorBrush(Colors.White)))
+        => Border(TextBlock(item.Text).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Foreground(new SolidColorBrush(Colors.White)))
             .Padding(12, 6)
             .Margin(0, 4, 0, 0)
             .CornerRadius(14)
