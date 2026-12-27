@@ -148,6 +148,9 @@ public sealed partial class SettingsPageViewModel
     public partial string QualityUnlockStatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
+    public partial string QualityUnlockHistorySummaryText { get; set; } = string.Empty;
+
+    [ObservableProperty]
     public partial bool IsQualityUnlockExpanded { get; set; }
     [ObservableProperty]
     public partial bool RememberPlaybackEnhancements { get; set; } = true;

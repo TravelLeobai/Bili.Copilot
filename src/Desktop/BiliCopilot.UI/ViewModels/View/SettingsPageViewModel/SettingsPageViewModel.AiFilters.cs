@@ -186,7 +186,7 @@ public sealed partial class SettingsPageViewModel
             return;
         }
 
-        var dialog = new Controls.Dialogs.AiBlockedItemsDialog(xamlRoot);
+        var dialog = Controls.Dialogs.AiBlockedItemsDialogFactory.Create(xamlRoot);
         await dialog.ShowAsync();
         AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条被屏蔽内容，可点击查看表格与网页链接";
     }

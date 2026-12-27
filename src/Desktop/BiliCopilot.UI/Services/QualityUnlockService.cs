@@ -996,6 +996,29 @@ internal static class QualityUnlockService
                 {
                     aid = apiAid;
                 }
+
+                var viewTitle = data.TryGetProperty("title", out var titleNode) ? titleNode.GetString() : null;
+                var viewPic = data.TryGetProperty("pic", out var picNode) ? picNode.GetString() : null;
+                var viewOwner = data.TryGetProperty("owner", out var ownerNode)
+                    && ownerNode.ValueKind == JsonValueKind.Object
+                    && ownerNode.TryGetProperty("name", out var ownerNameNode)
+                    ? ownerNameNode.GetString()
+                    : null;
+                QualityUnlockHistoryService.RememberVideoMeta(
+                    input,
+                    value,
+                    viewTitle,
+                    viewOwner,
+                    viewPic);
+                if (aid > 0)
+                {
+                    QualityUnlockHistoryService.RememberVideoMeta(
+                        aid.ToString(CultureInfo.InvariantCulture),
+                        value,
+                        viewTitle,
+                        viewOwner,
+                        viewPic);
+                }
             }
         }
         catch (Exception ex)

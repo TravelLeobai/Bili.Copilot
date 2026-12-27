@@ -546,9 +546,28 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 mid,
                 logger).WaitAsync(unlockToken);
 
+            var pgcTitle = string.IsNullOrWhiteSpace(_snapshot.Season?.Identifier.Title)
+                ? _episode.Identifier.Title
+                : $"{_snapshot.Season!.Identifier.Title} - {_episode.Identifier.Title}";
+            var pgcCover = _episode.Identifier.Cover?.Uri?.OriginalString ?? _snapshot.Season?.Identifier.Cover?.Uri?.OriginalString;
+            var pgcUrl = $"https://www.bilibili.com/bangumi/play/ep{epId}";
+
             if (!unlocked.Success)
             {
                 logger.LogInformation("番剧画质解锁不可用（{Message}），改用常规地址", unlocked.Message);
+                QualityUnlockHistoryService.Record(
+                    success: false,
+                    isPgc: true,
+                    epId,
+                    pgcTitle,
+                    "番剧/影视",
+                    pgcCover,
+                    targetQuality,
+                    0,
+                    unlocked.Server ?? QualityUnlockService.Server,
+                    unlocked.Message,
+                    unlocked.Diagnostic,
+                    pgcUrl);
                 return null;
             }
 
@@ -559,6 +578,19 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             var audio = string.IsNullOrEmpty(unlocked.Audio) ? null : CdnAccelerator.Rewrite(unlocked.Audio!, true);
             if (video is null && audio is null)
             {
+                QualityUnlockHistoryService.Record(
+                    success: false,
+                    isPgc: true,
+                    epId,
+                    pgcTitle,
+                    "番剧/影视",
+                    pgcCover,
+                    targetQuality,
+                    unlocked.Quality,
+                    unlocked.Server ?? QualityUnlockService.Server,
+                    "服务器未返回可用音视频地址",
+                    unlocked.Diagnostic,
+                    pgcUrl);
                 return null;
             }
 
@@ -568,6 +600,19 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedPgcQuality, unlocked.Quality);
             }
 
+            QualityUnlockHistoryService.Record(
+                success: true,
+                isPgc: true,
+                epId,
+                pgcTitle,
+                "番剧/影视",
+                pgcCover,
+                targetQuality,
+                unlocked.Quality > 0 ? unlocked.Quality : targetQuality,
+                unlocked.Server ?? QualityUnlockService.Server,
+                null,
+                null,
+                pgcUrl);
             logger.LogInformation("番剧画质解锁成功：qn={Quality}", unlocked.Quality);
             return (video, audio);
         }

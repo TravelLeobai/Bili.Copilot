@@ -675,6 +675,11 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             var ladder = QualityUnlockService.GetQualityLadder(selectedFormat.Quality);
             LastUnlockRequestedQuality = ladder.Length > 0 ? ladder[0] : selectedFormat.Quality;
             LastUnlockedQuality = 0;
+            var unlockRawId = _snapshot.Video.Identifier.Id ?? string.Empty;
+            var unlockTitle = _snapshot.Video.Identifier.Title;
+            var unlockAuthor = _snapshot.Video.Publisher?.User?.Name;
+            var unlockCover = _snapshot.Video.Identifier.Cover?.Uri?.OriginalString;
+            QualityUnlockHistoryService.RememberVideoMeta(unlockRawId, null, unlockTitle, unlockAuthor, unlockCover);
             QualityUnlockResult unlocked = default;
 
             // 单个 CTS 贯穿整条可选链：签名 / 注册（已移除）/ HTTP / 读正文 / 节点探测.
@@ -732,6 +737,18 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 LastUnlockSummary = "否（解锁超时，已改用常规地址）";
                 LastUnlockDiagnostic = "budget-expired";
                 logger.LogWarning("画质解锁：超出 {Budget}s 预算，改用普通播放地址（qn={Qn}）", UnlockBudgetSeconds, selectedFormat.Quality);
+                QualityUnlockHistoryService.Record(
+                    success: false,
+                    isPgc: false,
+                    unlockRawId,
+                    unlockTitle,
+                    unlockAuthor,
+                    unlockCover,
+                    LastUnlockRequestedQuality,
+                    0,
+                    LastUnlockServer,
+                    $"解锁超时（超过 {UnlockBudgetSeconds}s 预算）",
+                    "budget-expired");
             }
 
             if (unlocked.Success)
@@ -780,6 +797,18 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                             LastUnlockSummary = "否（解锁地址不可用）";
                             LastUnlockDiagnostic = ReadHost(unlockedVideo);
                             unlockUsable = false;
+                            QualityUnlockHistoryService.Record(
+                                success: false,
+                                isPgc: false,
+                                unlockRawId,
+                                unlockTitle,
+                                unlockAuthor,
+                                unlockCover,
+                                LastUnlockRequestedQuality,
+                                unlocked.Quality,
+                                unlocked.Server ?? QualityUnlockService.Server,
+                                "解锁地址验活失败（节点不可用或被劫持）",
+                                ReadHost(unlockedVideo));
                         }
                     }
 
@@ -842,6 +871,18 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                         _unlockedCodecs = unlocked.Codecs;
                         LastUnlockDiagnostic = string.Empty;
                         LastUnlockServer = unlocked.Server ?? QualityUnlockService.Server;
+                        QualityUnlockHistoryService.Record(
+                            success: true,
+                            isPgc: false,
+                            unlockRawId,
+                            unlockTitle,
+                            unlockAuthor,
+                            unlockCover,
+                            LastUnlockRequestedQuality,
+                            actualQn,
+                            LastUnlockServer,
+                            null,
+                            downgraded ? $"请求 {LastUnlockRequestedQuality} 实际 {actualQn}（片源/账号限制）" : null);
                         return (unlockedVideo, unlockedAudio);
                     }
                 }
@@ -858,6 +899,18 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     LastUnlockSummary = "否（解锁节点探测超时，已改用常规地址）";
                     LastUnlockDiagnostic = "budget-expired-probe";
                     logger.LogWarning("画质解锁：节点探测超出 {Budget}s 预算，改用普通播放地址", UnlockProbeBudgetSeconds);
+                    QualityUnlockHistoryService.Record(
+                        success: false,
+                        isPgc: false,
+                        unlockRawId,
+                        unlockTitle,
+                        unlockAuthor,
+                        unlockCover,
+                        LastUnlockRequestedQuality,
+                        unlocked.Quality,
+                        unlocked.Server ?? QualityUnlockService.Server,
+                        $"节点探测超时（超过 {UnlockProbeBudgetSeconds}s 预算）",
+                        "budget-expired-probe");
                 }
             }
 
@@ -866,6 +919,18 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 LastUnlockSummary = $"否（{unlocked.Message}）";
                 LastUnlockDiagnostic = unlocked.Diagnostic ?? string.Empty;
                 logger.LogInformation("画质解锁不可用（{Message}），改用常规地址", unlocked.Message);
+                QualityUnlockHistoryService.Record(
+                    success: false,
+                    isPgc: false,
+                    unlockRawId,
+                    unlockTitle,
+                    unlockAuthor,
+                    unlockCover,
+                    LastUnlockRequestedQuality,
+                    0,
+                    unlocked.Server ?? QualityUnlockService.Server,
+                    unlocked.Message,
+                    unlocked.Diagnostic);
             }
         }
 

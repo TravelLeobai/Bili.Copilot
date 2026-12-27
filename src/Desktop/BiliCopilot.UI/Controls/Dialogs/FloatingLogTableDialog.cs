@@ -1,0 +1,510 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using System.Globalization;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.UI;
+
+namespace BiliCopilot.UI.Controls.Dialogs;
+
+/// <summary>
+/// 浮窗日志表格的一行通用展示数据（供 AI 屏蔽记录 / 字幕广告日志与画质解锁历史日志共用）.
+/// </summary>
+internal sealed record FloatingLogTableRow(
+    string BadgeText,
+    Color BadgeColor,
+    string Title,
+    string? Subtitle,
+    string? CoverUrl,
+    string Author,
+    string Detail,
+    string? DetailTooltip,
+    long TimestampUnix,
+    string Url,
+    string SearchBlob);
+
+/// <summary>
+/// <see cref="FloatingLogTableDialog"/> 配置项.
+/// </summary>
+internal sealed record FloatingLogTableOptions(
+    string Title,
+    IReadOnlyList<string> FilterKinds,
+    string ContentHeader,
+    string AuthorHeader,
+    string DetailHeader,
+    string SearchPlaceholder,
+    string EmptyText,
+    Func<string, List<FloatingLogTableRow>> LoadRows,
+    Action ClearRows,
+    Func<Task<string?>>? ExportAsync = null);
+
+/// <summary>
+/// 通用宽幅浮窗日志表格弹窗：分类筛选胶囊 + 搜索 + 刷新 + 清空 + 可选导出 + 可选封面缩略图 + 右侧网页链接.
+/// </summary>
+internal sealed partial class FloatingLogTableDialog : ContentDialog
+{
+    private const int MaxVisibleRows = 200;
+
+    private readonly FloatingLogTableOptions _options;
+    private readonly StackPanel _rowsPanel;
+    private readonly TextBlock _countText;
+    private readonly TextBlock _emptyText;
+    private readonly ScrollViewer _tableScroll;
+    private readonly TextBox _searchBox;
+    private readonly Button? _exportBtn;
+    private readonly Dictionary<string, Button> _filterButtons = new(StringComparer.Ordinal);
+    private string _activeKind;
+
+    public FloatingLogTableDialog(XamlRoot xamlRoot, FloatingLogTableOptions options)
+    {
+        _options = options;
+        _activeKind = options.FilterKinds.Count > 0 ? options.FilterKinds[0] : "全部";
+
+        XamlRoot = xamlRoot;
+        Title = options.Title;
+        CloseButtonText = "关闭";
+        DefaultButton = ContentDialogButton.Close;
+
+        var dialogWidth = Math.Clamp(xamlRoot.Size.Width - 120d, 740d, 1120d);
+        var dialogHeight = Math.Clamp(xamlRoot.Size.Height - 180d, 380d, 640d);
+        Resources["ContentDialogMaxWidth"] = Math.Max(dialogWidth + 80d, 1200d);
+        Resources["ContentDialogMaxHeight"] = Math.Max(dialogHeight + 160d, 800d);
+
+        var root = new Grid
+        {
+            Width = dialogWidth,
+            Height = dialogHeight,
+            RowSpacing = 12,
+        };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        // 顶栏：分类筛选 + 搜索 + 统计/导出/刷新/清空
+        var toolbar = new Grid { ColumnSpacing = 12 };
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var filterStrip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        foreach (var kind in options.FilterKinds)
+        {
+            var captured = kind;
+            var btn = new Button
+            {
+                Content = kind,
+                Padding = new Thickness(12, 4, 12, 4),
+                CornerRadius = new CornerRadius(14),
+            };
+            btn.Click += (_, _) =>
+            {
+                _activeKind = captured;
+                UpdateFilterStyles();
+                RefreshRows();
+            };
+            _filterButtons[kind] = btn;
+            filterStrip.Children.Add(btn);
+        }
+
+        Grid.SetColumn(filterStrip, 0);
+        toolbar.Children.Add(filterStrip);
+
+        _searchBox = new TextBox
+        {
+            PlaceholderText = options.SearchPlaceholder,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 160,
+        };
+        _searchBox.TextChanged += (_, _) => RefreshRows();
+        Grid.SetColumn(_searchBox, 1);
+        toolbar.Children.Add(_searchBox);
+
+        var rightActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _countText = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0.72,
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 4, 0),
+        };
+        rightActions.Children.Add(_countText);
+
+        if (options.ExportAsync is not null)
+        {
+            _exportBtn = new Button { Content = "导出日志" };
+            _exportBtn.Click += async (_, _) =>
+            {
+                _exportBtn.IsEnabled = false;
+                _exportBtn.Content = "导出中…";
+                try
+                {
+                    var path = await options.ExportAsync();
+                    _countText.Text = string.IsNullOrEmpty(path) ? "导出失败" : "已导出到桌面";
+                }
+                finally
+                {
+                    _exportBtn.Content = "导出日志";
+                    _exportBtn.IsEnabled = true;
+                }
+            };
+            rightActions.Children.Add(_exportBtn);
+        }
+
+        var refreshBtn = new Button { Content = "刷新" };
+        refreshBtn.Click += (_, _) => RefreshRows();
+        var clearBtn = new Button { Content = "清空" };
+        clearBtn.Click += (_, _) =>
+        {
+            options.ClearRows();
+            RefreshRows();
+        };
+        rightActions.Children.Add(refreshBtn);
+        rightActions.Children.Add(clearBtn);
+        Grid.SetColumn(rightActions, 2);
+        toolbar.Children.Add(rightActions);
+
+        Grid.SetRow(toolbar, 0);
+        root.Children.Add(toolbar);
+
+        // 表头
+        var headerBorder = new Border
+        {
+            Padding = new Thickness(12, 8, 12, 8),
+            CornerRadius = new CornerRadius(6, 6, 0, 0),
+            Background = GetBrush("SubtleFillColorSecondaryBrush"),
+            BorderBrush = GetBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+        };
+        var headerGrid = CreateRowGrid();
+        AddHeaderCell(headerGrid, 0, "类型");
+        AddHeaderCell(headerGrid, 1, options.ContentHeader);
+        AddHeaderCell(headerGrid, 2, options.AuthorHeader);
+        AddHeaderCell(headerGrid, 3, options.DetailHeader);
+        AddHeaderCell(headerGrid, 4, "时间");
+        AddHeaderCell(headerGrid, 5, "链接", HorizontalAlignment.Right);
+        headerBorder.Child = headerGrid;
+        Grid.SetRow(headerBorder, 1);
+        root.Children.Add(headerBorder);
+
+        // 表体
+        var bodyFrame = new Border
+        {
+            CornerRadius = new CornerRadius(0, 0, 6, 6),
+            Background = GetBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = GetBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1, 0, 1, 1),
+        };
+        var bodyHost = new Grid();
+        _rowsPanel = new StackPanel();
+        _tableScroll = new ScrollViewer
+        {
+            Content = _rowsPanel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        _emptyText = new TextBlock
+        {
+            Text = options.EmptyText,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.65,
+            LineHeight = 22,
+            Margin = new Thickness(24),
+        };
+        bodyHost.Children.Add(_tableScroll);
+        bodyHost.Children.Add(_emptyText);
+        bodyFrame.Child = bodyHost;
+        Grid.SetRow(bodyFrame, 2);
+        root.Children.Add(bodyFrame);
+
+        Content = root;
+        UpdateFilterStyles();
+        RefreshRows();
+    }
+
+    private static Grid CreateRowGrid()
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.4, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+        return grid;
+    }
+
+    private static void AddHeaderCell(Grid grid, int column, string text, HorizontalAlignment alignment = HorizontalAlignment.Left)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 12,
+            Opacity = 0.78,
+            HorizontalAlignment = alignment,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(tb, column);
+        grid.Children.Add(tb);
+    }
+
+    private void UpdateFilterStyles()
+    {
+        var accentBrush = GetBrush("AccentFillColorDefaultBrush");
+        var accentTextBrush = GetBrush("TextOnAccentFillColorPrimaryBrush");
+        var subtleBrush = GetBrush("SubtleFillColorTransparentBrush");
+        var defaultTextBrush = GetBrush("TextFillColorPrimaryBrush");
+
+        foreach (var (kind, btn) in _filterButtons)
+        {
+            var active = string.Equals(kind, _activeKind, StringComparison.Ordinal);
+            btn.Background = active ? accentBrush : subtleBrush;
+            btn.Foreground = active ? accentTextBrush : defaultTextBrush;
+        }
+    }
+
+    private void RefreshRows()
+    {
+        _rowsPanel.Children.Clear();
+        var items = _options.LoadRows(_activeKind);
+        var keyword = (_searchBox.Text ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(keyword))
+        {
+            items = items.Where(item => item.SearchBlob.Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
+        _countText.Text = items.Count > MaxVisibleRows
+            ? $"共 {items.Count} 条（显示最新 {MaxVisibleRows}）"
+            : $"共 {items.Count} 条";
+
+        if (items.Count == 0)
+        {
+            _tableScroll.Visibility = Visibility.Collapsed;
+            _emptyText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _emptyText.Visibility = Visibility.Collapsed;
+        _tableScroll.Visibility = Visibility.Visible;
+
+        var count = Math.Min(items.Count, MaxVisibleRows);
+        var dividerBrush = GetBrush("DividerStrokeColorDefaultBrush");
+        var altBrush = GetBrush("SubtleFillColorTertiaryBrush");
+
+        for (var i = 0; i < count; i++)
+        {
+            var item = items[i];
+            var rowGrid = CreateRowGrid();
+
+            // 类型/状态徽章
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 2, 6, 2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(item.BadgeColor),
+                Child = new TextBlock
+                {
+                    Text = item.BadgeText,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
+                },
+            };
+            Grid.SetColumn(badge, 0);
+            rowGrid.Children.Add(badge);
+
+            // 标题 / 内容（可选封面缩略图 + 副标题 BV 号）
+            var textStack = new StackPanel
+            {
+                Spacing = 2,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            textStack.Children.Add(new TextBlock
+            {
+                Text = item.Title,
+                MaxLines = 2,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                FontSize = 13,
+            });
+            if (!string.IsNullOrWhiteSpace(item.Subtitle))
+            {
+                textStack.Children.Add(new TextBlock
+                {
+                    Text = item.Subtitle,
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    FontSize = 11,
+                    Opacity = 0.62,
+                });
+            }
+
+            FrameworkElement contentCell;
+            if (!string.IsNullOrWhiteSpace(item.CoverUrl)
+                && Uri.TryCreate(item.CoverUrl, UriKind.Absolute, out var coverUri)
+                && (coverUri.Scheme == Uri.UriSchemeHttp || coverUri.Scheme == Uri.UriSchemeHttps))
+            {
+                var contentGrid = new Grid { ColumnSpacing = 10 };
+                contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+                contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var coverFrame = new Border
+                {
+                    Width = 64,
+                    Height = 36,
+                    CornerRadius = new CornerRadius(4),
+                    Background = GetBrush("SubtleFillColorSecondaryBrush"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new Image
+                    {
+                        Source = new BitmapImage(coverUri) { DecodePixelWidth = 128 },
+                        Stretch = Stretch.UniformToFill,
+                    },
+                };
+                Grid.SetColumn(coverFrame, 0);
+                Grid.SetColumn(textStack, 1);
+                contentGrid.Children.Add(coverFrame);
+                contentGrid.Children.Add(textStack);
+                contentCell = contentGrid;
+            }
+            else
+            {
+                contentCell = textStack;
+            }
+
+            ToolTipService.SetToolTip(
+                contentCell,
+                string.IsNullOrWhiteSpace(item.Subtitle) ? item.Title : $"{item.Title}\n{item.Subtitle}");
+            Grid.SetColumn(contentCell, 1);
+            rowGrid.Children.Add(contentCell);
+
+            // 作者
+            var authorText = new TextBlock
+            {
+                Text = string.IsNullOrEmpty(item.Author) ? "—" : item.Author,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12,
+                Opacity = 0.8,
+            };
+            if (!string.IsNullOrEmpty(item.Author))
+            {
+                ToolTipService.SetToolTip(authorText, item.Author);
+            }
+
+            Grid.SetColumn(authorText, 2);
+            rowGrid.Children.Add(authorText);
+
+            // 详情 / 原因
+            var detailText = new TextBlock
+            {
+                Text = item.Detail,
+                MaxLines = 2,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12,
+                Opacity = 0.85,
+            };
+            ToolTipService.SetToolTip(detailText, string.IsNullOrWhiteSpace(item.DetailTooltip) ? item.Detail : item.DetailTooltip);
+            Grid.SetColumn(detailText, 3);
+            rowGrid.Children.Add(detailText);
+
+            // 时间
+            var timeStr = "—";
+            var fullTime = string.Empty;
+            if (item.TimestampUnix > 0)
+            {
+                var dt = DateTimeOffset.FromUnixTimeSeconds(item.TimestampUnix).ToLocalTime();
+                timeStr = dt.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+                fullTime = dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            }
+
+            var timeText = new TextBlock
+            {
+                Text = timeStr,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12,
+                Opacity = 0.68,
+            };
+            if (!string.IsNullOrEmpty(fullTime))
+            {
+                ToolTipService.SetToolTip(timeText, fullTime);
+            }
+
+            Grid.SetColumn(timeText, 4);
+            rowGrid.Children.Add(timeText);
+
+            // 右侧链接
+            if (Uri.TryCreate(item.Url, UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                var link = new HyperlinkButton
+                {
+                    Content = "打开网页",
+                    NavigateUri = uri,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Padding = new Thickness(6, 2, 6, 2),
+                    FontSize = 12,
+                };
+                ToolTipService.SetToolTip(link, item.Url);
+                Grid.SetColumn(link, 5);
+                rowGrid.Children.Add(link);
+            }
+            else
+            {
+                var noneText = new TextBlock
+                {
+                    Text = "无链接",
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 12,
+                    Opacity = 0.45,
+                };
+                Grid.SetColumn(noneText, 5);
+                rowGrid.Children.Add(noneText);
+            }
+
+            var rowBorder = new Border
+            {
+                Padding = new Thickness(12, 10, 12, 10),
+                BorderBrush = dividerBrush,
+                BorderThickness = new Thickness(0, 0, 0, i == count - 1 ? 0 : 1),
+                Background = i % 2 == 1 ? altBrush : null,
+                Child = rowGrid,
+            };
+            _rowsPanel.Children.Add(rowBorder);
+        }
+    }
+
+    private static Brush? GetBrush(string key)
+    {
+        if (Application.Current?.Resources is not null && Application.Current.Resources.TryGetValue(key, out var val) && val is Brush brush)
+        {
+            return brush;
+        }
+
+        return null;
+    }
+}

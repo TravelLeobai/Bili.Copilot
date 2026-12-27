@@ -809,7 +809,16 @@ internal static class SettingsCards
                 FluentIcons.Common.Symbol.ArrowSync,
                 "同步状态",
                 vm.QualityUnlockStatusText,
-                DevWinUIProgressButton.Create("btn-sync-quality-unlock", "同步", "同步中...", vm.SyncQualityUnlockCommand)));
+                DevWinUIProgressButton.Create("btn-sync-quality-unlock", "同步", "同步中...", vm.SyncQualityUnlockCommand)),
+            Card(
+                FluentIcons.Common.Symbol.History,
+                "解锁历史日志",
+                string.IsNullOrWhiteSpace(vm.QualityUnlockHistorySummaryText)
+                    ? "查看画质解锁记录（封面、标题、UP 主、BV 号、结果与失败原因），支持导出相关日志"
+                    : vm.QualityUnlockHistorySummaryText,
+                HStack(8,
+                    Button("查看日志", () => vm.ShowQualityUnlockHistoryCommand.Execute(null)),
+                    Button("导出日志", () => vm.ExportQualityUnlockLogsCommand.Execute(null)))));
     }
 
     private static string UnlockPrefLabel(UnlockQualityPreference preference)

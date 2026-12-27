@@ -113,6 +113,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         QualityUnlockStatusText = Services.QualityUnlockService.LastSync == DateTimeOffset.UnixEpoch
             ? "尚未同步"
             : $"上次同步：{Services.QualityUnlockService.LastSync:MM-dd HH:mm}";
+        QualityUnlockHistorySummaryText = $"已记录 {Services.QualityUnlockHistoryService.Count} 条画质解锁历史（含成功与失败原因）";
         AutoFallbackToWeb = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerAutoFallback, true);
         ProxyEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.ProxyEnabled, false);
         ProxyServer = SettingsToolkit.ReadLocalSetting(SettingNames.ProxyServer, "https://bili.nepnep.moe");
@@ -1391,6 +1392,34 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     [RelayCommand]
     private async Task RefreshQualityUnlockQuotaAsync()
         => await Services.QualityUnlockService.RefreshQuotaAsync(this.Get<ILogger<SettingsPageViewModel>>());
+
+    [RelayCommand]
+    private async Task ShowQualityUnlockHistoryAsync()
+    {
+        var xamlRoot = ResolveXamlRoot();
+        if (xamlRoot is null)
+        {
+            return;
+        }
+
+        var dialog = Controls.Dialogs.AiBlockedItemsDialogFactory.CreateQualityUnlockHistory(xamlRoot);
+        await dialog.ShowAsync();
+        QualityUnlockHistorySummaryText = $"已记录 {Services.QualityUnlockHistoryService.Count} 条画质解锁历史（含成功与失败原因）";
+    }
+
+    [RelayCommand]
+    private async Task ExportQualityUnlockLogsAsync()
+    {
+        var path = await Services.QualityUnlockHistoryService.ExportReportAsync();
+        if (!string.IsNullOrEmpty(path))
+        {
+            this.Get<AppViewModel>().ShowTipCommand.Execute(($"已导出画质解锁日志：{Path.GetFileName(path)}", InfoType.Success));
+        }
+        else
+        {
+            this.Get<AppViewModel>().ShowTipCommand.Execute(("导出画质解锁日志失败", InfoType.Error));
+        }
+    }
 
     /// <summary>
     /// 取弹框用的 XamlRoot：主窗口拿不到就退回转发框记下的根.
