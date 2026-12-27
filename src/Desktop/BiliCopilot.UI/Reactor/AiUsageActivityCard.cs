@@ -7,13 +7,12 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using XamlCanvas = Microsoft.UI.Xaml.Controls.Canvas;
 using Windows.Foundation;
 using Windows.UI;
 using static Microsoft.UI.Reactor.Factories;
@@ -22,7 +21,7 @@ namespace BiliCopilot.UI.Reactor;
 
 /// <summary>
 /// 每日 AI 使用跟踪热力图卡片（基于 DevWinUI <see cref="GitHubActivityGrid"/>）.
-/// 颜色跟随系统强调色，悬浮到任意日期格子时显示当天各功能的预估花费与调用次数.
+/// 直接扩充原生 <c>PART_Tip</c> 显示当日合计与各功能花费明细，并按可视边界自动左翻/钳制避免右边界裁切.
 /// </summary>
 internal sealed class AiUsageActivityCard : ReactiveComponentBase
 {
@@ -39,15 +38,18 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
     private GitHubActivityGrid? _grid;
     private Dictionary<string, AiDailyUsageDay> _dayLookup = new(StringComparer.Ordinal);
     private bool _templateHooked;
-    private Border? _builtInTip;
-    private Popup? _tipPopup;
-    private Border? _tipCard;
-    private StackPanel? _tipContent;
-    private bool _isDark;
+    private Border? _tipBorder;
+    private TextBlock? _tipCount;
+    private TextBlock? _tipDate;
+    private Canvas? _canvas;
+    private ScrollViewer? _scrollViewer;
+    private Button? _hoveredCell;
+    private string? _hoveredDateKey;
+    private bool _isClampingTip;
 
     public override Element Render()
     {
-        var (bodyFamily, smallFamily, _) = UseUiFonts();
+        var (_, smallFamily, _) = UseUiFonts();
         var colorScheme = UseColorScheme();
         var (version, setVersion) = UseState(0);
         var (displayDays, setDisplayDays) = UseState(DefaultDisplayDays);
@@ -119,8 +121,6 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             HookTemplateParts(grid);
             RefreshCellTooltips(grid);
         };
-        grid.PointerExited += (_, _) => HideTipPopup();
-        grid.Unloaded += (_, _) => HideTipPopup();
         grid.LayoutUpdated += (_, _) =>
         {
             if (!_templateHooked)
@@ -153,7 +153,6 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
 
     private void ApplyData(GitHubActivityGrid grid, IReadOnlyList<AiDailyUsageDay> days, bool isDark)
     {
-        _isDark = isDark;
         _dayLookup = new Dictionary<string, AiDailyUsageDay>(days.Count, StringComparer.Ordinal);
         var activityDays = new List<ActivityDay>(days.Count);
         var maxCount = 0;
@@ -204,7 +203,7 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             grid.Level4Brush = new SolidColorBrush(Blend(accent, Microsoft.UI.Colors.White, 0.16));
             grid.TipBackground = new SolidColorBrush(Color.FromArgb(245, 0x1F, 0x24, 0x2D));
             grid.TipForeground = new SolidColorBrush(Microsoft.UI.Colors.White);
-            grid.TipSecondaryForeground = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
+            grid.TipSecondaryForeground = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255));
         }
         else
         {
@@ -216,7 +215,7 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             grid.Level4Brush = new SolidColorBrush(Blend(accent, Microsoft.UI.Colors.Black, 0.12));
             grid.TipBackground = new SolidColorBrush(Color.FromArgb(245, 0x1F, 0x24, 0x2D));
             grid.TipForeground = new SolidColorBrush(Microsoft.UI.Colors.White);
-            grid.TipSecondaryForeground = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255));
+            grid.TipSecondaryForeground = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255));
         }
     }
 
@@ -227,46 +226,52 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             return;
         }
 
-        _builtInTip = FindDescendantByName<Border>(grid, "PART_Tip");
-        if (_builtInTip is not null)
+        _tipBorder = FindDescendantByName<Border>(grid, "PART_Tip");
+        _tipCount = FindDescendantByName<TextBlock>(grid, "PART_TipCount");
+        _tipDate = FindDescendantByName<TextBlock>(grid, "PART_TipDate");
+        _canvas = FindDescendantByName<Canvas>(grid, "PART_Canvas");
+        _scrollViewer = FindDescendantOfType<ScrollViewer>(grid);
+
+        if (_tipBorder is not null && _tipCount is not null && _tipDate is not null)
         {
             _templateHooked = true;
-            SuppressBuiltInTip(_builtInTip);
-            _builtInTip.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (s, _) =>
-            {
-                if (s is Border b && b.Visibility != Visibility.Collapsed)
-                {
-                    b.Visibility = Visibility.Collapsed;
-                }
-            });
-            _builtInTip.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (s, _) =>
-            {
-                if (s is Border b && b.Opacity != 0d)
-                {
-                    b.Opacity = 0d;
-                }
-            });
+            _tipBorder.MaxWidth = 280d;
+            _tipBorder.Padding = new Thickness(11, 7, 11, 7);
+            _tipBorder.CornerRadius = new CornerRadius(8);
+            _tipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(55, 255, 255, 255));
+            _tipBorder.BorderThickness = new Thickness(1);
+            _tipDate.TextWrapping = TextWrapping.Wrap;
+            _tipDate.LineHeight = 15d;
+
+            // 每当 DevWinUI 移动或显示 PART_Tip 时，立即回写各功能消费明细并按可视边界钳制位置.
+            _tipBorder.RegisterPropertyChangedCallback(XamlCanvas.LeftProperty, OnTipLayoutChanged);
+            _tipBorder.RegisterPropertyChangedCallback(XamlCanvas.TopProperty, OnTipLayoutChanged);
+            _tipBorder.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, OnTipLayoutChanged);
+            _tipBorder.RegisterPropertyChangedCallback(UIElement.OpacityProperty, OnTipLayoutChanged);
+            _tipBorder.SizeChanged += (_, _) => ClampTipInsideBounds();
         }
     }
 
-    private static void SuppressBuiltInTip(Border tip)
+    private void OnTipLayoutChanged(DependencyObject sender, DependencyProperty dp)
     {
-        tip.Visibility = Visibility.Collapsed;
-        tip.Opacity = 0d;
-        tip.IsHitTestVisible = false;
-        tip.MaxWidth = 0d;
-        tip.MaxHeight = 0d;
-    }
-
-    private void RefreshCellTooltips(GitHubActivityGrid grid)
-    {
-        var canvas = FindDescendantByName<Canvas>(grid, "PART_Canvas");
-        if (canvas is null)
+        if (_isClampingTip)
         {
             return;
         }
 
-        foreach (var child in canvas.Children)
+        ApplyHoveredDayText();
+        ClampTipInsideBounds();
+    }
+
+    private void RefreshCellTooltips(GitHubActivityGrid grid)
+    {
+        _canvas ??= FindDescendantByName<Canvas>(grid, "PART_Canvas");
+        if (_canvas is null)
+        {
+            return;
+        }
+
+        foreach (var child in _canvas.Children)
         {
             if (child is not Button cell)
             {
@@ -282,213 +287,138 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
 
             cell.Tag = dateKey;
             ToolTipService.SetToolTip(cell, null);
-            var plain = AiDailyUsageStore.FormatPlainTooltip(day).Replace('\n', ' ');
-            AutomationProperties.SetName(cell, plain);
+            AutomationProperties.SetName(cell, AiDailyUsageStore.FormatPlainTooltip(day).Replace('\n', ' '));
 
             cell.PointerEntered -= OnCellPointerEntered;
             cell.PointerEntered += OnCellPointerEntered;
-            cell.PointerExited -= OnCellPointerExited;
-            cell.PointerExited += OnCellPointerExited;
         }
     }
 
     private void OnCellPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string dateKey } cell
-            || !_dayLookup.TryGetValue(dateKey, out var day)
-            || _grid?.XamlRoot is not XamlRoot xamlRoot)
+        if (sender is not Button { Tag: string dateKey } cell)
         {
             return;
         }
 
-        if (_builtInTip is not null)
+        _hoveredCell = cell;
+        _hoveredDateKey = dateKey;
+        if (_grid is not null && !_templateHooked)
         {
-            SuppressBuiltInTip(_builtInTip);
+            HookTemplateParts(_grid);
         }
 
-        ShowTipPopup(cell, day, xamlRoot);
-    }
+        ApplyHoveredDayText();
+        ClampTipInsideBounds();
 
-    private void OnCellPointerExited(object sender, PointerRoutedEventArgs e)
-        => HideTipPopup();
-
-    private void HideTipPopup()
-    {
-        if (_tipPopup is not null)
+        // DevWinUI 内部的 PointerEntered 可能稍后覆盖 Text 与 Canvas.Left/Top，下一帧再纠正一次.
+        _grid?.DispatcherQueue?.TryEnqueue(() =>
         {
-            _tipPopup.IsOpen = false;
-        }
-    }
-
-    private void ShowTipPopup(Button cell, AiDailyUsageDay day, XamlRoot xamlRoot)
-    {
-        if (_tipPopup is null || _tipCard is null || _tipContent is null)
-        {
-            _tipContent = new StackPanel { Spacing = 4 };
-            _tipCard = new Border
+            if (string.Equals(_hoveredDateKey, dateKey, StringComparison.Ordinal))
             {
-                Padding = new Thickness(12, 8, 12, 8),
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                IsHitTestVisible = false,
-                MaxWidth = 300,
-                Child = _tipContent,
-            };
-            _tipPopup = new Popup
-            {
-                IsLightDismissEnabled = false,
-                IsHitTestVisible = false,
-                ShouldConstrainToRootBounds = true,
-                Child = _tipCard,
-            };
-        }
-
-        _tipPopup.XamlRoot = xamlRoot;
-        ApplyTipCardTheme(_tipCard, _isDark);
-        PopulateTipContent(_tipContent, day, _isDark);
-
-        _tipCard.Measure(new Size(300, 480));
-        var tipSize = _tipCard.DesiredSize;
-        var rootSize = xamlRoot.Size;
-        const double edgeMargin = 10d;
-        const double gap = 8d;
-
-        var cellTopLeft = cell.TransformToVisual(null).TransformPoint(new Point(0, 0));
-        var cellW = cell.ActualWidth > 0 ? cell.ActualWidth : CellSizePx;
-        var cellH = cell.ActualHeight > 0 ? cell.ActualHeight : CellSizePx;
-
-        // 水平默认与格子居中对齐；靠近右边界/左边界时自动钳制在窗口内，避免被裁切.
-        var x = cellTopLeft.X + (cellW / 2d) - (tipSize.Width / 2d);
-        if (x + tipSize.Width > rootSize.Width - edgeMargin)
-        {
-            x = rootSize.Width - tipSize.Width - edgeMargin;
-        }
-
-        if (x < edgeMargin)
-        {
-            x = edgeMargin;
-        }
-
-        // 垂直默认放在格子上方；上方空间不足时自动翻转到格子下方.
-        var y = cellTopLeft.Y - tipSize.Height - gap;
-        if (y < edgeMargin)
-        {
-            y = cellTopLeft.Y + cellH + gap;
-        }
-
-        if (y + tipSize.Height > rootSize.Height - edgeMargin)
-        {
-            y = Math.Max(edgeMargin, rootSize.Height - tipSize.Height - edgeMargin);
-        }
-
-        _tipPopup.HorizontalOffset = Math.Round(x);
-        _tipPopup.VerticalOffset = Math.Round(y);
-        _tipPopup.IsOpen = true;
-    }
-
-    private static void ApplyTipCardTheme(Border card, bool isDark)
-    {
-        if (isDark)
-        {
-            card.Background = new SolidColorBrush(Color.FromArgb(245, 0x1E, 0x22, 0x2B));
-            card.BorderBrush = new SolidColorBrush(Color.FromArgb(55, 255, 255, 255));
-        }
-        else
-        {
-            card.Background = new SolidColorBrush(Color.FromArgb(250, 0x20, 0x24, 0x2C));
-            card.BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
-        }
-    }
-
-    private static void PopulateTipContent(StackPanel container, AiDailyUsageDay day, bool isDark)
-    {
-        _ = isDark;
-        container.Children.Clear();
-
-        var primaryBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
-        var secondaryBrush = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
-        var mutedBrush = new SolidColorBrush(Color.FromArgb(165, 255, 255, 255));
-        var dividerBrush = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
-
-        if (day.Total <= 0m || day.Features.Count == 0)
-        {
-            container.Children.Add(new TextBlock
-            {
-                Text = "当日无消费",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = primaryBrush,
-            });
-            container.Children.Add(new TextBlock
-            {
-                Text = day.Date,
-                FontSize = 11,
-                Foreground = mutedBrush,
-            });
-            return;
-        }
-
-        var currency = string.IsNullOrWhiteSpace(day.Currency) ? "CNY" : day.Currency;
-
-        var header = new Microsoft.UI.Xaml.Controls.Grid { ColumnSpacing = 12 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var totalText = new TextBlock
-        {
-            Text = $"合计 {AiBalanceService.FormatMoney(currency, day.Total)}（{day.Calls} 次）",
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = primaryBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var dateText = new TextBlock
-        {
-            Text = day.Date,
-            FontSize = 11,
-            Foreground = mutedBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Microsoft.UI.Xaml.Controls.Grid.SetColumn(totalText, 0);
-        Microsoft.UI.Xaml.Controls.Grid.SetColumn(dateText, 1);
-        header.Children.Add(totalText);
-        header.Children.Add(dateText);
-        container.Children.Add(header);
-
-        container.Children.Add(new Border
-        {
-            Height = 1,
-            Margin = new Thickness(0, 2, 0, 2),
-            Background = dividerBrush,
+                ApplyHoveredDayText();
+                ClampTipInsideBounds();
+            }
         });
+    }
 
-        foreach (var (feature, entry) in day.Features.OrderByDescending(static kv => kv.Value.Cost))
+    private void ApplyHoveredDayText()
+    {
+        if (_tipCount is null || _tipDate is null || string.IsNullOrEmpty(_hoveredDateKey))
         {
-            var row = new Microsoft.UI.Xaml.Controls.Grid { ColumnSpacing = 16 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            return;
+        }
 
-            var nameText = new TextBlock
+        if (!_dayLookup.TryGetValue(_hoveredDateKey, out var day))
+        {
+            return;
+        }
+
+        var (title, detail) = AiDailyUsageStore.FormatTooltip(day);
+        if (!string.Equals(_tipCount.Text, title, StringComparison.Ordinal))
+        {
+            _tipCount.Text = title;
+        }
+
+        if (!string.Equals(_tipDate.Text, detail, StringComparison.Ordinal))
+        {
+            _tipDate.Text = detail;
+        }
+    }
+
+    private void ClampTipInsideBounds()
+    {
+        if (_isClampingTip || _tipBorder is null || _canvas is null || _tipBorder.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        _isClampingTip = true;
+        try
+        {
+            _tipBorder.Measure(new Size(280d, 320d));
+            var tipW = Math.Max(_tipBorder.DesiredSize.Width, _tipBorder.ActualWidth);
+            var tipH = Math.Max(_tipBorder.DesiredSize.Height, _tipBorder.ActualHeight);
+
+            var canvasW = _canvas.ActualWidth > 0 ? _canvas.ActualWidth : _grid?.ActualWidth ?? 0d;
+            var canvasH = _canvas.ActualHeight > 0 ? _canvas.ActualHeight : 108d;
+            if (canvasW <= 0d || tipW <= 0d)
             {
-                Text = feature,
-                FontSize = 11.5,
-                Foreground = secondaryBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            var valueText = new TextBlock
+                return;
+            }
+
+            // 以当前 ScrollViewer 可视右边界为准，避免滚动或靠右格子时被裁切.
+            var visibleLeft = _scrollViewer is { ViewportWidth: > 0 } sv ? sv.HorizontalOffset : 0d;
+            var visibleRight = _scrollViewer is { ViewportWidth: > 0 } sv2
+                ? Math.Min(canvasW, sv2.HorizontalOffset + sv2.ViewportWidth)
+                : canvasW;
+
+            var preferredLeft = XamlCanvas.GetLeft(_tipBorder);
+            var preferredTop = XamlCanvas.GetTop(_tipBorder);
+            if (!double.IsFinite(preferredLeft))
             {
-                Text = $"{AiBalanceService.FormatMoney(currency, entry.Cost)} · {entry.Calls} 次",
-                FontSize = 11.5,
-                FontWeight = FontWeights.Medium,
-                Foreground = primaryBrush,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Microsoft.UI.Xaml.Controls.Grid.SetColumn(nameText, 0);
-            Microsoft.UI.Xaml.Controls.Grid.SetColumn(valueText, 1);
-            row.Children.Add(nameText);
-            row.Children.Add(valueText);
-            container.Children.Add(row);
+                preferredLeft = 0d;
+            }
+
+            if (!double.IsFinite(preferredTop))
+            {
+                preferredTop = 0d;
+            }
+
+            if (_hoveredCell is not null)
+            {
+                var cellLeft = XamlCanvas.GetLeft(_hoveredCell);
+                var cellTop = XamlCanvas.GetTop(_hoveredCell);
+                var cellW = _hoveredCell.ActualWidth > 0 ? _hoveredCell.ActualWidth : CellSizePx;
+                var cellH = _hoveredCell.ActualHeight > 0 ? _hoveredCell.ActualHeight : CellSizePx;
+                if (double.IsFinite(cellLeft))
+                {
+                    // 默认放在格子右侧；右侧放不下时明确翻转到格子左侧.
+                    var candidateRight = cellLeft + cellW + 8d;
+                    preferredLeft = candidateRight + tipW <= visibleRight - 4d
+                        ? candidateRight
+                        : cellLeft - tipW - 8d;
+                }
+
+                if (double.IsFinite(cellTop))
+                {
+                    preferredTop = cellTop + (cellH / 2d) - (tipH / 2d);
+                }
+            }
+
+            var minLeft = visibleLeft + 2d;
+            var maxLeft = Math.Max(minLeft, visibleRight - tipW - 4d);
+            var clampedLeft = Math.Clamp(preferredLeft, minLeft, maxLeft);
+
+            var maxTop = Math.Max(0d, canvasH - tipH - 2d);
+            var clampedTop = Math.Clamp(preferredTop, 0d, maxTop);
+
+            XamlCanvas.SetLeft(_tipBorder, Math.Round(clampedLeft));
+            XamlCanvas.SetTop(_tipBorder, Math.Round(clampedTop));
+        }
+        finally
+        {
+            _isClampingTip = false;
         }
     }
 
@@ -541,6 +471,28 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
         return null;
     }
 
+    private static T? FindDescendantOfType<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T target)
+            {
+                return target;
+            }
+
+            var nested = FindDescendantOfType<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private static Color ResolveAccentColor()
     {
         if (Application.Current.Resources.TryGetValue("SystemAccentColor", out var c) && c is Color color)
@@ -565,9 +517,4 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             (byte)Math.Round(from.G + (to.G - from.G) * t),
             (byte)Math.Round(from.B + (to.B - from.B) * t));
     }
-
-    private static Brush ResolveBrush(string key)
-        => Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush
-            ? brush
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 }
