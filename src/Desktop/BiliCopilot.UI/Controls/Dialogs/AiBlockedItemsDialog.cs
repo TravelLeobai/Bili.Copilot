@@ -107,7 +107,8 @@ internal static class AiBlockedItemsDialogFactory
                     })
                     .ToList(),
                 ClearRows: QualityUnlockHistoryService.Clear,
-                ExportAsync: QualityUnlockHistoryService.ExportReportAsync));
+                ExportAsync: QualityUnlockHistoryService.ExportReportAsync,
+                BackfillAsync: static () => QualityUnlockHistoryService.BackfillMissingEntriesAsync()));
 
     private static Color GetBadgeColor(string kind) => kind switch
     {

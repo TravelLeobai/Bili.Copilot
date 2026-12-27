@@ -955,6 +955,7 @@ internal static class QualityUnlockService
         if (!isBvid && aid > 0
             && BiliCopilot.UI.Services.Kernel.RustKernelBridge.TryGetCachedBvid(aid, out var cachedBvid))
         {
+            QualityUnlockHistoryService.RememberVideoMeta(input, cachedBvid, null, null, null);
             logger?.LogInformation("画质解锁：avid={Aid} 使用详情缓存 bvid={Bvid}", aid, cachedBvid);
             return (cachedBvid, aid);
         }

@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Globalization;
+using DevWinUI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -39,24 +40,31 @@ internal sealed record FloatingLogTableOptions(
     string EmptyText,
     Func<string, List<FloatingLogTableRow>> LoadRows,
     Action ClearRows,
-    Func<Task<string?>>? ExportAsync = null);
+    Func<Task<string?>>? ExportAsync = null,
+    Func<Task<bool>>? BackfillAsync = null);
 
 /// <summary>
-/// 通用宽幅浮窗日志表格弹窗：分类筛选胶囊 + 搜索 + 刷新 + 清空 + 可选导出 + 可选封面缩略图 + 右侧网页链接.
+/// 通用宽幅浮窗日志表格弹窗：分类筛选胶囊 + 搜索 + 刷新 + 清空 + 可选导出 + ComboBox 分页器 + 可选封面缩略图 + 右侧网页链接.
 /// </summary>
 internal sealed partial class FloatingLogTableDialog : ContentDialog
 {
-    private const int MaxVisibleRows = 200;
+    private const int PageSize = 20;
 
     private readonly FloatingLogTableOptions _options;
     private readonly StackPanel _rowsPanel;
     private readonly TextBlock _countText;
     private readonly TextBlock _emptyText;
+    private readonly TextBlock _pageRangeText;
+    private readonly Grid _footerBar;
+    private readonly PagerControl _pager;
     private readonly ScrollViewer _tableScroll;
-    private readonly TextBox _searchBox;
+    private readonly Microsoft.UI.Xaml.Controls.TextBox _searchBox;
     private readonly Button? _exportBtn;
     private readonly Dictionary<string, Button> _filterButtons = new(StringComparer.Ordinal);
     private string _activeKind;
+    private List<FloatingLogTableRow> _filteredItems = [];
+    private int _currentPageIndex;
+    private bool _suppressPageEvent;
 
     public FloatingLogTableDialog(XamlRoot xamlRoot, FloatingLogTableOptions options)
     {
@@ -82,6 +90,7 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // 顶栏：分类筛选 + 搜索 + 统计/导出/刷新/清空
         var toolbar = new Grid { ColumnSpacing = 12 };
@@ -107,6 +116,7 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
             btn.Click += (_, _) =>
             {
                 _activeKind = captured;
+                _currentPageIndex = 0;
                 UpdateFilterStyles();
                 RefreshRows();
             };
@@ -117,14 +127,18 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         Grid.SetColumn(filterStrip, 0);
         toolbar.Children.Add(filterStrip);
 
-        _searchBox = new TextBox
+        _searchBox = new Microsoft.UI.Xaml.Controls.TextBox
         {
             PlaceholderText = options.SearchPlaceholder,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinWidth = 160,
         };
-        _searchBox.TextChanged += (_, _) => RefreshRows();
+        _searchBox.TextChanged += (_, _) =>
+        {
+            _currentPageIndex = 0;
+            RefreshRows();
+        };
         Grid.SetColumn(_searchBox, 1);
         toolbar.Children.Add(_searchBox);
 
@@ -170,6 +184,7 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         clearBtn.Click += (_, _) =>
         {
             options.ClearRows();
+            _currentPageIndex = 0;
             RefreshRows();
         };
         rightActions.Children.Add(refreshBtn);
@@ -233,9 +248,76 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         Grid.SetRow(bodyFrame, 2);
         root.Children.Add(bodyFrame);
 
+        // 底部页脚：范围提示 + ComboBox 模式 PagerControl
+        _footerBar = new Grid
+        {
+            Margin = new Thickness(2, 2, 2, 0),
+        };
+        _footerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _footerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        _pageRangeText = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 12,
+            Opacity = 0.72,
+        };
+        Grid.SetColumn(_pageRangeText, 0);
+        _footerBar.Children.Add(_pageRangeText);
+
+        _pager = new PagerControl
+        {
+            DisplayMode = PagerControlDisplayMode.ComboBox,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            FirstButtonVisibility = PagerControlButtonVisibility.Visible,
+            PreviousButtonVisibility = PagerControlButtonVisibility.Visible,
+            NextButtonVisibility = PagerControlButtonVisibility.Visible,
+            LastButtonVisibility = PagerControlButtonVisibility.Visible,
+            PrefixText = "第",
+            SuffixText = "页",
+        };
+        _pager.SelectedIndexChanged += (_, args) =>
+        {
+            if (_suppressPageEvent)
+            {
+                return;
+            }
+
+            if (args.NewPageIndex >= 0 && args.NewPageIndex != _currentPageIndex)
+            {
+                _currentPageIndex = args.NewPageIndex;
+                RenderCurrentPage();
+                _tableScroll.ChangeView(null, 0, null, true);
+            }
+        };
+        Grid.SetColumn(_pager, 1);
+        _footerBar.Children.Add(_pager);
+
+        Grid.SetRow(_footerBar, 3);
+        root.Children.Add(_footerBar);
+
         Content = root;
         UpdateFilterStyles();
         RefreshRows();
+
+        if (options.BackfillAsync is not null)
+        {
+            Opened += async (_, _) =>
+            {
+                try
+                {
+                    var changed = await options.BackfillAsync();
+                    if (changed && DispatcherQueue is not null)
+                    {
+                        DispatcherQueue.TryEnqueue(RefreshRows);
+                    }
+                }
+                catch
+                {
+                }
+            };
+        }
     }
 
     private static Grid CreateRowGrid()
@@ -282,7 +364,6 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
 
     private void RefreshRows()
     {
-        _rowsPanel.Children.Clear();
         var items = _options.LoadRows(_activeKind);
         var keyword = (_searchBox.Text ?? string.Empty).Trim();
         if (!string.IsNullOrEmpty(keyword))
@@ -290,27 +371,55 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
             items = items.Where(item => item.SearchBlob.Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
-        _countText.Text = items.Count > MaxVisibleRows
-            ? $"共 {items.Count} 条（显示最新 {MaxVisibleRows}）"
-            : $"共 {items.Count} 条";
+        _filteredItems = items;
+        _countText.Text = $"共 {items.Count} 条";
 
+        var pageCount = Math.Max(1, (int)Math.Ceiling(items.Count / (double)PageSize));
+        _currentPageIndex = Math.Clamp(_currentPageIndex, 0, pageCount - 1);
+
+        _suppressPageEvent = true;
+        try
+        {
+            _pager.NumberOfPages = pageCount;
+            _pager.SelectedPageIndex = _currentPageIndex;
+        }
+        finally
+        {
+            _suppressPageEvent = false;
+        }
+
+        RenderCurrentPage();
+    }
+
+    private void RenderCurrentPage()
+    {
+        _rowsPanel.Children.Clear();
+        var items = _filteredItems;
         if (items.Count == 0)
         {
             _tableScroll.Visibility = Visibility.Collapsed;
             _emptyText.Visibility = Visibility.Visible;
+            _footerBar.Visibility = Visibility.Collapsed;
             return;
         }
 
         _emptyText.Visibility = Visibility.Collapsed;
         _tableScroll.Visibility = Visibility.Visible;
+        _footerBar.Visibility = Visibility.Visible;
 
-        var count = Math.Min(items.Count, MaxVisibleRows);
+        var start = _currentPageIndex * PageSize;
+        var end = Math.Min(items.Count, start + PageSize);
+        var count = end - start;
+        var pageCount = Math.Max(1, (int)Math.Ceiling(items.Count / (double)PageSize));
+        _pageRangeText.Text = $"显示第 {start + 1}–{end} 条，共 {items.Count} 条 · 第 {_currentPageIndex + 1}/{pageCount} 页";
+
         var dividerBrush = GetBrush("DividerStrokeColorDefaultBrush");
         var altBrush = GetBrush("SubtleFillColorTertiaryBrush");
 
-        for (var i = 0; i < count; i++)
+        for (var idx = 0; idx < count; idx++)
         {
-            var item = items[i];
+            var item = items[start + idx];
+            var i = idx;
             var rowGrid = CreateRowGrid();
 
             // 类型/状态徽章

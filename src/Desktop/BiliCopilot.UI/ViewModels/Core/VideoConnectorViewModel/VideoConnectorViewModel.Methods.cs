@@ -96,6 +96,7 @@ public sealed partial class VideoConnectorViewModel
         IsMyVideo = _view.Information.Publisher.User.Id == this.Get<IBiliTokenResolver>().GetToken().UserId.ToString();
         UpAvatar = view.Information.Publisher.User.Avatar.Uri;
         UpName = view.Information.Publisher.User.Name;
+        Services.QualityUnlockHistoryService.BackfillMissingMeta(AvId, BvId, Title, UpName, Cover?.OriginalString);
         var upId = view.Information.Publisher.User.Id;
         UpFansText = string.IsNullOrEmpty(upId) ? string.Empty : "粉丝 …";
         if (!string.IsNullOrEmpty(upId))

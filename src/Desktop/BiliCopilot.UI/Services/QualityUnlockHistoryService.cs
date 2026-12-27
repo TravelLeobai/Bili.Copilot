@@ -147,6 +147,14 @@ internal static class QualityUnlockHistoryService
             }
         }
 
+        if (!isPgc && !string.IsNullOrEmpty(bvid) && !bvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase)
+            && long.TryParse(bvid, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericAid)
+            && numericAid > 0
+            && Kernel.RustKernelBridge.TryGetCachedBvid(numericAid, out var cachedBvid))
+        {
+            bvid = cachedBvid;
+        }
+
         if (string.IsNullOrEmpty(resolvedTitle))
         {
             resolvedTitle = string.IsNullOrEmpty(bvid) ? "(未知视频)" : bvid;
@@ -222,6 +230,184 @@ internal static class QualityUnlockHistoryService
         }
 
         TrySaveNow();
+    }
+
+    /// <summary>
+    /// 用已拿到的视频元数据回填历史记录中缺失的 UP 主、BV 号、标题和封面.
+    /// </summary>
+    public static bool BackfillMissingMeta(string? aid, string? bvid, string? title, string? author, string? coverUrl)
+    {
+        var normAid = (aid ?? string.Empty).Trim();
+        var normBvid = (bvid ?? string.Empty).Trim();
+        var normTitle = (title ?? string.Empty).Trim();
+        var normAuthor = (author ?? string.Empty).Trim();
+        var normCover = (coverUrl ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(normAid) && string.IsNullOrEmpty(normBvid))
+        {
+            return false;
+        }
+
+        RememberVideoMeta(normAid, normBvid, normTitle, normAuthor, normCover);
+
+        EnsureLoaded();
+        var updated = false;
+        var shouldScheduleSave = false;
+        lock (StateLock)
+        {
+            for (var i = 0; i < Items.Count; i++)
+            {
+                var cur = Items[i];
+                if (cur.IsPgc)
+                {
+                    continue;
+                }
+
+                var matches = (!string.IsNullOrEmpty(normAid) && string.Equals(cur.Bvid, normAid, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(normBvid) && string.Equals(cur.Bvid, normBvid, StringComparison.OrdinalIgnoreCase));
+                if (!matches)
+                {
+                    continue;
+                }
+
+                var nextBvid = !string.IsNullOrEmpty(normBvid) && normBvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase)
+                    ? normBvid
+                    : cur.Bvid;
+                var nextAuthor = string.IsNullOrWhiteSpace(cur.Author) && !string.IsNullOrEmpty(normAuthor)
+                    ? normAuthor
+                    : cur.Author;
+                var nextCover = string.IsNullOrWhiteSpace(cur.CoverUrl) && !string.IsNullOrEmpty(normCover)
+                    ? normCover
+                    : cur.CoverUrl;
+                var nextTitle = (string.IsNullOrWhiteSpace(cur.Title) || string.Equals(cur.Title, cur.Bvid, StringComparison.OrdinalIgnoreCase))
+                    && !string.IsNullOrEmpty(normTitle)
+                    ? normTitle
+                    : cur.Title;
+                var nextUrl = !string.Equals(nextBvid, cur.Bvid, StringComparison.OrdinalIgnoreCase)
+                    ? AiBlockedLogService.BuildVideoUrl(nextBvid)
+                    : cur.Url;
+
+                if (!string.Equals(nextBvid, cur.Bvid, StringComparison.Ordinal)
+                    || !string.Equals(nextAuthor, cur.Author, StringComparison.Ordinal)
+                    || !string.Equals(nextCover, cur.CoverUrl, StringComparison.Ordinal)
+                    || !string.Equals(nextTitle, cur.Title, StringComparison.Ordinal)
+                    || !string.Equals(nextUrl, cur.Url, StringComparison.Ordinal))
+                {
+                    Items[i] = cur with
+                    {
+                        Bvid = nextBvid,
+                        Author = nextAuthor,
+                        CoverUrl = nextCover,
+                        Title = nextTitle,
+                        Url = nextUrl,
+                    };
+                    updated = true;
+                }
+            }
+
+            if (updated && !_savePending)
+            {
+                _savePending = true;
+                shouldScheduleSave = true;
+            }
+        }
+
+        if (shouldScheduleSave)
+        {
+            ScheduleSave();
+        }
+
+        return updated;
+    }
+
+    /// <summary>
+    /// 打开历史弹窗时异步补全缺失 UP 主或仍为纯数字 aid 的视频条目（去重，单批最多 20 个）.
+    /// </summary>
+    public static async Task<bool> BackfillMissingEntriesAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureLoaded();
+        List<string> missingIds;
+        lock (StateLock)
+        {
+            missingIds = Items
+                .Where(static p => !p.IsPgc
+                    && !string.IsNullOrWhiteSpace(p.Bvid)
+                    && (string.IsNullOrWhiteSpace(p.Author) || !p.Bvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase)))
+                .Select(static p => p.Bvid.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(20)
+                .ToList();
+        }
+
+        if (missingIds.Count == 0)
+        {
+            return false;
+        }
+
+        var anyUpdated = false;
+        foreach (var id in missingIds)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            try
+            {
+                var isBv = id.StartsWith("BV", StringComparison.OrdinalIgnoreCase);
+                string? query;
+                if (isBv)
+                {
+                    query = $"bvid={Uri.EscapeDataString(id)}";
+                }
+                else
+                {
+                    var digits = id.StartsWith("av", StringComparison.OrdinalIgnoreCase) ? id[2..] : id;
+                    if (!long.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var aid) || aid <= 0)
+                    {
+                        continue;
+                    }
+
+                    query = $"aid={aid.ToString(CultureInfo.InvariantCulture)}";
+                }
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.bilibili.com/x/web-interface/view?{query}");
+                req.Headers.TryAddWithoutValidation("Referer", "https://www.bilibili.com/");
+                req.Headers.TryAddWithoutValidation("User-Agent", SharedHttp.BrowserUserAgent);
+                using var resp = await SharedHttp.Default.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    continue;
+                }
+
+                var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var realBv = ReadString(data, "bvid");
+                var aidStr = data.TryGetProperty("aid", out var aidEl) && aidEl.TryGetInt64(out var parsedAid)
+                    ? parsedAid.ToString(CultureInfo.InvariantCulture)
+                    : (isBv ? string.Empty : id);
+                var title = ReadString(data, "title");
+                var pic = ReadString(data, "pic");
+                var owner = data.TryGetProperty("owner", out var ownerEl) && ownerEl.ValueKind == JsonValueKind.Object
+                    ? ReadString(ownerEl, "name")
+                    : string.Empty;
+
+                if (BackfillMissingMeta(aidStr, realBv, title, owner, pic))
+                {
+                    anyUpdated = true;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Serilog.Log.Debug(ex, "回填画质解锁历史元数据失败：{Id}", id);
+            }
+        }
+
+        return anyUpdated;
     }
 
     public static string FormatQuality(int qn) => qn switch
