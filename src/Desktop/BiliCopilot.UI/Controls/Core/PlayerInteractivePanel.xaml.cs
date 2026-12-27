@@ -472,6 +472,8 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         CdnHostItem.Text = enabled
             ? $"当前节点：{(string.IsNullOrWhiteSpace(activeHost) ? "默认" : activeHost)}"
             : "CDN 替换已关闭";
+        RefreshAiSkipMenu();
+        NvidiaRtxHdrToggleItem.IsChecked = SettingsToolkit.ReadLocalSetting(SettingNames.NvidiaRtxHdrEnabled, false);
         foreach (var item in Anime4KItem.Items.OfType<RadioMenuFlyoutItem>())
         {
             var tag = item.Tag.ToString();
@@ -731,6 +733,53 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         Services.CdnAccelerator.SetEnabled(!Services.CdnAccelerator.IsEnabled);
         var enabled = Services.CdnAccelerator.IsEnabled;
         CdnToggleItem.Text = enabled ? "CDN 优选（已开启）" : "CDN 优选（已关闭）";
+    }
+
+    private void RefreshAiSkipMenu()
+    {
+        var aiEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdEnabled, false);
+        var audioEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AudioAdEnabled, false);
+        var endpoint = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdEndpoint, string.Empty);
+        var key = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdKey, string.Empty);
+        var configured = !string.IsNullOrWhiteSpace(endpoint) && !string.IsNullOrWhiteSpace(key);
+
+        AiAdToggleItem.IsChecked = aiEnabled;
+        AiAudioAdToggleItem.IsChecked = audioEnabled;
+        AiAudioAdToggleItem.IsEnabled = aiEnabled;
+        AiAdSkipSubItem.Text = aiEnabled ? "AI 跳过（已开启）" : "AI 跳过（已关闭）";
+        AiAdInfoItem.Text = !configured
+            ? "还没配 AI 接口，去设置里填地址和密钥"
+            : aiEnabled
+                ? $"模型 {SettingsToolkit.ReadLocalSetting(SettingNames.AiAdModel, "未填")} · {(audioEnabled ? "含音频" : "仅字幕")}"
+                : "AI 识别已关闭";
+    }
+
+    private void OnAiAdToggleClick(object sender, RoutedEventArgs e)
+    {
+        var enabled = AiAdToggleItem.IsChecked;
+        SettingsToolkit.WriteLocalSetting(SettingNames.AiAdEnabled, enabled);
+        ViewModel?.RecordSessionLog(
+            ViewModels.Core.PlayerViewModel.SessionCategoryAi,
+            enabled ? "已在右键菜单开启 AI 识别广告" : "已在右键菜单关闭 AI 识别广告");
+        RefreshAiSkipMenu();
+    }
+
+    private void OnAiAudioAdToggleClick(object sender, RoutedEventArgs e)
+    {
+        var enabled = AiAudioAdToggleItem.IsChecked;
+        SettingsToolkit.WriteLocalSetting(SettingNames.AudioAdEnabled, enabled);
+        ViewModel?.RecordSessionLog(
+            ViewModels.Core.PlayerViewModel.SessionCategoryAi,
+            enabled ? "已开启无字幕时分析音频" : "已关闭无字幕时分析音频");
+        RefreshAiSkipMenu();
+    }
+
+    private async void OnNvidiaRtxHdrToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not null)
+        {
+            await ViewModel.ApplyRtxHdrAsync(NvidiaRtxHdrToggleItem.IsChecked);
+        }
     }
 
     private async void OnCdnSwitchClick(object sender, RoutedEventArgs e)

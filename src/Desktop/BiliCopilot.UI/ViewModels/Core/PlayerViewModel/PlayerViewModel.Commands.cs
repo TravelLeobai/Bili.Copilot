@@ -1039,6 +1039,11 @@ public sealed partial class PlayerViewModel
                 // 只有真挂上才记账：失败时不写签名，否则下次点同一个档位会被
                 // 「参数未变」直接跳过 —— 那就是按了没反应的假开关.
                 _lastInterpolationSignature = signature;
+                RecordSessionLog(
+                    SessionCategoryFilter,
+                    mode == FrameInterpolationMode.Off
+                        ? "帧插值已关闭"
+                        : $"帧插值已开启：{mode}（{FrameInterpolationFactor} / {FrameInterpolationModel}）");
             }
             else
             {
@@ -1047,6 +1052,7 @@ public sealed partial class PlayerViewModel
                     ? "RIFE 没挂上（" + Services.FrameInterpolationService.RuntimeState + "），已退回关闭"
                     : "补帧链路不可用，已退回关闭";
                 logger.LogWarning("帧插值：{Mode} 未生效，实际 {Applied}（{State}）", mode, applied, Services.FrameInterpolationService.RuntimeState);
+                RecordSessionLog(SessionCategoryFilter, tip, Services.FrameInterpolationService.RuntimeState, isWarning: true);
                 Window?.ShowTip(tip, InfoType.Warning);
             }
 
@@ -1180,6 +1186,10 @@ public sealed partial class PlayerViewModel
                 if (scale == VsrScale.None)
                 {
                     logger.LogInformation("超分滤镜：已移除（原来挂着 {Previous}），applied 归 None", previous);
+                    if (previous != VsrScale.None)
+                    {
+                        RecordSessionLog(SessionCategoryFilter, $"RTX VSR 已移除（原档位 {previous}）");
+                    }
                 }
                 else
                 {
@@ -1189,6 +1199,10 @@ public sealed partial class PlayerViewModel
                         _appliedVsrScale,
                         _vsrFilterLive,
                         _vsrRemountAttempts);
+                    RecordSessionLog(
+                        SessionCategoryFilter,
+                        vsrApplied ? $"RTX VSR 已挂载：{scale}" : $"RTX VSR 挂载失败：{scale}",
+                        isWarning: !vsrApplied);
                 }
             }
 

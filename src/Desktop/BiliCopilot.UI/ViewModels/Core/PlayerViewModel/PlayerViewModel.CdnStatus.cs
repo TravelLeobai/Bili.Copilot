@@ -30,6 +30,7 @@ public sealed partial class PlayerViewModel : IStatusListener
 
         // 走弹幕通道，播放界面上直接滚一条出来（弹幕控件自己会回 UI 线程处理）.
         Danmaku.AddDanmaku($"【CDN】{message}");
+        RecordSessionLog(SessionCategoryCdn, message);
     }
 
     private void HookCdnStatus()

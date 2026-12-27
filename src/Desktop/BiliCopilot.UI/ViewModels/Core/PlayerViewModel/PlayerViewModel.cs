@@ -144,6 +144,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 #endif
 
         Danmaku.ClearAll();
+        UnhookSessionLogs();
+        ClearSessionLogs();
         DetachSmtcAndDisposeMediaPlayer("dispose");
 
         if (_rightKeyLongPressTimer != null)
@@ -506,6 +508,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 }
 
                 Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=ok");
+                LogQualityUnlockStep(resolver);
                 return (true, null);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -665,6 +668,13 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         // 诊断会话跟着播放会话走：新 id、旧监视器停掉（Debug 下才有监视器）.
         BeginPlaybackDiagnosticsSession();
         HookCdnStatus();
+        HookSessionLogs();
+        if (_clientRebuildDepth == 0)
+        {
+            ClearSessionLogs();
+            IsRtxHdrEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.NvidiaRtxHdrEnabled, false);
+        }
+
         ResetEndScreen();
         _sponsorSegments = Array.Empty<SponsorSegment>();
         _lastSponsorSkipPosition = -1;

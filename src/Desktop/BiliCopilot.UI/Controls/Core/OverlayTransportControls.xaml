@@ -14,6 +14,7 @@
     xmlns:items="using:BiliCopilot.UI.ViewModels.Items"
     xmlns:local="using:BiliCopilot.UI.Controls.Core"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:player="using:BiliCopilot.UI.Controls.Player"
     xmlns:triggers="using:CommunityToolkit.WinUI"
     mc:Ignorable="d">
 
@@ -563,6 +564,11 @@
                         </Flyout>
                     </Button.Flyout>
                 </Button>
+                <player:PlayerStatusCenterButton
+                    x:Name="StatusCenterBtn"
+                    Margin="0,0,8,0"
+                    VerticalAlignment="Center"
+                    ViewModel="{x:Bind ViewModel, Mode=OneWay}" />
                 <Button
                     x:Name="CompactOverlayButton"
                     AutomationProperties.AutomationId="PlayerCompactOverlayButton"

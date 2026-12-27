@@ -78,6 +78,30 @@
                 IsEnabled="False"
                 Text="" />
             <MenuFlyoutSeparator />
+            <MenuFlyoutSubItem
+                x:Name="AiAdSkipSubItem"
+                Style="{StaticResource ContextMenuFlyoutSubItemStyle}"
+                Text="AI 跳过">
+                <MenuFlyoutSubItem.Icon>
+                    <ic:SymbolIcon Symbol="Sparkle" />
+                </MenuFlyoutSubItem.Icon>
+                <ToggleMenuFlyoutItem
+                    x:Name="AiAdToggleItem"
+                    MinWidth="200"
+                    Click="OnAiAdToggleClick"
+                    Text="AI 识别广告" />
+                <ToggleMenuFlyoutItem
+                    x:Name="AiAudioAdToggleItem"
+                    MinWidth="200"
+                    Click="OnAiAudioAdToggleClick"
+                    Text="没有字幕时分析音频" />
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem
+                    x:Name="AiAdInfoItem"
+                    IsEnabled="False"
+                    Text="" />
+            </MenuFlyoutSubItem>
+            <MenuFlyoutSeparator />
             <MenuFlyoutItem
                 Command="{x:Bind ViewModel.TakeScreenshotCommand, Mode=OneWay}"
                 Style="{StaticResource ContextMenuFlyoutItemStyle}"
@@ -530,6 +554,16 @@
                     Tag="x4_0"
                     Text="4.0x" />
             </MenuFlyoutSubItem>
+            <ToggleMenuFlyoutItem
+                x:Name="NvidiaRtxHdrToggleItem"
+                MinWidth="160"
+                Click="OnNvidiaRtxHdrToggleClick"
+                Text="NVIDIA RTX Video HDR"
+                Visibility="{x:Bind ViewModel.HasNvidiaGpu, Mode=OneWay}">
+                <ToggleMenuFlyoutItem.Icon>
+                    <ImageIcon Source="ms-appx:///Assets/nvidia-logo.png" />
+                </ToggleMenuFlyoutItem.Icon>
+            </ToggleMenuFlyoutItem>
         </MenuFlyout>
     </FlyoutBase.AttachedFlyout>
 

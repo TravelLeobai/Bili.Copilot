@@ -47,6 +47,13 @@ public sealed partial class PlayerViewModel
             AdSkipLogs.Add(new AdSkipLogItem(text, life));
             logger.LogInformation("跳过日志：{Text}（当前 {Count} 条）", text, AdSkipLogs.Count);
 
+            var category = text.Contains("AI", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("字幕", StringComparison.Ordinal)
+                || text.Contains("音频", StringComparison.Ordinal)
+                ? SessionCategoryAi
+                : SessionCategoryAdSkip;
+            RecordSessionLogInternal(category, text, null, isWarning: text.Contains("失败", StringComparison.Ordinal), isError: false);
+
             // 正常最多堆 8 条：检查过程要一次写好几步，2 秒一条的话根本读不完.
             while (AdSkipLogs.Count > 8)
             {

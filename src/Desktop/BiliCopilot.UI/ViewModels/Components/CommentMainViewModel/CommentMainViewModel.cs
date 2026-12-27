@@ -162,6 +162,10 @@ public sealed partial class CommentMainViewModel : ViewModelBase, IPlayerSection
                 {
                     _logger.LogInformation("评论：按「AI/正则低质量评论过滤」隐藏 {Count} 条", aiHidden.Count);
                 }
+
+                Services.PlayerSessionStatusBus.Report(
+                    Core.PlayerViewModel.SessionCategoryAi,
+                    $"评论筛选完成：候选 {candidates.Count} 条，隐藏 {aiHidden.Count} 条");
             }
 
             // 视频自己的投票（不在任何一条评论里）：只在第一页查一次，之后再翻页不再请求.

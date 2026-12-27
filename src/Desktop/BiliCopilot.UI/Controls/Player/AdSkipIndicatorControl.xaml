@@ -44,40 +44,5 @@
                 </MenuFlyout>
             </DropDownButton.Flyout>
         </DropDownButton>
-
-        <DropDownButton
-            x:Name="AiButton"
-            Height="32"
-            Padding="8,0,8,0"
-            VerticalAlignment="Center"
-            HorizontalContentAlignment="Stretch"
-            VerticalContentAlignment="Center"
-            ToolTipService.ToolTip="AI 跳过：用大模型读字幕找广告">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <ic:SymbolIcon
-                    x:Name="AiIcon"
-                    VerticalAlignment="Center"
-                    FontSize="13"
-                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                    Symbol="Sparkle" />
-                <TextBlock x:Name="AiText" VerticalAlignment="Center" FontSize="12" Text="AI 跳过" />
-            </StackPanel>
-            <DropDownButton.Flyout>
-                <MenuFlyout Placement="Bottom">
-                    <ToggleMenuFlyoutItem
-                        x:Name="AiToggleItem"
-                        MinWidth="200"
-                        Text="AI 识别广告"
-                        Click="OnAiToggleClick" />
-                    <ToggleMenuFlyoutItem
-                        x:Name="AiAudioItem"
-                        MinWidth="200"
-                        Text="没有字幕时分析音频"
-                        Click="OnAiAudioClick" />
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Name="AiInfoItem" IsEnabled="False" Text="" />
-                </MenuFlyout>
-            </DropDownButton.Flyout>
-        </DropDownButton>
     </StackPanel>
 </UserControl>

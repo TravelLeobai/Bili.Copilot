@@ -60,6 +60,9 @@ internal static class AiDailyUsageStore
     /// <summary>当有新的每日使用记录写入时触发.</summary>
     public static event EventHandler? UsageChanged;
 
+    /// <summary>当一次 AI 请求预估花费记账时触发（功能名、费用、币种）.</summary>
+    public static event Action<string, decimal, string>? UsageRecorded;
+
     /// <summary>
     /// 记录一次 AI 请求的预估花费到当天对应功能账本中.
     /// </summary>
@@ -107,6 +110,7 @@ internal static class AiDailyUsageStore
             }
 
             UsageChanged?.Invoke(null, EventArgs.Empty);
+            UsageRecorded?.Invoke(normalizedFeature, cost, normalizedCurrency);
         }
         catch (Exception ex)
         {
