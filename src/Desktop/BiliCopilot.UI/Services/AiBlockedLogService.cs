@@ -30,6 +30,7 @@ internal static class AiBlockedLogService
     public const string KindMoment = "动态";
     public const string KindArticle = "文章";
     public const string KindComment = "评论";
+    public const string KindSubtitleAd = "字幕广告";
 
     private const int MaxEntries = 500;
     private const int MaxTitleLength = 200;

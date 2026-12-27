@@ -2242,11 +2242,15 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             return Array.Empty<SponsorSegment>();
         }
 
+        var videoInfo = (Connector as VideoConnectorViewModel)?._view?.Information;
+        var videoTitle = videoInfo?.Identifier.Title ?? snapshot.Video?.Identifier.Title ?? videoId;
+        var videoAuthor = videoInfo?.Publisher?.User?.Name ?? snapshot.Video?.Publisher?.User?.Name ?? string.Empty;
+        var videoUrl = Services.AiBlockedLogService.BuildVideoUrl(videoId);
+
         if (!string.IsNullOrWhiteSpace(subtitleText))
         {
             // 对齐 bilijump-ai：带上视频标题，帮助模型区分测评视频与植入广告.
-            var videoTitle = (Connector as VideoConnectorViewModel)?._view?.Information.Identifier.Title;
-            if (!string.IsNullOrWhiteSpace(videoTitle) && !subtitleText.StartsWith("标题:", StringComparison.Ordinal))
+            if (!string.IsNullOrWhiteSpace(videoTitle) && !string.Equals(videoTitle, videoId, StringComparison.Ordinal) && !subtitleText.StartsWith("标题:", StringComparison.Ordinal))
             {
                 subtitleText = $"标题: {videoTitle}\n\n内容:\n\n{subtitleText}";
             }
@@ -2263,13 +2267,40 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             logger.LogInformation("AI 字幕识别结果：{Count} 段", result.Count);
             if (result.Count > 0)
             {
+                var summary = string.Join("、", result.Take(4).Select(p => $"{FormatSkipStamp(p.Start)}–{FormatSkipStamp(p.End)}"));
+                var more = result.Count > 4 ? $"…共 {result.Count} 段" : string.Empty;
+                Services.AiBlockedLogService.Record(
+                    Services.AiBlockedLogService.KindSubtitleAd,
+                    videoId,
+                    videoTitle,
+                    videoAuthor,
+                    $"跳过 {result.Count} 段：{summary}{more}（{AiAdAnalyzer.CurrentSubtitleModel}）",
+                    1d,
+                    videoUrl);
                 return result;
             }
+
+            Services.AiBlockedLogService.Record(
+                Services.AiBlockedLogService.KindSubtitleAd,
+                videoId,
+                videoTitle,
+                videoAuthor,
+                $"未发现广告（字幕 {subtitleText.Length} 字 · {AiAdAnalyzer.CurrentSubtitleModel}）",
+                1d,
+                videoUrl);
         }
         else
         {
             logger.LogInformation("没有可用字幕，准备走音频识别");
             PushAdSkipLog("字幕素材：没有字幕，改走音频识别", stageLife);
+            Services.AiBlockedLogService.Record(
+                Services.AiBlockedLogService.KindSubtitleAd,
+                videoId,
+                videoTitle,
+                videoAuthor,
+                "无可用字幕，尝试改走音频识别",
+                1d,
+                videoUrl);
         }
 
         if (cancellationToken.IsCancellationRequested || !AiAdAnalyzer.IsAudioEnabled || _sourceResolver is null)
@@ -2299,17 +2330,40 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
             var cookie = this.Get<Richasy.BiliKernel.Bili.Authorization.IBiliCookiesResolver>()?.GetCookieString() ?? string.Empty;
             PushAdSkipLog($"音频识别：{AiAdAnalyzer.CurrentAudioModel} 转写 → 大模型", TimeSpan.FromSeconds(12));
-            return await AiAdAnalyzer.AnalyzeAudioAsync(
+            var audioResult = await AiAdAnalyzer.AnalyzeAudioAsync(
                 audioUrl,
                 cookie,
                 logger,
                 text => PushAdSkipLog(text, TimeSpan.FromSeconds(12)),
                 cancellationToken);
+            if (audioResult.Count > 0)
+            {
+                var summary = string.Join("、", audioResult.Take(4).Select(p => $"{FormatSkipStamp(p.Start)}–{FormatSkipStamp(p.End)}"));
+                var more = audioResult.Count > 4 ? $"…共 {audioResult.Count} 段" : string.Empty;
+                Services.AiBlockedLogService.Record(
+                    Services.AiBlockedLogService.KindSubtitleAd,
+                    videoId,
+                    videoTitle,
+                    videoAuthor,
+                    $"音频识别跳过 {audioResult.Count} 段：{summary}{more}（{AiAdAnalyzer.CurrentAudioModel}）",
+                    1d,
+                    videoUrl);
+            }
+
+            return audioResult;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "音频广告识别失败");
             PushAdSkipLog($"音频识别失败：{ex.Message}", TimeSpan.FromSeconds(10));
+            Services.AiBlockedLogService.Record(
+                Services.AiBlockedLogService.KindSubtitleAd,
+                videoId,
+                videoTitle,
+                videoAuthor,
+                $"音频识别失败：{ex.Message}",
+                1d,
+                videoUrl);
             return Array.Empty<SponsorSegment>();
         }
     }
