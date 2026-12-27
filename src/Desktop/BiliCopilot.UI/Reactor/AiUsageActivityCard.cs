@@ -7,10 +7,14 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using Windows.UI;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -35,8 +39,11 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
     private GitHubActivityGrid? _grid;
     private Dictionary<string, AiDailyUsageDay> _dayLookup = new(StringComparer.Ordinal);
     private bool _templateHooked;
-    private TextBlock? _tipCount;
-    private TextBlock? _tipDate;
+    private Border? _builtInTip;
+    private Popup? _tipPopup;
+    private Border? _tipCard;
+    private StackPanel? _tipContent;
+    private bool _isDark;
 
     public override Element Render()
     {
@@ -112,6 +119,8 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             HookTemplateParts(grid);
             RefreshCellTooltips(grid);
         };
+        grid.PointerExited += (_, _) => HideTipPopup();
+        grid.Unloaded += (_, _) => HideTipPopup();
         grid.LayoutUpdated += (_, _) =>
         {
             if (!_templateHooked)
@@ -144,6 +153,7 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
 
     private void ApplyData(GitHubActivityGrid grid, IReadOnlyList<AiDailyUsageDay> days, bool isDark)
     {
+        _isDark = isDark;
         _dayLookup = new Dictionary<string, AiDailyUsageDay>(days.Count, StringComparer.Ordinal);
         var activityDays = new List<ActivityDay>(days.Count);
         var maxCount = 0;
@@ -217,13 +227,35 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             return;
         }
 
-        _tipCount = FindDescendantByName<TextBlock>(grid, "PART_TipCount");
-        _tipDate = FindDescendantByName<TextBlock>(grid, "PART_TipDate");
-        if (_tipCount is not null && _tipDate is not null)
+        _builtInTip = FindDescendantByName<Border>(grid, "PART_Tip");
+        if (_builtInTip is not null)
         {
             _templateHooked = true;
-            _tipDate.TextWrapping = TextWrapping.Wrap;
+            SuppressBuiltInTip(_builtInTip);
+            _builtInTip.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (s, _) =>
+            {
+                if (s is Border b && b.Visibility != Visibility.Collapsed)
+                {
+                    b.Visibility = Visibility.Collapsed;
+                }
+            });
+            _builtInTip.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (s, _) =>
+            {
+                if (s is Border b && b.Opacity != 0d)
+                {
+                    b.Opacity = 0d;
+                }
+            });
         }
+    }
+
+    private static void SuppressBuiltInTip(Border tip)
+    {
+        tip.Visibility = Visibility.Collapsed;
+        tip.Opacity = 0d;
+        tip.IsHitTestVisible = false;
+        tip.MaxWidth = 0d;
+        tip.MaxHeight = 0d;
     }
 
     private void RefreshCellTooltips(GitHubActivityGrid grid)
@@ -241,7 +273,7 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
                 continue;
             }
 
-            var name = Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(cell) ?? string.Empty;
+            var name = AutomationProperties.GetName(cell) ?? string.Empty;
             var dateKey = TryExtractDateKey(name) ?? (cell.Tag as string);
             if (string.IsNullOrEmpty(dateKey) || !_dayLookup.TryGetValue(dateKey, out var day))
             {
@@ -249,38 +281,215 @@ internal sealed class AiUsageActivityCard : ReactiveComponentBase
             }
 
             cell.Tag = dateKey;
-            var plain = AiDailyUsageStore.FormatPlainTooltip(day);
-            ToolTipService.SetToolTip(cell, plain);
+            ToolTipService.SetToolTip(cell, null);
+            var plain = AiDailyUsageStore.FormatPlainTooltip(day).Replace('\n', ' ');
+            AutomationProperties.SetName(cell, plain);
 
             cell.PointerEntered -= OnCellPointerEntered;
             cell.PointerEntered += OnCellPointerEntered;
+            cell.PointerExited -= OnCellPointerExited;
+            cell.PointerExited += OnCellPointerExited;
         }
     }
 
     private void OnCellPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string dateKey }
-            || !_dayLookup.TryGetValue(dateKey, out var day))
+        if (sender is not Button { Tag: string dateKey } cell
+            || !_dayLookup.TryGetValue(dateKey, out var day)
+            || _grid?.XamlRoot is not XamlRoot xamlRoot)
         {
             return;
         }
 
-        if (_tipCount is null || _tipDate is null)
+        if (_builtInTip is not null)
         {
-            if (_grid is not null)
+            SuppressBuiltInTip(_builtInTip);
+        }
+
+        ShowTipPopup(cell, day, xamlRoot);
+    }
+
+    private void OnCellPointerExited(object sender, PointerRoutedEventArgs e)
+        => HideTipPopup();
+
+    private void HideTipPopup()
+    {
+        if (_tipPopup is not null)
+        {
+            _tipPopup.IsOpen = false;
+        }
+    }
+
+    private void ShowTipPopup(Button cell, AiDailyUsageDay day, XamlRoot xamlRoot)
+    {
+        if (_tipPopup is null || _tipCard is null || _tipContent is null)
+        {
+            _tipContent = new StackPanel { Spacing = 4 };
+            _tipCard = new Border
             {
-                HookTemplateParts(_grid);
-            }
+                Padding = new Thickness(12, 8, 12, 8),
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                IsHitTestVisible = false,
+                MaxWidth = 300,
+                Child = _tipContent,
+            };
+            _tipPopup = new Popup
+            {
+                IsLightDismissEnabled = false,
+                IsHitTestVisible = false,
+                ShouldConstrainToRootBounds = true,
+                Child = _tipCard,
+            };
         }
 
-        if (_tipCount is null || _tipDate is null)
+        _tipPopup.XamlRoot = xamlRoot;
+        ApplyTipCardTheme(_tipCard, _isDark);
+        PopulateTipContent(_tipContent, day, _isDark);
+
+        _tipCard.Measure(new Size(300, 480));
+        var tipSize = _tipCard.DesiredSize;
+        var rootSize = xamlRoot.Size;
+        const double edgeMargin = 10d;
+        const double gap = 8d;
+
+        var cellTopLeft = cell.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        var cellW = cell.ActualWidth > 0 ? cell.ActualWidth : CellSizePx;
+        var cellH = cell.ActualHeight > 0 ? cell.ActualHeight : CellSizePx;
+
+        // 水平默认与格子居中对齐；靠近右边界/左边界时自动钳制在窗口内，避免被裁切.
+        var x = cellTopLeft.X + (cellW / 2d) - (tipSize.Width / 2d);
+        if (x + tipSize.Width > rootSize.Width - edgeMargin)
         {
+            x = rootSize.Width - tipSize.Width - edgeMargin;
+        }
+
+        if (x < edgeMargin)
+        {
+            x = edgeMargin;
+        }
+
+        // 垂直默认放在格子上方；上方空间不足时自动翻转到格子下方.
+        var y = cellTopLeft.Y - tipSize.Height - gap;
+        if (y < edgeMargin)
+        {
+            y = cellTopLeft.Y + cellH + gap;
+        }
+
+        if (y + tipSize.Height > rootSize.Height - edgeMargin)
+        {
+            y = Math.Max(edgeMargin, rootSize.Height - tipSize.Height - edgeMargin);
+        }
+
+        _tipPopup.HorizontalOffset = Math.Round(x);
+        _tipPopup.VerticalOffset = Math.Round(y);
+        _tipPopup.IsOpen = true;
+    }
+
+    private static void ApplyTipCardTheme(Border card, bool isDark)
+    {
+        if (isDark)
+        {
+            card.Background = new SolidColorBrush(Color.FromArgb(245, 0x1E, 0x22, 0x2B));
+            card.BorderBrush = new SolidColorBrush(Color.FromArgb(55, 255, 255, 255));
+        }
+        else
+        {
+            card.Background = new SolidColorBrush(Color.FromArgb(250, 0x20, 0x24, 0x2C));
+            card.BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+        }
+    }
+
+    private static void PopulateTipContent(StackPanel container, AiDailyUsageDay day, bool isDark)
+    {
+        _ = isDark;
+        container.Children.Clear();
+
+        var primaryBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+        var secondaryBrush = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255));
+        var mutedBrush = new SolidColorBrush(Color.FromArgb(165, 255, 255, 255));
+        var dividerBrush = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
+
+        if (day.Total <= 0m || day.Features.Count == 0)
+        {
+            container.Children.Add(new TextBlock
+            {
+                Text = "当日无消费",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = primaryBrush,
+            });
+            container.Children.Add(new TextBlock
+            {
+                Text = day.Date,
+                FontSize = 11,
+                Foreground = mutedBrush,
+            });
             return;
         }
 
-        var (title, detail) = AiDailyUsageStore.FormatTooltip(day);
-        _tipCount.Text = title;
-        _tipDate.Text = detail;
+        var currency = string.IsNullOrWhiteSpace(day.Currency) ? "CNY" : day.Currency;
+
+        var header = new Microsoft.UI.Xaml.Controls.Grid { ColumnSpacing = 12 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var totalText = new TextBlock
+        {
+            Text = $"合计 {AiBalanceService.FormatMoney(currency, day.Total)}（{day.Calls} 次）",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = primaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var dateText = new TextBlock
+        {
+            Text = day.Date,
+            FontSize = 11,
+            Foreground = mutedBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Controls.Grid.SetColumn(totalText, 0);
+        Microsoft.UI.Xaml.Controls.Grid.SetColumn(dateText, 1);
+        header.Children.Add(totalText);
+        header.Children.Add(dateText);
+        container.Children.Add(header);
+
+        container.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(0, 2, 0, 2),
+            Background = dividerBrush,
+        });
+
+        foreach (var (feature, entry) in day.Features.OrderByDescending(static kv => kv.Value.Cost))
+        {
+            var row = new Microsoft.UI.Xaml.Controls.Grid { ColumnSpacing = 16 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var nameText = new TextBlock
+            {
+                Text = feature,
+                FontSize = 11.5,
+                Foreground = secondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var valueText = new TextBlock
+            {
+                Text = $"{AiBalanceService.FormatMoney(currency, entry.Cost)} · {entry.Calls} 次",
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = primaryBrush,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Microsoft.UI.Xaml.Controls.Grid.SetColumn(nameText, 0);
+            Microsoft.UI.Xaml.Controls.Grid.SetColumn(valueText, 1);
+            row.Children.Add(nameText);
+            row.Children.Add(valueText);
+            container.Children.Add(row);
+        }
     }
 
     private static string? TryExtractDateKey(string text)
