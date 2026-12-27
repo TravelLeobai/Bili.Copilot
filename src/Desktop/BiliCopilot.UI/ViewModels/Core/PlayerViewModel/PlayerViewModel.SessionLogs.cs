@@ -23,7 +23,9 @@ public sealed record PlayerSessionLogItem(
     string? Detail,
     DateTimeOffset Timestamp,
     bool IsWarning = false,
-    bool IsError = false)
+    bool IsError = false,
+    bool IsInProgress = false,
+    string? TaskKey = null)
 {
     public string TimeText => Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
 
@@ -70,6 +72,12 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
     /// </summary>
     [ObservableProperty]
     public partial int SessionLogCount { get; set; }
+
+    /// <summary>
+    /// 当前视频内正在进行中的步骤数（用于驱动右下角 StatusCenter 外圈进度环与计数徽章动画）.
+    /// </summary>
+    [ObservableProperty]
+    public partial int ActiveSessionTaskCount { get; set; }
 
     /// <summary>
     /// 当前是否开启了 NVIDIA RTX Video HDR.
@@ -165,6 +173,7 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
         {
             SessionLogs.Clear();
             SessionLogCount = 0;
+            ActiveSessionTaskCount = 0;
             SessionAiSpendText = AiBalanceService.FormatMoney(_sessionCurrency, 0m);
             SessionLogsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -177,6 +186,164 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
         {
             queue.TryEnqueue(Apply);
         }
+    }
+
+    /// <summary>
+    /// 从当前视频步骤中心移除单条已完成/已查看的记录.
+    /// </summary>
+    public void RemoveSessionLog(PlayerSessionLogItem item)
+    {
+        void Apply()
+        {
+            if (SessionLogs.Remove(item))
+            {
+                UpdateSessionCounters();
+                SessionLogsChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        if (queue.HasThreadAccess)
+        {
+            Apply();
+        }
+        else
+        {
+            queue.TryEnqueue(Apply);
+        }
+    }
+
+    /// <summary>
+    /// 记录或更新一条「进行中」的当期视频步骤（同 taskKey 会在完成时原位更新为已完成态，驱动外圈进度环动画）.
+    /// </summary>
+    internal void BeginSessionTask(string taskKey, string category, string message, string? detail = null)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(taskKey))
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            RemoveByTaskKeyInternal(taskKey);
+            SessionLogs.Insert(0, new PlayerSessionLogItem(
+                string.IsNullOrWhiteSpace(category) ? SessionCategoryAdSkip : category,
+                message.Trim(),
+                string.IsNullOrWhiteSpace(detail) ? null : detail.Trim(),
+                DateTimeOffset.Now,
+                IsInProgress: true,
+                TaskKey: taskKey));
+            TrimAndNotify();
+        }
+
+        if (queue.HasThreadAccess)
+        {
+            Apply();
+        }
+        else
+        {
+            queue.TryEnqueue(Apply);
+        }
+    }
+
+    /// <summary>
+    /// 将指定 taskKey 的进行中步骤原位更新为完成/警告/失败态.
+    /// </summary>
+    internal void CompleteSessionTask(string taskKey, string category, string message, string? detail = null, bool isWarning = false, bool isError = false)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(taskKey))
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var idx = -1;
+            for (var i = 0; i < SessionLogs.Count; i++)
+            {
+                if (string.Equals(SessionLogs[i].TaskKey, taskKey, StringComparison.Ordinal))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+
+            var next = new PlayerSessionLogItem(
+                string.IsNullOrWhiteSpace(category) ? SessionCategoryAdSkip : category,
+                message.Trim(),
+                string.IsNullOrWhiteSpace(detail) ? null : detail.Trim(),
+                DateTimeOffset.Now,
+                isWarning,
+                isError,
+                IsInProgress: false,
+                TaskKey: taskKey);
+
+            if (idx >= 0)
+            {
+                SessionLogs[idx] = next;
+            }
+            else
+            {
+                SessionLogs.Insert(0, next);
+            }
+
+            TrimAndNotify();
+        }
+
+        if (queue.HasThreadAccess)
+        {
+            Apply();
+        }
+        else
+        {
+            queue.TryEnqueue(Apply);
+        }
+    }
+
+    private void RemoveByTaskKeyInternal(string taskKey)
+    {
+        for (var i = SessionLogs.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(SessionLogs[i].TaskKey, taskKey, StringComparison.Ordinal))
+            {
+                SessionLogs.RemoveAt(i);
+            }
+        }
+    }
+
+    private void TrimAndNotify()
+    {
+        while (SessionLogs.Count > MaxSessionLogEntries)
+        {
+            SessionLogs.RemoveAt(SessionLogs.Count - 1);
+        }
+
+        UpdateSessionCounters();
+        SessionLogsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpdateSessionCounters()
+    {
+        SessionLogCount = SessionLogs.Count;
+        var active = 0;
+        foreach (var entry in SessionLogs)
+        {
+            if (entry.IsInProgress)
+            {
+                active++;
+            }
+        }
+
+        ActiveSessionTaskCount = active;
     }
 
     /// <summary>
@@ -227,13 +394,7 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
             isError);
 
         SessionLogs.Insert(0, item);
-        while (SessionLogs.Count > MaxSessionLogEntries)
-        {
-            SessionLogs.RemoveAt(SessionLogs.Count - 1);
-        }
-
-        SessionLogCount = SessionLogs.Count;
-        SessionLogsChanged?.Invoke(this, EventArgs.Empty);
+        TrimAndNotify();
     }
 
     private void LogQualityUnlockStep(MediaSourceResolverBase resolver)

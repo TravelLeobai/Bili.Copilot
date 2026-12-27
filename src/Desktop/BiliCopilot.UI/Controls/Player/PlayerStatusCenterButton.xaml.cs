@@ -1,19 +1,25 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.ViewModels.Core;
+using DevWinUI;
+using FluentIcons.Common;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
+using SymbolIcon = FluentIcons.WinUI.SymbolIcon;
+using Symbol = FluentIcons.Common.Symbol;
 
 namespace BiliCopilot.UI.Controls.Player;
 
 /// <summary>
 /// 播放界面右下角圆形 DevWinUI StatusCenter 按钮：
-/// 平时背景/透明度与其它控制按钮一致；打开后圆形着色系统强调色、图标依据亮度自动切换深浅；
-/// 弹窗仅展示当前视频内的广告跳过、AI 识别与筛选、画质解锁、CDN/PCDN、RIFE/VSR/HDR 步骤，支持清除与导出 .log.
+/// - 常态背景/透明度与其它控制按钮一致，图标使用 DevWinUI 原生 StatusCenter 图标；
+/// - 有任务进行中时呈现 DevWinUI 同款外圈旋转 ProgressRing + 中心 InfoBadge 计数动画；
+/// - 展开后圆底与前景着色与右下角「弹」按钮（ToggleButtonBackgroundChecked / ForegroundChecked）完全一致；
+/// - 弹窗卡片完全模仿 DevWinUI StatusCenterItem 布局（左圆状态徽章 + 标题/进度条/详情 + 右侧展开/关闭按钮）。
 /// </summary>
 public sealed partial class PlayerStatusCenterButton : UserControl
 {
@@ -75,6 +81,7 @@ public sealed partial class PlayerStatusCenterButton : UserControl
             _hookedVm.SessionLogsChanged += OnSessionLogsChanged;
         }
 
+        UpdateButtonStatusAnimation();
         RefreshContent();
     }
 
@@ -89,18 +96,34 @@ public sealed partial class PlayerStatusCenterButton : UserControl
 
     private void OnSessionLogsChanged(object? sender, EventArgs e)
     {
-        if (!_isOpen)
+        void Apply()
         {
-            return;
+            UpdateButtonStatusAnimation();
+            if (_isOpen)
+            {
+                RefreshContent();
+            }
         }
 
         if (DispatcherQueue is { } dispatcher && !dispatcher.HasThreadAccess)
         {
-            dispatcher.TryEnqueue(RefreshContent);
+            dispatcher.TryEnqueue(Apply);
             return;
         }
 
-        RefreshContent();
+        Apply();
+    }
+
+    private void UpdateButtonStatusAnimation()
+    {
+        var activeCount = _hookedVm?.ActiveSessionTaskCount ?? 0;
+        var hasActive = activeCount > 0;
+
+        StatusIcon.Visibility = hasActive ? Visibility.Collapsed : Visibility.Visible;
+        ActiveProgressRing.Visibility = hasActive ? Visibility.Visible : Visibility.Collapsed;
+        ActiveProgressRing.IsActive = hasActive;
+        ActiveCountBadge.Visibility = hasActive ? Visibility.Visible : Visibility.Collapsed;
+        ActiveCountBadge.Value = activeCount;
     }
 
     private void BuildFilterButtons()
@@ -114,7 +137,7 @@ public sealed partial class PlayerStatusCenterButton : UserControl
             var btn = new Button
             {
                 Content = cat,
-                Padding = new Thickness(10, 3, 10, 3),
+                Padding = new Thickness(8, 3, 8, 3),
                 FontSize = 11,
                 CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(0),
@@ -134,17 +157,21 @@ public sealed partial class PlayerStatusCenterButton : UserControl
 
     private void UpdateFilterStyles()
     {
-        var accent = ResolveAccentColor();
-        var accentBrush = new SolidColorBrush(accent);
-        var accentFg = new SolidColorBrush(GetContrastForeground(accent));
+        var activeBg = GetBrush("ToggleButtonBackgroundChecked") ?? GetBrush("AccentFillColorDefaultBrush");
+        var activeFg = GetBrush("ToggleButtonForegroundChecked");
+        if (activeFg is null && activeBg is SolidColorBrush sb)
+        {
+            activeFg = new SolidColorBrush(GetContrastForeground(sb.Color));
+        }
+
         var idleBg = GetBrush("SubtleFillColorSecondaryBrush");
         var idleFg = GetBrush("TextFillColorPrimaryBrush");
 
         foreach (var (cat, btn) in _filterButtons)
         {
             var active = string.Equals(cat, _activeCategory, StringComparison.Ordinal);
-            btn.Background = active ? accentBrush : idleBg;
-            btn.Foreground = active ? accentFg : idleFg;
+            btn.Background = active ? activeBg : idleBg;
+            btn.Foreground = active ? activeFg : idleFg;
         }
     }
 
@@ -158,6 +185,7 @@ public sealed partial class PlayerStatusCenterButton : UserControl
 
         ApplyOpenVisualState();
         UpdateFilterStyles();
+        UpdateButtonStatusAnimation();
         RefreshContent();
     }
 
@@ -174,11 +202,24 @@ public sealed partial class PlayerStatusCenterButton : UserControl
 
     private void ApplyOpenVisualState()
     {
-        var accent = ResolveAccentColor();
-        var fg = GetContrastForeground(accent);
-        TriggerButton.Background = new SolidColorBrush(accent);
-        TriggerButton.Foreground = new SolidColorBrush(fg);
-        StatusIcon.Foreground = new SolidColorBrush(fg);
+        // 与右下角「弹」按钮（TogglePlayerIconButtonStyle Checked 态）使用完全一致的画刷与前景色.
+        var bg = GetBrush("ToggleButtonBackgroundChecked") ?? GetBrush("AccentFillColorDefaultBrush");
+        if (bg is not null)
+        {
+            TriggerButton.Background = bg;
+        }
+
+        var fg = GetBrush("ToggleButtonForegroundChecked");
+        if (fg is null && bg is SolidColorBrush sb)
+        {
+            fg = new SolidColorBrush(GetContrastForeground(sb.Color));
+        }
+
+        if (fg is not null)
+        {
+            TriggerButton.Foreground = fg;
+            StatusIcon.Foreground = fg;
+        }
     }
 
     private void ApplyIdleVisualState()
@@ -234,74 +275,209 @@ public sealed partial class PlayerStatusCenterButton : UserControl
 
         foreach (var item in filtered)
         {
-            var badgeColor = GetCategoryColor(item.Category, item.IsWarning, item.IsError);
-            var rowStack = new StackPanel { Spacing = 3 };
+            LogListPanel.Children.Add(BuildStatusCenterItemCard(item, cardBg, stroke));
+        }
+    }
 
-            var metaRow = new Grid { ColumnSpacing = 8 };
-            metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+    private Border BuildStatusCenterItemCard(PlayerSessionLogItem item, Brush? cardBg, Brush? stroke)
+    {
+        var (iconBg, iconFg, symbol) = ResolveStatusVisual(item);
 
-            var badge = new Border
+        // 严格模仿 DevWinUI StatusCenterItem 卡片布局：
+        // [左侧圆形状态图标 36×36] | [标题 + 可选进度条 + 详情/时间] | [右侧展开/关闭按钮]
+        var rootGrid = new Grid { ColumnSpacing = 12 };
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        // 左侧圆形状态图标（进行中带旋转小圆环）
+        FrameworkElement badgeInner;
+        if (item.IsInProgress)
+        {
+            badgeInner = new ProgressRing
             {
-                Padding = new Thickness(6, 1, 6, 1),
-                CornerRadius = new CornerRadius(4),
-                Background = new SolidColorBrush(badgeColor),
-                Child = new TextBlock
-                {
-                    Text = item.Category,
-                    FontSize = 10,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(GetContrastForeground(badgeColor)),
-                },
-            };
-            var timeText = new TextBlock
-            {
-                Text = item.TimeText,
-                FontSize = 10,
-                Opacity = 0.6,
-                HorizontalAlignment = HorizontalAlignment.Right,
+                Width = 18,
+                Height = 18,
+                IsActive = true,
+                IsIndeterminate = true,
+                Foreground = new SolidColorBrush(iconFg),
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            Grid.SetColumn(badge, 0);
-            Grid.SetColumn(timeText, 1);
-            metaRow.Children.Add(badge);
-            metaRow.Children.Add(timeText);
-            rowStack.Children.Add(metaRow);
-
-            rowStack.Children.Add(new TextBlock
-            {
-                Text = item.Message,
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,
-            });
-
-            if (item.HasDetail)
-            {
-                rowStack.Children.Add(new TextBlock
-                {
-                    Text = item.Detail,
-                    FontSize = 11,
-                    Opacity = 0.68,
-                    TextWrapping = TextWrapping.Wrap,
-                });
-            }
-
-            var border = new Border
-            {
-                Padding = new Thickness(10, 8, 10, 8),
-                CornerRadius = new CornerRadius(8),
-                Background = cardBg,
-                BorderBrush = stroke,
-                BorderThickness = new Thickness(1),
-                Child = rowStack,
-            };
-            LogListPanel.Children.Add(border);
         }
+        else
+        {
+            badgeInner = new SymbolIcon
+            {
+                Symbol = symbol,
+                FontSize = 15,
+                Foreground = new SolidColorBrush(iconFg),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+
+        var iconCircle = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(18),
+            Background = new SolidColorBrush(iconBg),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = badgeInner,
+        };
+        Grid.SetColumn(iconCircle, 0);
+        rootGrid.Children.Add(iconCircle);
+
+        // 中部标题 + 进度条 + 详情/时间
+        var contentStack = new StackPanel
+        {
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        contentStack.Children.Add(new TextBlock
+        {
+            Text = $"{item.Category} · {item.Message}",
+            FontSize = 13,
+            FontWeight = FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        TextBlock? detailBlock = null;
+        if (item.IsInProgress)
+        {
+            contentStack.Children.Add(new ProgressBar
+            {
+                IsIndeterminate = true,
+                Height = 3,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            });
+            detailBlock = new TextBlock
+            {
+                Text = item.HasDetail ? $"{item.TimeText} · {item.Detail}" : $"{item.TimeText} · 处理中…",
+                FontSize = 11.5,
+                Opacity = 0.7,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            contentStack.Children.Add(detailBlock);
+        }
+        else if (item.HasDetail)
+        {
+            detailBlock = new TextBlock
+            {
+                Text = $"{item.TimeText} · {item.Detail}",
+                FontSize = 11.5,
+                Opacity = 0.68,
+                TextWrapping = TextWrapping.Wrap,
+                Visibility = Visibility.Visible,
+            };
+            contentStack.Children.Add(detailBlock);
+        }
+        else
+        {
+            contentStack.Children.Add(new TextBlock
+            {
+                Text = item.TimeText,
+                FontSize = 11,
+                Opacity = 0.56,
+            });
+        }
+
+        Grid.SetColumn(contentStack, 1);
+        rootGrid.Children.Add(contentStack);
+
+        // 右侧操作区（有详情时给折叠箭头，已完成项给 × 关闭按钮）
+        var rightStack = new StackPanel
+        {
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+
+        if (detailBlock is not null && !item.IsInProgress)
+        {
+            var chevronIcon = new SymbolIcon
+            {
+                Symbol = Symbol.ChevronUp,
+                FontSize = 12,
+                Opacity = 0.72,
+            };
+            var toggleBtn = new Button
+            {
+                Width = 28,
+                Height = 28,
+                Padding = new Thickness(0),
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Content = chevronIcon,
+            };
+            ToolTipService.SetToolTip(toggleBtn, "展开/收起详情");
+            toggleBtn.Click += (_, _) =>
+            {
+                var expanded = detailBlock.Visibility == Visibility.Visible;
+                detailBlock.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+                chevronIcon.Symbol = expanded ? Symbol.ChevronDown : Symbol.ChevronUp;
+            };
+            rightStack.Children.Add(toggleBtn);
+        }
+
+        var dismissBtn = new Button
+        {
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Content = new SymbolIcon
+            {
+                Symbol = Symbol.Dismiss,
+                FontSize = 11,
+                Opacity = 0.72,
+            },
+        };
+        ToolTipService.SetToolTip(dismissBtn, "移除此条记录");
+        var captured = item;
+        dismissBtn.Click += (_, _) => ViewModel?.RemoveSessionLog(captured);
+        rightStack.Children.Add(dismissBtn);
+
+        Grid.SetColumn(rightStack, 2);
+        rootGrid.Children.Add(rightStack);
+
+        return new Border
+        {
+            Padding = new Thickness(12, 10, 10, 10),
+            CornerRadius = new CornerRadius(8),
+            Background = cardBg,
+            BorderBrush = stroke,
+            BorderThickness = new Thickness(1),
+            Child = rootGrid,
+        };
+    }
+
+    private static (Color Bg, Color Fg, Symbol Icon) ResolveStatusVisual(PlayerSessionLogItem item)
+    {
+        if (item.IsInProgress)
+        {
+            return (Color.FromArgb(46, 56, 152, 236), Color.FromArgb(255, 88, 178, 255), Symbol.ArrowSync);
+        }
+
+        if (item.IsError)
+        {
+            return (Color.FromArgb(46, 226, 70, 62), Color.FromArgb(255, 255, 112, 106), Symbol.ErrorCircle);
+        }
+
+        if (item.IsWarning)
+        {
+            return (Color.FromArgb(46, 232, 166, 36), Color.FromArgb(255, 252, 198, 72), Symbol.Warning);
+        }
+
+        return (Color.FromArgb(44, 58, 178, 92), Color.FromArgb(255, 108, 214, 134), Symbol.Checkmark);
     }
 
     private void OnClearClick(object sender, RoutedEventArgs e)
     {
         ViewModel?.ClearSessionLogs();
+        UpdateButtonStatusAnimation();
         RefreshContent();
     }
 
@@ -326,50 +502,8 @@ public sealed partial class PlayerStatusCenterButton : UserControl
         }
     }
 
-    private static Color GetCategoryColor(string category, bool isWarning, bool isError)
-    {
-        if (isError)
-        {
-            return Color.FromArgb(255, 196, 43, 28);
-        }
-
-        if (isWarning)
-        {
-            return Color.FromArgb(255, 198, 105, 0);
-        }
-
-        return category switch
-        {
-            PlayerViewModel.SessionCategoryAdSkip => Color.FromArgb(255, 0, 150, 136),
-            PlayerViewModel.SessionCategoryAi => Color.FromArgb(255, 135, 100, 184),
-            PlayerViewModel.SessionCategoryQuality => Color.FromArgb(255, 16, 124, 65),
-            PlayerViewModel.SessionCategoryCdn => Color.FromArgb(255, 0, 120, 212),
-            PlayerViewModel.SessionCategoryFilter => Color.FromArgb(255, 202, 80, 16),
-            _ => Color.FromArgb(255, 96, 96, 96),
-        };
-    }
-
-    private static Color ResolveAccentColor()
-    {
-        if (Application.Current?.Resources is not null)
-        {
-            if (Application.Current.Resources.TryGetValue("SystemAccentColor", out var c) && c is Color color)
-            {
-                return color;
-            }
-
-            if (Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var b) && b is SolidColorBrush brush)
-            {
-                return brush.Color;
-            }
-        }
-
-        return Color.FromArgb(255, 0, 120, 212);
-    }
-
     private static Color GetContrastForeground(Color bg)
     {
-        // WCAG 相对亮度判定，决定浅色/深色图标前景.
         var lum = (0.2126 * bg.R + 0.7152 * bg.G + 0.0722 * bg.B) / 255d;
         return lum > 0.56 ? Colors.Black : Colors.White;
     }

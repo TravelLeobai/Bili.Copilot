@@ -489,6 +489,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         async Task<(bool Ok, Exception? Error)> TryResolveAsync(bool forceNormal, TimeSpan budget)
         {
             var mode = forceNormal ? "normal-only" : "default";
+            var taskKey = $"resolve-{mediaGeneration}-{mode}";
+            BeginSessionTask(taskKey, SessionCategoryQuality, forceNormal ? "正在重试常规播放源..." : "正在解析播放地址与画质解锁...");
             using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             attemptCts.CancelAfter(budget);
             var watch = Services.PlayerLifecycle.Begin(owner, "resolve");
@@ -508,22 +510,26 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 }
 
                 Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=ok");
+                CompleteSessionTask(taskKey, SessionCategoryQuality, "播放地址解析完成", forceNormal ? "常规播放源" : "含画质解锁检查");
                 LogQualityUnlockStep(resolver);
                 return (true, null);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=timeout");
+                CompleteSessionTask(taskKey, SessionCategoryQuality, "播放地址解析超时", mode, isWarning: true);
                 return (false, null);
             }
             catch (OperationCanceledException)
             {
                 Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=cancelled");
+                CompleteSessionTask(taskKey, SessionCategoryQuality, "播放地址解析已取消", mode, isWarning: true);
                 throw;
             }
             catch (Exception ex)
             {
                 Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=error kind={ex.GetType().Name}");
+                CompleteSessionTask(taskKey, SessionCategoryQuality, "播放地址解析失败", ex.Message, isError: true);
                 return (false, ex);
             }
         }
@@ -2045,6 +2051,14 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             }
 
             PushAdSkipLog($"空降：检查 {videoId}（{string.Join(" + ", sourceNames)}）", TimeSpan.FromSeconds(12));
+            var adCheckKey = $"ad-check-{loadGeneration}";
+            BeginSessionTask(adCheckKey, SessionCategoryAdSkip, $"正在检查广告片段（{videoId}）", string.Join(" + ", sourceNames));
+            string? aiTaskKey = null;
+            if (AiAdAnalyzer.IsEnabled)
+            {
+                aiTaskKey = $"ai-ad-{loadGeneration}";
+                BeginSessionTask(aiTaskKey, SessionCategoryAi, "正在使用 AI 识别广告片段", AiAdAnalyzer.CurrentSubtitleModel);
+            }
             logger.LogInformation(
                 "空降助手设置：开关={Enabled} 手动={Manual} 最短={Min:F0}s 服务器={Server} AI={Ai} 音频={Audio} 云端={Cloud}",
                 SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true),
@@ -2125,17 +2139,32 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 ? SegmentPlanner.Plan(testRanges, mediaDuration)
                 : SegmentPlanner.Plan(segments, mediaDuration, enabledCategories: SponsorBlockService.GetPlanCategoryAllowList());
             logger.LogInformation("快查跳过片段已生效：{Count} 段", _sponsorSegments.Count);
+            CompleteSessionTask(adCheckKey, SessionCategoryAdSkip, $"快查广告检查完成：命中 {_sponsorSegments.Count} 段", $"SponsorBlock：{sponsorSegments.Count} 段");
 
             if (AiAdAnalyzer.IsEnabled)
             {
                 var aiSegments = await aiTask;
                 if (loadGeneration != _mediaGeneration)
                 {
+                    if (aiTaskKey is not null)
+                    {
+                        CompleteSessionTask(aiTaskKey, SessionCategoryAi, "AI 识别已取消（已切视频）", isWarning: true);
+                    }
+
                     return;
                 }
 
                 segments.AddRange(aiSegments);
                 logger.LogInformation("片段来源 AI 识别：{Count} 段（音频分析 {Audio}）", aiSegments.Count, AiAdAnalyzer.IsAudioEnabled ? "开" : "关");
+                if (aiTaskKey is not null)
+                {
+                    CompleteSessionTask(
+                        aiTaskKey,
+                        SessionCategoryAi,
+                        $"AI 识别完成：发现 {aiSegments.Count} 段广告",
+                        $"模型 {AiAdAnalyzer.CurrentSubtitleModel} · 音频{(AiAdAnalyzer.IsAudioEnabled ? "开" : "关")}");
+                }
+
                 PushAdSkipLog($"来源 AI 识别：{aiSegments.Count} 段（模型 {AiAdAnalyzer.CurrentSubtitleModel}）", TimeSpan.FromSeconds(10));
                 if (aiSegments.Count > 0 && testRanges.Count == 0)
                 {

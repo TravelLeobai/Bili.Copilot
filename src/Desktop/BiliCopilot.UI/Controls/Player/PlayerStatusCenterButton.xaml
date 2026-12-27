@@ -24,7 +24,7 @@
     </UserControl.Resources>
 
     <Grid Width="40" Height="40">
-        <!--  保留 DevWinUI StatusCenterButton 类型节点以满足控件溯源，外层以等尺寸圆形按钮提供安全的动态强调色与自适应图标前景色  -->
+        <!--  保留 DevWinUI StatusCenterButton 宿主节点  -->
         <dev:StatusCenterButton
             x:Name="DevStatusCenterHost"
             Width="40"
@@ -47,12 +47,34 @@
             Foreground="{ThemeResource BasicPlayerButtonForeground}"
             ToolTipService.ToolTip="本期视频处理步骤中心">
             <Grid Width="40" Height="40">
-                <ic:SymbolIcon
+                <!--  空闲状态：DevWinUI 原生 StatusCenter 图标（来自 App.ThemedIcons.StatusCenter）  -->
+                <PathIcon
                     x:Name="StatusIcon"
+                    Width="16"
+                    Height="16"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
-                    FontSize="15"
-                    Symbol="Pulse" />
+                    Data="m5,2.5c-.6,0-1,.4-1,1s.4,1,1,1,1-.4,1-1c0-.5-.5-1-1-1Zm6.5.5h-4c-.3,0-.5.2-.5.5s.2.5.5.5h4c.3,0,.5-.2.5-.5s-.2-.5-.5-.5Zm-6.5,7.5c.6,0,1-.4,1-1,0-.5-.5-1-1-1-.6,0-1,.4-1,1s.4,1,1,1Zm2.5-.5h4c.3,0,.5-.2.5-.5s-.2-.5-.5-.5h-4c-.3,0-.5.2-.5.5s.2.5.5.5Zm-2.5,3.5c.6,0,1-.4,1-1,0-.5-.5-1-1-1-.6,0-1,.4-1,1s.4,1,1,1Zm2.5-.5h4c.3,0,.5-.2.5-.5s-.2-.5-.5-.5h-4c-.3,0-.5.2-.5.5s.2.5.5.5ZM12,0H4c-1.1,0-2,1-2,2v12c0,1.1,1,2,2,2h8c1.1,0,2-1,2-2V2c0-1.1-1-2-2-2Zm1,14c0,.6-.4,1-1,1H4c-.6,0-1-.4-1-1v-7h10v7Zm0-8H3V2c0-.6.4-1,1-1h8c.5,0,1,.5,1,1v4Z" />
+                <!--  进行中动画：模仿 DevWinUI StatusCenterButton 外圈旋转进度环 + 中心任务计数 InfoBadge  -->
+                <ProgressRing
+                    x:Name="ActiveProgressRing"
+                    Width="36"
+                    Height="36"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource SystemFillColorAttentionBrush}"
+                    IsActive="False"
+                    IsHitTestVisible="False"
+                    IsIndeterminate="True"
+                    Visibility="Collapsed" />
+                <InfoBadge
+                    x:Name="ActiveCountBadge"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    IsHitTestVisible="False"
+                    Style="{ThemeResource AttentionValueInfoBadgeStyle}"
+                    Value="0"
+                    Visibility="Collapsed" />
             </Grid>
             <Button.Flyout>
                 <Flyout
@@ -64,12 +86,12 @@
                     <Flyout.FlyoutPresenterStyle>
                         <Style TargetType="FlyoutPresenter">
                             <Setter Property="Padding" Value="0" />
-                            <Setter Property="MaxWidth" Value="520" />
+                            <Setter Property="MaxWidth" Value="560" />
                             <Setter Property="CornerRadius" Value="12" />
                         </Style>
                     </Flyout.FlyoutPresenterStyle>
                     <Grid
-                        Width="460"
+                        Width="508"
                         MaxHeight="520"
                         RowSpacing="0">
                         <Grid.RowDefinitions>
@@ -78,9 +100,9 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <!--  顶栏：标题 + AI 花费预估 + 清除 + 导出 .log  -->
+                        <!--  顶栏：模仿 DevWinUI StatusCenter（左侧标题 + 右侧费用徽章 / 导出 / Clear completed 样式清除按钮）  -->
                         <Grid
-                            Padding="14,12,12,10"
+                            Padding="16,12,12,10"
                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                             BorderThickness="0,0,0,1"
                             ColumnSpacing="8">
@@ -96,7 +118,7 @@
                                 <TextBlock
                                     x:Name="SubtitleText"
                                     FontSize="11"
-                                    Opacity="0.65"
+                                    Opacity="0.62"
                                     Text="仅记录当前视频，切走或退出后清空" />
                             </StackPanel>
                             <StackPanel
@@ -116,20 +138,20 @@
                                         Text="AI ¥0.0000" />
                                 </Border>
                                 <Button
-                                    x:Name="ClearButton"
-                                    Height="26"
-                                    Padding="8,0"
-                                    Click="OnClearClick"
-                                    Content="清除"
-                                    FontSize="11" />
-                                <Button
                                     x:Name="ExportButton"
                                     Height="26"
-                                    Padding="8,0"
+                                    Padding="10,0"
                                     Click="OnExportClick"
                                     Content="导出"
-                                    FontSize="11"
+                                    FontSize="12"
                                     ToolTipService.ToolTip="导出本期视频步骤为 .log 文件" />
+                                <Button
+                                    x:Name="ClearButton"
+                                    Height="26"
+                                    Padding="10,0"
+                                    Click="OnClearClick"
+                                    Content="清除全部"
+                                    FontSize="12" />
                             </StackPanel>
                         </Grid>
 
@@ -147,8 +169,8 @@
                                 Spacing="6" />
                         </ScrollViewer>
 
-                        <!--  步骤列表 / 空状态  -->
-                        <Grid Grid.Row="2" MinHeight="180" MaxHeight="380">
+                        <!--  步骤卡片列表（完全模仿 DevWinUI StatusCenterItem 布局）  -->
+                        <Grid Grid.Row="2" MinHeight="160" MaxHeight="390">
                             <ScrollViewer
                                 x:Name="LogScroll"
                                 Padding="12,0,12,12"
