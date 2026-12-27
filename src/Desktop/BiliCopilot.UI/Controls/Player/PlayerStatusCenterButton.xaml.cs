@@ -210,16 +210,30 @@ public sealed partial class PlayerStatusCenterButton : UserControl
         }
 
         var fg = GetBrush("ToggleButtonForegroundChecked");
-        if (fg is null && bg is SolidColorBrush sb)
+        Color contrastColor;
+        if (fg is SolidColorBrush fgBrush)
         {
-            fg = new SolidColorBrush(GetContrastForeground(sb.Color));
+            contrastColor = fgBrush.Color;
+        }
+        else if (bg is SolidColorBrush sb)
+        {
+            contrastColor = GetContrastForeground(sb.Color);
+            fg = new SolidColorBrush(contrastColor);
+        }
+        else
+        {
+            contrastColor = Colors.White;
+            fg = new SolidColorBrush(contrastColor);
         }
 
-        if (fg is not null)
-        {
-            TriggerButton.Foreground = fg;
-            StatusIcon.Foreground = fg;
-        }
+        TriggerButton.Foreground = fg;
+        StatusIcon.Foreground = fg;
+
+        // 保证展开后的强调色圆形背景上，ProgressRing 与 InfoBadge 同样保持高对比度清晰可见.
+        ActiveProgressRing.Foreground = new SolidColorBrush(contrastColor);
+        ActiveProgressRing.Background = new SolidColorBrush(Color.FromArgb(52, contrastColor.R, contrastColor.G, contrastColor.B));
+        ActiveCountBadge.Background = new SolidColorBrush(contrastColor);
+        ActiveCountBadge.Foreground = new SolidColorBrush(GetContrastForeground(contrastColor));
     }
 
     private void ApplyIdleVisualState()
@@ -239,6 +253,19 @@ public sealed partial class PlayerStatusCenterButton : UserControl
             TriggerButton.ClearValue(Control.ForegroundProperty);
             StatusIcon.ClearValue(IconElement.ForegroundProperty);
         }
+
+        if (GetBrush("SystemFillColorAttentionBrush") is Brush attentionFg)
+        {
+            ActiveProgressRing.Foreground = attentionFg;
+        }
+        else
+        {
+            ActiveProgressRing.ClearValue(Control.ForegroundProperty);
+        }
+
+        ActiveProgressRing.ClearValue(Control.BackgroundProperty);
+        ActiveCountBadge.ClearValue(Control.BackgroundProperty);
+        ActiveCountBadge.ClearValue(Control.ForegroundProperty);
     }
 
     private void RefreshContent()
@@ -329,19 +356,46 @@ public sealed partial class PlayerStatusCenterButton : UserControl
         Grid.SetColumn(iconCircle, 0);
         rootGrid.Children.Add(iconCircle);
 
-        // 中部标题 + 进度条 + 详情/时间
+        // 中部标题（分类着色角标 + 与正文水平对齐的请求文本）+ 进度条 + 详情/时间
         var contentStack = new StackPanel
         {
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        contentStack.Children.Add(new TextBlock
+
+        var titleRow = new Grid { ColumnSpacing = 8 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var catColor = GetCategoryBadgeColor(item.Category);
+        var catBadge = new Border
         {
-            Text = $"{item.Category} · {item.Message}",
+            Padding = new Thickness(6, 2, 6, 2),
+            CornerRadius = new CornerRadius(4),
+            Background = new SolidColorBrush(catColor),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = item.Category,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(GetContrastForeground(catColor)),
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        var msgText = new TextBlock
+        {
+            Text = item.Message,
             FontSize = 13,
             FontWeight = FontWeights.Normal,
             TextWrapping = TextWrapping.Wrap,
-        });
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(catBadge, 0);
+        Grid.SetColumn(msgText, 1);
+        titleRow.Children.Add(catBadge);
+        titleRow.Children.Add(msgText);
+        contentStack.Children.Add(titleRow);
 
         TextBlock? detailBlock = null;
         if (item.IsInProgress)
@@ -453,6 +507,16 @@ public sealed partial class PlayerStatusCenterButton : UserControl
             Child = rootGrid,
         };
     }
+
+    private static Color GetCategoryBadgeColor(string category) => category switch
+    {
+        PlayerViewModel.SessionCategoryAdSkip => Color.FromArgb(255, 0, 150, 136),
+        PlayerViewModel.SessionCategoryAi => Color.FromArgb(255, 135, 100, 184),
+        PlayerViewModel.SessionCategoryQuality => Color.FromArgb(255, 16, 124, 65),
+        PlayerViewModel.SessionCategoryCdn => Color.FromArgb(255, 0, 120, 212),
+        PlayerViewModel.SessionCategoryFilter => Color.FromArgb(255, 202, 80, 16),
+        _ => Color.FromArgb(255, 96, 96, 96),
+    };
 
     private static (Color Bg, Color Fg, Symbol Icon) ResolveStatusVisual(PlayerSessionLogItem item)
     {
