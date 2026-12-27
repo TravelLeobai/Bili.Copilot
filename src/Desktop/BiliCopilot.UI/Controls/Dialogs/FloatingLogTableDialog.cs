@@ -77,15 +77,15 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         DefaultButton = ContentDialogButton.Close;
 
         var dialogWidth = Math.Clamp(xamlRoot.Size.Width - 120d, 740d, 1120d);
-        var dialogHeight = Math.Clamp(xamlRoot.Size.Height - 180d, 380d, 640d);
+        var dialogHeight = Math.Clamp(xamlRoot.Size.Height - 280d, 340d, 540d);
         Resources["ContentDialogMaxWidth"] = Math.Max(dialogWidth + 80d, 1200d);
-        Resources["ContentDialogMaxHeight"] = Math.Max(dialogHeight + 160d, 800d);
+        Resources["ContentDialogMaxHeight"] = Math.Max(dialogHeight + 260d, 860d);
 
         var root = new Grid
         {
             Width = dialogWidth,
             Height = dialogHeight,
-            RowSpacing = 12,
+            RowSpacing = 10,
         };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -248,10 +248,12 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         Grid.SetRow(bodyFrame, 2);
         root.Children.Add(bodyFrame);
 
-        // 底部页脚：范围提示 + ComboBox 模式 PagerControl
+        // 底部页脚：范围提示 + ComboBox 模式 PagerControl（预留固定最小高度，避免被 ContentDialog 底边裁切）
         _footerBar = new Grid
         {
-            Margin = new Thickness(2, 2, 2, 0),
+            MinHeight = 40,
+            Margin = new Thickness(2, 2, 2, 4),
+            VerticalAlignment = VerticalAlignment.Center,
         };
         _footerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _footerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -270,12 +272,13 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
             DisplayMode = PagerControlDisplayMode.ComboBox,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
+            MinHeight = 32,
             FirstButtonVisibility = PagerControlButtonVisibility.Visible,
             PreviousButtonVisibility = PagerControlButtonVisibility.Visible,
             NextButtonVisibility = PagerControlButtonVisibility.Visible,
             LastButtonVisibility = PagerControlButtonVisibility.Visible,
             PrefixText = "第",
-            SuffixText = "页",
+            SuffixText = "页 / 共",
         };
         _pager.SelectedIndexChanged += (_, args) =>
         {
