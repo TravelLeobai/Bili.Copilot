@@ -19,8 +19,8 @@ namespace BiliCopilot.UI.Reactor;
 /// </summary>
 internal sealed class SearchBackgroundSettingsSection : Component
 {
-    private const string CardTitle = "搜索页背景";
-    private const string CardDescription = "管理搜索首页的视频、图片与主题装扮背景，选中即生效";
+    internal const string CardTitle = "搜索页背景";
+    internal const string CardDescription = "管理搜索首页的视频、图片与主题装扮背景，选中即生效";
 
     private bool _busy;
     private int _revision;
@@ -33,11 +33,6 @@ internal sealed class SearchBackgroundSettingsSection : Component
         var (hoveredId, setHoveredId) = UseState<string?>(null);
         _ = tick;
         _ = busy;
-
-        if (SettingsCards.IsFilteredOut(CardTitle, CardDescription))
-        {
-            return VStack(0, TextBlock(string.Empty).IsVisible(false)).IsVisible(false);
-        }
 
         var entries = BackgroundLibrary.Load();
         var currentId = BackgroundLibrary.CurrentId;

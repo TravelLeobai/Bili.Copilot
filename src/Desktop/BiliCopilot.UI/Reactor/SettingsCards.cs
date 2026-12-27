@@ -27,7 +27,27 @@ internal static class SettingsCards
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
     /// <summary>设置页搜索词（非空时 Card 只显示标题或描述包含该词的卡片）.</summary>
-    internal static string? SearchFilter { get; set; }
+    [ThreadStatic]
+    private static string? SearchFilter;
+
+    [ThreadStatic]
+    private static bool _matched;
+
+    internal static Element? SearchPageCards(string filter, Func<Element> build)
+    {
+        var previous = (SearchFilter, _matched);
+        try
+        {
+            SearchFilter = filter;
+            _matched = false;
+            var page = build();
+            return _matched ? page : null;
+        }
+        finally
+        {
+            (SearchFilter, _matched) = previous;
+        }
+    }
 
     [ThreadStatic]
     private static List<string>? _titleCollector;
@@ -69,12 +89,28 @@ internal static class SettingsCards
         }
     }
 
-    internal static bool IsFilteredOut(string title, string description)
+    private static bool IsFilteredOut(string title, string description)
     {
-        var filter = SearchFilter;
-        return filter is not null
-            && !title.Contains(filter, StringComparison.OrdinalIgnoreCase)
-            && !description.Contains(filter, StringComparison.OrdinalIgnoreCase);
+        if (SearchFilter is not { } filter)
+        {
+            return false;
+        }
+
+        if (title.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || description.Contains(filter, StringComparison.OrdinalIgnoreCase))
+        {
+            _matched = true;
+            return false;
+        }
+
+        return true;
+    }
+
+    // 子组件在父级构建完成后才 Render，此时搜索上下文已恢复。挂载前先匹配。
+    private static Element Section(string title, string description, Func<Element> build)
+    {
+        RecordTitle(title);
+        return IsFilteredOut(title, description) ? TextBlock(string.Empty).IsVisible(false) : build();
     }
 
     private static Element Card(FluentIcons.Common.Symbol icon, string title, string description, Element control)
@@ -85,8 +121,7 @@ internal static class SettingsCards
         }
 
         var filter = SearchFilter;
-        if (filter is not null && !title.Contains(filter, StringComparison.OrdinalIgnoreCase)
-            && !description.Contains(filter, StringComparison.OrdinalIgnoreCase))
+        if (IsFilteredOut(title, description))
         {
             // 外层还有条件可见性，保持双层折叠，避免重新显示空文本行。
             return VStack(0, TextBlock(string.Empty).IsVisible(false)).IsVisible(false);
@@ -132,7 +167,6 @@ internal static class SettingsCards
             ElementTheme.Dark => 1,
             _ => 2,
         };
-        RecordTitle("搜索页背景");
         return CardStack(
             Card(
                 FluentIcons.Common.Symbol.Color,
@@ -153,7 +187,7 @@ internal static class SettingsCards
                 "使用系统亚克力材质作为窗口背景，可透出桌面内容",
                 vm.IsAcrylicBackdropEnabled,
                 v => vm.IsAcrylicBackdropEnabled = v),
-            Component<SearchBackgroundSettingsSection>());
+            Section(SearchBackgroundSettingsSection.CardTitle, SearchBackgroundSettingsSection.CardDescription, static () => Component<SearchBackgroundSettingsSection>()));
     }
 
     public static Element FontPage(SettingsPageViewModel vm)
@@ -734,9 +768,8 @@ internal static class SettingsCards
     public static Element QualityUnlockPage(SettingsPageViewModel vm)
     {
         var prefs = vm.UnlockQualityPreferenceCollection;
-        RecordTitle("画质解锁额度");
         return CardStack(
-            Component<QualityUnlockQuotaCard>(),
+            Section("画质解锁额度", "查询画质解锁来源的剩余额度", static () => Component<QualityUnlockQuotaCard>()),
             Toggle(FluentIcons.Common.Symbol.ArrowTrending, "启用画质解锁", "关闭后所有请求都直接走 B 站官方接口", vm.QualityUnlockEnabled, v => vm.QualityUnlockEnabled = v),
             Choice(
                 FluentIcons.Common.Symbol.Hd,
@@ -1166,7 +1199,7 @@ internal static class SettingsCards
             : vm.AiTestStatusText;
 
         return CardStack(
-            Component<AiBalanceCard>(),
+            Section("AI 提供商余额", "查询 AI 接口余额和用量", static () => Component<AiBalanceCard>()),
             Card(FluentIcons.Common.Symbol.Globe, "AI 接口地址", "OpenAI 兼容接口地址（如 DeepSeek / OpenRouter / SiliconFlow / Moonshot / AiHubMix）", TextBox(vm.AiAdEndpoint, t => vm.AiAdEndpoint = t ?? string.Empty).MinWidth(320).AutomationName("AI 接口地址")),
             Card(FluentIcons.Common.Symbol.Key, "AI 密钥", "AI 接口密钥（供全部 AI 功能共用）", PasswordBox(vm.AiAdKey, t => vm.AiAdKey = t ?? string.Empty).MinWidth(280).AutomationName("AI 密钥")),
             Card(FluentIcons.Common.Symbol.Sparkle, "AI 模型",

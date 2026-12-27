@@ -261,7 +261,7 @@ public sealed class SettingsShell : Component
             columns: [GridSize.Star()],
             rows: [GridSize.Auto],
             searchInput.Grid(row: 0),
-            searchIconElement.Grid(row: 0))
+            searchIconElement.IsVisible(query.Length == 0).Grid(row: 0))
             .Margin(0, 4, 0, 10);
         var sidebar = Grid(
             columns: [GridSize.Star()],
@@ -293,21 +293,25 @@ public sealed class SettingsShell : Component
         if (filter.Length > 0)
         {
             var allItems = new List<Element>();
-            var previousFilter = SettingsCards.SearchFilter;
-            try
+            foreach (var category in _categories)
             {
-                SettingsCards.SearchFilter = filter;
-                foreach (var category in _categories)
+                if (category.Key == "about")
                 {
-                    foreach (var leaf in category.Leaves)
+                    continue;
+                }
+
+                foreach (var leaf in category.Leaves)
+                {
+                    if (SettingsCards.SearchPageCards(filter, leaf.Builder) is { } matches)
                     {
-                        allItems.Add(leaf.Builder().WithKey("search-" + leaf.Key));
+                        allItems.Add(matches.WithKey("search-" + leaf.Key));
                     }
                 }
             }
-            finally
+
+            if (allItems.Count == 0)
             {
-                SettingsCards.SearchFilter = previousFilter;
+                allItems.Add(TextBlock("没有找到匹配的设置").Opacity(0.7).Margin(0, 12, 0, 0));
             }
 
             content = ScrollView(VStack(0, [.. allItems]))
