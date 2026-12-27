@@ -801,6 +801,16 @@ public static class LiveMessageParser
                 item.EmoteUrl = NormalizeEmoteUrl(emoteUrl);
                 break;
             }
+
+            // 混排表情（普通文字 + [doge] / 装扮表情 / 直播间表情）在 info[0][15].extra JSON 的 emots 字段里。
+            if (userInfo.GetArrayLength() > 15 && userInfo[15].ValueKind == JsonValueKind.Object)
+            {
+                var extraJson = ReadString(userInfo[15], "extra");
+                if (!string.IsNullOrEmpty(extraJson))
+                {
+                    RegisterExtraEmots(extraJson);
+                }
+            }
         }
 
         // info[4] = 用户等级 [等级, ...]
@@ -934,6 +944,50 @@ public static class LiveMessageParser
             : emoteUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                 ? "https://" + emoteUrl["http://".Length..]
                 : emoteUrl;
+
+    /// <summary>
+    /// 从 DANMU_MSG 的 info[0][15].extra JSON 中提取 emots 字典，注册混排表情（B站/装扮/直播间专属）到统一表情目录。
+    /// </summary>
+    private static void RegisterExtraEmots(string extraJson)
+    {
+        if (!extraJson.Contains("\"emots\"", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(extraJson);
+            if (!doc.RootElement.TryGetProperty("emots", out var emots) || emots.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            foreach (var prop in emots.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var url = ReadString(prop.Value, "url");
+                if (string.IsNullOrWhiteSpace(url))
+                {
+                    continue;
+                }
+
+                var width = prop.Value.TryGetProperty("width", out var wNode) && wNode.ValueKind == JsonValueKind.Number
+                    ? wNode.GetInt32()
+                    : 20;
+                var size = width >= 36 ? 2 : 1;
+                BiliCopilot.UI.Services.Danmaku.DanmakuEmoteCatalog.Register(prop.Name, NormalizeEmoteUrl(url), size);
+            }
+        }
+        catch
+        {
+            // extra 结构异常时忽略，不影响主弹幕文本解析。
+        }
+    }
 
     private static void ApplyInteractProtobuf(string pbBase64, LiveInteractionItem item)
     {
@@ -1135,6 +1189,21 @@ public static class LiveMessageParser
                         if (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
                         {
                             ReadDanmakuUserFace(ref reader, item);
+                        }
+                        else
+                        {
+                            reader.Skip();
+                        }
+                    }
+                    else if (reader.ValueTextEquals("extra"u8))
+                    {
+                        if (reader.Read() && reader.TokenType == JsonTokenType.String)
+                        {
+                            var extraJson = reader.GetString();
+                            if (!string.IsNullOrEmpty(extraJson))
+                            {
+                                RegisterExtraEmots(extraJson);
+                            }
                         }
                         else
                         {

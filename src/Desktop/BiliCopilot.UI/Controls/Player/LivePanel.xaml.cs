@@ -56,6 +56,9 @@ public sealed partial class LivePanel : UserControl
     private void OnDanmakuToggleClick(object sender, RoutedEventArgs e)
         => ViewModel?.SwitchLiveDanmakuCommand.Execute(default);
 
+    private void OnFilterButtonClick(object sender, RoutedEventArgs e)
+        => FilterTeachingTip.IsOpen = !FilterTeachingTip.IsOpen;
+
     private void OnGiftBagClick(object sender, RoutedEventArgs e)
     {
         // 礼物面板通过 Flyout 打开，这里只刷新一次清单.

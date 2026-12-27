@@ -357,6 +357,21 @@ public sealed partial class LiveStreamOptionViewModel : ObservableObject
     public string Url => Option.Url;
 
     /// <summary>
+    /// 是否为当前选中的清晰度与线路.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsSelected { get; set; }
+
+    /// <summary>
+    /// 选中态对应的左侧系统强调色 pill 可见性.
+    /// </summary>
+    public Microsoft.UI.Xaml.Visibility SelectedPillVisibility
+        => IsSelected ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+
+    partial void OnIsSelectedChanged(bool value)
+        => OnPropertyChanged(nameof(SelectedPillVisibility));
+
+    /// <summary>
     /// 展示文本（画质 + 线路）.
     /// </summary>
     public string DisplayText

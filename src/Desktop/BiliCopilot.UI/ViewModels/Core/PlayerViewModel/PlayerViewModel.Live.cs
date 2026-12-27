@@ -391,6 +391,7 @@ public sealed partial class PlayerViewModel
             SelectedLiveStream = current;
             LiveQualityText = current.QualityText;
             LiveLineText = current.LineText;
+            UpdateLiveStreamSelection(current);
         }
     }
 
@@ -880,12 +881,23 @@ public sealed partial class PlayerViewModel
         SelectedLiveStream = option;
         LiveQualityText = option.QualityText;
         LiveLineText = option.LineText;
+        UpdateLiveStreamSelection(option);
         if (_sourceResolver is Resolvers.LiveMediaSourceResolver liveResolver)
         {
             liveResolver.UseUrl(option.Url);
             // 走守卫：Player.ReplayAsync 内部是 Client.PlayAsync（线程池闭包），
             // 关窗/换源时句柄被销毁会让闭包撞悬空句柄（t94）。
             await ReplayClientAsync("直播换源重放");
+        }
+    }
+
+    private void UpdateLiveStreamSelection(LiveStreamOptionViewModel? selected)
+    {
+        foreach (var item in LiveStreamOptions)
+        {
+            item.IsSelected = selected is not null
+                && item.Quality == selected.Quality
+                && item.LineIndex == selected.LineIndex;
         }
     }
 

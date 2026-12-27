@@ -493,7 +493,16 @@
                                 Content="{x:Bind ViewModel.LiveQualityAndLineText, Mode=OneWay}"
                                 Visibility="{x:Bind local:PlayerOverlay.GetLiveSelectorVisibility(ViewModel.IsLive), Mode=OneWay}">
                                 <DropDownButton.Flyout>
-                                    <MenuFlyout Opening="OnLiveStreamFlyoutOpening" />
+                                    <Flyout x:Name="LiveStreamFlyout" Opening="OnLiveStreamFlyoutOpening">
+                                        <Flyout.FlyoutPresenterStyle>
+                                            <Style BasedOn="{StaticResource DefaultFlyoutPresenterStyle}" TargetType="FlyoutPresenter">
+                                                <Setter Property="Padding" Value="4" />
+                                                <Setter Property="CornerRadius" Value="8" />
+                                                <Setter Property="MinWidth" Value="148" />
+                                            </Style>
+                                        </Flyout.FlyoutPresenterStyle>
+                                        <StackPanel x:Name="LiveStreamMenuPanel" Spacing="2" />
+                                    </Flyout>
                                 </DropDownButton.Flyout>
                             </DropDownButton>
                             <DropDownButton
@@ -1048,7 +1057,7 @@
                                         Content="导出诊断包"
                                         FontSize="12" />
                                 </StackPanel>
-                                <TextBlock
+                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                     FontSize="11"
                                     Opacity="0.7"
                                     Text="{x:Bind ViewModel.DiagnosticsNote, Mode=OneWay}"

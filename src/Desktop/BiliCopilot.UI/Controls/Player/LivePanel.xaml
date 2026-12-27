@@ -9,6 +9,7 @@
     xmlns:live="using:BiliCopilot.UI.Services.Live"
     xmlns:local="using:BiliCopilot.UI.Controls.Player"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
     mc:Ignorable="d">
 
     <Grid HorizontalAlignment="Right" Width="360">
@@ -52,7 +53,7 @@
                                 FontWeight="SemiBold"
                                 Text="{x:Bind ViewModel.LiveUser.Name, Mode=OneWay}"
                                 TextTrimming="CharacterEllipsis" />
-                            <TextBlock
+                            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                 Opacity="0.7"
                                 FontSize="11"
                                 Text="{x:Bind ViewModel.LiveOnlineText, Mode=OneWay}" />
@@ -69,12 +70,12 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock
+                        <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                             FontSize="11"
                             Opacity="0.7"
                             Text="{x:Bind ViewModel.LiveFansText, Mode=OneWay}"
                             TextTrimming="CharacterEllipsis" />
-                        <TextBlock
+                        <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                             Grid.Column="1"
                             FontSize="11"
                             Opacity="0.7"
@@ -93,7 +94,23 @@
                                         SelectionMode="None">
                                         <ListView.ItemTemplate>
                                             <DataTemplate x:DataType="items:LiveStreamOptionViewModel">
-                                                <TextBlock Text="{x:Bind DisplayText}" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border
+                                                        Width="3"
+                                                        Height="16"
+                                                        VerticalAlignment="Center"
+                                                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                        CornerRadius="1.5"
+                                                        Visibility="{x:Bind SelectedPillVisibility, Mode=OneWay}" />
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        Text="{x:Bind DisplayText}" />
+                                                </Grid>
                                             </DataTemplate>
                                         </ListView.ItemTemplate>
                                     </ListView>
@@ -164,7 +181,7 @@
                                             Background="{ThemeResource AccentFillColorDefaultBrush}"
                                             CornerRadius="3"
                                             Visibility="{x:Bind IsSuperChat}">
-                                            <TextBlock
+                                            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                                 FontSize="10"
                                                 Foreground="White"
                                                 Text="{x:Bind PriceText}" />
@@ -178,7 +195,7 @@
                                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                             CornerRadius="3"
                                             Visibility="{x:Bind HasUserLevel}">
-                                            <TextBlock
+                                            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                                 FontSize="9"
                                                 Opacity="0.8"
                                                 Text="{x:Bind UserLevelText}" />
@@ -188,11 +205,11 @@
                                             Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
                                             CornerRadius="3"
                                             Visibility="{x:Bind HasMedal}">
-                                            <TextBlock
+                                            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                                 FontSize="9"
                                                 Text="{x:Bind MedalText}" />
                                         </Border>
-                                        <TextBlock
+                                        <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                             HorizontalAlignment="Right"
                                             FontSize="9"
                                             Opacity="0.5"
@@ -252,7 +269,7 @@
                                     FontSize="12"
                                     Text="{x:Bind UserName}"
                                     TextTrimming="CharacterEllipsis" />
-                                <TextBlock
+                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                     Grid.Column="2"
                                     VerticalAlignment="Center"
                                     FontSize="11"
@@ -281,7 +298,7 @@
                                     Padding="4,0"
                                     Background="{ThemeResource AccentFillColorDefaultBrush}"
                                     CornerRadius="3">
-                                    <TextBlock
+                                    <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                         FontSize="10"
                                         Foreground="White"
                                         Text="{x:Bind GuardText}" />
@@ -292,7 +309,7 @@
                                     FontSize="12"
                                     Text="{x:Bind UserName}"
                                     TextTrimming="CharacterEllipsis" />
-                                <TextBlock
+                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                     Grid.Column="2"
                                     VerticalAlignment="Center"
                                     FontSize="11"
@@ -319,34 +336,37 @@
                             Content="弹"
                             IsChecked="{x:Bind ViewModel.IsLiveDanmakuVisible, Mode=OneWay}"
                             ToolTipService.ToolTip="弹幕浮层开关" />
-                        <!--  弹幕过滤：等级和粉丝牌两个开关，选中状态存本地设置  -->
+                        <!--  弹幕过滤：等级和粉丝牌两个开关，使用 TeachingTip 呈现，选中状态存本地设置  -->
                         <Button
+                            x:Name="FilterButton"
                             Padding="8,4"
                             AutomationProperties.Name="弹幕过滤"
+                            Click="OnFilterButtonClick"
                             Content="过滤"
-                            ToolTipService.ToolTip="弹幕过滤">
-                            <Button.Flyout>
-                                <Flyout Placement="Top">
-                                    <StackPanel MinWidth="250" Spacing="10">
-                                        <TextBlock
-                                            FontSize="14"
-                                            FontWeight="SemiBold"
-                                            Text="弹幕过滤" />
-                                        <ToggleSwitch
-                                            Header="过滤 B 站等级小于 3 的用户"
-                                            IsOn="{x:Bind ViewModel.IsLiveDanmakuLevelFilterEnabled, Mode=TwoWay}" />
-                                        <ToggleSwitch
-                                            Header="过滤没有粉丝牌的用户"
-                                            IsOn="{x:Bind ViewModel.IsLiveDanmakuMedalFilterEnabled, Mode=TwoWay}" />
-                                        <TextBlock
-                                            FontSize="11"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="只作用于普通弹幕，礼物、醒目留言、上舰和进场消息不受影响。"
-                                            TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Flyout>
-                            </Button.Flyout>
-                        </Button>
+                            ToolTipService.ToolTip="弹幕过滤" />
+                        <muxc:TeachingTip
+                            x:Name="FilterTeachingTip"
+                            Title="弹幕过滤"
+                            IsLightDismissEnabled="True"
+                            PreferredPlacement="Top"
+                            Target="{x:Bind FilterButton}">
+                            <muxc:TeachingTip.Content>
+                                <StackPanel MinWidth="250" Spacing="10">
+                                    <ToggleSwitch
+                                        Header="过滤 B 站等级小于 3 的用户"
+                                        IsOn="{x:Bind ViewModel.IsLiveDanmakuLevelFilterEnabled, Mode=TwoWay}" />
+                                    <ToggleSwitch
+                                        Header="过滤没有粉丝牌的用户"
+                                        IsOn="{x:Bind ViewModel.IsLiveDanmakuMedalFilterEnabled, Mode=TwoWay}" />
+                                    <TextBlock
+                                        FontFamily="{StaticResource ContentSmallFontFamily}"
+                                        FontSize="11"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Text="只作用于普通弹幕，礼物、醒目留言、上舰和进场消息不受影响。"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </muxc:TeachingTip.Content>
+                        </muxc:TeachingTip>
                         <Button
                             Padding="8,4"
                             Click="OnGiftBagClick"
@@ -358,7 +378,7 @@
                                         FontSize="12"
                                         FontWeight="SemiBold"
                                         Text="我的礼物" />
-                                    <TextBlock
+                                    <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                         FontSize="11"
                                         Opacity="0.7"
                                         Text="{x:Bind ViewModel.LiveWalletText, Mode=OneWay}" />

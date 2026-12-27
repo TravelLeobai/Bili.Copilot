@@ -639,23 +639,76 @@ public sealed partial class PlayerOverlay : PlayerControlBase
     /// <param name="e">事件参数.</param>
     private void OnLiveStreamFlyoutOpening(object sender, object e)
     {
-        if (sender is not MenuFlyout flyout || ViewModel is null)
+        if (LiveStreamMenuPanel is null || ViewModel is null)
         {
             return;
         }
 
-        flyout.Items.Clear();
+        LiveStreamMenuPanel.Children.Clear();
+        var selected = ViewModel.SelectedLiveStream;
+        var accentBrush = Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accentObj) && accentObj is Microsoft.UI.Xaml.Media.Brush ab
+            ? ab
+            : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
+        var transparentBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
         foreach (var option in ViewModel.LiveStreamOptions)
         {
-            var item = new MenuFlyoutItem { Text = option.DisplayText };
+            var isSelected = selected is not null
+                && option.Quality == selected.Quality
+                && option.LineIndex == selected.LineIndex;
+
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var pill = new Border
+            {
+                Width = 3,
+                Height = 16,
+                CornerRadius = new CornerRadius(1.5),
+                Background = accentBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed,
+            };
+            Grid.SetColumn(pill, 0);
+            row.Children.Add(pill);
+
+            var label = new TextBlock
+            {
+                Text = option.DisplayText,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontWeight = isSelected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            };
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+
+            var itemButton = new Button
+            {
+                Content = row,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(8, 6, 12, 6),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(4),
+                Background = transparentBrush,
+            };
             var captured = option;
-            item.Click += (_, _) => ViewModel.SwitchLiveStreamCommand.Execute(captured);
-            flyout.Items.Add(item);
+            itemButton.Click += (_, _) =>
+            {
+                ViewModel.SwitchLiveStreamCommand.Execute(captured);
+                LiveStreamFlyout.Hide();
+            };
+            LiveStreamMenuPanel.Children.Add(itemButton);
         }
 
-        if (flyout.Items.Count == 0)
+        if (LiveStreamMenuPanel.Children.Count == 0)
         {
-            flyout.Items.Add(new MenuFlyoutItem { Text = "还没有可用线路", IsEnabled = false });
+            LiveStreamMenuPanel.Children.Add(new TextBlock
+            {
+                Text = "还没有可用线路",
+                Opacity = 0.6,
+                Margin = new Thickness(8, 6, 8, 6),
+            });
         }
     }
 

@@ -80,6 +80,7 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
             : VStack(0,
                 [
                     TextBlock("等一条弹幕…")
+                        .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                         .FontSize(12)
                         .Opacity(0.6)
                         .HAlign(Microsoft.UI.Xaml.HorizontalAlignment.Center)
