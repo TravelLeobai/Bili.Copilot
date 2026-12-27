@@ -1,6 +1,8 @@
 ﻿// Copyright (c) Bili Copilot. All rights reserved.
 
 using DevWinUI;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Richasy.WinUIKernel.Share.Base;
 using System.Windows.Input;
 
@@ -12,6 +14,7 @@ namespace BiliCopilot.UI.Controls.Player;
 public sealed partial class LikeButton : LayoutUserControlBase
 {
     private CancellationTokenSource? _bubbleCts;
+    private bool _isPlayingTriple;
 
     /// <summary>
     /// <see cref="IsLiked"/> 的依赖属性.
@@ -23,7 +26,7 @@ public sealed partial class LikeButton : LayoutUserControlBase
     /// <see cref="Tip"/> 的依赖属性.
     /// </summary>
     public static readonly DependencyProperty TipProperty =
-        DependencyProperty.Register(nameof(LikeButton), typeof(string), typeof(LikeButton), new PropertyMetadata(default));
+        DependencyProperty.Register(nameof(Tip), typeof(string), typeof(LikeButton), new PropertyMetadata(default));
 
     /// <summary>
     /// <see cref="Command"/> 的依赖属性.
@@ -87,7 +90,7 @@ public sealed partial class LikeButton : LayoutUserControlBase
 
     private static void OnIsLikedChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is LikeButton self && e.NewValue is false)
+        if (d is LikeButton self && e.NewValue is false && !self._isPlayingTriple)
         {
             self.CancelBubbleEffect();
         }
@@ -112,33 +115,90 @@ public sealed partial class LikeButton : LayoutUserControlBase
         CancelBubbleEffect();
         var cts = new CancellationTokenSource();
         _bubbleCts = cts;
+        _isPlayingTriple = true;
 
         try
         {
             Btn.Opacity = 0;
             TripleBubbleButton.Visibility = Visibility.Visible;
-            TripleBubbleButton.IsBubbing = false;
+            TripleBubbleButton.ApplyTemplate();
+
+            var bubbleView = FindTemplateChild<BubbleView>(TripleBubbleButton, "BubbleView");
+            var completedCircle = FindTemplateChild<Ellipse>(TripleBubbleButton, "CompletedCircle");
+            var rootBorder = FindTemplateChild<Border>(TripleBubbleButton, "RootBorder");
+            var contentControl = FindTemplateChild<ContentControl>(TripleBubbleButton, "ContentControl");
+
+            if (bubbleView is not null)
+            {
+                bubbleView.IsBubbing = false;
+            }
+
+            if (completedCircle is not null)
+            {
+                completedCircle.Opacity = 0;
+            }
+
+            if (rootBorder is not null)
+            {
+                rootBorder.Opacity = 1;
+            }
+
             TripleBubbleButton.Value = 0;
             TripleBubbleButton.State = BubbleProgressState.InProgress;
 
-            // 先推进进度环，再切到 Completed + IsBubbing 触发气泡爆裂反馈.
-            TripleBubbleButton.Value = 0.65;
-            await Task.Delay(120, cts.Token);
-            TripleBubbleButton.Value = 1.0;
-            TripleBubbleButton.State = BubbleProgressState.Completed;
-            TripleBubbleButton.IsBubbing = true;
+            // 平滑推进圆环进度（0 -> 1，约 420ms），让进度动画完整走完一圈.
+            const int steps = 14;
+            for (var i = 1; i <= steps; i++)
+            {
+                var t = i / (double)steps;
+                var eased = 1d - Math.Pow(1d - t, 3d);
+                TripleBubbleButton.Value = eased;
+                await Task.Delay(30, cts.Token);
+            }
 
-            await Task.Delay(1500, cts.Token);
+            TripleBubbleButton.Value = 1.0;
+
+            // 直接切换完成态背景与图标前景，并直接驱动 BubbleView 气泡爆裂（避开默认 VisualState.Setter 绑定异常）.
+            if (completedCircle is not null)
+            {
+                completedCircle.Opacity = 1;
+            }
+
+            if (rootBorder is not null)
+            {
+                rootBorder.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                rootBorder.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            }
+
+            if (contentControl is not null
+                && Application.Current?.Resources.TryGetValue("TextOnAccentFillColorPrimaryBrush", out var onAccent) == true
+                && onAccent is Brush onAccentBrush)
+            {
+                contentControl.Foreground = onAccentBrush;
+            }
+
+            if (bubbleView is not null)
+            {
+                bubbleView.IsBubbing = true;
+            }
+
+            // 略微留出气泡扩散与完成态展示时间.
+            await Task.Delay(1200, cts.Token);
         }
         catch (OperationCanceledException)
         {
-            // 被卸载或取消点赞时直接收起.
+            // 被卸载时直接收起.
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "一键三连气泡动画执行失败");
         }
         finally
         {
             if (ReferenceEquals(_bubbleCts, cts))
             {
                 _bubbleCts = null;
+                _isPlayingTriple = false;
                 ResetBubbleVisuals();
             }
 
@@ -150,6 +210,7 @@ public sealed partial class LikeButton : LayoutUserControlBase
     {
         var cts = _bubbleCts;
         _bubbleCts = null;
+        _isPlayingTriple = false;
         if (cts is not null)
         {
             try
@@ -169,6 +230,40 @@ public sealed partial class LikeButton : LayoutUserControlBase
     {
         if (TripleBubbleButton is not null)
         {
+            var bubbleView = FindTemplateChild<BubbleView>(TripleBubbleButton, "BubbleView");
+            if (bubbleView is not null)
+            {
+                bubbleView.IsBubbing = false;
+            }
+
+            var completedCircle = FindTemplateChild<Ellipse>(TripleBubbleButton, "CompletedCircle");
+            if (completedCircle is not null)
+            {
+                completedCircle.Opacity = 0;
+            }
+
+            var rootBorder = FindTemplateChild<Border>(TripleBubbleButton, "RootBorder");
+            if (rootBorder is not null)
+            {
+                if (Application.Current?.Resources.TryGetValue("ControlFillColorDefaultBrush", out var bg) == true && bg is Brush bgBrush)
+                {
+                    rootBorder.Background = bgBrush;
+                }
+
+                if (Application.Current?.Resources.TryGetValue("CardStrokeColorDefaultBrush", out var bd) == true && bd is Brush bdBrush)
+                {
+                    rootBorder.BorderBrush = bdBrush;
+                }
+            }
+
+            var contentControl = FindTemplateChild<ContentControl>(TripleBubbleButton, "ContentControl");
+            if (contentControl is not null
+                && Application.Current?.Resources.TryGetValue("TextFillColorPrimaryBrush", out var fg) == true
+                && fg is Brush fgBrush)
+            {
+                contentControl.Foreground = fgBrush;
+            }
+
             TripleBubbleButton.IsBubbing = false;
             TripleBubbleButton.State = BubbleProgressState.Idle;
             TripleBubbleButton.Value = 0;
@@ -179,5 +274,27 @@ public sealed partial class LikeButton : LayoutUserControlBase
         {
             Btn.Opacity = 1;
         }
+    }
+
+    private static T? FindTemplateChild<T>(DependencyObject root, string name)
+        where T : FrameworkElement
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T target && string.Equals(target.Name, name, StringComparison.Ordinal))
+            {
+                return target;
+            }
+
+            var nested = FindTemplateChild<T>(child, name);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 }
