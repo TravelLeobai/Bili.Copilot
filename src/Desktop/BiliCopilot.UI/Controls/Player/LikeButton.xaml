@@ -5,7 +5,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:base="using:Richasy.WinUIKernel.Share.Base"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:dev="using:DevWinUI"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
     xmlns:ic="using:FluentIcons.WinUI"
     xmlns:local="using:BiliCopilot.UI.Controls.Player"
@@ -27,7 +26,6 @@
                     HorizontalContentAlignment="Center"
                     VerticalContentAlignment="Center"
                     Click="OnLikeButtonClick"
-                    Command="{x:Bind Command, Mode=OneWay}"
                     CornerRadius="24"
                     IsChecked="{x:Bind IsLiked, Mode=OneWay}"
                     ToolTipService.ToolTip="{ext:Locale Name=Like}">
@@ -36,73 +34,9 @@
                         IconVariant="{x:Bind IsLiked, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
                         Symbol="ThumbLike" />
                 </ToggleButton>
-                <!--
-                    使用自定义模板覆盖 DevWinUI 12.1.0 默认 DefaultBubbleProgressButtonStyle 中
-                    Completed VisualState 里非法的 {Binding RelativeSource=TemplatedParent} Setter
-                    以及未定宽高的 ProgressRing，避免进入 Completed 时异常回退并中断气泡动效。
-                -->
-                <dev:BubbleProgressButton
-                    x:Name="TripleBubbleButton"
-                    Width="48"
-                    Height="48"
-                    Padding="0"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    BubbleForeground="{ThemeResource AccentAAFillColorDefaultBrush}"
-                    IsHitTestVisible="False"
-                    Maximum="1"
-                    ProgressForeground="{ThemeResource AccentFillColorDefaultBrush}"
-                    Visibility="Collapsed">
-                    <dev:BubbleProgressButton.Template>
-                        <ControlTemplate TargetType="dev:BubbleProgressButton">
-                            <Grid x:Name="RootGrid" Width="48" Height="48">
-                                <dev:BubbleView
-                                    x:Name="BubbleView"
-                                    HorizontalAlignment="Stretch"
-                                    VerticalAlignment="Stretch"
-                                    Foreground="{TemplateBinding BubbleForeground}" />
-                                <Ellipse
-                                    x:Name="CompletedCircle"
-                                    Width="48"
-                                    Height="48"
-                                    Fill="{ThemeResource AccentFillColorDefaultBrush}"
-                                    Opacity="0" />
-                                <Border
-                                    x:Name="RootBorder"
-                                    Width="48"
-                                    Height="48"
-                                    Background="{ThemeResource ControlFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="24">
-                                    <ContentControl
-                                        x:Name="ContentControl"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        Content="{TemplateBinding Content}"
-                                        Foreground="{TemplateBinding Foreground}" />
-                                </Border>
-                                <ProgressRing
-                                    x:Name="PressProgressBar"
-                                    Width="48"
-                                    Height="48"
-                                    Background="Transparent"
-                                    Foreground="{TemplateBinding ProgressForeground}"
-                                    IsIndeterminate="False"
-                                    Maximum="{TemplateBinding Maximum}"
-                                    Minimum="{TemplateBinding Minimum}"
-                                    Value="{TemplateBinding Value}" />
-                            </Grid>
-                        </ControlTemplate>
-                    </dev:BubbleProgressButton.Template>
-                    <dev:BubbleProgressButton.Content>
-                        <ic:SymbolIcon
-                            x:Name="TripleThumbIcon"
-                            FontSize="16"
-                            IconVariant="Filled"
-                            Symbol="ThumbLike" />
-                    </dev:BubbleProgressButton.Content>
-                </dev:BubbleProgressButton>
+                <local:TripleBubbleOverlay
+                    x:Name="TripleOverlay"
+                    IconSymbol="ThumbLike" />
             </Grid>
             <TextBlock
                 HorizontalAlignment="Center"

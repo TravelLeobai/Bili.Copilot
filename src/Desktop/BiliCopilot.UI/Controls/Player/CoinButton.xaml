@@ -13,26 +13,34 @@
 
     <Grid>
         <StackPanel Spacing="8">
-            <ToggleButton
-                x:Name="Btn"
+            <Grid
                 Width="48"
                 Height="48"
-                Padding="0"
-                HorizontalAlignment="Center"
-                HorizontalContentAlignment="Center"
-                VerticalContentAlignment="Center"
-                Checked="OnChecked"
-                Click="OnCoinButtonClick"
-                CornerRadius="24"
-                IsChecked="{x:Bind IsCoined, Mode=OneWay}"
-                IsEnabled="True"
-                ToolTipService.ToolTip="{ext:Locale Name=Coin}"
-                Unchecked="OnUnchecked">
-                <ic:SymbolIcon
-                    FontSize="16"
-                    IconVariant="{x:Bind IsCoined, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
-                    Symbol="Blur" />
-            </ToggleButton>
+                HorizontalAlignment="Center">
+                <ToggleButton
+                    x:Name="Btn"
+                    Width="48"
+                    Height="48"
+                    Padding="0"
+                    HorizontalAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    Checked="OnChecked"
+                    Click="OnCoinButtonClick"
+                    CornerRadius="24"
+                    IsChecked="{x:Bind IsCoined, Mode=OneWay}"
+                    IsEnabled="True"
+                    ToolTipService.ToolTip="{ext:Locale Name=Coin}"
+                    Unchecked="OnUnchecked">
+                    <ic:SymbolIcon
+                        FontSize="16"
+                        IconVariant="{x:Bind IsCoined, Mode=OneWay, Converter={StaticResource BoolToIconVariantConverter}}"
+                        Symbol="Blur" />
+                </ToggleButton>
+                <local:TripleBubbleOverlay
+                    x:Name="TripleOverlay"
+                    IconSymbol="Blur" />
+            </Grid>
             <TextBlock
                 HorizontalAlignment="Center"
                 FontFamily="{ThemeResource ContentSmallFontFamily}"

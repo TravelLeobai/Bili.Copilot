@@ -254,4 +254,14 @@ public sealed partial class FavoriteButton : LayoutUserControlBase
         Command?.Execute(default);
         FavoriteTip.IsOpen = false;
     }
+
+    internal void BeginTripleCharge() => TripleOverlay.BeginCharge(Btn);
+
+    internal void SetTripleChargeProgress(double progress) => TripleOverlay.SetChargeProgress(progress);
+
+    internal void MarkTripleChargeReady() => TripleOverlay.MarkChargeReady();
+
+    internal void CancelTripleCharge() => TripleOverlay.ResetVisuals(Btn);
+
+    internal Task PlayTripleBubbleAsync(CancellationToken ct) => TripleOverlay.PlayBubbleBurstAsync(Btn, ct);
 }
