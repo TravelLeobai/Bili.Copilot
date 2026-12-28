@@ -52,7 +52,17 @@ public sealed partial class PlayerViewModel
                 || text.Contains("音频", StringComparison.Ordinal)
                 ? SessionCategoryAi
                 : SessionCategoryAdSkip;
-            RecordSessionLogInternal(category, text, null, isWarning: text.Contains("失败", StringComparison.Ordinal), isError: false);
+            var isError = text.Contains("失败", StringComparison.Ordinal)
+                || text.Contains("异常", StringComparison.Ordinal)
+                || text.Contains("错误", StringComparison.Ordinal);
+            var isSkipped = !isError
+                && (text.Contains("未启用", StringComparison.Ordinal)
+                    || text.Contains("已关闭", StringComparison.Ordinal)
+                    || (text.Contains("跳过", StringComparison.Ordinal)
+                        && !text.Contains("自动跳过", StringComparison.Ordinal)
+                        && !text.Contains("已跳过", StringComparison.Ordinal)
+                        && !text.Contains("手动", StringComparison.Ordinal)));
+            RecordSessionLogInternal(category, text, null, isWarning: false, isError: isError, isSkipped: isSkipped);
 
             // 正常最多堆 8 条：检查过程要一次写好几步，2 秒一条的话根本读不完.
             while (AdSkipLogs.Count > 8)

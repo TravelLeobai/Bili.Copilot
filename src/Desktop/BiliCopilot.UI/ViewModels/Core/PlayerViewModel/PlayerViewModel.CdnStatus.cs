@@ -54,8 +54,8 @@ public sealed partial class PlayerViewModel : IStatusListener
         {
             reason += " · 为避免与画质解锁冲突，本次不改写、不自动换线";
         }
-        RecordSessionLog(SessionCategoryCdn, $"视频轨 · {routes.Video.Summary}", $"{reason}\n{routes.Video.Detail}");
-        RecordSessionLog(SessionCategoryCdn, $"音频轨 · {routes.Audio.Summary}", $"{routes.AudioDetail}\n{reason}\n{routes.Audio.Detail}");
+        RecordSessionLog(SessionCategoryCdn, $"视频轨 · {routes.Video.Summary}", $"{reason}\n{routes.Video.Detail}", isWarning: routes.IsMuxed);
+        RecordSessionLog(SessionCategoryCdn, $"音频轨 · {routes.Audio.Summary}", $"{routes.AudioDetail}\n{reason}\n{routes.Audio.Detail}", isWarning: routes.IsMuxed);
         logger.LogInformation("CDN 取源 {Source} 视频轨 {Video} 音频轨 {Audio} {Quality}",
             source, routes.Video.Summary, routes.Audio.Summary, routes.AudioDetail);
     }
@@ -77,7 +77,7 @@ public sealed partial class PlayerViewModel : IStatusListener
         catch (Exception ex)
         {
             logger.LogWarning(ex, "CDN 换线失败");
-            RecordSessionLog(SessionCategoryCdn, "CDN 换线失败", isWarning: true);
+            RecordSessionLog(SessionCategoryCdn, "CDN 换线失败", isError: true);
         }
         finally
         {

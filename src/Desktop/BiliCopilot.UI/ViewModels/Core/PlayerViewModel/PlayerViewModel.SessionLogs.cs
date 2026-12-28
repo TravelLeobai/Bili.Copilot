@@ -25,7 +25,8 @@ public sealed record PlayerSessionLogItem(
     bool IsWarning = false,
     bool IsError = false,
     bool IsInProgress = false,
-    string? TaskKey = null)
+    string? TaskKey = null,
+    bool IsSkipped = false)
 {
     public string TimeText => Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
 
@@ -354,7 +355,8 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
         string message,
         string? detail = null,
         bool isWarning = false,
-        bool isError = false)
+        bool isError = false,
+        bool isSkipped = false)
     {
         if (_disposed || string.IsNullOrWhiteSpace(message))
         {
@@ -363,7 +365,7 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
 
         if (queue.HasThreadAccess)
         {
-            RecordSessionLogInternal(category, message, detail, isWarning, isError);
+            RecordSessionLogInternal(category, message, detail, isWarning, isError, isSkipped);
         }
         else
         {
@@ -371,7 +373,7 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
             {
                 if (!_disposed)
                 {
-                    RecordSessionLogInternal(category, message, detail, isWarning, isError);
+                    RecordSessionLogInternal(category, message, detail, isWarning, isError, isSkipped);
                 }
             });
         }
@@ -382,7 +384,8 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
         string message,
         string? detail,
         bool isWarning,
-        bool isError)
+        bool isError,
+        bool isSkipped = false)
     {
         var normalizedCategory = string.IsNullOrWhiteSpace(category) ? SessionCategoryAdSkip : category;
         var item = new PlayerSessionLogItem(
@@ -391,7 +394,8 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
             string.IsNullOrWhiteSpace(detail) ? null : detail.Trim(),
             DateTimeOffset.Now,
             isWarning,
-            isError);
+            isError,
+            IsSkipped: isSkipped);
 
         SessionLogs.Insert(0, item);
         TrimAndNotify();
@@ -431,10 +435,18 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
             }
 
             _lastQualityLogSignature = sig;
-            var isWarn = summary.Contains("失败", StringComparison.Ordinal)
-                || summary.Contains("超时", StringComparison.Ordinal)
-                || video.LastUnlockDowngraded;
-            RecordSessionLog(SessionCategoryQuality, $"画质解锁：{summary}", detail, isWarning: isWarn);
+            var isError = summary.StartsWith("否", StringComparison.Ordinal)
+                || summary.Contains("不可用", StringComparison.Ordinal)
+                || summary.Contains("失败", StringComparison.Ordinal)
+                || summary.Contains("异常", StringComparison.Ordinal)
+                || summary.Contains("错误", StringComparison.Ordinal);
+            var isSkipped = !isError
+                && (summary.Contains("未启用", StringComparison.Ordinal)
+                    || summary.Contains("未触发", StringComparison.Ordinal)
+                    || summary.Contains("跳过", StringComparison.Ordinal));
+            var isWarn = !isError && !isSkipped
+                && (summary.Contains("超时", StringComparison.Ordinal) || video.LastUnlockDowngraded);
+            RecordSessionLog(SessionCategoryQuality, $"画质解锁：{summary}", detail, isWarning: isWarn, isError: isError, isSkipped: isSkipped);
         }
         else if (resolver is PgcMediaSourceResolver pgc)
         {
@@ -541,7 +553,7 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
             {
                 foreach (var item in snapshot)
                 {
-                    var level = item.IsError ? "ERR" : (item.IsWarning ? "WRN" : "INF");
+                    var level = item.IsError ? "ERR" : (item.IsWarning ? "WRN" : (item.IsSkipped ? "SKP" : "INF"));
                     sb.AppendLine($"[{item.TimeText}] [{level}] [{item.Category}] {RedactSessionText(item.Message)}");
                     if (!string.IsNullOrWhiteSpace(item.Detail))
                     {

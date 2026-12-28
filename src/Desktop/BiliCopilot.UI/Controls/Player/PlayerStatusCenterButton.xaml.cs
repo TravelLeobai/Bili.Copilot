@@ -522,20 +522,25 @@ public sealed partial class PlayerStatusCenterButton : UserControl
     {
         if (item.IsInProgress)
         {
-            return (Color.FromArgb(46, 56, 152, 236), Color.FromArgb(255, 88, 178, 255), Symbol.ArrowSync);
+            return (Color.FromArgb(42, 36, 132, 224), Color.FromArgb(255, 40, 136, 228), Symbol.ArrowSync);
         }
 
         if (item.IsError)
         {
-            return (Color.FromArgb(46, 226, 70, 62), Color.FromArgb(255, 255, 112, 106), Symbol.ErrorCircle);
+            return (Color.FromArgb(38, 196, 43, 28), Color.FromArgb(255, 209, 52, 56), Symbol.ErrorCircle);
         }
 
         if (item.IsWarning)
         {
-            return (Color.FromArgb(46, 232, 166, 36), Color.FromArgb(255, 252, 198, 72), Symbol.Warning);
+            return (Color.FromArgb(40, 218, 140, 0), Color.FromArgb(255, 198, 118, 0), Symbol.Warning);
         }
 
-        return (Color.FromArgb(44, 58, 178, 92), Color.FromArgb(255, 108, 214, 134), Symbol.Checkmark);
+        if (item.IsSkipped)
+        {
+            return (Color.FromArgb(36, 128, 134, 146), Color.FromArgb(255, 112, 118, 130), Symbol.SubtractCircle);
+        }
+
+        return (Color.FromArgb(38, 16, 148, 68), Color.FromArgb(255, 22, 148, 72), Symbol.Checkmark);
     }
 
     private void OnClearClick(object sender, RoutedEventArgs e)
