@@ -97,7 +97,9 @@ public sealed partial class CommandDanmakuCard : Grid
         AnchorY = y;
 
         RequestedTheme = ElementTheme.Dark;
-        Background = item.Kind == CommandDanmakuKind.Grade ? GradeCardBackground : CardBackground;
+        Background = item.Kind is CommandDanmakuKind.Grade or CommandDanmakuKind.Vote
+            ? GradeCardBackground
+            : CardBackground;
         BorderBrush = null;
         BorderThickness = new Thickness(0);
         CornerRadius = new CornerRadius(8);
@@ -589,27 +591,34 @@ public sealed partial class CommandDanmakuCard : Grid
         }
 
         var title = !string.IsNullOrWhiteSpace(vote?.Question) ? vote!.Question! : item.Content;
-        var entry = new CommentVoteEntryControl
+        // 投票互动弹幕直接复用评论投票面板：标题、单选/多选、饼图、票数占比和真实提交都在里面.
+        // 不再套一层 CommentVoteEntryControl 的按钮 + Flyout，弹出态会和弹幕时间窗打架.
+        var votePanel = new CommentVotePanel
         {
-            HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MaxWidth = 360,
+            MaxHeight = 420,
+            RequestedTheme = ElementTheme.Dark,
             ViewModel = new CommentVoteViewModel(
                 new CommentVoteRef(voteId!, title, vote?.ParticipantCount),
                 CommentVoteService.Default,
                 GetCookie),
         };
-        entry.SetPopupTheme(ElementTheme.Dark);
-        entry.FlyoutOpened += (_, _) =>
+        votePanel.PointerEntered += (_, _) => SetInteractionHeld(true);
+        votePanel.PointerExited += (_, _) => SetInteractionHeld(false);
+        panel.Children.Add(votePanel);
+    }
+
+    private void SetInteractionHeld(bool held)
+    {
+        if (IsInteractionHeld == held)
         {
-            IsInteractionHeld = true;
-            SetInteractive(true);
-            InteractionHoldChanged?.Invoke(this, true);
-        };
-        entry.FlyoutClosed += (_, _) =>
-        {
-            IsInteractionHeld = false;
-            InteractionHoldChanged?.Invoke(this, false);
-        };
-        panel.Children.Add(entry);
+            return;
+        }
+
+        IsInteractionHeld = held;
+        SetInteractive(true);
+        InteractionHoldChanged?.Invoke(this, held);
     }
 
     private void BuildGradeGuide(StackPanel panel, CommandDanmakuItem item)
