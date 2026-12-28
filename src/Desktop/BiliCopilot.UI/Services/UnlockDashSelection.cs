@@ -18,8 +18,11 @@ internal static class UnlockDashSelection
                 .ThenByDescending(t => t.Id)
                 .FirstOrDefault();
 
-        var video = native is null ? null : Choose(native);
-        video ??= Choose(ReadVideos(root, backup));
+        // 先从原始 JSON 选：每条流的 backupUrl 里通常有 bilivideo 官方镜像，
+        // 而 NativeDashParser 只保留 baseUrl（常常是 mountaintoys / mcdn 这类
+        // 节点绑定 PCDN 地址，本机不一定能直连）。原生数组只作为 JSON 解析不到时的兜底.
+        var video = Choose(ReadVideos(root, backup));
+        video ??= native is null ? null : Choose(native);
         if (video is null)
         {
             return null;
