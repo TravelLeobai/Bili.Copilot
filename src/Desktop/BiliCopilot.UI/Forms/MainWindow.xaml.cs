@@ -73,25 +73,49 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
     /// <inheritdoc/>
     public async Task ShowTipAsync(string text, InfoType type = InfoType.Error)
     {
-        var popup = new TipPopup() { Text = text };
-        TipContainer.Visibility = Visibility.Visible;
-        TipContainer.Children.Add(popup);
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => _ = ShowTipAsync(text, type));
+            return;
+        }
+
+        if (!AppWindow.IsVisible)
+        {
+            // 隐藏窗口不弹提示：播放时提示应走 PlayerWindow 自己的浮层.
+            return;
+        }
+
+        TipPopup? popup = null;
         try
         {
+            popup = new TipPopup() { Text = text };
+            TipContainer.Visibility = Visibility.Visible;
+            TipContainer.Children.Add(popup);
             await popup.ShowAsync(type);
         }
         catch (Exception ex)
         {
-            // 打开直播/视频时主窗口会被隐藏，TipPopup.ShowAsync 可能抛 RO_E_CLOSED(0x802b000a)；
+            // 窗口隐藏/切换/关闭时 TipPopup 可能抛 RO_E_CLOSED(0x802b000a)；
             // 这是 async 命令回调，漏出去会直接把进程崩掉.
             Serilog.Log.Warning(ex, "主窗口提示显示失败：{Text}", text);
         }
         finally
         {
-            TipContainer.Children.Remove(popup);
-            if (TipContainer.Children.Count == 0)
+            try
             {
-                TipContainer.Visibility = Visibility.Collapsed;
+                if (popup is not null)
+                {
+                    TipContainer.Children.Remove(popup);
+                }
+
+                if (TipContainer.Children.Count == 0)
+                {
+                    TipContainer.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Debug(ex, "主窗口清理提示失败");
             }
         }
     }

@@ -1212,6 +1212,14 @@ public sealed partial class PlayerViewModel
 
     private void TryApplyPendingEnhancements()
     {
+        if (!queue.HasThreadAccess)
+        {
+            // PropertyChanged 来自 mpv 事件线程；着色器/VSR 会改 ViewModel 绑定属性，
+            // 必须在 UI 线程执行，否则 x:Bind 更新控件会抛 RPC_E_WRONG_THREAD.
+            queue.TryEnqueue(TryApplyPendingEnhancements);
+            return;
+        }
+
         var applyRemembered = _pendingEnhancementsFirstFrame;
         var applyRife = _pendingRifeFirstFrame;
         if (!applyRemembered && !applyRife)

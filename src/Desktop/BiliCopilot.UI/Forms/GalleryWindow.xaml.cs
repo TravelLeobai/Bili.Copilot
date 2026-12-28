@@ -42,11 +42,23 @@ public sealed partial class GalleryWindow : WindowBase, ITipWindow
     /// <inheritdoc/>
     public async Task ShowTipAsync(string text, InfoType type = InfoType.Error)
     {
-        var popup = new TipPopup() { Text = text };
-        TipContainer.Visibility = Visibility.Visible;
-        TipContainer.Children.Add(popup);
+        if (!DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(() => _ = ShowTipAsync(text, type));
+            return;
+        }
+
+        if (!AppWindow.IsVisible)
+        {
+            return;
+        }
+
+        TipPopup? popup = null;
         try
         {
+            popup = new TipPopup() { Text = text };
+            TipContainer.Visibility = Visibility.Visible;
+            TipContainer.Children.Add(popup);
             await popup.ShowAsync(type);
         }
         catch (Exception ex)
@@ -55,10 +67,21 @@ public sealed partial class GalleryWindow : WindowBase, ITipWindow
         }
         finally
         {
-            TipContainer.Children.Remove(popup);
-            if (TipContainer.Children.Count == 0)
+            try
             {
-                TipContainer.Visibility = Visibility.Collapsed;
+                if (popup is not null)
+                {
+                    TipContainer.Children.Remove(popup);
+                }
+
+                if (TipContainer.Children.Count == 0)
+                {
+                    TipContainer.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Debug(ex, "画廊窗口清理提示失败");
             }
         }
     }

@@ -96,35 +96,49 @@ public sealed partial class PlayerOverlay : PlayerControlBase
 
     public void ShowTip(string text, InfoType type = InfoType.Error)
     {
-        DispatcherQueue.TryEnqueue(async () =>
+        try
         {
-            TipPopup? popup = null;
-            try
+            DispatcherQueue.TryEnqueue(async () =>
             {
-                popup = new TipPopup() { Text = text };
-                TipContainer.Visibility = Visibility.Visible;
-                TipContainer.Children.Add(popup);
-                await popup.ShowAsync(type);
-            }
-            catch (Exception ex)
-            {
-                // TipPopup.ShowAsync 在播放器重挂/窗口切换期间可能抛 RO_E_CLOSED(0x802b000a)，
-                // 这里是 async void 队列回调，漏出去会直接成为未处理异常把进程带走.
-                Serilog.Log.Warning(ex, "播放器提示显示失败：{Text}", text);
-            }
-            finally
-            {
-                if (popup is not null)
+                TipPopup? popup = null;
+                try
                 {
-                    TipContainer.Children.Remove(popup);
+                    popup = new TipPopup() { Text = text };
+                    TipContainer.Visibility = Visibility.Visible;
+                    TipContainer.Children.Add(popup);
+                    await popup.ShowAsync(type);
                 }
+                catch (Exception ex)
+                {
+                    // TipPopup.ShowAsync 在播放器重挂/窗口切换期间可能抛 RO_E_CLOSED(0x802b000a)，
+                    // 这里是 async void 队列回调，漏出去会直接成为未处理异常把进程带走.
+                    Serilog.Log.Warning(ex, "播放器提示显示失败：{Text}", text);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (popup is not null)
+                        {
+                            TipContainer.Children.Remove(popup);
+                        }
 
-                if (TipContainer.Children.Count == 0)
-                {
-                    TipContainer.Visibility = Visibility.Collapsed;
+                        if (TipContainer.Children.Count == 0)
+                        {
+                            TipContainer.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Serilog.Log.Debug(ex, "播放器清理提示失败");
+                    }
                 }
-            }
-        });
+            });
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "播放器提示入队失败：{Text}", text);
+        }
     }
 
     /// <summary>

@@ -134,17 +134,36 @@ public sealed partial class AppViewModel : ViewModelBase
     [RelayCommand]
     private async Task ShowTipAsync((string, InfoType) data)
     {
-        if (ActivatedWindow is ITipWindow tipWindow)
+        try
         {
-            await tipWindow.ShowTipAsync(data.Item1, data.Item2);
-        }
-        else
-        {
-            var firstWindow = Windows.OfType<ITipWindow>().FirstOrDefault();
+            // 播放时主窗口会被隐藏：提示必须走播放器自己的浮层，
+            // 否则会在隐藏窗口上创建 TipPopup 并触发 RO_E_CLOSED(0x802b000a) 闪退.
+            var playerWindow = Players
+                .Select(p => p.Window)
+                .LastOrDefault(w => w is { IsClosed: false } && w.GetWindow().IsVisible);
+            if (playerWindow is not null)
+            {
+                playerWindow.ShowTip(data.Item1, data.Item2);
+                return;
+            }
+
+            if (ActivatedWindow is ITipWindow { } tipWindow)
+            {
+                await tipWindow.ShowTipAsync(data.Item1, data.Item2);
+                return;
+            }
+
+            var firstWindow = Windows.OfType<ITipWindow>().FirstOrDefault(w => w is WindowBase wb && wb.AppWindow.IsVisible)
+                ?? Windows.OfType<ITipWindow>().FirstOrDefault();
             if (firstWindow is not null)
             {
                 await firstWindow.ShowTipAsync(data.Item1, data.Item2);
             }
+        }
+        catch (Exception ex)
+        {
+            // 提示失败不能连带把发评论/关注这类操作变成崩溃.
+            Serilog.Log.Warning(ex, "显示提示失败：{Text}", data.Item1);
         }
     }
 
