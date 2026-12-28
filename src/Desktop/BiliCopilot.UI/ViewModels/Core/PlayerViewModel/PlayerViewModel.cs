@@ -377,32 +377,59 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     }
 
     /// <summary>
-    /// 复用 mpv 重载媒体前先摘掉 RIFE：旧滤镜的 D3D11/D3D12 共享纹理跨 loadfile/分辨率变化
-    /// 现场重建容易触发 DXGI_ERROR_DEVICE_RESET（实测 01:08、01:15 自动重载时发生）.
-    /// 同时作废旧 Lua 世代，避免上一次 ApplyAsync 还在等回执时与新一次并发挂链.
+    /// 复用 mpv 重载媒体前先摘掉 RIFE / VSR / 着色器：旧滤镜链跨 loadfile/分辨率变化现场保留
+    /// 容易触发 DXGI_ERROR_DEVICE_RESET（VSR 挂在链上时尤其明显）；载入完成后会按新视频重新应用
+    /// 记住的着色器与超分. 同时作废旧 Lua 世代，避免上一次 ApplyAsync 还在等回执时并发挂链.
     /// </summary>
     private async Task DetachRifeBeforeReloadAsync(string reason)
     {
-        if (Client is null || !(FrameInterpolation == FrameInterpolationMode.Rife || _lastInterpolationSignature is not null))
+        if (Client is null)
         {
-            _lastInterpolationSignature = null;
             return;
         }
 
+        var hasRife = FrameInterpolation == FrameInterpolationMode.Rife || _lastInterpolationSignature is not null;
+        var hasVsr = _vsrFilterLive || _appliedVsrScale != VsrScale.None;
+        var hasShaders = GetCombinedShaders().Length > 0;
         _lastInterpolationSignature = null;
+        if (!hasRife && !hasVsr && !hasShaders)
+        {
+            return;
+        }
 
         try
         {
-            // 作废还在等回执的旧 ApplyFrameInterpolationAsync，避免它把状态写回 Off/覆盖新结果.
-            Interlocked.Increment(ref _frameInterpolationApplyVersion);
-            logger.LogInformation("{Reason}：先摘除 RIFE 滤镜，载入完成后再按新源重挂", reason);
-            await Services.FrameInterpolationService.DetachAsync(Client, logger);
-            // 给 Lua 的 vf remove 留执行时间，别让 loadfile 和摘滤镜抢在同一帧.
+            if (hasRife)
+            {
+                // 作废还在等回执的旧 ApplyFrameInterpolationAsync，避免它把状态写回 Off/覆盖新结果.
+                Interlocked.Increment(ref _frameInterpolationApplyVersion);
+                logger.LogInformation("{Reason}：先摘除 RIFE 滤镜，载入完成后再按新源重挂", reason);
+                await Services.FrameInterpolationService.DetachAsync(Client, logger);
+            }
+
+            if (hasVsr)
+            {
+                var previous = _appliedVsrScale;
+                await TryInvokeClientAsync(c => c.SetNvidiaVsrAsync(false), nameof(MpvClient.SetNvidiaVsrAsync));
+                _vsrFilterLive = false;
+                _appliedVsrScale = VsrScale.None;
+                _vsrMountedTick = 0;
+                _vsrSuppressedForRife = false;
+                logger.LogInformation("{Reason}：先摘除 @NVvsr（原 {Previous}），载入完成后按新视频重挂", reason, previous);
+            }
+
+            if (hasShaders)
+            {
+                await TryInvokeClientAsync(c => c.SetShadersAsync([]), nameof(MpvClient.SetShadersAsync));
+                logger.LogInformation("{Reason}：先清空着色器链，载入完成后按新视频重挂", reason);
+            }
+
+            // 给 vf remove 留执行时间，别让 loadfile 和摘滤镜抢在同一帧.
             await Task.Delay(250);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "{Reason}：摘除 RIFE 滤镜失败，继续重载", reason);
+            logger.LogWarning(ex, "{Reason}：摘除播放增强滤镜失败，继续重载", reason);
         }
     }
 
@@ -420,6 +447,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _firstFrameLoggedGeneration = -1;
         _firstPositionLoggedGeneration = -1;
         _pendingRifeFirstFrame = false;
+        _pendingEnhancementsFirstFrame = false;
+        _vsrRemountAttempts = 0;
         // 新一次播放尝试开始：叫醒上一轮还在等首帧的旁路任务，让它按代次直接退出.
         Volatile.Read(ref _firstFrameWait)?.TrySetResult(false);
         _isSponsorLoading = false;

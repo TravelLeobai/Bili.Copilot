@@ -1207,11 +1207,8 @@ public sealed partial class PlayerViewModel
             }
 
             // 超分要吃得下 D3D11 硬件帧才工作：gpu-api 必须是 d3d11、hwdec 必须是 d3d11va.
-            // 【重要】这里不再在播放中下发——播放中改 gpu-api/hwdec 会让 mpv 重配输出/解码链，
-            // 把刚挂上的 NVvsr 连同 GPU 上下文一起掀掉（log-2026-12-01 09:14:20.090 钉住 → 09:14:20.358
-            // Device lost 只隔 268ms；09:14:32.162 → 09:14:32.581 隔 419ms），随后就是
-            // 「设备丢失 → 重建 surface → 重挂 → 再钉 → 再丢」的 ~6 秒循环.
-            // 正确做法：创建 client 时（Methods.cs 创建分支）就按 VSR 档位预置好，运行期一律不动.
+            // 但播放中不能改 gpu-api/hwdec——会重配输出链，把刚挂上的 NVvsr 连同 GPU 上下文一起掀掉.
+            // VSR 记忆现在等视频出帧后再应用，解码链保持用户设置（Auto 交给 mpv），这里绝不重建输出链.
             if (scale != VsrScale.None)
             {
                 if (_vsrDecodePinnedGeneration == _clientGeneration)
@@ -1230,9 +1227,11 @@ public sealed partial class PlayerViewModel
                 }
                 else
                 {
-                    // 播放中：宁可这一次超分喂不进帧，也不能重配解码链把设备掀掉.
-                    logger.LogWarning(
-                        "超分：播放中不修改 gpu-api/hwdec（会重配输出链导致设备丢失）；当前解码链未为超分预置，本次挂载可能失败，重开视频即可生效");
+                    // 出帧后按当前解码链挂载；不为了 VSR 重建输出链（重建会丢设备），等下一次加载视频时按新解码链重试.
+                    logger.LogInformation(
+                        "超分：视频已加载，按当前解码链挂载 @NVvsr {Scale}（不再改 gpu-api/hwdec，gen={Gen}）",
+                        scale,
+                        _clientGeneration);
                 }
             }
 

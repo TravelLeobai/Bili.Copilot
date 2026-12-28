@@ -207,20 +207,16 @@ public sealed partial class PlayerViewModel
 
             SetSubtitleDelaySecondsCommand.Execute(SubtitleDelaySeconds);
 
-            // 超分开着的话，解码链必须在「创建期」就是 d3d11va：
-            // 运行期再改 gpu-api/hwdec 会让 mpv 重配输出链，把刚挂上的 NVvsr 和 GPU 上下文一起掀掉，
-            // 直接演成「钉住 → 300~400ms 后 Device lost」的循环（log-2026-12-01 09:14:20 / 09:14:32 两次都是这个顺序）.
+            // 不再按「记住的 VSR」在创建期预置 d3d11va 解码链：先按用户解码模式正常加载视频，
+            // 载入完成后再按每个视频单独应用记住的着色器与超分；预置解码链会让部分片源一开就起不来.
             _vsrDecodePinnedGeneration = -1;
-            var pinDecodeForVsr = ShouldPinDecodeForVsr(decodeType);
 
             if (decodeType == PreferDecodeType.Auto)
             {
                 await Client.SetVideoOutputAsync(VideoOutputType.GpuNext);
                 await Client.SetGpuApiAsync(GpuApiType.D3D11);
                 await Client.SetGpuContextAsync(GpuContextType.Auto);
-
-                // Auto 原来给的是 hwdec=auto，mpv 可能挑到 copy 解码 → 超分吃不到 D3D11 硬件帧.
-                await Client.SetHardwareDecodeAsync(pinDecodeForVsr ? HardwareDecodeType.D3D11va : HardwareDecodeType.Auto);
+                await Client.SetHardwareDecodeAsync(HardwareDecodeType.Auto);
             }
             else if (decodeType == PreferDecodeType.D3D11)
             {
@@ -253,23 +249,6 @@ public sealed partial class PlayerViewModel
             else if (decodeType == PreferDecodeType.Software)
             {
                 await Client.SetHardwareDecodeAsync(HardwareDecodeType.None);
-            }
-
-            if (pinDecodeForVsr)
-            {
-                // 这一代 client 的解码链已经是「超分可用」：记下来，运行期 ApplyVsrAsync 就不再下发.
-                _vsrDecodePinnedGeneration = _clientGeneration;
-                logger.LogInformation(
-                    "创建期已为超分预置 hwdec=d3d11va（gpu-api=d3d11，decodeType={Decode}，gen={Gen}）；运行期不再改解码链",
-                    decodeType,
-                    _clientGeneration);
-            }
-            else if (ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None) != VsrScale.None
-                && ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off) != FrameInterpolationMode.Rife)
-            {
-                logger.LogWarning(
-                    "超分开着，但当前解码模式是 {Decode}（超分只吃 d3d11va，且 D3D12/NVDEC/Vulkan/软解是用户显式选择，不强行改写）；本实例不预置超分解码，运行期也不会改",
-                    decodeType);
             }
 
             await Client.SetMuteAsync(IsMute);
@@ -552,31 +531,14 @@ public sealed partial class PlayerViewModel
             RavuMode,
             VsrScale);
 
-        try
-        {
-            var shaders = GetCombinedShaders();
-            if (shaders.Length > 0)
-            {
-                await TryInvokeClientAsync(c => c.SetShadersAsync(shaders), nameof(MpvClient.SetShadersAsync));
-            }
-
-            CheckClearShaderEnabled();
-
-            if (VsrScale != VsrScale.None)
-            {
-                await ApplyVsrAsync(VsrScale);
-            }
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Restore playback enhancements failed");
-        }
+        // 这里只恢复记忆状态；不在 client 创建期/视频未加载时碰 mpv 滤镜链.
+        // 着色器、VSR、RIFE 都在媒体真正出帧后由 ReapplyRememberedEnhancementsAsync 按视频单独应用.
+        CheckClearShaderEnabled();
+        logger.LogInformation("播放增强记忆仅恢复状态，等视频加载完成后再按视频应用着色器与超分");
     }
     /// <summary>
-    /// 载入完成后强制再应用一次记住的着色器与超分.
-    /// 「记住着色器与超分设置」原来只在 mpv 客户端初始化时恢复一次，
-    /// 换视频（复用播放器或重建实例）走的是另一条路径，等于没恢复。
-    /// 这里在每次媒体加载完之后补一遍；开关关掉时什么都不做.
+    /// 视频真正出帧后，按当前视频单独应用记住的着色器、超分与补帧.
+    /// 每次加载/换视频都会重新注册一次首帧回调；开关关掉时不动作.
     /// </summary>
     /// <returns>任务.</returns>
     /// <summary>当前已生效的超分档位（None 表示没开）.</summary>
@@ -638,33 +600,6 @@ public sealed partial class PlayerViewModel
     /// <summary>本场设备丢失达到这么多次就不再挂超分，断掉「重建 surface → 重挂 → 再丢」的循环.</summary>
     private const int VsrDeviceLostSuspendThreshold = 2;
 
-    /// <summary>
-    /// 超分需要 D3D11 硬件帧：只在创建 client 时（还没 Load 媒体）把 hwdec 预置成 d3d11va，
-    /// 运行期不再改。返回 true 表示这一代 client 已经是超分可用解码链.
-    /// </summary>
-    /// <param name="decodeType">用户选的解码模式.</param>
-    /// <returns>是否已预置.</returns>
-    private bool ShouldPinDecodeForVsr(PreferDecodeType decodeType)
-    {
-        // 只有「自动 / D3D11」两种解码模式能预置成 d3d11va：
-        // D3D12 / NVDEC / Vulkan / 软解是用户显式选择，硬改成 d3d11va 等于偷偷改设置，不做.
-        if (decodeType is not (PreferDecodeType.Auto or PreferDecodeType.D3D11))
-        {
-            return false;
-        }
-
-        // RIFE 运行期间 VSR 会被摘掉；这时若仍按「VSR 开着」预置 d3d11va，
-        // 实测会和 RIFE 的 zc-out 在 4K 源上打架（Device lost / 0x887a0005），
-        // 所以补帧开着时走普通 hwdec=auto，让 RIFE 自己选 d3d11va 解码.
-        if (ReadEnhancement(SettingNames.FrameInterpolation, FrameInterpolationMode.Off) == FrameInterpolationMode.Rife)
-        {
-            return false;
-        }
-
-        var scale = ReadEnhancement(SettingNames.NvidiaVsrScale, VsrScale.None);
-        return scale != VsrScale.None && HasNvidiaGpu;
-    }
-
     internal async Task ReapplyRememberedEnhancementsAsync()
     {
         if (Client is null || IsLive || Player is null || Player.IsWebEngine)
@@ -698,19 +633,32 @@ public sealed partial class PlayerViewModel
 
         Interlocked.Exchange(ref _rifeResizeRecoverAttempts, 0);
 
-        // RIFE 必须等这次媒体真的出帧/起播再挂：重载后源打不开（CDN 失败/音频失败）时
-        // 立刻挂 vf_rife 会在没有帧流的链上初始化 D3D12/D3D11 共享纹理，实测几秒后 Device lost.
+        // VSR / 着色器 / RIFE 都必须等这次视频真的出帧再挂：加载阶段还没拿到帧流就改滤镜链，
+        // 既会拖慢/搞坏起播，也会在空链上初始化 RIFE/VSR 共享纹理导致设备丢失.
+        // 每次加载新视频都重新在这里等首帧，出帧后再单独给当前视频应用记住的着色器与超分.
         var mediaReady = _firstFrameLoggedGeneration == _mediaGeneration
             || _firstPositionLoggedGeneration == _mediaGeneration;
-        if (FrameInterpolation == FrameInterpolationMode.Rife && !mediaReady)
+        if (!mediaReady)
         {
-            _pendingRifeFirstFrame = true;
-            logger.LogInformation("帧插值：媒体尚未真正起播，等首帧/首个 position 后再挂 RIFE（gen={Gen}）", _mediaGeneration);
+            _pendingEnhancementsFirstFrame = true;
+            _pendingRifeFirstFrame = FrameInterpolation == FrameInterpolationMode.Rife;
+            logger.LogInformation(
+                "载入后重放：视频尚未真正出帧，暂缓应用记住的着色器/超分（gen={Gen}，VSR={Vsr}，RIFE={Rife}）",
+                _mediaGeneration,
+                VsrScale,
+                FrameInterpolation);
+            return;
         }
-        else if (FrameInterpolation != FrameInterpolationMode.Off)
+
+        _pendingEnhancementsFirstFrame = false;
+        if (FrameInterpolation != FrameInterpolationMode.Off)
         {
             _pendingRifeFirstFrame = false;
             await ApplyFrameInterpolationAsync(FrameInterpolation);
+        }
+        else
+        {
+            _pendingRifeFirstFrame = false;
         }
 
         try
@@ -1262,22 +1210,34 @@ public sealed partial class PlayerViewModel
         }
     }
 
-    private void TryApplyPendingRife()
+    private void TryApplyPendingEnhancements()
     {
-        if (!_pendingRifeFirstFrame)
+        var applyRemembered = _pendingEnhancementsFirstFrame;
+        var applyRife = _pendingRifeFirstFrame;
+        if (!applyRemembered && !applyRife)
         {
             return;
         }
 
-        if (FrameInterpolation != FrameInterpolationMode.Rife || Client is null)
-        {
-            _pendingRifeFirstFrame = false;
-            return;
-        }
-
+        _pendingEnhancementsFirstFrame = false;
         _pendingRifeFirstFrame = false;
-        logger.LogInformation("帧插值：媒体已真正起播，开始挂载 RIFE（gen={Gen}）", _mediaGeneration);
-        _ = ApplyFrameInterpolationAsync(FrameInterpolationMode.Rife);
+        if (Client is null)
+        {
+            return;
+        }
+
+        if (applyRemembered)
+        {
+            logger.LogInformation("视频已真正出帧，开始按当前视频应用记住的着色器/超分（gen={Gen}）", _mediaGeneration);
+            _ = ReapplyRememberedEnhancementsAsync();
+            return;
+        }
+
+        if (applyRife && FrameInterpolation == FrameInterpolationMode.Rife)
+        {
+            logger.LogInformation("帧插值：媒体已真正起播，开始挂载 RIFE（gen={Gen}）", _mediaGeneration);
+            _ = ApplyFrameInterpolationAsync(FrameInterpolationMode.Rife);
+        }
     }
 
     private async void OnPlayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -1363,7 +1323,7 @@ public sealed partial class PlayerViewModel
                 var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
                 Services.PlayerLifecycle.Log("first-position", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
                 logger.LogInformation("首个有效 position：gen={Gen} elapsed={Elapsed}ms position={Position:F2}", _mediaGeneration, elapsed, position);
-                TryApplyPendingRife();
+                TryApplyPendingEnhancements();
             }
             IsPreviewProgressChanging = false;
             var wholeSecond = (int)position;
@@ -1552,7 +1512,7 @@ public sealed partial class PlayerViewModel
                 var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
                 Services.PlayerLifecycle.Log("first-frame", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
                 logger.LogInformation("首帧就绪：gen={Gen} elapsed={Elapsed}ms", _mediaGeneration, elapsed);
-                TryApplyPendingRife();
+                TryApplyPendingEnhancements();
             }
 
             ErrorMessage = default;

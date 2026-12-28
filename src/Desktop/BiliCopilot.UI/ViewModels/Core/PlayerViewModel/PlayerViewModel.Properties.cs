@@ -39,6 +39,7 @@ public sealed partial class PlayerViewModel
     /// </summary>
     private string? _lastInterpolationSignature;
     private bool _pendingRifeFirstFrame;
+    private bool _pendingEnhancementsFirstFrame;
     private MediaSnapshot? _lastCdnResetSnapshot;
     private double? _continuePosition;
     private Windows.Media.Playback.MediaPlayer? _nativeMp;
