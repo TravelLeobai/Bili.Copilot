@@ -83,7 +83,9 @@ public sealed class DanmakuPanel : ReactiveComponentBase
             ? LoadingView.Create()
             : viewModel.IsEmpty
                 ? BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard("这个视频还没有弹幕", "danmaku-empty", fontFamily: bodyFamily)
-                : TextBlock(string.Empty);
+                : TextBlock(string.Empty).Height(0);
+        // 状态层只负责加载/空态；空 TextBlock 若铺满 Grid 会挡住下面 VirtualList 的鼠标滚轮.
+        status = status.IsHitTestVisible(false);
 
         return Grid(
             columns: new[] { GridSize.Star() },
@@ -119,23 +121,55 @@ public sealed class DanmakuPanel : ReactiveComponentBase
         string smallFamily)
     {
         var avatarUrl = item.Avatar?.ToString();
-        Element avatar = string.IsNullOrEmpty(avatarUrl)
-            ? Border(
-                TextBlock(item.IsUserResolved ? "弹" : "匿")
-                    .FontFamily(smallFamily)
-                    .FontSize(12)
-                    .HAlign(HorizontalAlignment.Center)
-                    .VAlign(VerticalAlignment.Center))
+        Element avatar;
+        if (string.IsNullOrEmpty(avatarUrl))
+        {
+            // 匿名/未解析出头像的弹幕：按发送者 id 用 DevWinUI 的 Gravatar 生成稳定且互不相同的头像.
+            var gravatarId = !string.IsNullOrWhiteSpace(item.Uid) && item.Uid != "0"
+                ? item.Uid
+                : !string.IsNullOrWhiteSpace(item.DmId) ? item.DmId : item.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var gravatar = new XamlHostElement(
+                () =>
+                {
+                    var control = new DevWinUI.Gravatar
+                    {
+                        Id = gravatarId,
+                        Width = 36,
+                        Height = 36,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        VerticalAlignment = VerticalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        VerticalContentAlignment = VerticalAlignment.Stretch,
+                        CornerRadius = new CornerRadius(18),
+                        IsTabStop = false,
+                    };
+                    AlignGravatarContent(control);
+                    return control;
+                },
+                element =>
+                {
+                    var control = (DevWinUI.Gravatar)element;
+                    control.Id = gravatarId;
+                    AlignGravatarContent(control);
+                })
+                .Width(36)
+                .Height(36)
+                .AccessibilityHidden();
+            avatar = Border(gravatar)
                 .Size(36, 36)
                 .CornerRadius(18)
                 .Background(ResolveBrush("CardBackgroundFillColorSecondaryBrush"))
-                .AccessibilityHidden()
-            : Border(
+                .AccessibilityHidden();
+        }
+        else
+        {
+            avatar = Border(
                 Image(avatarUrl)
                     .Set(image => image.Source = SmallImageCache.Get(avatarUrl, 36) ?? image.Source)
                     .Size(36, 36)
                     .AccessibilityHidden())
                 .CornerRadius(18);
+        }
 
         var nameBlock = TextBlock(item.UserName)
             .FontFamily(bodyFamily)
@@ -356,6 +390,15 @@ public sealed class DanmakuPanel : ReactiveComponentBase
                 };
             },
             viewModel);
+    }
+
+    private static void AlignGravatarContent(DevWinUI.Gravatar control)
+    {
+        if (control.Content is FrameworkElement content)
+        {
+            content.HorizontalAlignment = HorizontalAlignment.Stretch;
+            content.VerticalAlignment = VerticalAlignment.Stretch;
+        }
     }
 
     private static Brush ResolveBrush(string name)
