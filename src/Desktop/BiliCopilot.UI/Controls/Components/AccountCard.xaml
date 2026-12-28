@@ -23,7 +23,13 @@
                 Height="48"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 CornerRadius="24">
-                <Image x:Name="AvatarImage" Stretch="UniformToFill" />
+                <controls:BasicCoverImage
+                    x:Name="AvatarImage"
+                    Width="48"
+                    Height="48"
+                    CornerRadius="24"
+                    DecodeWidth="100"
+                    IsShimmerEnabled="True" />
             </Border>
             <Image
                 Width="16"

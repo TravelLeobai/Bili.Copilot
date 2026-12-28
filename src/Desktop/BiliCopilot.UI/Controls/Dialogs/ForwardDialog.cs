@@ -171,13 +171,26 @@ public static class ForwardDialog
             Spacing = 8,
         };
 
-        header.Children.Add(new Border
+        var avatar = new Border
         {
             Width = 28,
             Height = 28,
             CornerRadius = new CornerRadius(14),
-            Background = preview.Avatar is null ? null : BuildImageBrush(preview.Avatar, 56),
-        });
+        };
+        if (preview.Avatar is not null)
+        {
+            avatar.Child = new BasicCoverImage
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(14),
+                DecodeWidth = 56,
+                IsShimmerEnabled = true,
+                Source = preview.Avatar,
+            };
+        }
+
+        header.Children.Add(avatar);
 
         header.Children.Add(new TextBlock
         {

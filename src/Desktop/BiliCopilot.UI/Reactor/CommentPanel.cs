@@ -3,6 +3,7 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows.Input;
+using BiliCopilot.UI.Controls;
 using BiliCopilot.UI.Controls.Comment;
 using BiliCopilot.UI.Controls.Components;
 using BiliCopilot.UI.ViewModels.Components;
@@ -402,14 +403,29 @@ public sealed class CommentPanel : ReactiveComponentBase
 
     private static Element CreateCard(CommentItemViewModel comment, ICommand? showMore, bool isMoreEnabled, string key, Action refresh, string bodyFamily, string smallFamily)
     {
-        // 40 口径头像按 80 像素解码，同一个地址走缓存不重复解码.
-        var avatarUrl = comment.Avatar?.ToString();
+        // 头像统一走 BasicCoverImage：解码 80px、磁盘缓存，加载期间自带 Shimmer.
+        var avatarImage = new XamlHostElement(
+            () => new BasicCoverImage
+            {
+                Width = 40,
+                Height = 40,
+                CornerRadius = new CornerRadius(20),
+                DecodeWidth = 80,
+                IsShimmerEnabled = true,
+                Source = comment.Avatar,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+            },
+            element =>
+            {
+                var control = (BasicCoverImage)element;
+                control.Source = comment.Avatar;
+            })
+            .Size(40, 40)
+            .AccessibilityHidden();
         var avatar = Button(
-            Border(
-                Image(avatarUrl ?? string.Empty)
-                    .Set(image => image.Source = SmallImageCache.Get(avatarUrl, 40) ?? image.Source)
-                    .Size(40, 40)
-                    .AccessibilityHidden())
+            Border(avatarImage)
+                .Size(40, 40)
                 .CornerRadius(20),
             () => comment.ShowUserSpaceCommand.Execute(default))
             .AutomationName(comment.UserName)

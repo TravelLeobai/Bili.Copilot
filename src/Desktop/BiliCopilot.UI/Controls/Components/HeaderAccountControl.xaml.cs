@@ -64,6 +64,13 @@ public sealed partial class HeaderAccountControl : HeaderAccountControlBase
             control.Avatar.Height = size;
             control.Avatar.CornerRadius = new CornerRadius(size / 2);
         }
+
+        if (control.AvatarImage is not null)
+        {
+            control.AvatarImage.Width = size;
+            control.AvatarImage.Height = size;
+            control.AvatarImage.CornerRadius = new CornerRadius(size / 2);
+        }
     }
 
     /// <inheritdoc/>
@@ -102,11 +109,8 @@ public sealed partial class HeaderAccountControl : HeaderAccountControlBase
         }
 
         _avatarUri = uri;
-        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
-        bitmap.DecodePixelWidth = 96;
-        // 先挂进可视树再设置 UriSource，否则 BitmapImage 在离树状态设源可能不触发下载.
-        AvatarImage.Source = bitmap;
-        bitmap.UriSource = uri;
+        // BasicCoverImage 自带加载态 Shimmer、解码宽度和磁盘缓存，头像不再自己 new BitmapImage.
+        AvatarImage.Source = uri;
     }
 
     private void OnFlyoutOpened(object sender, object e)

@@ -3,6 +3,7 @@
 using System.Collections.Frozen;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using BiliCopilot.UI.Controls;
 using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Live;
@@ -841,12 +842,35 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     private static Element AvatarOrFallback(string? url, string? name, double size, double fontSize)
     {
         var normalized = NormalizeImageUrl(url);
-        if (normalized is not null)
+        if (normalized is not null && Uri.TryCreate(normalized, UriKind.Absolute, out var avatarUri))
         {
-            return Border(Image(normalized).Size(size, size).AccessibilityHidden())
+            var image = new XamlHostElement(
+                () => new BasicCoverImage
+                {
+                    Width = size,
+                    Height = size,
+                    CornerRadius = new CornerRadius(size / 2),
+                    DecodeWidth = Math.Max(64, size * 2),
+                    IsShimmerEnabled = true,
+                    Source = avatarUri,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                },
+                element =>
+                {
+                    var control = (BasicCoverImage)element;
+                    control.Width = size;
+                    control.Height = size;
+                    control.CornerRadius = new CornerRadius(size / 2);
+                    control.Source = avatarUri;
+                })
+                .Size(size, size)
+                .AccessibilityHidden();
+            return Border(image)
                 .Size(size, size)
                 .CornerRadius(size / 2)
-                .Background(ResolveBrush("ControlFillColorSecondaryBrush"));
+                .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
+                .AccessibilityHidden();
         }
 
         var text = string.IsNullOrWhiteSpace(name) ? "?" : name[..1];

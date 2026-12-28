@@ -20,7 +20,13 @@
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 CornerRadius="14"
                 Visibility="{x:Bind ViewModel.MyProfile, Mode=OneWay, Converter={StaticResource ObjectToVisibilityConverter}}">
-                <Image x:Name="AvatarImage" Stretch="UniformToFill" />
+                <controls:BasicCoverImage
+                    x:Name="AvatarImage"
+                    Width="28"
+                    Height="28"
+                    CornerRadius="14"
+                    DecodeWidth="96"
+                    IsShimmerEnabled="True" />
             </Border>
             <Button.Flyout>
                 <MenuFlyout

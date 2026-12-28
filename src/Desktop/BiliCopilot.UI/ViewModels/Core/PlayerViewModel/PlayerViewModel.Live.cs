@@ -260,6 +260,12 @@ public sealed partial class PlayerViewModel
             : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(LiveUserAvatarUrl));
 
     /// <summary>
+    /// 主播头像地址（给 BasicCoverImage 用，走它自带的 Shimmer 加载态）.
+    /// </summary>
+    public Uri? LiveUserAvatarUri
+        => Uri.TryCreate(LiveUserAvatarUrl, UriKind.Absolute, out var uri) ? uri : null;
+
+    /// <summary>
     /// 当前直播间 id（给表情面板用）.
     /// </summary>
     public string LiveRoomIdText => LiveRoomId;
@@ -342,6 +348,9 @@ public sealed partial class PlayerViewModel
         }
 
         _liveDetail = detail;
+        OnPropertyChanged(nameof(LiveUserAvatarUrl));
+        OnPropertyChanged(nameof(LiveUserAvatar));
+        OnPropertyChanged(nameof(LiveUserAvatarUri));
         if (!string.IsNullOrEmpty(detail.Title))
         {
             LiveTitle = detail.Title;

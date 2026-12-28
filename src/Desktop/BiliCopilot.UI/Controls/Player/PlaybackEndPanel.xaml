@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:components="using:BiliCopilot.UI.Controls.Components"
+    xmlns:controls="using:BiliCopilot.UI.Controls"
     xmlns:core="using:BiliCopilot.UI.Controls.Core"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:ic="using:FluentIcons.WinUI"
@@ -23,9 +24,13 @@
                     Height="64"
                     Background="#33FFFFFF"
                     CornerRadius="32">
-                    <Image
-                        Source="{x:Bind UpAvatar, Mode=OneWay, Converter={StaticResource BitmapConverter}}"
-                        Stretch="UniformToFill" />
+                    <controls:BasicCoverImage
+                        Width="64"
+                        Height="64"
+                        CornerRadius="32"
+                        DecodeWidth="128"
+                        IsShimmerEnabled="True"
+                        Source="{x:Bind UpAvatar, Mode=OneWay}" />
                 </Border>
                 <TextBlock
                     VerticalAlignment="Center"

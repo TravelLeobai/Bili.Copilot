@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.Specialized;
+using BiliCopilot.UI.Controls;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
 using BiliCopilot.UI.Extensions;
@@ -163,12 +164,27 @@ public sealed class DanmakuPanel : ReactiveComponentBase
         }
         else
         {
-            avatar = Border(
-                Image(avatarUrl)
-                    .Set(image => image.Source = SmallImageCache.Get(avatarUrl, 36) ?? image.Source)
-                    .Size(36, 36)
-                    .AccessibilityHidden())
-                .CornerRadius(18);
+            // 有真实头像的也统一走 BasicCoverImage，加载期同样显示 Shimmer.
+            var avatarUri = item.Avatar;
+            var avatarHost = new XamlHostElement(
+                () => new BasicCoverImage
+                {
+                    Width = 36,
+                    Height = 36,
+                    CornerRadius = new CornerRadius(18),
+                    DecodeWidth = 72,
+                    IsShimmerEnabled = true,
+                    Source = avatarUri,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                },
+                element => ((BasicCoverImage)element).Source = item.Avatar)
+                .Size(36, 36)
+                .AccessibilityHidden();
+            avatar = Border(avatarHost)
+                .Size(36, 36)
+                .CornerRadius(18)
+                .AccessibilityHidden();
         }
 
         var nameBlock = TextBlock(item.UserName)
