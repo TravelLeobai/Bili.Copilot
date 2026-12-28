@@ -54,7 +54,7 @@
                     Orientation="Horizontal"
                     Spacing="6"
                     VerticalAlignment="Center">
-                    <controls:BasicCoverImage
+                    <controls:ShimmerAvatar
                         Width="18"
                         Height="18"
                         VerticalAlignment="Center"

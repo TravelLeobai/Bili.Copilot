@@ -405,7 +405,7 @@ public sealed class CommentPanel : ReactiveComponentBase
     {
         // 头像统一走 BasicCoverImage：解码 80px、磁盘缓存，加载期间自带 Shimmer.
         var avatarImage = new XamlHostElement(
-            () => new BasicCoverImage
+            () => new ShimmerAvatar
             {
                 Width = 40,
                 Height = 40,
@@ -418,7 +418,7 @@ public sealed class CommentPanel : ReactiveComponentBase
             },
             element =>
             {
-                var control = (BasicCoverImage)element;
+                var control = (ShimmerAvatar)element;
                 control.Source = comment.Avatar;
             })
             .Size(40, 40)

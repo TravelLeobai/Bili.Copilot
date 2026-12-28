@@ -167,7 +167,7 @@ public sealed class DanmakuPanel : ReactiveComponentBase
             // 有真实头像的也统一走 BasicCoverImage，加载期同样显示 Shimmer.
             var avatarUri = item.Avatar;
             var avatarHost = new XamlHostElement(
-                () => new BasicCoverImage
+                () => new ShimmerAvatar
                 {
                     Width = 36,
                     Height = 36,
@@ -178,7 +178,7 @@ public sealed class DanmakuPanel : ReactiveComponentBase
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     VerticalAlignment = VerticalAlignment.Stretch,
                 },
-                element => ((BasicCoverImage)element).Source = item.Avatar)
+                element => ((ShimmerAvatar)element).Source = item.Avatar)
                 .Size(36, 36)
                 .AccessibilityHidden();
             avatar = Border(avatarHost)

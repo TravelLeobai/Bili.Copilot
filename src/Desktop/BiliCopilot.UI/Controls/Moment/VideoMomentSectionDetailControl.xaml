@@ -78,7 +78,7 @@
                                         FontSize="18"
                                         Symbol="BubbleMultiple"
                                         Visibility="{x:Bind IsTotal, Mode=OneWay}" />
-                                    <controls:BasicCoverImage
+                                    <controls:ShimmerAvatar
                                         Width="44"
                                         Height="44"
                                         CornerRadius="22"

@@ -179,7 +179,7 @@ public static class ForwardDialog
         };
         if (preview.Avatar is not null)
         {
-            avatar.Child = new BasicCoverImage
+            avatar.Child = new ShimmerAvatar
             {
                 Width = 28,
                 Height = 28,

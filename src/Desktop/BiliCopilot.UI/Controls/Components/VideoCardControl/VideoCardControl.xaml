@@ -155,7 +155,7 @@
                                         VerticalAlignment="Center"
                                         Fill="Black"
                                         Opacity="0.7" />
-                                    <controls:BasicCoverImage
+                                    <controls:ShimmerAvatar
                                         Width="32"
                                         Height="32"
                                         HorizontalAlignment="Center"
@@ -565,7 +565,7 @@
                                         VerticalAlignment="Center"
                                         Fill="Black"
                                         Opacity="0.7" />
-                                    <controls:BasicCoverImage
+                                    <controls:ShimmerAvatar
                                         Width="32"
                                         Height="32"
                                         HorizontalAlignment="Center"
@@ -802,7 +802,7 @@
                                             VerticalAlignment="Center"
                                             Fill="Black"
                                             Opacity="0.7" />
-                                        <controls:BasicCoverImage
+                                        <controls:ShimmerAvatar
                                             Width="32"
                                             Height="32"
                                             HorizontalAlignment="Center"

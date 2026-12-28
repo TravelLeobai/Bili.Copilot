@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <local:NotifyMessageCardControlBase
     x:Class="BiliCopilot.UI.Controls.Message.NotifyMessageCardControl"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -28,7 +28,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Grid>
-                        <controls:BasicCoverImage
+                        <controls:ShimmerAvatar
                             Width="32"
                             Height="32"
                             VerticalAlignment="Center"

@@ -22,7 +22,7 @@
                 <ColumnDefinition />
             </Grid.ColumnDefinitions>
             <Grid VerticalAlignment="Top">
-                <controls:BasicCoverImage
+                <controls:ShimmerAvatar
                     Width="48"
                     Height="48"
                     CornerRadius="24"

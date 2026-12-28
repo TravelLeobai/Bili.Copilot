@@ -24,7 +24,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <controls:BasicCoverImage
+            <controls:ShimmerAvatar
                 Width="44"
                 Height="44"
                 VerticalAlignment="Center"

@@ -24,7 +24,7 @@
                     Height="64"
                     Background="#33FFFFFF"
                     CornerRadius="32">
-                    <controls:BasicCoverImage
+                    <controls:ShimmerAvatar
                         Width="64"
                         Height="64"
                         CornerRadius="32"

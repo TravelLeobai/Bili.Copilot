@@ -419,7 +419,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <controls:BasicCoverImage
+                                            <controls:ShimmerAvatar
                                                 Width="32"
                                                 Height="32"
                                                 CornerRadius="16"
@@ -483,7 +483,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <controls:BasicCoverImage
+                                            <controls:ShimmerAvatar
                                                 Width="32"
                                                 Height="32"
                                                 CornerRadius="16"

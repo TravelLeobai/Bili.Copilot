@@ -45,7 +45,7 @@
                                         <ColumnDefinition />
                                     </Grid.ColumnDefinitions>
                                     <Grid>
-                                        <controls:BasicCoverImage
+                                        <controls:ShimmerAvatar
                                             Width="48"
                                             Height="48"
                                             VerticalAlignment="Top"

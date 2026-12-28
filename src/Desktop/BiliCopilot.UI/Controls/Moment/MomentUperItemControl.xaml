@@ -25,7 +25,7 @@
                 FontSize="16"
                 Symbol="BubbleMultiple"
                 Visibility="{x:Bind ViewModel.IsTotal, Mode=OneWay}" />
-            <controls:BasicCoverImage
+            <controls:ShimmerAvatar
                 Width="28"
                 Height="28"
                 VerticalAlignment="Center"

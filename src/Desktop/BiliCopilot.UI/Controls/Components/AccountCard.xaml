@@ -23,7 +23,7 @@
                 Height="48"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 CornerRadius="24">
-                <controls:BasicCoverImage
+                <controls:ShimmerAvatar
                     x:Name="AvatarImage"
                     Width="48"
                     Height="48"

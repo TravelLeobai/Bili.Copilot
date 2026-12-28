@@ -38,7 +38,7 @@
                 Command="{x:Bind ViewModel.ShowUserSpaceCommand, Mode=OneWay}"
                 Style="{StaticResource AvatarButtonStyle}">
                 <Grid>
-                    <controls:BasicCoverImage
+                    <controls:ShimmerAvatar
                         Width="40"
                         Height="40"
                         CornerRadius="20"

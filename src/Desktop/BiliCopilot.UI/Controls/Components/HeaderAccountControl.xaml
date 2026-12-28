@@ -20,7 +20,7 @@
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 CornerRadius="14"
                 Visibility="{x:Bind ViewModel.MyProfile, Mode=OneWay, Converter={StaticResource ObjectToVisibilityConverter}}">
-                <controls:BasicCoverImage
+                <controls:ShimmerAvatar
                     x:Name="AvatarImage"
                     Width="28"
                     Height="28"

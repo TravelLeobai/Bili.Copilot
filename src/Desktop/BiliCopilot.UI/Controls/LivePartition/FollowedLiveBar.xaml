@@ -43,7 +43,7 @@
                                     Width="44"
                                     Height="44"
                                     HorizontalAlignment="Center">
-                                    <controls:BasicCoverImage
+                                    <controls:ShimmerAvatar
                                         Width="44"
                                         Height="44"
                                         CornerRadius="22"

@@ -845,7 +845,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         if (normalized is not null && Uri.TryCreate(normalized, UriKind.Absolute, out var avatarUri))
         {
             var image = new XamlHostElement(
-                () => new BasicCoverImage
+                () => new ShimmerAvatar
                 {
                     Width = size,
                     Height = size,
@@ -858,7 +858,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                 },
                 element =>
                 {
-                    var control = (BasicCoverImage)element;
+                    var control = (ShimmerAvatar)element;
                     control.Width = size;
                     control.Height = size;
                     control.CornerRadius = new CornerRadius(size / 2);

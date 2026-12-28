@@ -26,7 +26,7 @@
             VerticalAlignment="Center"
             Command="{x:Bind ViewModel.ShowUserSpaceCommand, Mode=OneWay}"
             Style="{StaticResource AvatarButtonStyle}">
-            <controls:BasicCoverImage
+            <controls:ShimmerAvatar
                 Width="36"
                 Height="36"
                 CornerRadius="18"
