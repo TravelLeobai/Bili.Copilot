@@ -38,6 +38,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     {
         if (_isInitialized)
         {
+            LoadCdnSettings();
             await LoadCacheSizeAsync();
             return;
         }
@@ -76,13 +77,12 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         IsLiveStartNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsLiveStartNotificationEnabled, true);
         IsReplyNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsReplyNotificationEnabled, true);
         IsSeasonUpdateNotificationEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.IsSeasonUpdateNotificationEnabled, true);
+        PlaybackAudioPreference = QualityUnlockService.AudioPreference;
         NoP2P = SettingsToolkit.ReadLocalSetting(SettingNames.PlayWithoutP2P, false);
-        CdnServer = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerCdnServer, Toolkits.PlayUrlOptimizer.DefaultCdnHost);
         PreferWebEngine = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerEngine, PlayerEngineType.Mpv) == PlayerEngineType.Web;
         RememberPlaybackEnhancements = SettingsToolkit.ReadLocalSetting(SettingNames.RememberPlaybackEnhancements, true);
         LoadFrameInterpolationSettings();
         LoadDanmakuAndSubtitleSettings();
-        CdnPoolStatusText = CdnPoolService.StatusText;
         SponsorManualMode = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockManualMode, false);
         SponsorMinDuration = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockMinDuration, 3d);
         SponsorIncludeSelfPromo = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockIncludeSelfPromo, true);
@@ -130,16 +130,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         PrefetchOnMeteredNetwork = SettingsToolkit.ReadLocalSetting(SettingNames.PrefetchOnMeteredNetwork, false);
         PrefetchPauseDuringPlayback = SettingsToolkit.ReadLocalSetting(SettingNames.PrefetchPauseDuringPlayback, true);
         PrefetchWhenQualityUnlocked = SettingsToolkit.ReadLocalSetting(SettingNames.PrefetchWhenQualityUnlocked, false);
-        ReplaceCdnEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.ReplaceCdnEnabled, true);
-        CdnReplaceMode = SettingsToolkit.ReadLocalSetting(SettingNames.CdnReplaceMode, CdnReplaceMode.PcdnOnly);
-        CdnReplaceModeIndex = (int)CdnReplaceMode;
-        CdnAutoSelect = SettingsToolkit.ReadLocalSetting(SettingNames.CdnAutoSelect, true);
-        CdnFilterPort = SettingsToolkit.ReadLocalSetting(SettingNames.CdnFilterPort, true);
-        CdnRewriteAkamai = SettingsToolkit.ReadLocalSetting(SettingNames.CdnRewriteAkamai, false);
-        CdnStallSwitch = SettingsToolkit.ReadLocalSetting(SettingNames.CdnStallSwitch, true);
-        CdnReplaceModeCollection = Enum.GetValues<CdnReplaceMode>().ToList();
-        CdnServerSelected = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerCdnServer, PlayUrlOptimizer.DefaultCdnHost);
-        RebuildCdnServerList();
+        LoadCdnSettings();
         PlayerDisplayModeCollection = Enum.GetValues<PlayerDisplayMode>().ToList();
         PreferCodecCollection = Enum.GetValues<PreferCodecType>().ToList();
         PreferQualityCollection = Enum.GetValues<PreferQualityType>().ToList();
@@ -746,9 +737,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     partial void OnNoP2PChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.PlayWithoutP2P, value);
 
-    partial void OnCdnServerChanged(string value)
-        => SettingsToolkit.WriteLocalSetting(SettingNames.PlayerCdnServer, value);
-
     partial void OnRememberPlaybackEnhancementsChanged(bool value)
     {
         SettingsToolkit.WriteLocalSetting(SettingNames.RememberPlaybackEnhancements, value);
@@ -849,41 +837,54 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
     }
 
+    partial void OnPlaybackAudioPreferenceChanged(int value)
+    {
+        if (value == AudioTrackSelection.Normalize(value))
+        {
+            SettingsToolkit.WriteLocalSetting(SettingNames.PlaybackAudioPreference, value);
+        }
+    }
+
+    private bool _syncingCdn;
+
+    // 初始化和刷新候选列表只投影已保存的选择，不能触发用户操作的回写路径。
+    private void LoadCdnSettings()
+    {
+        _syncingCdn = true;
+        try
+        {
+            ReplaceCdnEnabled = CdnAccelerator.IsEnabled;
+            CdnReplaceMode = CdnAccelerator.Mode;
+            CdnReplaceModeIndex = (int)CdnReplaceMode;
+            CdnServer = CdnAccelerator.ManualHost;
+            CdnFilterPort = SettingsToolkit.ReadLocalSetting(SettingNames.CdnFilterPort, true);
+            CdnRewriteAkamai = SettingsToolkit.ReadLocalSetting(SettingNames.CdnRewriteAkamai, false);
+            CdnStallSwitch = CdnAccelerator.StallRecovery;
+            CdnPoolStatusText = CdnPoolService.StatusText;
+            RebuildCdnServerList();
+        }
+        finally
+        {
+            _syncingCdn = false;
+        }
+    }
+
     partial void OnReplaceCdnEnabledChanged(bool value)
     {
-        SettingsToolkit.WriteLocalSetting(SettingNames.ReplaceCdnEnabled, value); 
-        if (value && CdnReplaceMode == CdnReplaceMode.None)
+        if (!_syncingCdn)
         {
-            // 打开开关却停在「不替换」等于没开，这里顺手把模式推到仅替换 PCDN.
-            CdnReplaceModeIndex = (int)CdnReplaceMode.PcdnOnly;
+            CdnAccelerator.SetEnabled(value);
+            CdnReplaceModeIndex = (int)CdnAccelerator.Mode;
         }
-
-        Serilog.Log.Information($"CDN 设置已保存：替换={value} 模式={CdnReplaceMode} 自动优选={CdnAutoSelect}");
     }
 
     partial void OnCdnReplaceModeChanged(CdnReplaceMode value)
     {
-        SettingsToolkit.WriteLocalSetting(SettingNames.CdnReplaceMode, value);
-        Serilog.Log.Information("CDN 替换模式已保存：{Mode}", value);
-    }
-
-    partial void OnCdnAutoSelectChanged(bool value)
-    {
-        SettingsToolkit.WriteLocalSetting(SettingNames.CdnAutoSelect, value);
-        if (value)
+        if (!_syncingCdn)
         {
-            CdnServerIndex = 0;
-            CdnAccelerator.RequestForceProbe();
-            CdnStatusBus.Report("CDN 自动优选与切换已开启");
+            SettingsToolkit.WriteLocalSetting(SettingNames.CdnReplaceMode, value);
+            CdnAccelerator.RaiseHostChanged();
         }
-        else
-        {
-            RebuildCdnServerList();
-            CdnStatusBus.Report($"CDN 已切换为手动节点：{CdnServerSelected}");
-        }
-
-        CdnAccelerator.RaiseHostChanged();
-        Serilog.Log.Information("CDN 自动优选已保存：{Value}", value);
     }
 
     partial void OnCdnFilterPortChanged(bool value)
@@ -894,18 +895,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnCdnStallSwitchChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.CdnStallSwitch, value);
-
-    partial void OnCdnServerSelectedChanged(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value == AutoCdnServerOption)
-        {
-            SettingsToolkit.WriteLocalSetting(SettingNames.CdnAutoSelect, true);
-            return;
-        }
-
-        SettingsToolkit.WriteLocalSetting(SettingNames.PlayerCdnServer, value);
-        SettingsToolkit.WriteLocalSetting(SettingNames.CdnAutoSelect, false);
-    }
 
     partial void OnSponsorManualModeChanged(bool value)
     => SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockManualMode, value);
@@ -1021,7 +1010,20 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             return;
         }
 
-        CdnServerSelected = CdnServerCollection[value];
+        if (_syncingCdn)
+        {
+            return;
+        }
+
+        if (value > 0)
+        {
+            CdnServer = CdnServerCollection[value];
+            SettingsToolkit.WriteLocalSetting(SettingNames.PlayerCdnServer, CdnServer);
+        }
+
+        // 唯一的入口是下拉框。保留上次手选的域名，切回自动时只更新模式。
+        SettingsToolkit.WriteLocalSetting(SettingNames.CdnAutoSelect, value == 0);
+        CdnAccelerator.RaiseHostChanged();
     }
 
     [RelayCommand]
@@ -1037,29 +1039,11 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         CdnLatencyItems.Clear();
         try
         {
-            if (CdnPoolService.Count == 0)
-            {
-                await CdnPoolService.SyncAsync(this.Get<ILogger<SettingsPageViewModel>>());
-                RebuildCdnServerList();
-            }
-
-            if (CdnPoolService.Count == 0)
-            {
-                CdnLatencyText = "节点池是空的，先点上面「刷新节点池」";
-                Services.CdnStatusBus.Report("CDN 延迟测试：节点池为空，先刷新节点池");
-                await ShowLatencyDialogAsync("CDN 节点延迟", CdnLatencyText, Array.Empty<Items.CdnLatencyItem>());
-                return;
-            }
-
-            var tasks = CdnPoolService.GetCandidates(16)
+            // 内置节点始终可用。测试范围和下拉框一致，包含以前保存的手动节点。
+            var tasks = CdnServerCollection.Skip(1).ToArray()
                 .Select(async host =>
                 {
-                    // 设置页没有可用样本：传空串让 TestLatencyAsync 走「https://host/ + TCP 兜底」.
-                    var ms = await CdnAccelerator.TestLatencyAsync(
-                        host,
-                        string.Empty,
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                        "https://www.bilibili.com");
+                    var ms = await CdnAccelerator.ProbeTcpLatencyAsync(host);
                     return (host, ms);
                 })
                 .ToList();
@@ -1072,10 +1056,12 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
                 CdnLatencyItems.Add(item);
             }
 
-            var best = results.Where(p => p.ms >= 0).OrderBy(p => p.ms).FirstOrDefault();
+            var ordered = results.Where(p => p.ms >= 0).OrderBy(p => p.ms).ToList();
+            var best = ordered.FirstOrDefault();
+            SettingsToolkit.WriteLocalSetting(SettingNames.CdnRankingCache, string.Join(",", ordered.Take(8).Select(p => p.host)));
             CdnLatencyText = best.host is null
                 ? $"测试完成，{results.Length} 个节点全部不可用"
-                : $"测试完成，最快 {best.host}（{best.ms} ms）";
+                : $"最快 {best.host}（TCP {best.ms} ms），可用 {ordered.Count}/{results.Length}";
             Services.CdnStatusBus.Report(best.host is null
                 ? "CDN 延迟测试：全部节点不可用"
                 : $"CDN 延迟测试完成，最快 {best.host}（{best.ms}ms）");
@@ -1094,6 +1080,9 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
     }
 
+    // 设置可能在独立窗口或 Reactor 宿主里，不能把测速结果弹到最后激活的播放器上。
+    internal WeakReference<SettingsPage>? SettingsHost { get; set; }
+
     private async Task ShowLatencyDialogAsync(string title, string summary, IReadOnlyList<Items.CdnLatencyItem> items)
     {
         if (_cdnLatencyDialogOpen)
@@ -1101,9 +1090,10 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
             return;
         }
 
-        var root = ResolveXamlRoot();
-        if (root is null)
+        if (SettingsHost is null || !SettingsHost.TryGetTarget(out var page)
+            || !page.IsLoaded || page.XamlRoot is not { } root)
         {
+            // 用户已离开设置页时只更新摘要，避免挡住其它页面。
             return;
         }
 
@@ -1590,31 +1580,24 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
     /// </summary>
     public void RebuildCdnServerList()
     {
-        CdnServerCollection.Clear();
-        CdnServerCollection.Add(AutoCdnServerOption);
-
-        foreach (var host in CdnPoolService.GetCandidates(60))
+        var syncing = _syncingCdn;
+        _syncingCdn = true;
+        try
         {
-            if (!CdnServerCollection.Contains(host))
+            CdnServerCollection.Clear();
+            CdnServerCollection.Add(AutoCdnServerOption);
+            foreach (var host in CdnPoolService.GetCandidates(60).Append(CdnServer).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 CdnServerCollection.Add(host);
             }
-        }
 
-        if (!string.IsNullOrWhiteSpace(CdnServerSelected)
-            && !CdnServerCollection.Contains(CdnServerSelected))
+            CdnServerIndex = CdnAccelerator.AutoSelect ? 0 : CdnServerCollection.IndexOf(CdnServer);
+            OnPropertyChanged(nameof(CdnServerCollection));
+        }
+        finally
         {
-            // 已保存的节点可能已经不在池子里，仍要能选中.
-            CdnServerCollection.Add(CdnServerSelected);
+            _syncingCdn = syncing;
         }
-
-        var isAuto = SettingsToolkit.ReadLocalSetting(SettingNames.CdnAutoSelect, true);
-        var index = isAuto ? 0 : CdnServerCollection.IndexOf(CdnServerSelected);
-        CdnServerIndex = index < 0 ? 0 : index;
-        Serilog.Log.Information(
-            "CDN 可选节点已刷新：{Count} 个，当前选中 {Selected}",
-            CdnServerCollection.Count,
-            index >= 0 && index < CdnServerCollection.Count ? CdnServerCollection[index] : "(空)");
     }
 
     private static int ReadIntSettingSafely(SettingNames key, int defaultValue)

@@ -799,6 +799,19 @@ internal static class SettingsCards
                     }
                 })
                 .IsVisible(!vm.QualityUnlockEnabled),
+            Choice(
+                FluentIcons.Common.Symbol.Hd,
+                "音质偏好",
+                "解锁画质时一并请求高音质。片源不支持时使用可用音轨，下次取源生效。",
+                Services.AudioTrackSelection.Options,
+                vm.PlaybackAudioPreference,
+                i =>
+                {
+                    if (i >= 0 && i < Services.AudioTrackSelection.Options.Length)
+                    {
+                        vm.PlaybackAudioPreference = i;
+                    }
+                }),
             Card(FluentIcons.Common.Symbol.Server, "解析服务器", "油猴脚本里的 box.home，可手改；每天会自动从上游同步一次", TextBox(vm.QualityUnlockServer, s => vm.QualityUnlockServer = s).MinWidth(240).AutomationName("解析服务器"))
                 .IsVisible(vm.QualityUnlockEnabled),
             Card(FluentIcons.Common.Symbol.Globe, "上游主页", "上游主页，assets/home.txt 与用户脚本都从这里取", TextBox(vm.QualityUnlockHomePage, s => vm.QualityUnlockHomePage = s).MinWidth(240).AutomationName("上游主页"))
@@ -1123,11 +1136,17 @@ internal static class SettingsCards
         => CardStack(
             Toggle(FluentIcons.Common.Symbol.Globe, "替换 CDN 链接", "把播放地址的主机名换成更快的 CDN 节点", vm.ReplaceCdnEnabled, v => vm.ReplaceCdnEnabled = v),
             Choice(FluentIcons.Common.Symbol.Globe, "替换模式", "只想修复卡顿时选「仅替换 PCDN 视频」", ["不替换", "替换全部视频", "仅替换 PCDN 视频", "仅替换代理视频"], vm.CdnReplaceModeIndex, i => vm.CdnReplaceModeIndex = i),
-            Toggle(FluentIcons.Common.Symbol.Globe, "自动优选与切换", "用当前视频实测候选节点速度并自动选最快的，卡顿时会自动换线", vm.CdnAutoSelect, v => vm.CdnAutoSelect = v),
+            Choice(FluentIcons.Common.Symbol.Globe, "替换 CDN 服务器", "自动优选会分别测速视频轨和音频轨，也可手动指定节点。画质解锁地址优先。",
+                [.. vm.CdnServerCollection], vm.CdnServerIndex, i =>
+                {
+                    if (i >= 0 && i < vm.CdnServerCollection.Count)
+                    {
+                        vm.CdnServerIndex = i;
+                    }
+                }),
             Toggle(FluentIcons.Common.Symbol.Globe, "过滤异常端口（防 PCDN）", "把非标准端口的地址判定为 PCDN 并替换掉", vm.CdnFilterPort, v => vm.CdnFilterPort = v),
             Toggle(FluentIcons.Common.Symbol.Globe, "改写 Akamai 节点", "把 Akamai 节点也纳入替换范围，国内一般建议关闭", vm.CdnRewriteAkamai, v => vm.CdnRewriteAkamai = v),
-            Toggle(FluentIcons.Common.Symbol.Globe, "卡顿自动切节点", "播放卡住时自动切换到下一个 CDN 节点", vm.CdnStallSwitch, v => vm.CdnStallSwitch = v),
-            Choice(FluentIcons.Common.Symbol.Globe, "替换 CDN 服务器", "替换后使用的 CDN 节点，可先测试延迟再选", [.. vm.CdnServerCollection], vm.CdnServerIndex, i => vm.CdnServerIndex = i),
+            Toggle(FluentIcons.Common.Symbol.Globe, "卡顿自动切节点", "持续缓冲时尝试备用节点，每个视频最多一次，解锁地址除外", vm.CdnStallSwitch, v => vm.CdnStallSwitch = v),
             Card(
                 FluentIcons.Common.Symbol.Globe,
                 "CDN 节点池",
@@ -1136,7 +1155,7 @@ internal static class SettingsCards
             Card(
                 FluentIcons.Common.Symbol.Globe,
                 "CDN 节点延迟",
-                "测试各候选节点的响应延迟",
+                string.IsNullOrEmpty(vm.CdnLatencyText) ? "测量 TCP 连接延迟，实际音视频测速结果见播放页状态中心" : vm.CdnLatencyText,
                 DevWinUIProgressButton.Create("btn-test-cdn-latency", "测试服务器延迟", "测速中...", vm.TestCdnLatencyCommand)));
 
     public static Element PrefetchPage(SettingsPageViewModel vm)

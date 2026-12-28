@@ -219,6 +219,7 @@ internal static partial class MediaBufferProxyBridge
     /// 续期用的「重取回放信息」回调（t88）：解析器传一个**只调正常 playurl** 的 lambda，桥接层用它
     /// 加上本次选中的 qn/codecid 造出续期回调。传 null = 本次没有续期能力（退化成换节点 / 如实失败）.
     /// </param>
+    /// <param name="routes">本次播放实际选中的音视频节点和候选，预取时可为空.</param>
     /// <returns>代理请求.</returns>
     public static MediaProxySourceRequest CreateRequest(
         string ownerKey,
@@ -230,13 +231,16 @@ internal static partial class MediaBufferProxyBridge
         DashMediaInformation? playbackInfo,
         int quality,
         string preferCodec,
-        Func<CancellationToken, Task<DashMediaInformation?>>? refetchPlaybackInfo = null)
+        Func<CancellationToken, Task<DashMediaInformation?>>? refetchPlaybackInfo = null,
+        CdnPlayback? routes = null)
     {
         var qualityText = quality.ToString(CultureInfo.InvariantCulture);
         var videos = playbackInfo?.Videos?.ToList() ?? [];
         var audios = playbackInfo?.Audios?.ToList() ?? [];
         var videoSegment = SelectVideoSegment(videos, qualityText, preferCodec, p => p.Id, p => p.Codecs);
-        var audioSegment = SelectAudioSegment(audios, p => p.Id);
+        var audioSegment = routes is null
+            ? AudioTrackSelection.Pick(audios, p => p.Id, QualityUnlockService.AudioPreference)
+            : audios.FirstOrDefault(p => p.Id == routes.AudioId);
 
         // 续期身份只从「上面选中的那一段」来，且**在发起请求这一刻快照**：qn / codecid /
         // 「段数 + 清晰度标识签名」全部定死。续期时只读快照，不再跑一遍选择逻辑 ——
@@ -268,22 +272,22 @@ internal static partial class MediaBufferProxyBridge
             IndexRange = videoSegment?.IndexRange,
             VideoUrl = videoUrl,
             AudioUrl = audioUrl,
-            AudioQualityId = audioSegment?.Id,
-            AudioMimeType = string.IsNullOrEmpty(audioSegment?.MimeType) ? "audio/mp4" : audioSegment.MimeType,
+            AudioQualityId = routes?.AudioId ?? audioSegment?.Id,
+            AudioMimeType = routes?.ExternalAudio?.MimeType ?? (string.IsNullOrEmpty(audioSegment?.MimeType) ? "audio/mp4" : audioSegment.MimeType),
             AudioCodecId = audioSegment?.CodecId?.ToString(CultureInfo.InvariantCulture),
-            AudioBandwidth = audioSegment?.Bandwidth ?? 0,
+            AudioBandwidth = routes?.ExternalAudio?.Bandwidth ?? audioSegment?.Bandwidth ?? 0,
             DisplayName = displayName,
             VideoRefreshAddress = videoRefresh,
             AudioRefreshAddress = audioRefresh,
-            VideoBackupUrls = FilterSameEntityUrls(videoUrl, videoSegment?.BackupUrls),
-            AudioBackupUrls = FilterSameEntityUrls(audioUrl, audioSegment?.BackupUrls),
+            VideoBackupUrls = SelectBackups(routes, routes?.Video, videoUrl, videoSegment?.BackupUrls),
+            AudioBackupUrls = SelectBackups(routes, routes?.Audio, audioUrl, audioSegment?.BackupUrls),
         };
     }
 
     /// <summary>
     /// 造「媒体源自带」的续期载体（t116 P1）：**不依赖** <see cref="IsEnabled"/>（代理开关）.
     /// <para>
-    /// 与 <see cref="CreateRequest"/> 共用同一套选段逻辑（<see cref="SelectVideoSegment"/>/<see cref="SelectAudioSegment"/>），
+    /// 与 <see cref="CreateRequest"/> 共用同一套选段逻辑（<see cref="SelectVideoSegment"/>/音质偏好），
     /// 所以快照里的 qn / codecid / 清晰度签名和代理那条链完全同源 —— 不会出现"代理按 A 段续期、播放器按 B 段续期"。
     /// 没有重取回调、或根本没有视频段时返回 null（调用方按"没有续期能力"处置，行为与改动前一致）。
     /// </para>
@@ -293,13 +297,15 @@ internal static partial class MediaBufferProxyBridge
     /// <param name="preferCodec">偏好编码.</param>
     /// <param name="displayName">日志显示名.</param>
     /// <param name="refetchPlaybackInfo">只调正常 playurl 的重取回调.</param>
+    /// <param name="audioId">取源时实际选中的音轨。</param>
     /// <returns>续期载体；不可用时为 null.</returns>
     internal static MediaPlaybackRecovery? CreatePlaybackRecovery(
         DashMediaInformation? playbackInfo,
         int quality,
         string preferCodec,
         string displayName,
-        Func<CancellationToken, Task<DashMediaInformation?>>? refetchPlaybackInfo)
+        Func<CancellationToken, Task<DashMediaInformation?>>? refetchPlaybackInfo,
+        string? audioId)
     {
         if (refetchPlaybackInfo is null)
         {
@@ -315,7 +321,7 @@ internal static partial class MediaBufferProxyBridge
             return null;
         }
 
-        var audioSegment = SelectAudioSegment(audios, p => p.Id);
+        var audioSegment = audios.FirstOrDefault(p => p.Id == audioId);
         var codecId = videoSegment.CodecId?.ToString(CultureInfo.InvariantCulture);
         var videoSignature = MediaAddressRefresher.BuildQualitySignature(videos.Select(p => p.Id));
         var audioSignature = MediaAddressRefresher.BuildQualitySignature(audios.Select(p => p.Id));
@@ -382,49 +388,17 @@ internal static partial class MediaBufferProxyBridge
         return result;
     }
 
-    private static IReadOnlyList<string> MergeBackupUrls(string primaryUrl, IReadOnlyList<string> segmentBackups)
+    private static IReadOnlyList<string> SelectBackups(
+        CdnPlayback? routes, CdnRoute? track, string? primaryUrl, IEnumerable<string>? supplied)
     {
-        var alternates = PlayUrlOptimizer.GetSameEntityAlternates(primaryUrl);
-        if (segmentBackups.Count == 0)
+        if (routes?.Unlocked == true)
         {
-            return alternates;
+            return [];
         }
 
-        if (alternates.Count == 0)
-        {
-            return segmentBackups;
-        }
-
-        var merged = new List<string>(segmentBackups.Count + alternates.Count);
-        foreach (var url in segmentBackups)
-        {
-            if (!string.IsNullOrWhiteSpace(url) && !merged.Contains(url, StringComparer.Ordinal))
-            {
-                merged.Add(url);
-            }
-        }
-
-        foreach (var url in alternates)
-        {
-            if (!string.IsNullOrWhiteSpace(url) && !merged.Contains(url, StringComparer.Ordinal))
-            {
-                merged.Add(url);
-            }
-        }
-
-        return merged;
+        return FilterSameEntityUrls(primaryUrl, CdnAccelerator.StallRecovery && track is not null
+            ? track.Alternates.Concat(supplied ?? []) : supplied);
     }
-
-    /// <summary>
-    /// 选音频段：取音质最高的那一条（与 <see cref="CreateRequest"/> 同一规则）.
-    /// </summary>
-    private static T? SelectAudioSegment<T>(IReadOnlyList<T> audios, Func<T, string> idOf)
-        => audios.Count == 0
-            ? default
-            : audios.OrderByDescending(p => ParseSegmentId(idOf(p))).First();
-
-    private static int ParseSegmentId(string? value)
-        => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
 
     /// <summary>
     /// 判断地址是不是本代理给的（避免重复包装）.
@@ -535,7 +509,7 @@ internal static partial class MediaBufferProxyBridge
 
                 // 同一媒体实体的备用地址（服务端 backupUrls + 只换 host 的镜像节点）：代理在 403/超时后
                 // 原地换节点恢复，不用 loadfile、不重挂 RIFE/VSR、缓存也还在（§5.6）.
-                BackupUrls = MergeBackupUrls(request.VideoUrl, request.VideoBackupUrls),
+                BackupUrls = request.VideoBackupUrls,
 
                 // 续期（t88 缺口）：签名临近过期时先按「同一条媒体表示」重取地址，
                 // 而不是拿已过期的 URL 原地重试、也不是先换节点. 校验在代理侧：
@@ -569,7 +543,7 @@ internal static partial class MediaBufferProxyBridge
 
                         // 音频走自己那条登记的备用地址：音频故障只恢复音频，
                         // 不碰视频登记、不降视频画质（§5.5）.
-                        BackupUrls = MergeBackupUrls(request.AudioUrl, request.AudioBackupUrls),
+                        BackupUrls = request.AudioBackupUrls,
 
                         // 音频也各自续期：音频轨会随同一份签名一起失效，A/V 两条登记互不牵连.
                         RefreshAddressAsync = request.AudioRefreshAddress,

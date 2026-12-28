@@ -1,6 +1,9 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Services;
+using BiliCopilot.UI.Models.Constants;
+using Microsoft.Extensions.Logging;
+using Richasy.MpvKernel.Core.Enums;
 
 namespace BiliCopilot.UI.ViewModels.Core;
 
@@ -18,6 +21,91 @@ namespace BiliCopilot.UI.ViewModels.Core;
 public sealed partial class PlayerViewModel : IStatusListener
 {
     private bool _isCdnStatusHooked;
+    private (string? Owner, CdnPlayback Routes)? _pendingCdnSwitch;
+    private int _bufferingVersion;
+
+    internal bool CanSwitchCdn => !_disposed && Player is { IsWebEngine: false } && !IsLive && !IsConnecting
+        && CdnAccelerator.IsEnabled && CdnAccelerator.Mode != CdnReplaceMode.None
+        && _sourceResolver?.SelectedRoutes is { CanSwitch: true } routes
+        && routes.Policy.Mode == CdnAccelerator.Mode;
+
+    internal string CurrentCdnSummary => _sourceResolver?.SelectedRoutes is { } routes
+        ? routes.IsMuxed ? $"官方 MP4 音视频 · {CdnRoute.Host(routes.Video.Url)}"
+            : $"视频 {CdnRoute.Host(routes.Video.Url)} · 音频 {CdnRoute.Host(routes.Audio.Url)}"
+        : "暂无音视频选路结果";
+
+    private void LogCdnSelection(CdnPlayback? routes)
+    {
+        if (routes is null)
+        {
+            return;
+        }
+
+        var source = routes.IsMuxed ? "官方 MP4 回退" : routes.Unlocked ? "画质解锁优先" : routes.FromProxy ? "代理源" : "常规源";
+        var mode = routes.Policy.Mode switch
+        {
+            CdnReplaceMode.All => "替换全部",
+            CdnReplaceMode.ProxyOnly => "仅代理",
+            CdnReplaceMode.PcdnOnly => "仅 PCDN",
+            _ => "不替换",
+        };
+        var reason = $"{source} · {mode} · {(routes.Policy.Auto ? "自动" : "手动")}";
+        if (routes.Unlocked && routes.Policy.Mode != CdnReplaceMode.None)
+        {
+            reason += " · 为避免与画质解锁冲突，本次不改写、不自动换线";
+        }
+        RecordSessionLog(SessionCategoryCdn, $"视频轨 · {routes.Video.Summary}", $"{reason}\n{routes.Video.Detail}");
+        RecordSessionLog(SessionCategoryCdn, $"音频轨 · {routes.Audio.Summary}", $"{routes.AudioDetail}\n{reason}\n{routes.Audio.Detail}");
+        logger.LogInformation("CDN 取源 {Source} 视频轨 {Video} 音频轨 {Audio} {Quality}",
+            source, routes.Video.Summary, routes.Audio.Summary, routes.AudioDetail);
+    }
+
+    internal async Task SwitchCdnAsync(bool automatic)
+    {
+        if (!CanSwitchCdn || _pendingCdnSwitch is not null || _sourceResolver?.SelectedRoutes is not { } routes
+            || (automatic && (_isCdnRotated || !CdnAccelerator.StallRecovery)))
+        {
+            return;
+        }
+
+        _isCdnRotated = true;
+        _pendingCdnSwitch = (_sourceResolver.ProxyOwnerKey, routes);
+        try
+        {
+            await ReloadAtAsync(Player.Position);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "CDN 换线失败");
+            RecordSessionLog(SessionCategoryCdn, "CDN 换线失败", isWarning: true);
+        }
+        finally
+        {
+            _pendingCdnSwitch = null;
+        }
+    }
+
+    private async Task CheckCdnBufferingAsync()
+    {
+        var version = Interlocked.Increment(ref _bufferingVersion);
+        if (Player?.PlaybackState != MpvPlayerState.Buffering || _isCdnRotated || !CanSwitchCdn || !CdnAccelerator.StallRecovery)
+        {
+            return;
+        }
+
+        var generation = _mediaGeneration;
+        var position = Player.Position;
+        await Task.Delay(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
+        queue.TryEnqueue(async () =>
+        {
+            if (!_disposed && version == _bufferingVersion && generation == _mediaGeneration
+                && Player?.PlaybackState == MpvPlayerState.Buffering && Math.Abs(Player.Position - position) < 0.5)
+            {
+                await SwitchCdnAsync(automatic: true);
+            }
+        });
+    }
+
 
     /// <inheritdoc/>
     void IStatusListener.OnCdnStatus(string message)

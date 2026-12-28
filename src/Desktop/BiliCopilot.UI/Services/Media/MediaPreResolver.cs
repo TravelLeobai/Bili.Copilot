@@ -265,7 +265,7 @@ internal sealed class MediaPreResolver
         var videoSeg = playbackInfo.Videos.FirstOrDefault(p => p.Id == quality.ToString(CultureInfo.InvariantCulture) && (p.Codecs?.Contains(preferCodec, StringComparison.Ordinal) ?? false))
             ?? playbackInfo.Videos.FirstOrDefault(p => p.Id == quality.ToString(CultureInfo.InvariantCulture))
             ?? playbackInfo.Videos.OrderByDescending(p => ParseInt(p.Id)).First();
-        var audioSeg = playbackInfo.Audios?.OrderByDescending(p => ParseInt(p.Id)).FirstOrDefault();
+        var audioSeg = AudioTrackSelection.Pick(playbackInfo.Audios, p => p.Id, QualityUnlockService.AudioPreference);
 
         var videoUrl = await PlayUrlOptimizer
             .PickPlayableUrlAsync(videoSeg.BaseUrl, videoSeg.BackupUrls, userAgent, referer, _logger)

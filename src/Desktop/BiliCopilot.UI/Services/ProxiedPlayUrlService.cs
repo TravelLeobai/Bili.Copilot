@@ -64,12 +64,14 @@ internal static class ProxiedPlayUrlService
     /// <param name="preferCodec">偏好编码.</param>
     /// <param name="cookie">登录 Cookie.</param>
     /// <param name="logger">日志.</param>
-    public static async Task<(string? Video, string? Audio)?> GetPlayUrlsAsync(
+    /// <param name="audioPreference">本次音质偏好。</param>
+    public static async Task<(string? Video, DashAudioTrack Audio, int Quality)?> GetPlayUrlsAsync(
         string bvid,
         string cid,
         int quality,
         string preferCodec,
         string cookie,
+        int audioPreference,
         ILogger? logger = null)
     {
         if (!IsEnabled || string.IsNullOrWhiteSpace(bvid) || string.IsNullOrWhiteSpace(cid))
@@ -87,13 +89,13 @@ internal static class ProxiedPlayUrlService
         foreach (var area in new[] { string.Empty, "cn", "hk", "tw" })
         {
             var server = string.IsNullOrEmpty(area) ? PreferredServer : GetServerForArea(area);
-            var json = await RequestPlayUrlAsync(server, aid, cid, quality, area, cookie, logger);
+            using var json = await RequestPlayUrlAsync(server, aid, cid, quality, area, cookie, logger);
             if (json is null)
             {
                 continue;
             }
 
-            var result = ParseDash(json, quality, preferCodec);
+            var result = ParseDash(json, quality, preferCodec, audioPreference);
             if (result is not null)
             {
                 logger?.LogInformation(
@@ -184,7 +186,7 @@ internal static class ProxiedPlayUrlService
         }
     }
 
-    private static (string? Video, string? Audio)? ParseDash(JsonDocument document, int quality, string preferCodec)
+    private static (string? Video, DashAudioTrack Audio, int Quality)? ParseDash(JsonDocument document, int quality, string preferCodec, int audioPreference)
     {
         if (!document.RootElement.TryGetProperty("data", out var data)
             || !data.TryGetProperty("dash", out var dash))
@@ -193,7 +195,7 @@ internal static class ProxiedPlayUrlService
         }
 
         string? video = null;
-        string? audio = null;
+        var actualQuality = 0;
 
         if (dash.TryGetProperty("video", out var videos) && videos.ValueKind == JsonValueKind.Array)
         {
@@ -226,27 +228,21 @@ internal static class ProxiedPlayUrlService
             }
 
             video = selected.Url;
+            actualQuality = selected.Quality;
         }
 
-        if (dash.TryGetProperty("audio", out var audios) && audios.ValueKind == JsonValueKind.Array)
+        var audio = AudioTrackSelection.PickDash(document.RootElement, audioPreference, static item =>
         {
-            var best = audios
-                .EnumerateArray()
-                .Select(item => new
-                {
-                    Id = item.TryGetProperty("id", out var idNode) ? idNode.GetInt32() : 0,
-                    Url = item.TryGetProperty("baseUrl", out var baseNode)
-                        ? baseNode.GetString()
-                        : item.TryGetProperty("base_url", out var baseNode2) ? baseNode2.GetString() : null,
-                })
-                .Where(p => !string.IsNullOrEmpty(p.Url))
-                .OrderByDescending(p => p.Id)
-                .FirstOrDefault();
+            if (!item.TryGetProperty("baseUrl", out var url) && !item.TryGetProperty("base_url", out url))
+            {
+                return null;
+            }
 
-            audio = best?.Url;
-        }
+            return url.ValueKind == JsonValueKind.String && Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri)
+                && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0 ? url.GetString() : null;
+        });
 
-        return video is null && audio is null ? null : (video, audio);
+        return video is null ? null : (video, audio, actualQuality);
     }
 
     private static HttpRequestMessage CreateRequest(string url, string cookie)

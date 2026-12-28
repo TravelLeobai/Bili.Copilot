@@ -933,14 +933,9 @@ public sealed partial class PlayerViewModel
                 // 原来这里只 RotateHost() 再 ReplayAsync()：RotateHost 只挪了游标，已经解析好的
                 // 播放地址没跟着换，重放还是打到同一台坏节点（实测 2026-12-01：upos-sz-mirrorhw
                 // 不可用，每次重放都失败）。强制重新实测后重载，才会换到能用的节点.
-                if (CdnAccelerator.IsEnabled && !_isCdnRotated)
+                if (CanSwitchCdn && CdnAccelerator.StallRecovery && !_isCdnRotated)
                 {
-                    _isCdnRotated = true;
-                    CdnAccelerator.RequestForceProbe();
-                    logger.LogInformation(
-                        "首次播放失败（{Detail}）：强制重新实测 CDN 排名并重载播放器",
-                        MpvLogWatcher.LastErrorLine ?? e.ToString());
-                    await ReloadAsync();
+                    await SwitchCdnAsync(automatic: true);
                     return;
                 }
 
@@ -1027,9 +1022,14 @@ public sealed partial class PlayerViewModel
         _isOpenRecoveryRunning = true;
         try
         {
+            if (CanSwitchCdn && CdnAccelerator.StallRecovery)
+            {
+                await SwitchCdnAsync(automatic: true);
+                return;
+            }
+
             _isCdnRotated = true;
-            CdnAccelerator.RequestForceProbe();
-            logger.LogWarning("媒体打开失败（{Detail}）：强制重新实测 CDN 排名并重载播放器", message);
+            logger.LogWarning("媒体打开失败（{Detail}）：重新解析并重载播放器", message);
             await ReloadAsync();
         }
         catch (Exception ex)
@@ -1312,6 +1312,11 @@ public sealed partial class PlayerViewModel
 #if DEBUG
         ObservePlaybackForStall(e.PropertyName);
 #endif
+
+        if (e.PropertyName == nameof(Player.PlaybackState))
+        {
+            _ = CheckCdnBufferingAsync();
+        }
 
         if (e.PropertyName is nameof(Player.Position) or nameof(Player.PlaybackState))
         {
@@ -2066,14 +2071,11 @@ public sealed partial class PlayerViewModel
                 Sources.Clear();
                 if (sources != null)
                 {
-                    var currentSource = videoResolver.GetCurrentFormat();
+                    var currentQuality = videoResolver.ActualQuality;
                     foreach (var source in sources)
                     {
                         var vm = new SourceItemViewModel(source, SelectSourceAsync);
-                        if (currentSource != null)
-                        {
-                            vm.IsSelected = source.Quality == currentSource.Quality;
-                        }
+                        vm.IsSelected = currentQuality > 0 && source.Quality == currentQuality;
 
                         Sources.Add(vm);
                     }
@@ -2095,14 +2097,11 @@ public sealed partial class PlayerViewModel
                 Sources.Clear();
                 if (sources != null)
                 {
-                    var currentSource = pgcResolver.GetCurrentFormat();
+                    var currentQuality = pgcResolver.ActualQuality;
                     foreach (var source in sources)
                     {
                         var vm = new SourceItemViewModel(source, SelectSourceAsync);
-                        if (currentSource != null)
-                        {
-                            vm.IsSelected = source.Quality == currentSource.Quality;
-                        }
+                        vm.IsSelected = currentQuality > 0 && source.Quality == currentQuality;
 
                         Sources.Add(vm);
                     }

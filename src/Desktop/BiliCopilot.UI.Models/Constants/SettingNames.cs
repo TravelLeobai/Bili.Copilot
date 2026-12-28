@@ -428,6 +428,9 @@ public enum SettingNames
 
     /// <summary>AI 预估消费使用的币种.</summary>
     AiSpendCurrency,
+
+    /// <summary>播放音质偏好.</summary>
+    PlaybackAudioPreference,
 }
 
 

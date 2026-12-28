@@ -466,12 +466,10 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
         }
 
         ViewModel.IsPopupVisible = true;
-        var enabled = Services.CdnAccelerator.IsEnabled;
-        var activeHost = Services.CdnAccelerator.ActiveHostDisplay;
+        var enabled = Services.CdnAccelerator.IsEnabled && Services.CdnAccelerator.Mode != CdnReplaceMode.None;
+        CdnSwitchItem.IsEnabled = ViewModel.CanSwitchCdn;
         CdnToggleItem.Text = enabled ? "CDN 优选（已开启）" : "CDN 优选（已关闭）";
-        CdnHostItem.Text = enabled
-            ? $"当前节点：{(string.IsNullOrWhiteSpace(activeHost) ? "默认" : activeHost)}"
-            : "CDN 替换已关闭";
+        CdnHostItem.Text = ViewModel.CurrentCdnSummary;
         RefreshAiSkipMenu();
         NvidiaRtxHdrToggleItem.IsChecked = SettingsToolkit.ReadLocalSetting(SettingNames.NvidiaRtxHdrEnabled, false);
         foreach (var item in Anime4KItem.Items.OfType<RadioMenuFlyoutItem>())
@@ -730,8 +728,8 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
 
     private void OnCdnToggleClick(object sender, RoutedEventArgs e)
     {
-        Services.CdnAccelerator.SetEnabled(!Services.CdnAccelerator.IsEnabled);
-        var enabled = Services.CdnAccelerator.IsEnabled;
+        Services.CdnAccelerator.SetEnabled(!Services.CdnAccelerator.IsEnabled || Services.CdnAccelerator.Mode == CdnReplaceMode.None);
+        var enabled = Services.CdnAccelerator.IsEnabled && Services.CdnAccelerator.Mode != CdnReplaceMode.None;
         CdnToggleItem.Text = enabled ? "CDN 优选（已开启）" : "CDN 优选（已关闭）";
     }
 
@@ -783,14 +781,7 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
     }
 
     private async void OnCdnSwitchClick(object sender, RoutedEventArgs e)
-    {
-        if (Services.CdnAccelerator.GetRankedHosts().Count == 0)
-        {
-            await Services.CdnPoolService.SyncAsync();
-        }
-
-        Services.CdnAccelerator.RotateHost();
-    }
+        => await ViewModel.SwitchCdnAsync(automatic: false);
 
     /// <summary>
     /// 按当前视频的源帧率调整补帧菜单：60 帧源直接不显示入口，

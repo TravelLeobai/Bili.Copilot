@@ -438,8 +438,13 @@ public sealed partial class PlayerViewModel : IPlayerSessionStatusListener
         }
         else if (resolver is PgcMediaSourceResolver pgc)
         {
-            var qn = pgc.GetCurrentFormat()?.Quality ?? 0;
-            var summary = qn > 0 ? $"当前画质 {QualityUnlockHistoryService.FormatQuality(qn)}" : "已解析番剧播放地址";
+            var qn = pgc.ActualQuality;
+            var summary = qn > 0 ? $"实际 {QualityUnlockHistoryService.FormatQuality(qn)}" : "已解析番剧播放地址";
+            if (pgc.LastUnlockRequestedQuality > 0)
+            {
+                var source = pgc.SelectedRoutes?.Unlocked == true ? "解锁源" : "常规源";
+                summary = $"请求 {QualityUnlockHistoryService.FormatQuality(pgc.LastUnlockRequestedQuality)} · {summary} · {source}";
+            }
             var sig = $"pgc|{summary}";
             if (string.Equals(sig, _lastQualityLogSignature, StringComparison.Ordinal))
             {

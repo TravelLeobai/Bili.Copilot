@@ -131,6 +131,9 @@ public sealed partial class SettingsPageViewModel
     public partial bool QualityUnlockEnabled { get; set; }
 
     [ObservableProperty]
+    public partial int PlaybackAudioPreference { get; set; }
+
+    [ObservableProperty]
     public partial UnlockQualityPreference UnlockQualityPreference { get; set; } = UnlockQualityPreference.AutoHighest;
 
 
@@ -248,9 +251,6 @@ public sealed partial class SettingsPageViewModel
     public partial CdnReplaceMode CdnReplaceMode { get; set; }
 
     [ObservableProperty]
-    public partial bool CdnAutoSelect { get; set; }
-
-    [ObservableProperty]
     public partial bool CdnFilterPort { get; set; }
 
     [ObservableProperty]
@@ -359,8 +359,6 @@ public sealed partial class SettingsPageViewModel
 
     [ObservableProperty]
     public partial string AdSkipStatusText { get; set; }
-    [ObservableProperty]
-    public partial string CdnServerSelected { get; set; }
 
     [ObservableProperty]
     public partial string CdnLatencyText { get; set; }
@@ -422,7 +420,7 @@ public sealed partial class SettingsPageViewModel
     public partial List<PreferQualityType> PreferQualityCollection { get; set; }
 
     /// <summary>
-    /// 画质偏好的可选项（自动最高 / 1080P60 / 1080P 高码率）.
+    /// 画质偏好的可选项（自动最高 / 1080P 60 帧优先，缺少时退高码率）.
     /// </summary>
     [ObservableProperty]
     public partial List<UnlockQualityPreference> UnlockQualityPreferenceCollection { get; set; } = [];

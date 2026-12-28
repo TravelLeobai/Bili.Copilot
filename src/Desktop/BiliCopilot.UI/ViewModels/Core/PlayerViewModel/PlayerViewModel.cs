@@ -317,6 +317,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         // （实测 2026-12-01 18:34：一直重载、始终打不开，永远走不到回落）.
         if (!ReferenceEquals(_lastCdnResetSnapshot, snapshot))
         {
+            _pendingCdnSwitch = null;
             _lastCdnResetSnapshot = snapshot;
             _isCdnRotated = false;
             _isOpenRecoveryRunning = false;
@@ -511,7 +512,11 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
                 Services.PlayerLifecycle.End(owner, "resolve", watch, $"gen={mediaGeneration} mode={mode} outcome=ok");
                 CompleteSessionTask(taskKey, SessionCategoryQuality, "播放地址解析完成", forceNormal ? "常规播放源" : "含画质解锁检查");
-                LogQualityUnlockStep(resolver);
+                if (!IsStaleMediaAttempt(mediaGeneration, cancellationToken))
+                {
+                    LogQualityUnlockStep(resolver);
+                    LogCdnSelection(resolver.SelectedRoutes);
+                }
                 return (true, null);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -838,6 +843,15 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         // 不污染 mpv 会话（也不把普通源失败伪装成内核打开超时）.
         if (_sourceResolver is VideoMediaSourceResolver or PgcMediaSourceResolver)
         {
+            if (_pendingCdnSwitch is { } pending)
+            {
+                _pendingCdnSwitch = null;
+                if (pending.Owner == nextOwnerKey && !string.IsNullOrEmpty(nextOwnerKey))
+                {
+                    _sourceResolver.PendingSwitch = pending.Routes;
+                }
+            }
+
             var resolveOk = await EnsureSourceResolvedAsync(_sourceResolver!, cancellationToken, mediaGeneration);
             if (!resolveOk)
             {
@@ -1916,7 +1930,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         var qn = _sourceResolver switch
         {
             VideoMediaSourceResolver video => video.ActualQuality,
-            PgcMediaSourceResolver pgc => pgc.GetCurrentFormat()?.Quality ?? 0,
+            PgcMediaSourceResolver pgc => pgc.ActualQuality,
             _ => 0,
         };
 
@@ -1927,7 +1941,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         }
 
         var match = Sources.FirstOrDefault(p => p.Data.Quality == qn);
-        var text = match?.Name ?? $"qn={qn}";
+        var text = match?.Name ?? QualityUnlockHistoryService.FormatQuality(qn);
 
         // §5.3：解锁降档不许静默。请求 120 只拿到 112 时，顶栏除了显示实际档位，
         // 还要把「请求了什么但没给」写出来，用户才知道不是自己在菜单里选错了。

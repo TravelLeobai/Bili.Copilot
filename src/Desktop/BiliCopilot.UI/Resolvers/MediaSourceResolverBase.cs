@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Globalization;
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Media;
 using Richasy.MpvKernel.Player;
 using Richasy.MpvKernel.Player.Models;
@@ -12,6 +13,9 @@ internal abstract class MediaSourceResolverBase : IMpvMediaSourceResolver
     private static long s_nextInstanceId;
 
     internal long InstanceId { get; } = Interlocked.Increment(ref s_nextInstanceId);
+
+    internal CdnPlayback? PendingSwitch { get; set; }
+    internal CdnPlayback? SelectedRoutes { get; private protected set; }
 
     public IntPtr WindowHandle { get; set; }
 

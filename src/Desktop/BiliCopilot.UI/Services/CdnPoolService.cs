@@ -85,7 +85,7 @@ internal static class CdnPoolService
                 break;
             }
 
-            if (!result.Contains(host, StringComparer.OrdinalIgnoreCase))
+            if (CdnPolicy.ValidHost(host) && !result.Contains(host, StringComparer.OrdinalIgnoreCase))
             {
                 result.Add(host);
             }
@@ -272,13 +272,13 @@ internal static class CdnPoolService
             host += ".bilivideo.com";
         }
 
-        if (!host.EndsWith(".bilivideo.com", StringComparison.Ordinal))
+        if (!CdnPolicy.ValidHost(host))
         {
             return null;
         }
 
         // 和 CCB 一样排除 origin / all 这类不适合直连的节点.
-        if (host.Contains("origin") || host.Contains("all"))
+        if (host.Contains("origin"))
         {
             return null;
         }

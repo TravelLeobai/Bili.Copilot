@@ -31,6 +31,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     private CancellationTokenSource? _initCts;
     private DashMediaInformation? _playbackInfo;
     private int _unlockedQuality;
+    internal int LastUnlockRequestedQuality { get; private set; }
     private CancellationToken _mediaToken = CancellationToken.None;
     private int _mediaGeneration;
     private MpvMediaSource? _preResolvedSource;
@@ -49,6 +50,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         _mediaToken = mediaToken;
         _mediaGeneration = mediaGeneration;
         _preResolvedSource = null;
+        SelectedRoutes = null;
         _preResolvedGeneration = -1;
         _initTask?.TrySetCanceled();
         _initTask = null;
@@ -66,7 +68,8 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             ? BuildProxyOwnerKey(_snapshot, _episode)
             : null;
 
-    internal int ActualQuality => _unlockedQuality > 0 ? _unlockedQuality : (GetCurrentFormat()?.Quality ?? 0);
+    internal int ActualQuality => SelectedRoutes?.VideoQuality
+        ?? (_unlockedQuality > 0 ? _unlockedQuality : (GetCurrentFormat()?.Quality ?? 0));
 
     private string BuildProxyOwnerKey(MediaSnapshot snapshot, EpisodeInformation? episode)
     {
@@ -96,6 +99,17 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         }
 
         var availableFormats = _playbackInfo.Formats.ToList().ConvertAll(p => new SourceItemViewModel(p, default)).Where(p => p.IsEnabled).ToList();
+        if (availableFormats.Count == 0)
+        {
+            return null;
+        }
+
+        if (QualityUnlockService.IsEnabled && QualityUnlockService.Preference == UnlockQualityPreference.FullHd60)
+        {
+            var qn = QualityUnlockService.PickPreferredQuality(availableFormats.Select(p => p.Data.Quality));
+            return availableFormats.First(p => p.Data.Quality == qn).Data;
+        }
+
         SourceItemViewModel? selectedFormat = default;
         if (_snapshot.PreferQuality > 0)
         {
@@ -201,17 +215,30 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         await LoadMediaInfoAsync(cancellationToken);
         ThrowIfStale(cancellationToken, generation);
 
-        var (videoUrl, audioUrl) = TakeStagedUrls() ?? await GetPlayUrlsAsync(cancellationToken, forceNormal, generation);
+        var routes = CdnAccelerator.StartPlayback();
+        var pending = PendingSwitch;
+        PendingSwitch = null;
+        var (videoUrl, audioUrl) = pending is not null && !forceNormal && routes.CanReuse(pending)
+            ? routes.Switch(pending)
+            : TakeStagedUrls() is { } staged
+            ? await routes.SelectAsync(staged.video, null, staged.audio, null, Recovery?.AudioQualityId, false, cancellationToken)
+            : await GetPlayUrlsAsync(cancellationToken, forceNormal, generation, routes);
         ThrowIfStale(cancellationToken, generation);
 
         // t116 P1：番剧同样把续期载体挂到媒体源上（不依赖代理开关），放在 GetPlayUrlsAsync 之后
         // 以拿到真实生效画质 ActualQuality；若为解锁高画质且常规 playurl 无同档段，则不构造降档续期.
-        Recovery = MediaBufferProxyBridge.CreatePlaybackRecovery(
+        if (routes.VideoQuality == 0)
+        {
+            routes.VideoQuality = _unlockedQuality > 0 ? _unlockedQuality : (GetCurrentFormat()?.Quality ?? 0);
+        }
+
+        Recovery = routes.Unlocked ? null : MediaBufferProxyBridge.CreatePlaybackRecovery(
             _playbackInfo,
-            ActualQuality,
+            routes.VideoQuality,
             AppToolkit.GetPreferCodecId(),
             title ?? string.Empty,
-            RefreshPlaybackInfoAsync);
+            RefreshPlaybackInfoAsync,
+            routes.AudioId);
 
         // 同点播：默认关闭的媒体字节范围代理，代理起不来就原样回退.
         if (MediaBufferProxyBridge.IsEnabled && (!string.IsNullOrEmpty(videoUrl) || !string.IsNullOrEmpty(audioUrl)))
@@ -229,9 +256,10 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 videoUrl: primaryUrl,
                 audioUrl: secondaryUrl,
                 playbackInfo: _playbackInfo,
-                quality: ActualQuality,
+                quality: routes.VideoQuality,
                 preferCodec: AppToolkit.GetPreferCodecId(),
-                refetchPlaybackInfo: RefreshPlaybackInfoAsync);
+                refetchPlaybackInfo: routes.Unlocked ? null : RefreshPlaybackInfoAsync,
+                routes: routes);
             var wrapped = await MediaBufferProxyBridge.TryWrapAsync(proxyRequest, cookies, logger);
             ThrowIfStale(cancellationToken, generation);
             if (wrapped.Proxied)
@@ -257,6 +285,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         }
 
         ThrowIfStale(cancellationToken, generation);
+        SelectedRoutes = routes;
         return new MpvMediaSource(fileUrl, id, title, options);
     }
 
@@ -455,16 +484,17 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         }
     }
 
-    private async Task<(string? video, string? audio)> GetPlayUrlsAsync(CancellationToken cancellationToken, bool forceNormal, int generation)
+    private async Task<(string? video, string? audio)> GetPlayUrlsAsync(CancellationToken cancellationToken, bool forceNormal, int generation, CdnPlayback routes)
     {
         ThrowIfStale(cancellationToken, generation);
         _unlockedQuality = 0;
+        LastUnlockRequestedQuality = 0;
 
         // 开了画质解锁且未走「只取普通源」重试时，先让解析服务器代取一遍；
         // 失败/超时/预算到期再走原来的 getPgcPlayDetail 地址.
-        if (!forceNormal && QualityUnlockService.IsEnabled)
+        if (!forceNormal && routes.UnlockEnabled)
         {
-            var unlocked = await TryUnlockAsync(cancellationToken, generation);
+            var unlocked = await TryUnlockAsync(cancellationToken, generation, routes);
             if (unlocked is { } unlockedUrls)
             {
                 return unlockedUrls;
@@ -488,21 +518,17 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             throw new InvalidCastException("无法获取到有效的播放地址");
         }
 
-        var maxAudioQuality = audioSegments?.Max(p => Convert.ToInt32(p.Id));
+        routes.VideoQuality = selectedFormat.Quality;
         var preferCodec = AppToolkit.GetPreferCodecId();
         var vSeg = videoSegments?.FirstOrDefault(p => p.Id == selectedFormat.Quality.ToString() && p.Codecs.Contains(preferCodec))
             ?? videoSegments?.FirstOrDefault(p => p.Id == selectedFormat.Quality.ToString());
-        var aSeg = audioSegments?.FirstOrDefault(p => p.Id == maxAudioQuality.ToString());
+        var audioChoices = AudioTrackSelection.Candidates(
+            audioSegments?.Select(a => new AudioCandidate(a.Id, a.BaseUrl, a.BackupUrls)), routes.Preference);
+        var aSeg = audioChoices.FirstOrDefault();
 
-        const string userAgent = InternalHttpExtensions.VideoUserAgent;
-        const string referer = InternalHttpExtensions.VideoReferer;
-
-        var videoUrl = vSeg is null
-            ? null
-            : await PlayUrlOptimizer.PickPlayableUrlAsync(vSeg.BaseUrl, vSeg.BackupUrls, userAgent, referer, logger).WaitAsync(cancellationToken);
-        var audioUrl = aSeg is null
-            ? null
-            : await PlayUrlOptimizer.PickPlayableUrlAsync(aSeg.BaseUrl, aSeg.BackupUrls, userAgent, referer, logger).WaitAsync(cancellationToken);
+        var (videoUrl, audioUrl) = await routes.SelectAsync(
+            vSeg?.BaseUrl, vSeg?.BackupUrls, aSeg?.BaseUrl, aSeg?.BackupUrls, aSeg?.Id, false, cancellationToken,
+            audioChoices.Skip(1));
 
         ThrowIfStale(cancellationToken, generation);
         SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedPgcQuality, selectedFormat.Quality);
@@ -512,7 +538,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     /// <summary>
     /// 通过解析服务器拿番剧地址；不可用/超预算时返回 null，让调用方回退.
     /// </summary>
-    private async Task<(string? video, string? audio)?> TryUnlockAsync(CancellationToken cancellationToken, int generation)
+    private async Task<(string? video, string? audio)?> TryUnlockAsync(CancellationToken cancellationToken, int generation, CdnPlayback routes)
     {
         using var unlockCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mediaToken);
         unlockCts.CancelAfter(TimeSpan.FromSeconds(UnlockBudgetSeconds));
@@ -532,19 +558,13 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             var seasonId = _snapshot.Season?.Identifier.Id ?? string.Empty;
 
             var format = GetCurrentFormat();
-            var targetQuality = QualityUnlockService.AutoMaxQuality
-                ? Math.Max(format?.Quality ?? 0, 127)
-                : format?.Quality ?? 0;
-
-            var unlocked = await QualityUnlockService.GetPgcPlayUrlsAsync(
-                epId,
-                seasonId,
-                cid.ToString(),
-                targetQuality,
-                cookie,
-                csrf,
-                mid,
-                logger).WaitAsync(unlockToken);
+            var ladder = routes.Plan.Requests(format?.Quality ?? 0, pgc: true);
+            var targetQuality = ladder[0];
+            LastUnlockRequestedQuality = targetQuality;
+            var unlocked = await routes.Plan.ResolveAsync(ladder, candidate =>
+                QualityUnlockService.GetPgcPlayUrlsAsync(
+                    epId, seasonId, cid.ToString(), candidate, cookie, csrf, mid, logger, routes.Plan), unlockToken);
+            ThrowIfStale(cancellationToken, generation);
 
             var pgcTitle = string.IsNullOrWhiteSpace(_snapshot.Season?.Identifier.Title)
                 ? _episode.Identifier.Title
@@ -574,8 +594,8 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             // 迟到结果不得写回当前源/画质设置.
             ThrowIfStale(cancellationToken, generation);
 
-            var video = string.IsNullOrEmpty(unlocked.Video) ? null : CdnAccelerator.Rewrite(unlocked.Video!, true);
-            var audio = string.IsNullOrEmpty(unlocked.Audio) ? null : CdnAccelerator.Rewrite(unlocked.Audio!, true);
+            var video = string.IsNullOrEmpty(unlocked.Video) ? null : unlocked.Video;
+            var audio = string.IsNullOrEmpty(unlocked.Audio) ? null : unlocked.Audio;
             if (video is null && audio is null)
             {
                 QualityUnlockHistoryService.Record(
@@ -594,6 +614,18 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 return null;
             }
 
+            var audioChoices = AudioTrackSelection.Candidates(
+                _playbackInfo?.Audios?.Select(a => new AudioCandidate(a.Id, a.BaseUrl, a.BackupUrls)), routes.Preference);
+            var fallbackAudio = default(AudioCandidate);
+            if (audioChoices.Length > 0 && (audio is null || !await PlayUrlOptimizer.IsPlayableAsync(
+                audio, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer).WaitAsync(unlockToken)))
+            {
+                var fallback = await routes.FindAudioAsync(audioChoices, unlockToken);
+                fallbackAudio = fallback.Track ?? audioChoices[0];
+                audio = fallback.Url ?? fallbackAudio.BaseUrl;
+            }
+
+            ThrowIfStale(cancellationToken, generation);
             if (unlocked.Quality > 0)
             {
                 _unlockedQuality = unlocked.Quality;
@@ -614,7 +646,8 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 null,
                 pgcUrl);
             logger.LogInformation("番剧画质解锁成功：qn={Quality}", unlocked.Quality);
-            return (video, audio);
+            routes.ExternalAudio = fallbackAudio is null ? unlocked.AudioTrack : null;
+            return routes.PreserveUnlock(video, audio, fallbackAudio?.Id ?? unlocked.AudioId, fallbackAudio is not null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
         {

@@ -1,6 +1,5 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using BiliCopilot.UI.Models.Constants;
@@ -29,7 +28,6 @@ internal static class PlayUrlOptimizer
         "upos-sz-mirrorhw.bilivideo.com",
     ];
 
-    private static readonly ConcurrentDictionary<string, bool> HostProbeCache = new();
     private static readonly HttpClient HttpClient = CreateHttpClient();
 
     /// <summary>
@@ -40,12 +38,17 @@ internal static class PlayUrlOptimizer
         IEnumerable<string>? backupUrls,
         string userAgent,
         string referer,
-        ILogger? logger = null,
-        bool accelerate = true)
+        ILogger? logger = null)
+        => (await CheckSuppliedAsync(baseUrl, backupUrls, userAgent, referer, CancellationToken.None, logger)).Url;
+
+    internal static async Task<(string Url, bool Reachable)> CheckSuppliedAsync(
+        string? baseUrl, IEnumerable<string>? backupUrls, string userAgent, string referer,
+        CancellationToken token, ILogger? logger = null)
     {
+        token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(baseUrl))
         {
-            return baseUrl ?? string.Empty;
+            return (string.Empty, false);
         }
 
         var allUrls = new List<string> { baseUrl };
@@ -77,117 +80,28 @@ internal static class PlayUrlOptimizer
             }
         }
 
-        // 直播地址不参与替换：直播走自己的 CDN，换成点播节点会直接没画面.
-
-        if (accelerate && CdnAccelerator.IsEnabled)
+        // 同一音质的主备地址必须分别验活。首选失败不代表所有备用节点都不可用。
+        var candidates = allUrls.Where(url => Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0)
+            .Distinct().OrderBy(MediaCdnSignature.IsBoundToHost).Take(4).ToArray();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        cts.CancelAfter(TimeSpan.FromMilliseconds(1600));
+        var checks = candidates.Select(url => IsReachableAsync(url, userAgent, referer, cts.Token)).ToArray();
+        for (var i = 0; i < checks.Length; i++)
         {
-            try
+            if (await checks[i])
             {
-                await CdnAccelerator.RankHostsAsync(baseUrl, logger);
-                var accelerated = allUrls
-                    .Select(p => CdnAccelerator.Rewrite(p))
-                    .Where(p => !string.IsNullOrWhiteSpace(p))
-                    .ToList();
-                foreach (var url in accelerated)
-                {
-                    if (!allUrls.Contains(url))
-                    {
-                        allUrls.Insert(0, url);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                logger?.LogWarning(ex, "CDN 加速处理失败，使用原始地址");
+                token.ThrowIfCancellationRequested();
+                await cts.CancelAsync();
+                logger?.LogInformation("播放地址可用，直接使用：{Host}", GetHost(candidates[i]));
+                return (candidates[i], true);
             }
         }
 
-        var mirrorUrls = allUrls.Where(p => !AppToolkit.IsP2PUrl(p)).Distinct().ToList();
-        var pcdnUrls = allUrls.Where(AppToolkit.IsP2PUrl).Distinct().ToList();
-
-        // 1. 先用非 PCDN 的原始地址，逐个验活.
-        foreach (var url in mirrorUrls)
-        {
-            if (await IsReachableAsync(url, userAgent, referer))
-            {
-                logger?.LogInformation("播放地址可用，直接使用：{Host}", GetHost(url));
-                return url;
-            }
-        }
-
-        // 2. 主机名替换成固定 CDN 镜像后验活.
-        foreach (var host in GetCdnHosts())
-        {
-            foreach (var url in allUrls)
-            {
-                // 节点签名地址（mcdn / os=mcdn / v1/resource）换 host 必 403，直接跳过.
-                if (MediaCdnSignature.IsBoundToHost(url))
-                {
-                    continue;
-                }
-
-                var replaced = ReplaceHost(url, host);
-                if (replaced is null)
-                {
-                    continue;
-                }
-
-                // 换节点这条路必须实测：不能吃「这个 host 之前不通」的否定缓存，
-            // 被劫持的往往是解析结果、过一阵就换回来了.
-            if (await IsReachableAsync(replaced, userAgent, referer, useCache: false))
-                {
-                    logger?.LogInformation("播放地址已替换 CDN 主机：{From} => {To}", GetHost(url), host);
-                    return replaced;
-                }
-            }
-        }
-
-        // 3. 兜底：优先非 PCDN 地址，其次原始地址.
-        var fallback = mirrorUrls.FirstOrDefault() ?? pcdnUrls.FirstOrDefault() ?? baseUrl;
+        token.ThrowIfCancellationRequested();
+        var fallback = candidates.FirstOrDefault() ?? baseUrl;
         logger?.LogWarning("未能验证播放地址可用性，回退到 {Host}", GetHost(fallback));
-        return fallback;
-    }
-
-    /// <summary>
-    /// 给出「同一媒体实体的备用地址」候选：只换 host，路径与签名原样保留.
-    /// <para>
-    /// 为什么只换 host 就敢用：B 站 upos 镜像之间同一份对象的路径相同、签名通用
-    /// （换成 mcdn 那类与主机名绑定的地址必然 403，这里按 <see cref="MediaCdnSignature.IsBoundToHost"/>
-    /// 排除）。代理里换地址只接受「路径相同」的候选，所以这些候选一定是同一份字节；
-    /// 且这里<b>不做任何验活</b> —— 恢复路径上不允许用探测拖住播放（§5.4），
-    /// 由代理真正发 Range 请求，成了就用，不成再换下一个.
-    /// </para>
-    /// </summary>
-    /// <param name="url">当前地址.</param>
-    /// <returns>备用地址列表（不含当前 host，不含绑主机签名的地址）；无法生成时为空表.</returns>
-    public static IReadOnlyList<string> GetSameEntityAlternates(string? url)
-    {
-        if (string.IsNullOrWhiteSpace(url) || MediaCdnSignature.IsBoundToHost(url))
-        {
-            return [];
-        }
-
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            return [];
-        }
-
-        var result = new List<string>(4);
-        foreach (var host in GetCdnHosts())
-        {
-            if (string.Equals(host, uri.Host, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var replaced = ReplaceHost(url, host);
-            if (!string.IsNullOrEmpty(replaced) && !result.Contains(replaced))
-            {
-                result.Add(replaced);
-            }
-        }
-
-        return result;
+        return (fallback, false);
     }
 
     private static bool IsOfficialCdnHost(string url)
@@ -203,21 +117,7 @@ internal static class PlayUrlOptimizer
             || uri.Host.EndsWith(".mountaintoys.cn", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static List<string> GetCdnHosts()
-    {
-        var customHost = SettingsToolkit.ReadLocalSetting(SettingNames.PlayerCdnServer, DefaultCdnHost);
-        var hosts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(customHost))
-        {
-            hosts.Add(customHost);
-        }
-
-        hosts.AddRange(FallbackCdnHosts);
-        return hosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
-
-    private static string GetHost(string url)
-        => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
+    private static string GetHost(string url) => CdnRoute.Host(url);
 
     private static string? ReplaceHost(string url, string host)
     {
@@ -266,13 +166,13 @@ internal static class PlayUrlOptimizer
     /// <returns>可用的替换地址；换了一圈都不行则 null.</returns>
     public static async Task<string?> TryRebindAsync(string url, string userAgent, string referer)
     {
-        if (MediaCdnSignature.IsBoundToHost(url))
+        if (MediaCdnSignature.IsBoundToHost(url) || !CdnPolicy.ValidHost(CdnRoute.Host(url)))
         {
             // 签名跟 host 绑死（mcdn / os=mcdn / v1/resource），换 host 必 403.
             return null;
         }
 
-        foreach (var host in GetCdnHosts())
+        foreach (var host in FallbackCdnHosts)
         {
             var replaced = ReplaceHost(url, host);
             if (replaced is null)
@@ -282,7 +182,7 @@ internal static class PlayUrlOptimizer
 
             // 换节点这条路必须实测：不能吃「这个 host 之前不通」的否定缓存，
             // 被劫持的往往是解析结果、过一阵就换回来了.
-            if (await IsReachableAsync(replaced, userAgent, referer, useCache: false))
+            if (await IsReachableAsync(replaced, userAgent, referer))
             {
                 return replaced;
             }
@@ -291,17 +191,9 @@ internal static class PlayUrlOptimizer
         return null;
     }
 
-    private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer, bool useCache = true)
+    private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer, CancellationToken token = default)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            return false;
-        }
-
-        // 只缓存「这个 host 不通」的否定结论；通了必须逐个 URL 实测。
-        // 否则同一 host 上一条合法地址会把「换过 host 的合成地址」也连带判成可达，
-        // 合成地址随后在代理里 403（mcdn 签名换 upos 主机就是这个下场）.
-        if (useCache && HostProbeCache.TryGetValue(uri.Host, out var cached) && !cached)
         {
             return false;
         }
@@ -313,7 +205,8 @@ internal static class PlayUrlOptimizer
             request.Headers.TryAddWithoutValidation("Referer", referer);
             request.Headers.Range = new RangeHeaderValue(0, 9);
 
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 
             // 跳转必须看清楚跳到哪儿：B 站 CDN 会把请求 302 到另一台自己的节点（正常），
@@ -329,22 +222,10 @@ internal static class PlayUrlOptimizer
                 var target = location is null
                     ? null
                     : location.IsAbsoluteUri ? location : new Uri(uri, location);
-                var trusted = target is not null && IsTrustedCdnHost(target.Host);
-                if (!trusted)
-                {
-                    HostProbeCache[uri.Host] = false;
-                }
-
-                return trusted;
+                return target is not null && IsTrustedCdnHost(target.Host);
             }
 
-            var success = response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.PartialContent;
-            if (!success)
-            {
-                HostProbeCache[uri.Host] = false;
-            }
-
-            return success;
+            return response.IsSuccessStatusCode;
         }
         catch (Exception)
         {
@@ -357,6 +238,7 @@ internal static class PlayUrlOptimizer
         var handler = new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
+            UseCookies = false,
 
             // 不自动跟随跳转：验活要看第一跳是谁。
             // 实测 2026-12-01：upos-sz-mirrorhw.bilivideo.com 对 m4s 请求回 302，

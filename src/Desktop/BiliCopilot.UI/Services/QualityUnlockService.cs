@@ -445,54 +445,11 @@ internal static class QualityUnlockService
     /// <summary>
     /// 是否每次进入视频自动选最高画质（等价于偏好 = AutoHighest）.
     /// </summary>
-    public static bool AutoMaxQuality => Preference == UnlockQualityPreference.AutoHighest;
+    internal static int AudioPreference => AudioTrackSelection.Normalize(
+        SettingsToolkit.ReadLocalSetting(SettingNames.PlaybackAudioPreference, 0));
 
-    /// <summary>
-    /// 按偏好给出要试的 qn 阶梯（从高到低）.
-    /// </summary>
-    /// <param name="currentQuality">内核当前给的档位，作为兜底.</param>
-    /// <returns>候选 qn 序列.</returns>
-    public static int[] GetQualityLadder(int currentQuality)
-        => Preference switch
-        {
-            // 1080P 60 帧优先：没有 60 帧就退 1080P 高码率，最后才退当前档位.
-            UnlockQualityPreference.FullHd60 => [116, 112, currentQuality],
-            _ => [Math.Max(currentQuality, 120), 112, 80],
-        };
-
-    /// <summary>
-    /// 按偏好挑一档「进视频后默认选这个」的 qn；返回 0 表示不干预.
-    /// </summary>
-    /// <param name="available">当前片源可选的 qn 集合.</param>
-    /// <returns>要选的 qn，0 表示交给后续逻辑.</returns>
     public static int PickPreferredQuality(IEnumerable<int> available)
-    {
-        var list = available?.ToList() ?? [];
-        if (list.Count == 0)
-        {
-            return 0;
-        }
-
-        if (Preference == UnlockQualityPreference.FullHd60)
-        {
-            // 60 帧 → 高码率 → 最高可用.
-            if (list.Contains(116))
-            {
-                return 116;
-            }
-
-            if (list.Contains(112))
-            {
-                return 112;
-            }
-
-            return list.Max();
-        }
-
-        return list.Max();
-    }
-
-
+        => new UnlockPlaybackPlan(0, Preference == UnlockQualityPreference.FullHd60).PickQuality(available);
 
     /// <summary>
     /// 当前使用的解析服务器.
@@ -665,6 +622,7 @@ internal static class QualityUnlockService
     /// <param name="csrf">bili_jct.</param>
     /// <param name="mid">当前用户 mid.</param>
     /// <param name="logger">日志.</param>
+    /// <param name="plan">播放页本次选择的音视频偏好。</param>
     public static Task<QualityUnlockResult> GetPlayUrlsAsync(
         string bvid,
         string cid,
@@ -672,8 +630,9 @@ internal static class QualityUnlockService
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger = null)
-        => GetPlayUrlsCachedAsync(bvid, cid, qn, cookie, csrf, mid, logger);
+        ILogger? logger = null,
+        UnlockPlaybackPlan? plan = null)
+        => GetPlayUrlsCachedAsync(bvid, cid, qn, cookie, csrf, mid, logger, plan ?? new(AudioPreference, false));
 
     /// <summary>
     /// 在途去重 + 短 TTL 结果缓存 + 每片源额度保护（t111 问题 2）.
@@ -695,9 +654,10 @@ internal static class QualityUnlockService
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger)
+        ILogger? logger,
+        UnlockPlaybackPlan plan)
     {
-        var key = string.Concat(bvid, "|", cid, "|", qn.ToString(CultureInfo.InvariantCulture), "|", mid);
+        var key = string.Concat(bvid, "|", cid, "|", qn.ToString(CultureInfo.InvariantCulture), "|", mid, "|", plan.Audio, "|", plan.FullHd);
         if (UnlockCache.TryGetValue(key, out var cached)
             && System.Diagnostics.Stopwatch.GetElapsedTime(cached.Ticks) < cached.Ttl)
         {
@@ -707,11 +667,12 @@ internal static class QualityUnlockService
 
         // 同一 key 正在请求中就直接复用那条 Task（并发不叠加）。工厂理论上可能被并发调用两次，
         // 多出来的那条由「每分钟 6 次」的额度保护兜住，代价有界。
-        return UnlockInFlight.GetOrAdd(key, _ => RunUnlockAsync(key, bvid, cid, qn, cookie, csrf, mid, logger));
+        return UnlockInFlight.GetOrAdd(key, _ => RunUnlockAsync(key, plan, bvid, cid, qn, cookie, csrf, mid, logger));
     }
 
     private static async Task<QualityUnlockResult> RunUnlockAsync(
         string key,
+        UnlockPlaybackPlan plan,
         string bvid,
         string cid,
         int qn,
@@ -730,7 +691,7 @@ internal static class QualityUnlockService
                     "t111: unlock rate limit");
             }
 
-            var result = await GetPlayUrlsCoreAsync(bvid, cid, qn, cookie, csrf, mid, logger).ConfigureAwait(false);
+            var result = await GetPlayUrlsCoreAsync(plan, bvid, cid, qn, cookie, csrf, mid, logger).ConfigureAwait(false);
             var ttl = result.Success ? UnlockSuccessTtl : UnlockFailureTtl;
             UnlockCache[key] = (result, System.Diagnostics.Stopwatch.GetTimestamp(), ttl);
             return result;
@@ -742,6 +703,7 @@ internal static class QualityUnlockService
     }
 
     private static async Task<QualityUnlockResult> GetPlayUrlsCoreAsync(
+        UnlockPlaybackPlan plan,
         string bvid,
         string cid,
         int qn,
@@ -813,7 +775,7 @@ internal static class QualityUnlockService
             + $"mid={mid}";
 
         // 把请求体落一份（cookie 打码）：出问题时要能和命令行成功的请求逐字段比.
-        return await SendToServerAsync("api/bzview2", ui, body, playUrl, context, logger, richUi).ConfigureAwait(false);
+        return await SendToServerAsync(plan, "api/bzview2", ui, body, playUrl, context, logger, richUi).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -828,6 +790,7 @@ internal static class QualityUnlockService
     /// <param name="csrf">bili_jct.</param>
     /// <param name="mid">当前用户 mid.</param>
     /// <param name="logger">日志.</param>
+    /// <param name="plan">播放页本次选择的音视频偏好。</param>
     public static async Task<QualityUnlockResult> GetPgcPlayUrlsAsync(
         string epId,
         string seasonId,
@@ -836,13 +799,17 @@ internal static class QualityUnlockService
         string cookie,
         string csrf,
         string mid,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        UnlockPlaybackPlan? plan = null)
     {
+        var selection = plan ?? new UnlockPlaybackPlan(AudioPreference, false);
         var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
         var (ui, richUi) = await BuildUiPairAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
 
         var query = new List<string>
         {
+            "fnver=0",
+            "fnval=4048",
             $"ep_id={Uri.EscapeDataString(epId ?? string.Empty)}",
             $"season_id={Uri.EscapeDataString(seasonId ?? string.Empty)}",
             $"cid={Uri.EscapeDataString(cid ?? string.Empty)}",
@@ -853,7 +820,7 @@ internal static class QualityUnlockService
         var context = $"服务器={Server} ep={epId} season={seasonId} cid={cid} qn={qn}";
 
         logger?.LogInformation("画质解锁（番剧）请求：{Context}", context);
-        return await SendToServerAsync("api/bzview3", ui, body, targetUrl, context, logger, richUi).ConfigureAwait(false);
+        return await SendToServerAsync(selection, "api/bzview3", ui, body, targetUrl, context, logger, richUi).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1171,38 +1138,8 @@ internal static class QualityUnlockService
         AutomaticDecompression = DecompressionMethods.All,
     });
 
-    private static bool IsMediaUrl(string? value, bool backup)
-    {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttps && (backup || uri.Scheme != Uri.UriSchemeHttp))
-            || string.IsNullOrEmpty(uri.Host)
-            || uri.UserInfo.Length > 0)
-        {
-            return false;
-        }
-
-        if (!backup)
-        {
-            return true;
-        }
-
-        // bilihelper 的返回和浏览器 playurl 一样，会带 B 站自己的 PCDN/mcdn 节点
-        // （*.mountaintoys.cn / *.szbdyd.com / *.nexusedgeio.com 等），这些地址签名绑在节点上，
-        // 不能换 host，但完全能直接播放；之前只允许 bilivideo.com/cn，把整份有效 dash 判成了
-        // 「code=0 但没有 dash」.
-        var host = uri.IdnHost;
-        return host.EndsWith(".bilivideo.com", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".bilivideo.cn", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".bilivideo.net", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".szbdyd.com", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".mountaintoys.cn", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".nexusedgeio.com", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".ahdohpiechei.com", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".akamaized.net", StringComparison.OrdinalIgnoreCase);
-    }
-
     private static async Task<QualityUnlockResult> SendToServerAsync(
-        string apiPath, string ui, string body, string target, string context, ILogger? logger, string? richUi = null)
+        UnlockPlaybackPlan plan, string apiPath, string ui, string body, string target, string context, ILogger? logger, string? richUi = null)
     {
         var primary = Server;
         if (!Uri.TryCreate(primary, UriKind.Absolute, out var endpoint)
@@ -1210,7 +1147,7 @@ internal static class QualityUnlockService
         {
             var isMxd = endpoint?.IdnHost.Equals("mxd.indevs.in", StringComparison.OrdinalIgnoreCase) == true;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(isMxd ? 14 : 60));
-            var first = await SendOnceAsync(Client, primary, apiPath, ui, body, context, logger, timeout.Token, backup: false).ConfigureAwait(false);
+            var first = await SendOnceAsync(plan, Client, primary, apiPath, ui, body, context, logger, timeout.Token, backup: false).ConfigureAwait(false);
             if (first.Success || !isMxd)
             {
                 return first;
@@ -1227,7 +1164,7 @@ internal static class QualityUnlockService
             ? BuildBackupRequestBody(richUi ?? ui, target)
             : $"{{\"ui\":{{}},\"url\":\"{Escape(target)}\"}}";
         using var fallbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(sharePersonal ? 14 : 3));
-        return await SendOnceAsync(BackupClient, BackupServer, apiPath, backupUi, backupBody,
+        return await SendOnceAsync(plan, BackupClient, BackupServer, apiPath, backupUi, backupBody,
             BackupServer, logger, fallbackTimeout.Token, backup: true).ConfigureAwait(false);
     }
 
@@ -1240,7 +1177,7 @@ internal static class QualityUnlockService
         => $"{{\"ui\":{ui},\"url\":\"{Escape(target)}\",\"body\":\"\",\"iic\":false}}";
 
     private static async Task<QualityUnlockResult> SendOnceAsync(
-        HttpClient client, string server, string apiPath, string? ui, string body,
+        UnlockPlaybackPlan plan, HttpClient client, string server, string apiPath, string? ui, string body,
         string context, ILogger? logger, CancellationToken token, bool backup = false)
     {
         try
@@ -1291,14 +1228,12 @@ internal static class QualityUnlockService
                     server);
             }
 
-            var (video, audio, quality, width, height, bandwidth, codecs) = ParseDash(text, root);
-            if (!IsMediaUrl(video, backup) || (!string.IsNullOrEmpty(audio) && !IsMediaUrl(audio, backup)))
+            var native = NativeDashParser.TryParse(text, out var representations) ? representations : null;
+            var selected = UnlockDashSelection.Select(root, native, plan, backup, server);
+            if (selected is null)
             {
                 logger?.LogWarning(
-                    "画质解锁返回里没有 dash 地址：server={Server} HTTP={Status} body={Body}",
-                    server,
-                    (int)response.StatusCode,
-                    Shorten(text, 1200));
+                    "画质解锁返回里没有 dash 地址：server={Server} HTTP={Status}", server, (int)response.StatusCode);
                 return QualityUnlockResult.Failed(
                     "返回数据里没有可用地址",
                     $"{context} · 卡在=解析返回（code=0 但没有 dash）",
@@ -1306,22 +1241,12 @@ internal static class QualityUnlockService
             }
 
             logger?.LogInformation(
-                "画质解锁成功：qn={Quality} video={VideoHost} audio={AudioHost}",
-                quality,
-                Uri.TryCreate(video, UriKind.Absolute, out var videoUri) ? videoUri.Host : "?",
-                Uri.TryCreate(audio, UriKind.Absolute, out var audioUri) ? audioUri.Host : "?");
-            return new QualityUnlockResult
-            {
-                Success = true,
-                Video = video,
-                Audio = audio,
-                Quality = quality,
-                Width = width,
-                Height = height,
-                Bandwidth = bandwidth,
-                Codecs = codecs,
-                Server = server,
-            };
+                "画质解锁成功：qn={Quality} video={VideoHost} audio={AudioHost} audioId={AudioId}",
+                selected.Quality,
+                Uri.TryCreate(selected.Video, UriKind.Absolute, out var videoUri) ? videoUri.Host : "?",
+                Uri.TryCreate(selected.Audio, UriKind.Absolute, out var audioUri) ? audioUri.Host : "?",
+                selected.AudioId);
+            return selected;
         }
         catch (Exception ex)
         {
@@ -1519,163 +1444,6 @@ internal static class QualityUnlockService
     }
 
     /// <summary>
-    /// 解析画质解锁返回的 playurl JSON：优先走原生（Rust）解析器，失败透明退回托管实现.
-    /// </summary>
-    private static (string? Video, string? Audio, int Quality, int Width, int Height, long Bandwidth, string? Codecs) ParseDash(string jsonText, JsonElement root)
-    {
-        if (NativeDashParser.TryParse(jsonText, out var representations))
-        {
-            return SelectDash(representations);
-        }
-
-        return ParseDash(root);
-    }
-
-    /// <summary>
-    /// 从原生解析结果里按原 ParseDash 的规则选轨：
-    /// 视频按 id 降序取第一条有地址的（quality 取视频 id 最大值），音频按 bandwidth 降序取第一条有地址的.
-    /// </summary>
-    private static (string? Video, string? Audio, int Quality, int Width, int Height, long Bandwidth, string? Codecs) SelectDash(IReadOnlyList<DashRepresentation> representations)
-    {
-        var videos = representations.Where(static p => p.Kind == 0).ToList();
-        var quality = 0;
-        if (videos.Count > 0)
-        {
-            quality = (int)Math.Clamp(videos.Max(static p => p.Id), int.MinValue, int.MaxValue);
-        }
-
-        string? video = null;
-        var width = 0;
-        var height = 0;
-        var bandwidth = 0L;
-        string? codecs = null;
-        foreach (var item in videos.OrderByDescending(static p => p.Id))
-        {
-            if (string.IsNullOrEmpty(item.BaseUrl))
-            {
-                continue;
-            }
-
-            video = item.BaseUrl;
-            width = item.Width;
-            height = item.Height;
-            bandwidth = item.Bandwidth;
-            codecs = string.IsNullOrEmpty(item.Codecs) ? null : item.Codecs;
-            break;
-        }
-
-        string? audio = representations
-            .Where(static p => p.Kind == 1)
-            .OrderByDescending(static p => p.Bandwidth)
-            .Select(static p => p.BaseUrl)
-            .FirstOrDefault(static p => !string.IsNullOrEmpty(p));
-
-        return (video, audio, quality, width, height, bandwidth, codecs);
-    }
-
-    /// <summary>
-    /// 从 dash 的一个流条目里选 URL：baseUrl 可能是 PCDN/mcdn 节点，backupUrl 里往往带
-    /// bilivideo 官方镜像。优先用 bilivideo 备份，避免本机解析不了 PCDN 域名时整条解锁被丢弃.
-    /// </summary>
-    private static string? PickMediaUrl(JsonElement item)
-    {
-        var urls = new List<string>(4);
-        foreach (var name in new[] { "baseUrl", "base_url" })
-        {
-            if (item.TryGetProperty(name, out var node) && node.ValueKind == JsonValueKind.String
-                && node.GetString() is { Length: > 0 } value)
-            {
-                urls.Add(value);
-            }
-        }
-
-        foreach (var name in new[] { "backupUrl", "backup_url" })
-        {
-            if (item.TryGetProperty(name, out var node) && node.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var backup in node.EnumerateArray())
-                {
-                    if (backup.ValueKind == JsonValueKind.String && backup.GetString() is { Length: > 0 } value)
-                    {
-                        urls.Add(value);
-                    }
-                }
-            }
-        }
-
-        return urls.FirstOrDefault(static url => Uri.TryCreate(url, UriKind.Absolute, out var uri)
-                && (uri.IdnHost.EndsWith(".bilivideo.com", StringComparison.OrdinalIgnoreCase)
-                    || uri.IdnHost.EndsWith(".bilivideo.cn", StringComparison.OrdinalIgnoreCase)))
-            ?? urls.FirstOrDefault();
-    }
-
-    private static (string? Video, string? Audio, int Quality, int Width, int Height, long Bandwidth, string? Codecs) ParseDash(JsonElement root)
-    {
-        // 服务器直接把 playurl 的 JSON 返回回来，结构同 B 站：data.dash.video[] / data.dash.audio[].
-        // 番剧那条（ogv/player/playview）不是这个形状，dash 可能埋在 data.result 或
-        // data.result.video_info 下面，所以逐层往下找，找到哪层用哪层.
-        if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
-        {
-            root = data;
-        }
-
-        if (root.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object)
-        {
-            root = result;
-        }
-
-        if (root.TryGetProperty("video_info", out var videoInfo) && videoInfo.ValueKind == JsonValueKind.Object)
-        {
-            root = videoInfo;
-        }
-
-        if (!root.TryGetProperty("dash", out var dash) || dash.ValueKind != JsonValueKind.Object)
-        {
-            return (null, null, 0, 0, 0, 0, null);
-        }
-
-        var quality = dash.TryGetProperty("video", out var videos) && videos.ValueKind == JsonValueKind.Array
-            ? videos.EnumerateArray().Select(p => p.TryGetProperty("id", out var id) ? id.GetInt32() : 0).DefaultIfEmpty(0).Max()
-            : 0;
-
-        string? video = null;
-        var width = 0;
-        var height = 0;
-        var bandwidth = 0L;
-        string? codecs = null;
-        if (dash.TryGetProperty("video", out var videoArray) && videoArray.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in videoArray.EnumerateArray()
-                .OrderByDescending(p => p.TryGetProperty("id", out var vid) ? vid.GetInt32() : 0))
-            {
-                var url = PickMediaUrl(item);
-                if (string.IsNullOrEmpty(url))
-                {
-                    continue;
-                }
-
-                video = url;
-                width = item.TryGetProperty("width", out var w) ? w.GetInt32() : 0;
-                height = item.TryGetProperty("height", out var h) ? h.GetInt32() : 0;
-                bandwidth = item.TryGetProperty("bandwidth", out var bw) ? bw.GetInt64() : 0;
-                codecs = item.TryGetProperty("codecs", out var cd) ? cd.GetString() : null;
-                break;
-            }
-        }
-
-        string? audio = null;
-        if (dash.TryGetProperty("audio", out var audioArray) && audioArray.ValueKind == JsonValueKind.Array)
-        {
-            audio = audioArray.EnumerateArray()
-                .OrderByDescending(p => p.TryGetProperty("bandwidth", out var bw) ? bw.GetInt64() : 0)
-                .Select(PickMediaUrl)
-                .FirstOrDefault(p => !string.IsNullOrEmpty(p));
-        }
-
-        return (video, audio, quality, width, height, bandwidth, codecs);
-    }
-
-    /// <summary>
     /// 取一个脚本地址的内容，失败返回空串.
     /// </summary>
     /// <param name="url">脚本地址.</param>
@@ -1761,47 +1529,6 @@ internal static class QualityUnlockService
 
     private const string UserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-}
-
-/// <summary>
-/// 画质解锁结果.
-/// </summary>
-internal sealed class QualityUnlockResult
-{
-    public bool Success { get; init; }
-
-    public string? Video { get; init; }
-
-    public string? Audio { get; init; }
-
-    public int Quality { get; init; }
-
-    /// <summary>
-    /// 解锁回来的视频轨实际宽高、码率与编码：统计面板要按这条显示，
-    /// 不能再用内核 dash（非会员只有 80 档）的数值.
-    /// </summary>
-    public int Width { get; init; }
-
-    public int Height { get; init; }
-
-    public long Bandwidth { get; init; }
-
-    public string? Codecs { get; init; }
-
-    public string? Message { get; init; }
-
-    /// <summary>
-    /// 诊断用的详细信息：走的哪个服务器、签名和风控标记有没有、卡在哪一步.
-    /// </summary>
-    public string? Diagnostic { get; init; }
-
-    /// <summary>
-    /// 本次请求实际使用的解锁服务器（主服务器或 bilihelper 备用服务器）.
-    /// </summary>
-    public string? Server { get; init; }
-
-    public static QualityUnlockResult Failed(string message, string? diagnostic = null, string? server = null)
-        => new() { Success = false, Message = message, Diagnostic = diagnostic, Server = server };
 }
 
 /// <summary>

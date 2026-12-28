@@ -102,8 +102,7 @@ internal sealed partial class LiveMediaSourceResolver(IPlayerService playerServi
             urls.Where(p => p != url).ToList(),
             InternalHttpExtensions.LiveUserAgent,
             InternalHttpExtensions.LiveReferer,
-            logger,
-            accelerate: false);
+            logger);
 
         if (Uri.TryCreate(optimizedUrl, UriKind.Absolute, out var chosenUri))
         {
