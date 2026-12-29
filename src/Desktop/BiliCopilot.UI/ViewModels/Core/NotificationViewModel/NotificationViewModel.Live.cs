@@ -23,11 +23,19 @@ public sealed partial class NotificationViewModel
 {
     // 一次轮询最多看多少个关注用户，防止关注几百人时把接口打爆.
     private const int MaxWatchedUsers = 200;
+    private static readonly TimeSpan LiveStatusRateLimitCooldown = TimeSpan.FromMinutes(15);
+    private static long _liveStatusCooldownUntilTicks;
 
     [RelayCommand]
     private async Task TrySendLiveStartNotificationsAsync()
     {
         if (!SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsLiveStartNotificationEnabled, true))
+        {
+            return;
+        }
+
+        var cooldownUntil = Interlocked.Read(ref _liveStatusCooldownUntilTicks);
+        if (cooldownUntil > DateTimeOffset.UtcNow.UtcTicks)
         {
             return;
         }
@@ -189,6 +197,7 @@ public sealed partial class NotificationViewModel
         var rooms = new List<LiveRoomBrief>();
         var seen = new HashSet<long>();
 
+        var batchIndex = 0;
         foreach (var chunk in userIds.Chunk(50))
         {
             var uids = chunk.Select(p => long.TryParse(p, out var value) ? value : 0).Where(p => p > 0).ToList();
@@ -197,20 +206,36 @@ public sealed partial class NotificationViewModel
                 continue;
             }
 
+            if (batchIndex++ > 0)
+            {
+                // 批次间留小间隔，降低触发 B 站 412 风控概率.
+                await Task.Delay(250).ConfigureAwait(false);
+            }
+
             using var request = new HttpRequestMessage(HttpMethod.Post, LiveHttpClient.StatusApi)
             {
                 Content = new StringContent(LiveHttpClient.BuildUidsBody(uids), Encoding.UTF8, "application/json"),
             };
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
+            request.Headers.TryAddWithoutValidation("Origin", "https://live.bilibili.com");
             request.Headers.TryAddWithoutValidation("Referer", "https://live.bilibili.com/");
             request.Headers.TryAddWithoutValidation(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
 
             using var response = await client.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("开播提醒：状态接口返回 {Code}", (int)response.StatusCode);
+                var statusCode = (int)response.StatusCode;
+                if (statusCode is 412 or 429)
+                {
+                    var until = DateTimeOffset.UtcNow.Add(LiveStatusRateLimitCooldown);
+                    Interlocked.Exchange(ref _liveStatusCooldownUntilTicks, until.UtcTicks);
+                    _logger.LogWarning("开播提醒：状态接口返回 {Code}（触发风控/限流），立即中止本轮并冷却至 {Until:HH:mm}", statusCode, until.ToLocalTime());
+                    return null;
+                }
+
+                _logger.LogWarning("开播提醒：状态接口返回 {Code}", statusCode);
                 continue;
             }
 
