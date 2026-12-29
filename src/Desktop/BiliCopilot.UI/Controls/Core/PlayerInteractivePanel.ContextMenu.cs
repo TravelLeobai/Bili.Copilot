@@ -20,9 +20,6 @@ namespace BiliCopilot.UI.Controls.Core;
 /// </summary>
 public sealed partial class PlayerInteractivePanel
 {
-    /// <summary>「字幕设置」菜单项被点击（由播放器顶栏的设置按钮打开同一份菜单）.</summary>
-    internal event EventHandler? SubtitleSettingsRequested;
-
     private void OnFlyoutOpened(object sender, object e)
     {
         if (ViewModel is null)
@@ -88,9 +85,6 @@ public sealed partial class PlayerInteractivePanel
             Serilog.Log.Warning(ex, "播放器设置菜单弹出失败（已忽略）");
         }
     }
-
-    private void OnSubtitleSettingClick(object sender, RoutedEventArgs e)
-        => SubtitleSettingsRequested?.Invoke(this, EventArgs.Empty);
 
     private async void ReloadFromMenu()
     {
@@ -163,7 +157,7 @@ public sealed partial class PlayerInteractivePanel
         AddQuickAction(
             bar,
             text: "重载",
-            iconData: PlayerMenuIcons.Runtime,
+            iconData: PlayerMenuIcons.Reload,
             action: ReloadFromMenu,
             close);
         AddQuickAction(
@@ -192,7 +186,7 @@ public sealed partial class PlayerInteractivePanel
     private void AddQuickAction(
         Panel host,
         string text,
-        string iconData,
+        PlayerMenuIcon iconData,
         Action action,
         Action close,
         bool enabled = true)
@@ -204,7 +198,7 @@ public sealed partial class PlayerInteractivePanel
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        stack.Children.Add(CreateThemedIcon(iconData, active: false, size: 20));
+        stack.Children.Add(CreateThemedIcon(iconData, active: false, size: 18));
         stack.Children.Add(new TextBlock
         {
             Text = text,
@@ -212,7 +206,7 @@ public sealed partial class PlayerInteractivePanel
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 64,
+            MaxWidth = 66,
         });
 
         var button = new Button
@@ -220,7 +214,7 @@ public sealed partial class PlayerInteractivePanel
             Content = stack,
             Style = (Style)Resources["PlayerContextMenuQuickActionStyle"],
             IsEnabled = enabled,
-            Width = 64,
+            Width = 66,
             HorizontalAlignment = HorizontalAlignment.Left,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -668,7 +662,7 @@ public sealed partial class PlayerInteractivePanel
 
     private void AddActionRow(
         string text,
-        string? iconData,
+        PlayerMenuIcon? iconData,
         Action? action,
         Action close,
         bool active = false,
@@ -680,7 +674,7 @@ public sealed partial class PlayerInteractivePanel
     private void AddActionRow(
         StackPanel panel,
         string text,
-        string? iconData,
+        PlayerMenuIcon? iconData,
         Action? action,
         Action close,
         bool active = false,
@@ -714,7 +708,7 @@ public sealed partial class PlayerInteractivePanel
 
     private void AddSubmenuRow(
         string text,
-        string? iconData,
+        PlayerMenuIcon? iconData,
         Action<StackPanel, Action> build,
         Action closeParent,
         bool active = false,
@@ -724,7 +718,7 @@ public sealed partial class PlayerInteractivePanel
     private void AddSubmenuRow(
         StackPanel panel,
         string text,
-        string? iconData,
+        PlayerMenuIcon? iconData,
         Action<StackPanel, Action> build,
         Action closeParent,
         bool active = false,
@@ -732,7 +726,7 @@ public sealed partial class PlayerInteractivePanel
     {
         var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
         Flyout? flyout = null;
-        var subPanel = new StackPanel { MinWidth = 252, Spacing = 1 };
+        var subPanel = new StackPanel { MinWidth = 240, Spacing = 0 };
         void CloseAll()
         {
             flyout?.Hide();
@@ -752,7 +746,7 @@ public sealed partial class PlayerInteractivePanel
 
     private void AddSubmenuRow(
         string text,
-        string? iconData,
+        PlayerMenuIcon? iconData,
         Func<Flyout> createFlyout,
         Action closeParent,
         bool active = false,
@@ -762,25 +756,26 @@ public sealed partial class PlayerInteractivePanel
     private void AddSubmenuRow(
         StackPanel panel,
         string text,
-        string? iconData,
+        PlayerMenuIcon? iconData,
         Func<Flyout> createFlyout,
         Action closeParent,
         bool active = false,
         string? rightText = null)
     {
+        // 字幕/弹幕设置等交互式控件面板需要保持父菜单开启，方便连续调节滑块与开关.
         var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
         button.Flyout = createFlyout();
         panel.Children.Add(button);
         _ = closeParent;
     }
 
-    private void AddInfoRow(string text, string? iconData = null)
+    private void AddInfoRow(string text, PlayerMenuIcon? iconData = null)
     {
         var row = CreateInfoRow(text, iconData);
         ContextMenuPanel.Children.Add(row);
     }
 
-    private static void AddInfoRow(StackPanel panel, string text, string? iconData = null)
+    private static void AddInfoRow(StackPanel panel, string text, PlayerMenuIcon? iconData = null)
         => panel.Children.Add(CreateInfoRow(text, iconData));
 
     private static void AddSeparator(StackPanel panel)
@@ -788,22 +783,23 @@ public sealed partial class PlayerInteractivePanel
         panel.Children.Add(new Border
         {
             Height = 1,
-            Margin = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 4, 0, 4),
             Background = ResolveBrush("DividerStrokeColorDefaultBrush"),
         });
     }
 
     private void AddSeparator() => AddSeparator(ContextMenuPanel);
 
-    private Button CreateRow(string text, string? iconData, bool active, bool enabled, bool hasChevron, string? rightText, bool showPill)
+    private Button CreateRow(string text, PlayerMenuIcon? iconData, bool active, bool enabled, bool hasChevron, string? rightText, bool showPill)
     {
+        var hasIcon = iconData is not null;
         var grid = new Grid
         {
-            ColumnSpacing = 6,
+            ColumnSpacing = hasIcon ? 8 : (showPill ? 6 : 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(showPill ? 4 : 0) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hasIcon ? 20 : 0) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -814,7 +810,7 @@ public sealed partial class PlayerInteractivePanel
             grid.Children.Add(pill);
         }
 
-        if (!string.IsNullOrEmpty(iconData))
+        if (iconData is not null)
         {
             var icon = CreateThemedIcon(iconData, active);
             Grid.SetColumn(icon, 1);
@@ -824,7 +820,7 @@ public sealed partial class PlayerInteractivePanel
         var label = new TextBlock
         {
             Text = text,
-            FontSize = 13,
+            FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
@@ -837,7 +833,7 @@ public sealed partial class PlayerInteractivePanel
             var right = new TextBlock
             {
                 Text = rightText,
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = ResolveBrush("TextFillColorSecondaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0),
@@ -866,23 +862,23 @@ public sealed partial class PlayerInteractivePanel
         return button;
     }
 
-    private static Grid CreateInfoRow(string text, string? iconData)
+    private static Grid CreateInfoRow(string text, PlayerMenuIcon? iconData)
     {
+        var hasIcon = iconData is not null;
         var grid = new Grid
         {
-            MinHeight = 28,
-            Padding = new Thickness(4, 0, 8, 0),
-            ColumnSpacing = 6,
+            MinHeight = 26,
+            Padding = new Thickness(6, 2, 10, 2),
+            ColumnSpacing = hasIcon ? 8 : 0,
         };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hasIcon ? 18 : 0) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        if (!string.IsNullOrEmpty(iconData))
+        if (iconData is not null)
         {
             var icon = CreateThemedIcon(iconData, active: false, size: 14);
-            icon.Opacity = 0.65;
-            Grid.SetColumn(icon, 1);
+            icon.Opacity = 0.75;
+            Grid.SetColumn(icon, 0);
             grid.Children.Add(icon);
         }
 
@@ -894,48 +890,90 @@ public sealed partial class PlayerInteractivePanel
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
         };
-        Grid.SetColumn(label, 2);
+        Grid.SetColumn(label, 1);
         grid.Children.Add(label);
         return grid;
     }
 
-    private static FrameworkElement CreateThemedIcon(string data, bool active, double size = 16)
+    private static FrameworkElement CreateThemedIcon(PlayerMenuIcon spec, bool active, double size = 16)
     {
-        // DevWinUI ThemedIcon 的 Layered 模式：图标路径按 24 出图，再交给外层 Viewbox 缩到菜单尺寸，
-        // 避免 24px 路径在 16px 画布上被裁切.
-        var layers = new ThemedIconLayers();
-        layers.Add(new ThemedIconLayer
+        ThemedIcon icon;
+        if (!string.IsNullOrEmpty(spec.StyleKey)
+            && Application.Current?.Resources is { } resources
+            && resources.TryGetValue(spec.StyleKey, out var value)
+            && value is Style style)
         {
-            LayerSize = 24,
-            LayerType = ThemedIconLayerType.Base,
-            PathData = data,
-        });
-        layers.Add(new ThemedIconLayer
+            icon = new ThemedIcon
+            {
+                Style = style,
+                IconType = ThemedIconTypes.Layered,
+                IconColorType = ThemedIconColorType.Normal,
+                IsToggled = true,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
+        }
+        else
         {
-            LayerSize = 24,
-            LayerType = ThemedIconLayerType.Accent,
-            PathData = "M19 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",
-        });
-        layers.Add(new ThemedIconLayer
-        {
-            LayerSize = 24,
-            LayerType = ThemedIconLayerType.AccentContrast,
-            PathData = "M19 17.8a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z",
-        });
+            // 按语义分层（Alt 底色 / Base 主轮廓 / Accent 强调 / AccentContrast 反色高光），不再统一叠小圆点.
+            var layers = new ThemedIconLayers();
+            if (!string.IsNullOrEmpty(spec.Alt))
+            {
+                layers.Add(new ThemedIconLayer
+                {
+                    LayerSize = spec.Size,
+                    LayerType = ThemedIconLayerType.Alt,
+                    PathData = spec.Alt,
+                });
+            }
 
-        var icon = new ThemedIcon
-        {
-            OutlineIconData = data,
-            FilledIconData = data,
-            IconType = ThemedIconTypes.Layered,
-            IconColorType = ThemedIconColorType.Normal,
-            IsToggled = true,
-            IconSize = 24,
-            Layers = layers,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-        };
+            if (!string.IsNullOrEmpty(spec.AccentContrast))
+            {
+                layers.Add(new ThemedIconLayer
+                {
+                    LayerSize = spec.Size,
+                    LayerType = ThemedIconLayerType.AccentContrast,
+                    PathData = spec.AccentContrast,
+                });
+            }
+
+            if (!string.IsNullOrEmpty(spec.Base))
+            {
+                layers.Add(new ThemedIconLayer
+                {
+                    LayerSize = spec.Size,
+                    LayerType = ThemedIconLayerType.Base,
+                    PathData = spec.Base,
+                });
+            }
+
+            if (!string.IsNullOrEmpty(spec.Accent))
+            {
+                layers.Add(new ThemedIconLayer
+                {
+                    LayerSize = spec.Size,
+                    LayerType = ThemedIconLayerType.Accent,
+                    PathData = spec.Accent,
+                });
+            }
+
+            var outlineData = spec.Base ?? spec.Accent ?? string.Empty;
+            icon = new ThemedIcon
+            {
+                OutlineIconData = outlineData,
+                FilledIconData = outlineData,
+                IconType = ThemedIconTypes.Layered,
+                IconColorType = ThemedIconColorType.Normal,
+                IsToggled = true,
+                IconSize = spec.Size,
+                Layers = layers,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
+        }
+
         return new Viewbox
         {
             Width = size,

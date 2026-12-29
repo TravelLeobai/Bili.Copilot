@@ -44,7 +44,6 @@ public sealed partial class PlayerOverlay : PlayerControlBase
         _cursorTimer.Tick += OnCursorTimerTick;
         SizeChanged += OnOverlaySizeChanged;
         LivePanelControl.SizeChanged += OnLivePanelSizeChanged;
-        InteractivePanel.SubtitleSettingsRequested += OnSubtitleSettingsRequested;
     }
 
 
@@ -451,18 +450,9 @@ public sealed partial class PlayerOverlay : PlayerControlBase
     private void OnBackRequested(object sender, EventArgs e)
         => ViewModel.BackCommand.Execute(default);
 
-    private void OnSubtitleSettingItemClick(object sender, RoutedEventArgs e)
-    {
-        ViewModel.IsSubtitleSettingsVisible = false;
-        ViewModel.IsSubtitleSettingsVisible = true;
-    }
-
     // 顶栏设置按钮：弹出与右键同一份的完整播放器菜单（字幕设置 = 菜单第一项；其余项原本只在右键里）.
     private void OnHeaderSettingButtonClick(object sender, RoutedEventArgs e)
         => InteractivePanel.ShowContextMenuAt(HeaderSettingButton);
-
-    private void OnSubtitleSettingsRequested(object? sender, EventArgs e)
-        => OnSubtitleSettingItemClick(this, new RoutedEventArgs());
 
     private void OnSubtitlePositionChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
