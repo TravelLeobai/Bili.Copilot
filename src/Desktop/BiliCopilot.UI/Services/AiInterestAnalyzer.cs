@@ -159,7 +159,13 @@ internal static class AiInterestAnalyzer
             }
             if (string.IsNullOrWhiteSpace(content))
             {
-                logger?.LogWarning("兴趣分析返回内容为空：{Raw}", message.GetRawText().Length > 300 ? message.GetRawText()[..300] : message.GetRawText());
+                var hasReasoning = !string.IsNullOrWhiteSpace(ReadString(message, "reasoning_content"));
+                var finishReason = choices[0].TryGetProperty("finish_reason", out var fr) ? fr.GetString() : null;
+                logger?.LogWarning(
+                    "兴趣分析返回内容为空（finish_reason={FinishReason}，含 reasoning_content={HasReasoning}）：{Raw}",
+                    finishReason ?? "unknown",
+                    hasReasoning,
+                    message.GetRawText().Length > 300 ? message.GetRawText()[..300] : message.GetRawText());
                 return null;
             }
 
@@ -239,7 +245,7 @@ internal static class AiInterestAnalyzer
         if (covers.Count == 0)
         {
             builder.Append("{\"role\":\"user\",\"content\":\"").Append(Escape(text.ToString())).Append("\"}]");
-            builder.Append(",\"max_tokens\":1500}");
+            builder.Append(",\"max_tokens\":4096}");
             return builder.ToString();
         }
 
@@ -252,7 +258,7 @@ internal static class AiInterestAnalyzer
             builder.Append(",{\"type\":\"image_url\",\"image_url\":{\"url\":\"").Append(Escape(cover)).Append("\"}}");
         }
 
-        builder.Append("]}],\"max_tokens\":1500}");
+        builder.Append("]}],\"max_tokens\":4096}");
         return builder.ToString();
     }
     private static async Task<List<string>> CollectCoversAsync(IReadOnlyList<InterestSample> samples, ILogger? logger)
