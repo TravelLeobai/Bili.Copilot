@@ -185,7 +185,7 @@ internal static class DanmakuAccountFilterService
                 return [];
             }
 
-            return JsonSerializer.Deserialize<List<RuleEntry>>(json) ?? [];
+            return JsonSerializer.Deserialize(json, DanmakuAccountFilterJsonContext.Default.ListRuleEntry) ?? [];
         }
         catch (Exception ex)
         {
@@ -244,7 +244,7 @@ internal static class DanmakuAccountFilterService
                 Directory.CreateDirectory(dir);
             }
 
-            var savedJson = JsonSerializer.Serialize(entries);
+            var savedJson = JsonSerializer.Serialize(entries, DanmakuAccountFilterJsonContext.Default.ListRuleEntry);
             File.WriteAllText(path, savedJson);
             // 清空旧 LocalSettings 槽位，避免超过 8KB 上限报错.
             SettingsToolkit.WriteLocalSetting(SettingNames.DanmakuAccountFilterRulesJson, string.Empty);
@@ -398,4 +398,9 @@ internal static class DanmakuAccountFilterService
 
         return ([.. keywords], [.. regexes], userHashCount);
     }
+}
+
+[JsonSerializable(typeof(List<DanmakuAccountFilterService.RuleEntry>))]
+internal sealed partial class DanmakuAccountFilterJsonContext : JsonSerializerContext
+{
 }

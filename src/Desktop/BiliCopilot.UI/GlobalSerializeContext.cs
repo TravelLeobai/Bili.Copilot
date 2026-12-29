@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 namespace BiliCopilot.UI;
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(MediaIdentifier))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(ChatClientConfiguration))]

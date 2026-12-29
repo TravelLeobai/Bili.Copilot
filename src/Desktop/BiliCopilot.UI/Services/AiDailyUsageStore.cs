@@ -49,10 +49,6 @@ internal static class AiDailyUsageStore
     private const string FileName = "ai-daily-usage.json";
 
     private static readonly Lock SyncRoot = new();
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = false,
-    };
 
     private static bool _loaded;
     private static Dictionary<string, AiDailyUsageDay> _days = new(StringComparer.Ordinal);
@@ -250,7 +246,7 @@ internal static class AiDailyUsageStore
                     return;
                 }
 
-                var parsed = JsonSerializer.Deserialize<Dictionary<string, AiDailyUsageDay>>(json, JsonOptions);
+                var parsed = JsonSerializer.Deserialize(json, AiDailyUsageJsonContext.Default.DictionaryStringAiDailyUsageDay);
                 if (parsed is not null)
                 {
                     _days = new Dictionary<string, AiDailyUsageDay>(parsed, StringComparer.Ordinal);
@@ -274,7 +270,7 @@ internal static class AiDailyUsageStore
                 Directory.CreateDirectory(dir);
             }
 
-            var json = JsonSerializer.Serialize(_days, JsonOptions);
+            var json = JsonSerializer.Serialize(_days, AiDailyUsageJsonContext.Default.DictionaryStringAiDailyUsageDay);
             File.WriteAllText(path, json);
         }
         catch (Exception ex)
@@ -282,4 +278,12 @@ internal static class AiDailyUsageStore
             Serilog.Log.Debug(ex, "保存每日 AI 使用记录失败");
         }
     }
+}
+
+[JsonSourceGenerationOptions(WriteIndented = false)]
+[JsonSerializable(typeof(Dictionary<string, AiDailyUsageDay>))]
+[JsonSerializable(typeof(AiDailyUsageDay))]
+[JsonSerializable(typeof(AiFeatureUsageEntry))]
+internal sealed partial class AiDailyUsageJsonContext : JsonSerializerContext
+{
 }

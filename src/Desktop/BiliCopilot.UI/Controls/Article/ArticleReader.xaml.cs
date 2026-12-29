@@ -185,7 +185,7 @@ public sealed partial class ArticleReader : LayoutUserControlBase
 
         try
         {
-            var escaped = JsonSerializer.Serialize(id);
+            var escaped = JsonSerializer.Serialize(id, GlobalSerializeContext.Default.String);
             await core.ExecuteScriptAsync($"(function(){{var el=document.getElementById({escaped});if(el){{el.scrollIntoView({{behavior:'smooth',block:'start'}});}}}})();");
         }
         catch
