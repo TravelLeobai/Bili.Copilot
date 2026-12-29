@@ -55,12 +55,19 @@ public sealed class ElasticPill : Grid
         Children.Add(_pill);
         Loaded += (_, _) =>
         {
+            ActualThemeChanged -= OnActualThemeChanged;
+            ActualThemeChanged += OnActualThemeChanged;
+            _pill.Background = ResolveAccentBrush();
             if (IsActive)
             {
                 ApplyState(animate: true);
             }
         };
+        Unloaded += (_, _) => ActualThemeChanged -= OnActualThemeChanged;
     }
+
+    private void OnActualThemeChanged(FrameworkElement sender, object args)
+        => _pill.Background = ResolveAccentBrush();
 
     /// <summary>是否显示选中指示条.</summary>
     public bool IsActive
