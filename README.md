@@ -48,6 +48,18 @@
 
 ![设置 AI 功能](docs/screenshots/06-settings-ai.jpg)
 
+### 播放器右键菜单（Windows 11 原生比例 + Layered 多层图标）
+
+重构为自定义 `Flyout`（主题感知薄亚克力背景），顶部左对齐快捷栏（重载 / 截图 / 发送弹幕 / 属性）；重载、属性、切换节点与着色器直接复用 DevWinUI 内置 `App.ThemedIcons.*` 多层样式，其余图标全部拆分为真实的 `Alt` / `Base` / `Accent` 语义图层，子菜单支持弹性选中条 `ElasticPill`。
+
+![播放器右键菜单](docs/screenshots/07-player-context-menu.png)
+
+### 播放器步骤中心（DevWinUI `StatusCenter`）
+
+右下角圆形入口按钮（进行中带外圈旋转 `ProgressRing` 与计数 `InfoBadge`），弹出卡片采用 DevWinUI `StatusCenterItem` 布局与着色分类角标（广告跳过 / AI 识别与筛选 / 画质解锁 / CDN / PCDN / RIFE 与滤镜），仅记录当前视频内操作，右上角显示本期 AI 消费预估，支持单条移除、清空与脱敏导出 `.log`。
+
+![播放器步骤中心](docs/screenshots/08-player-status-center.jpg)
+
 ---
 
 ## 核心能力
@@ -81,23 +93,45 @@
 
 ---
 
-## v2.3.68.67 主要更新（相对 v2.3.68.66）
+## v2.3.68.67 主要更新（相对 v2.3.68.66，22 笔提交）
 
-- **播放器右键菜单重构**：改为自定义 `Flyout`（对齐 Windows 11 原生比例与薄亚克力半透明背景，适配浅色/深色主题）；顶部新增左对齐快捷栏（重载 / 截图 / 发送弹幕 / 属性）；字幕设置与弹幕设置相邻整合为子菜单，空降行为与 CDN 优选（含视频/音频 PCDN 节点状态）及 NVIDIA 画质增强（VSR + RTX Video HDR）分组收拢；子菜单左侧新增带弹性动画的 `ElasticPill` 状态条；右键菜单在指针右下展开并随窗口边界自动调整。
-- **真正的多层 `Layered` 图标**：取消统一 Accent 小圆点方案，重载 / 属性 / 切换节点 / 着色器直接复用 DevWinUI 内置 `App.ThemedIcons.*` 多层样式（`Refresh` / `Info` / `Actions.Sync` / `Settings.Experimental`），其余图标全部拆分为真实的 `Alt` / `Base` / `Accent` 语义图层。
-- **视频侧栏顶部标签栏优化**：仅在视频播放页侧栏移除评论区内部冗余顶栏，将「最热/最新评论」`ComboBox` 移至顶部 `SelectorBar` 右侧独立列并支持鼠标滚轮左右平滑滚动（楼中楼回复时自动隐藏）。
-- **画质解锁与 CDN 稳定性**：修复 `UnlockDashSelection` 误将 `*.mcdn.bilivideo.cn` 排在最前的 Bug，改为优先 `upos-*.bilivideo.com` 官方镜像并保留全部 `backupUrl` 与同档位其他编码流；视频与音轨验活改为并发探测与并行换镜像（`TryRebindAsync`），验活失败自动驱逐坏缓存；确立「画质解锁返回地址高于其他一切 PCDN」策略，避免未验活的 `mcdn:8082` 覆盖解锁音轨导致无声/加载失败；持久化 CDN 选择并按视频/音频偏好分别汇报路由。
-- **播放器渲染、步骤中心与互动修复**：修复 VSR / 着色器记忆加载（出帧后再按视频单独应用、重载前摘除旧滤镜）；步骤中心 `StatusCenter` 区分失败 / 警告 / 跳过图标；投票互动弹幕复用 `CommentVotePanel`；修复发评论与取消关注闪退（恢复 `PageProgressRingStyle` 并兜住 `TipPopup RO_E_CLOSED`）。
-- **头像、动态与加载动效**：新增 `ShimmerAvatar` 并统一头像加载与 `DevWinUI.Shimmer` 占位；弹幕列表匿名头像改用 `DevWinUI.Gravatar` 并修复滚轮被空状态层遮挡；「正在分析观看兴趣…」替换为 `DevWinUI.TypingIndicator` 气泡跳动圆点控件。
+- **播放器右键菜单重构**（`c859526` `6c7ef77` `ee8c5cb` `122d6a0` `faa8a4f` `6829dd9` `fb2b10e` `7d7fac8`）：
+  - 由 `MenuFlyout` 重构为自定义 `Flyout`（主题感知薄亚克力背景，`TintOpacity=0.22`，对齐 Windows 11 原生行高 `32`、顶栏 `66×52`、贴边细分割线与无图标列去缩进）。
+  - 顶部左对齐快捷栏（重载 / 截图 / 发送弹幕 / 属性）；字幕设置（新建 `SubtitleSettingsPanel`）与弹幕设置（复用 `DanmakuDisplayOptions`）相邻收拢为子菜单；空降行为、CDN 优选（含视频/音频 PCDN 节点状态）及 NVIDIA 画质增强（VSR + RTX Video HDR）分组收拢；移除右上角旧空降行为入口与着色器子菜单多余图标；清理无用 `SubtitleSettingsRequested` 事件。
+  - 菜单在指针右下展开并随窗口边界自动翻转/夹回；子菜单左侧新增带弹性动画的 `ElasticPill` 选中指示条。
+  - 取消统一 Accent 小圆点假多层方案，重载 / 属性 / 切换节点 / 着色器复用 DevWinUI 内置 `App.ThemedIcons.*` 多层样式（`Refresh` / `Info` / `Actions.Sync` / `Settings.Experimental`），其余图标全部拆分为真实的 `Alt` / `Base` / `Accent` 语义图层。
+- **视频侧栏顶部标签栏优化**（`3f63bb2` `7cf6094` `590e9f9`）：仅在视频播放页侧栏移除评论区内部冗余顶栏，将「最热/最新评论」`ComboBox` 移至顶部 `SelectorBar` 右侧独立列，支持鼠标滚轮左右平滑滚动（楼中楼回复时自动隐藏；移除会遮蔽 `SelectorBar` 的 `OpacityMaskView` 及会产生色块的纯色遮罩）。
+- **画质解锁与 CDN 稳定性**（`6f2de3b` `78cda30` `eeae145`）：
+  - 修复 `UnlockDashSelection` 误将 `*.mcdn.bilivideo.cn` 排在最前的 Bug，改为优先 `upos-*.bilivideo.com` 官方镜像并保留全部 `backupUrl` 与同档位其他编码流。
+  - 视频与音轨验活改为并发探测与并行换镜像（`TryRebindAsync`），音轨探测预算放宽至 4s 并扫描响应内全部音轨，失败自动驱逐坏 `UnlockCache`。
+  - 确立「画质解锁返回地址高于其他一切 PCDN」策略，仅当常规音轨可用且非 PCDN 时才回退，杜绝未验活 `mcdn:8082` 覆盖导致无声/加载失败；持久化 CDN 选择并按视频/音频偏好分别汇报路由。
+- **播放器渲染、步骤中心与互动修复**（`4898b30` `60f349c` `7a33f2e` `04b960e`）：修复 VSR/着色器记忆加载（出帧后按视频单独应用、重载前摘除旧滤镜）；步骤中心 `StatusCenter` 区分失败 / 警告 / 跳过图标；投票互动弹幕复用 `CommentVotePanel`；修复发评论/取消关注闪退（恢复 `PageProgressRingStyle` 并兜住 `TipPopup RO_E_CLOSED`）。
+- **头像与加载动效**（`a4d2aae` `d1acec6` `accae5f` `d23c4a2`）：新增 `ShimmerAvatar` 并统一头像加载与 `DevWinUI.Shimmer` 占位；弹幕列表匿名头像改用 `DevWinUI.Gravatar` 并修复滚轮被空状态层遮挡；「正在分析观看兴趣…」替换为 `DevWinUI.TypingIndicator` 气泡跳动圆点控件。
 
 ---
 
-## v2.3.68.66 主要更新（相对 v2.3.68.65）
+## v2.3.68.66 主要更新（相对 v2.3.68.65，53 笔真实提交）
 
-- **一键三连蓄力动画**：长按点赞键时点赞、投币、收藏三枚圆形进度条同步蓄力，蓄满松开三枚图标同时播放 DevWinUI `BubbleView` 气泡爆裂动画（未蓄满提前松开则同步取消；点按提示弹窗触发同理）。
-- **播放器步骤中心（DevWinUI `StatusCenter`）**：将右上角「AI 跳过」选项整合至播放器右键菜单并新增 `NVIDIA RTX Video HDR` 实时开关；右下角新增圆形 `StatusCenter` 按钮（常态透明度与其它按钮一致，展开着色与「弹」按钮统一，原生 `App.ThemedIcons.StatusCenter` 图标，进行中带外圈旋转 `ProgressRing` + 计数 `InfoBadge` 动画并自动高对比适配）；弹窗卡片采用 DevWinUI `StatusCenterItem` 布局，每条带着色分类角标，仅记录当前视频内操作，右上角显示本期 AI 消费预估，支持单条移除、清空与脱敏导出 `.log`。
-- **画质解锁历史日志与分页**：新增成功/失败解锁记录（含封面、标题、UP 主、BV 号、失败原因与导出），打开弹窗自动异步回填缺失元数据；`AI 屏蔽与字幕广告日志` 与 `画质解锁历史日志` 统一接入 `DevWinUI.PagerControl`（ComboBox 模式，每页 20 条）并修复底部页脚截断。
-- **AI 每日使用热力图与外观细节**：直接扩充原生 `PART_Tip` 展示当日合计与各功能消费明细，按可视边界自动左翻/钳制避免裁切；完善 `BackgroundVsrPlayer` 守护与滤镜挂载顺序；补充直播面板响应式布局与直播弹幕表情解析；移除搜索框与 `SelectorBar` 之间多余标题行；统一补齐空状态主题图标与动态光学字号（`opsz`）适配。
+- **播放器交互与步骤中心**（`5c200bb` `2afe5e9` `c79d414` `7c7e278` `c6ef7b0` `db8d8ce` `52b2ff5`）：
+  - 一键三连蓄力动画：长按点赞键时点赞/投币/收藏三枚圆形进度条同步蓄力，松开同时播放 DevWinUI `BubbleProgressButton` 气泡爆裂动画（修复 `TipProperty` 拼写 Bug）。
+  - 播放器右下角引入 DevWinUI `StatusCenter`（原生图标、进行中旋转 `ProgressRing` + 计数 `InfoBadge`、高对比强调色适配、着色分类角标、本期 AI 消费预估、单条移除/清空/脱敏导出 `.log`）；右键菜单新增 `RTX Video HDR` 开关并整合「AI 跳过」。
+  - 完善 `BackgroundVsrPlayer` 守护与滤镜顺序；支持直播面板响应式布局与直播弹幕表情解析。
+- **AI 能力、日志工具与原生取消**（`090fb66` `89c9614` `7bf14f3` `742180c` `b05f4dc` `6292eae` `427d6e9` `75ff7aac` `81aabcb` `6f89760` `244965b` `972fad1` `24c88ff` `9372716`）：
+  - 对齐 `bilijump-ai` 修复 AI 字幕广告分析（中文字幕优先、60s 超时与取消透传、`wbi/v2 → v2` 回退、`max_tokens=8192` 并先于 AI 发布快源结果）；提高推理模型在 `AiCommentFilterService` 中的 `max_tokens`。
+  - 新增悬浮表格弹窗展示被 AI 屏蔽的视频/动态/评论并附网页直链，动态信息流全面接入 AI 过滤并在刷新/切页/卸载时取消在飞任务。
+  - 新增 `AI 字幕与音频广告分析日志` 与 `画质解锁历史日志`（含封面、标题、UP 主、BV 号、失败原因、异步回填与导出），统一接入 `DevWinUI.PagerControl`（ComboBox 模式）并修复页脚截断。
+  - 扩充 AI 每日使用热力图原生 `PART_Tip`，显示当日各功能消费明细并按右边界自动左翻/钳制。
+  - 新增高频 kernel 调用原生取消令牌（ABI v2），覆盖视频搜索、详情与分 P 预取。
+- **动态图片浮窗与弹幕体验**（`146c01e` `28770c2` `c263b8b` `247223b` `fdc76a8` `6b47109` `476569b` `e7d166f` `f0644a1` `4a4016d`）：
+  - `MomentDetailPage` 分段条移至顶部阴影之上（`ZIndex=10`），隐藏阴影时保留 `StaticSegmentBar` 并按顶部亮度自适应对比；隐藏点赞数、拉全转发后再显示数量。
+  - 图片背景取色优化：四周同纯色时直接取该纯色；亮色模式下黑边图片切换黑色背景；单图自动关闭轮播，右键支持暂停/恢复轮播。
+  - 互动弹幕增强：投票弹幕可点击并弹出饼图投票浮窗；弹幕面板新增点赞与同款样式屏蔽按钮并打通本地/云端屏蔽同步；修复表情横向拉伸与无方括号直播表情离线解码。
+  - 评分弹幕分数改用 Win2D 绘制，精确应用 `Bricolage Grotesque` 可变轴（`wght=800 / wdth=75 / opsz=96`）并移除未使用的 `BebasNeue`。
+- **专栏文章、底层重构与稳定性**（`210a436` `a0d9430` `533780c` `dce7f48` `4f9d1b3` `f45f2e3` `4cf7774` `36cc5aa` `a0c0b96` `189f1fd` `cf4fca6` `55a6f18` `aab665c` `bb97d7f` `c5ddb75` `5777f77` `b9a81d2` `881e62e`）：
+  - 修复专栏文章闪退与无限重试（拷贝 `Assets/Reader` 模板、修复 `PartitionView.Select(-1)` 崩溃、守卫 WebView2 生命周期），检测到章节标题时自动显示系统强调色 `DevWinUI.AnimatedToc`。
+  - 收口 `SharedHttp` 与统一 UA 常量，为 `ImageColorAnalyzer` 字节缓存增加明确上限淘汰；Rust `bili_danmaku_abi_version` 升至 `2` 防止误加载旧 DLL。
+  - 修复直播间点击闪退（兜住 `TipPopup RO_E_CLOSED`）与后台通知超时任务未观测异常；`build` 支持从 GitHub Release 恢复固定版本 x64 RIFE 运行时/模型/FFmpeg。
+  - 设置页 SponsorBlock / CDN 测速统一 `ProgressButton` 并复用测速弹窗、删去重复刷新按钮；修复用户空间按热度排序缺失点赞量；搜索结果页移除关键词标题行；补齐空状态主题图标与全页面动态 `opsz` 适配；README 加入 Telegram 交流群徽章。
 
 ---
 
