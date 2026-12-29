@@ -167,8 +167,11 @@ public sealed partial class VideoPlayerSideHeader : VideoPlayerControlBase
     {
         var vm = _activeCommentViewModel;
         var shouldShow = vm is not null && vm.SelectedItem is null && vm.Sorts is { Count: > 0 };
-        CommentSortContainer.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
-        SelectorScrollViewer.Padding = shouldShow ? new Thickness(8, 0, 148, 0) : new Thickness(8, 0, 8, 0);
+        CommentSortComboBox.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
+        SelectorFadeMask.OpacityMask = shouldShow
+            ? (Microsoft.UI.Xaml.Media.Brush)Resources["SelectorRightFadeMask"]
+            : null;
+        SelectorScrollViewer.Padding = shouldShow ? new Thickness(8, 0, 28, 0) : new Thickness(8, 0, 8, 0);
 
         if (!shouldShow || vm is null)
         {
