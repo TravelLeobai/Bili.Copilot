@@ -73,11 +73,18 @@ public sealed class CommentPanel : ReactiveComponentBase
     }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly CommentMainViewModel _viewModel;
+    private readonly bool _hideHeader;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CommentPanel"/> class.
     /// </summary>
-    public CommentPanel(CommentMainViewModel viewModel) => _viewModel = viewModel;
+    /// <param name="viewModel">评论主视图模型.</param>
+    /// <param name="hideHeader">是否隐藏内部顶栏（视频播放页侧栏已将排序下拉框挪到顶部 SelectorBar 行）.</param>
+    public CommentPanel(CommentMainViewModel viewModel, bool hideHeader = false)
+    {
+        _viewModel = viewModel;
+        _hideHeader = hideHeader;
+    }
 
     /// <inheritdoc/>
     public override Element Render()
@@ -386,15 +393,19 @@ public sealed class CommentPanel : ReactiveComponentBase
                 .WithKey("video-vote-card")
             : TextBlock(string.Empty).Height(0);
 
+        Element headerElement = _hideHeader
+            ? TextBlock(string.Empty).Height(0)
+            : header.WithKey("panel-head");
+
         return Grid(
             columns: new[] { GridSize.Star() },
             rows: new[] { GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto },
-            header.WithKey("panel-head").Grid(row: 0, column: 0),
+            headerElement.Grid(row: 0, column: 0),
             videoVoteCard.Grid(row: 1, column: 0),
             list.WithKey("main-list").Grid(row: 2, column: 0),
             status.Grid(row: 2, column: 0),
             input.WithKey("main-input").Grid(row: 3, column: 0))
-            .Padding(0, 12, 0, 12)
+            .Padding(0, _hideHeader ? 0 : 12, 0, 12)
             .WithKey("panel-main");
     }
 

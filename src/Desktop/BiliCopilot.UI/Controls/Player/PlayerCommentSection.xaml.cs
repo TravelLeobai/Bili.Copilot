@@ -17,6 +17,11 @@ public sealed partial class PlayerCommentSection : PlayerCommentSectionBase
     private CommentMainViewModel? _mountedViewModel;
 
     /// <summary>
+    /// 是否隐藏评论区内部顶栏（仅视频播放页侧栏使用，将排序下拉框移到顶部 SelectorBar 右侧）.
+    /// </summary>
+    public bool HideHeader { get; set; }
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="PlayerCommentSection"/> class.
     /// </summary>
     public PlayerCommentSection() => InitializeComponent();
@@ -88,7 +93,7 @@ public sealed partial class PlayerCommentSection : PlayerCommentSectionBase
         _mountedViewModel = viewModel;
         _reactorHost = new ReactorHostControl();
         RootGrid.Children.Add(_reactorHost);
-        _reactorHost.Mount(new CommentPanel(viewModel));
+        _reactorHost.Mount(new CommentPanel(viewModel, HideHeader));
     }
 }
 

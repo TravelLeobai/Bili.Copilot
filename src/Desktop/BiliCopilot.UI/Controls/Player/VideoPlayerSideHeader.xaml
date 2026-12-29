@@ -8,16 +8,65 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
+    <local:VideoPlayerControlBase.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <LinearGradientBrush x:Key="VideoHeaderFadeBrush" StartPoint="0,0.5" EndPoint="1,0.5">
+                        <GradientStop Offset="0.0" Color="#002C2C2C" />
+                        <GradientStop Offset="0.32" Color="#D92C2C2C" />
+                        <GradientStop Offset="1.0" Color="#FF2C2C2C" />
+                    </LinearGradientBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <LinearGradientBrush x:Key="VideoHeaderFadeBrush" StartPoint="0,0.5" EndPoint="1,0.5">
+                        <GradientStop Offset="0.0" Color="#00F9F9F9" />
+                        <GradientStop Offset="0.32" Color="#D9F9F9F9" />
+                        <GradientStop Offset="1.0" Color="#FFF9F9F9" />
+                    </LinearGradientBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="VideoHeaderFadeBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </local:VideoPlayerControlBase.Resources>
+
     <Grid>
         <ScrollViewer
-            Padding="8,0"
+            x:Name="SelectorScrollViewer"
+            Padding="8,0,8,0"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
             HorizontalScrollBarVisibility="Hidden"
             HorizontalScrollMode="Enabled"
+            PointerWheelChanged="OnSelectorWheelChanged"
             VerticalScrollBarVisibility="Hidden"
             VerticalScrollMode="Disabled">
             <SelectorBar x:Name="Selector" HorizontalAlignment="Left" />
         </ScrollViewer>
+
+        <Grid
+            x:Name="CommentSortContainer"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Stretch"
+            Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="40" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border
+                Grid.Column="0"
+                Grid.ColumnSpan="2"
+                Background="{ThemeResource VideoHeaderFadeBrush}"
+                IsHitTestVisible="False" />
+            <ComboBox
+                x:Name="CommentSortComboBox"
+                Grid.Column="1"
+                MinWidth="96"
+                Margin="0,0,10,0"
+                VerticalAlignment="Center"
+                SelectionChanged="OnCommentSortSelectionChanged" />
+        </Grid>
     </Grid>
 </local:VideoPlayerControlBase>
