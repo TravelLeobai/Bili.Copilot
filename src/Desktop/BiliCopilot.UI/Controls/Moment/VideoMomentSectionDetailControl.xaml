@@ -202,7 +202,16 @@
                             Text="{x:Bind ViewModel.WatchedInterestText, Mode=OneWay}"
                             TextWrapping="Wrap" />
                     </StackPanel>
-                    <base:LoadingWidget Margin="0,4" Text="正在分析观看兴趣…" Visibility="{x:Bind ViewModel.IsInterestAnalyzing, Mode=OneWay}" />
+                    <dev:TypingIndicator
+                        Margin="0,4"
+                        BubblePadding="12,8"
+                        IsActive="{x:Bind ViewModel.IsInterestAnalyzing, Mode=OneWay}"
+                        ShowBubble="True"
+                        ShowText="True"
+                        Text="正在分析观看兴趣…"
+                        TextFontSize="12"
+                        TextPlacement="Right"
+                        Visibility="{x:Bind ViewModel.IsInterestAnalyzing, Mode=OneWay}" />
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                         MaxLines="1"
