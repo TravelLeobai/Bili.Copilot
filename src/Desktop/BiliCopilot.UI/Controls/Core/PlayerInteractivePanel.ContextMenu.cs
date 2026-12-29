@@ -901,16 +901,37 @@ public sealed partial class PlayerInteractivePanel
 
     private static FrameworkElement CreateThemedIcon(string data, bool active, double size = 16)
     {
-        // DevWinUI 的 ThemedIcon 会把 Path 宽高直接设成 IconSize；24px 的路径按 16 渲染会被裁掉边角，
-        // 所以先让它按 24 出完整图标，再套 Viewbox 缩到菜单需要的尺寸.
+        // DevWinUI ThemedIcon 的 Layered 模式：图标路径按 24 出图，再交给外层 Viewbox 缩到菜单尺寸，
+        // 避免 24px 路径在 16px 画布上被裁切.
+        var layers = new ThemedIconLayers();
+        layers.Add(new ThemedIconLayer
+        {
+            LayerSize = 24,
+            LayerType = ThemedIconLayerType.Base,
+            PathData = data,
+        });
+        layers.Add(new ThemedIconLayer
+        {
+            LayerSize = 24,
+            LayerType = ThemedIconLayerType.Accent,
+            PathData = "M19 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",
+        });
+        layers.Add(new ThemedIconLayer
+        {
+            LayerSize = 24,
+            LayerType = ThemedIconLayerType.AccentContrast,
+            PathData = "M19 17.8a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z",
+        });
+
         var icon = new ThemedIcon
         {
             OutlineIconData = data,
             FilledIconData = data,
-            IconType = ThemedIconTypes.Outline,
-            IconColorType = active ? ThemedIconColorType.Accent : ThemedIconColorType.Normal,
+            IconType = ThemedIconTypes.Layered,
+            IconColorType = ThemedIconColorType.Normal,
+            IsToggled = true,
             IconSize = 24,
-            Foreground = active ? ResolveBrush("AccentTextFillColorPrimaryBrush") : ResolveBrush("TextFillColorPrimaryBrush"),
+            Layers = layers,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
