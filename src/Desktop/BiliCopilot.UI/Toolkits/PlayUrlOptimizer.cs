@@ -16,15 +16,15 @@ namespace BiliCopilot.UI.Toolkits;
 internal static class PlayUrlOptimizer
 {
     /// <summary>
-    /// 默认 CDN 镜像.
+    /// 默认 CDN 镜像（实测 cos/ali 稳定性明显优于易被 302 劫持的 mirrorhw）.
     /// </summary>
-    public const string DefaultCdnHost = "upos-sz-mirrorhwo1.bilivideo.com";
+    public const string DefaultCdnHost = "upos-sz-mirrorcos.bilivideo.com";
 
     private static readonly string[] FallbackCdnHosts =
     [
-        DefaultCdnHost,
         "upos-sz-mirrorcos.bilivideo.com",
         "upos-sz-mirrorali.bilivideo.com",
+        "upos-sz-mirrorhwo1.bilivideo.com",
         "upos-sz-mirrorhw.bilivideo.com",
     ];
 
@@ -80,12 +80,16 @@ internal static class PlayUrlOptimizer
             }
         }
 
-        // 同一音质的主备地址必须分别验活。首选失败不代表所有备用节点都不可用。
+        // 同一音质的主备地址按「官方 upos 镜像 → 其他官方域 → 节点绑定 PCDN」排序并分别验活.
+        // 避免 mcdn.bilivideo.cn:8082 排在前面占掉探测窗口导致回退到死 PCDN（无声/打不开外挂音频）.
         var candidates = allUrls.Where(url => Uri.TryCreate(url, UriKind.Absolute, out var uri)
                 && uri.Scheme is "http" or "https" && uri.UserInfo.Length == 0)
-            .Distinct().OrderBy(MediaCdnSignature.IsBoundToHost).Take(4).ToArray();
+            .Distinct()
+            .OrderBy(UnlockDashSelection.RankMediaUrl)
+            .Take(6)
+            .ToArray();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        cts.CancelAfter(TimeSpan.FromMilliseconds(1600));
+        cts.CancelAfter(TimeSpan.FromMilliseconds(2600));
         var checks = candidates.Select(url => IsReachableAsync(url, userAgent, referer, cts.Token)).ToArray();
         for (var i = 0; i < checks.Length; i++)
         {
@@ -95,6 +99,18 @@ internal static class PlayUrlOptimizer
                 await cts.CancelAsync();
                 logger?.LogInformation("播放地址可用，直接使用：{Host}", GetHost(candidates[i]));
                 return (candidates[i], true);
+            }
+        }
+
+        // 直连主备全部失败时，对首个非节点绑定地址尝试并行换镜像，尽量避免退回死 PCDN.
+        var rebindTarget = candidates.FirstOrDefault(static u => !MediaCdnSignature.IsBoundToHost(u));
+        if (rebindTarget is not null)
+        {
+            var rebound = await TryRebindAsync(rebindTarget, userAgent, referer, token);
+            if (rebound is not null)
+            {
+                logger?.LogInformation("播放地址换镜像后可用：{FromHost} => {ToHost}", GetHost(rebindTarget), GetHost(rebound));
+                return (rebound, true);
             }
         }
 
@@ -151,20 +167,68 @@ internal static class PlayUrlOptimizer
     /// <param name="url">待验地址.</param>
     /// <param name="userAgent">UA.</param>
     /// <param name="referer">Referer.</param>
+    /// <param name="cancellationToken">取消令牌.</param>
     /// <returns>是否可用.</returns>
-    public static Task<bool> IsPlayableAsync(string url, string userAgent, string referer)
-        => IsReachableAsync(url, userAgent, referer);
+    public static Task<bool> IsPlayableAsync(
+        string url,
+        string userAgent,
+        string referer,
+        CancellationToken cancellationToken = default)
+        => IsReachableAsync(url, userAgent, referer, cancellationToken);
 
     /// <summary>
-    /// 换节点再验一次：第三方解锁（画质解锁）给回来的地址常常挂在被劫持的那台 CDN 上
-    /// （upos-sz-mirrorhw 会 302 到第三方域），但路径里的签名对同一批镜像节点是通用的，
-    /// 把 host 换掉往往就能播。
+    /// 并行探测多个候选地址，按候选顺序返回首个可达地址（取消其余在飞请求）.
     /// </summary>
-    /// <param name="url">原始地址.</param>
-    /// <param name="userAgent">UA.</param>
-    /// <param name="referer">Referer.</param>
-    /// <returns>可用的替换地址；换了一圈都不行则 null.</returns>
-    public static async Task<string?> TryRebindAsync(string url, string userAgent, string referer)
+    internal static async Task<string?> PickFirstPlayableAsync(
+        IReadOnlyList<string> candidates,
+        string userAgent,
+        string referer,
+        CancellationToken cancellationToken = default)
+    {
+        var list = candidates
+            .Where(static u => !string.IsNullOrWhiteSpace(u))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(6)
+            .ToArray();
+        if (list.Length == 0)
+        {
+            return null;
+        }
+
+        if (list.Length == 1)
+        {
+            return await IsReachableAsync(list[0], userAgent, referer, cancellationToken) ? list[0] : null;
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var tasks = list.Select(url => IsReachableAsync(url, userAgent, referer, cts.Token)).ToArray();
+        try
+        {
+            for (var i = 0; i < tasks.Length; i++)
+            {
+                if (await tasks[i])
+                {
+                    await cts.CancelAsync();
+                    return list[i];
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 并行换节点再验一次：实测串行探测 4 个镜像在死节点上会耗掉 8~16 秒；
+    /// 并行探测拿到首个可用节点立即取消其余请求，通常 0.3~1.2 秒完成.
+    /// </summary>
+    public static async Task<string?> TryRebindAsync(
+        string url,
+        string userAgent,
+        string referer,
+        CancellationToken cancellationToken = default)
     {
         if (MediaCdnSignature.IsBoundToHost(url) || !CdnPolicy.ValidHost(CdnRoute.Host(url)))
         {
@@ -172,19 +236,31 @@ internal static class PlayUrlOptimizer
             return null;
         }
 
-        foreach (var host in FallbackCdnHosts)
+        var replacements = FallbackCdnHosts
+            .Select(host => ReplaceHost(url, host))
+            .Where(r => r is not null && !string.Equals(r, url, StringComparison.OrdinalIgnoreCase))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (replacements.Length == 0)
         {
-            var replaced = ReplaceHost(url, host);
-            if (replaced is null)
-            {
-                continue;
-            }
+            return null;
+        }
 
-            // 换节点这条路必须实测：不能吃「这个 host 之前不通」的否定缓存，
-            // 被劫持的往往是解析结果、过一阵就换回来了.
-            if (await IsReachableAsync(replaced, userAgent, referer))
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var pending = replacements
+            .Select(async candidate => (Url: candidate, Ok: await IsReachableAsync(candidate, userAgent, referer, cts.Token)))
+            .ToList();
+
+        while (pending.Count > 0)
+        {
+            var finished = await Task.WhenAny(pending);
+            pending.Remove(finished);
+            var (candidate, ok) = await finished;
+            if (ok)
             {
-                return replaced;
+                await cts.CancelAsync();
+                return candidate;
             }
         }
 
@@ -206,7 +282,7 @@ internal static class PlayUrlOptimizer
             request.Headers.Range = new RangeHeaderValue(0, 9);
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+            timeout.CancelAfter(TimeSpan.FromMilliseconds(2800));
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 
             // 跳转必须看清楚跳到哪儿：B 站 CDN 会把请求 302 到另一台自己的节点（正常），

@@ -395,6 +395,17 @@ internal static class QualityUnlockService
         return true;
     }
 
+    internal static void InvalidateUnlockCache(
+        string? bvid,
+        string? cid,
+        int qn,
+        string? mid,
+        UnlockPlaybackPlan plan)
+    {
+        var key = string.Concat(bvid ?? string.Empty, "|", cid ?? string.Empty, "|", qn.ToString(CultureInfo.InvariantCulture), "|", mid ?? string.Empty, "|", plan.Audio, "|", plan.FullHd);
+        _ = UnlockCache.TryRemove(key, out _);
+    }
+
     internal static void ClearUnlockCache()
     {
         UnlockCache.Clear();
@@ -937,15 +948,16 @@ internal static class QualityUnlockService
 
         try
         {
+            using var viewCts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
             using var request = CreateRequest($"https://api.bilibili.com/x/web-interface/view?{query}");
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
-            using var response = await Client.SendAsync(request).ConfigureAwait(false);
+            using var response = await Client.SendAsync(request, viewCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return (value, aid);
             }
 
-            var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(viewCts.Token).ConfigureAwait(false);
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
             {

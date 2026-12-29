@@ -61,6 +61,11 @@ internal readonly record struct UnlockPlaybackPlan(int Audio, bool FullHd)
 }
 
 /// <summary>
+/// 解锁响应中的一条音轨及其已按优先级排序的备用地址.
+/// </summary>
+internal readonly record struct DashAudioTrackCandidate(DashAudioTrack Track, IReadOnlyList<string> BackupUrls);
+
+/// <summary>
 /// 画质解锁结果.
 /// </summary>
 internal sealed class QualityUnlockResult
@@ -69,7 +74,22 @@ internal sealed class QualityUnlockResult
 
     public string? Video { get; init; }
 
+    /// <summary>
+    /// 同一画质档位下的备选视频地址（含 backupUrl 及同档位其他编码流），主地址验活失败时依次/并行回落.
+    /// </summary>
+    public IReadOnlyList<string> VideoBackupUrls { get; init; } = [];
+
     public DashAudioTrack AudioTrack { get; init; }
+
+    /// <summary>
+    /// 同一音轨下的备选音频地址（含 backupUrl），主地址验活失败时优先用解锁音轨镜像而非直接回退常规音轨.
+    /// </summary>
+    public IReadOnlyList<string> AudioBackupUrls { get; init; } = [];
+
+    /// <summary>
+    /// 解锁响应中按优先级排序的全部可用音轨（含各自 backupUrl），首选音轨全挂时优先切其他解锁音轨，高于一切常规 PCDN.
+    /// </summary>
+    public IReadOnlyList<DashAudioTrackCandidate> AudioCandidates { get; init; } = [];
 
     public string? Audio => AudioTrack.Url;
 

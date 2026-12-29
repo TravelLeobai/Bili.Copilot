@@ -792,49 +792,126 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     var unlockedVideo = unlocked.Video;
                     var unlockedAudio = unlocked.Audio;
 
-                    // 解锁地址也要验活：这条分支绕过了 PlayUrlOptimizer，原来拿到什么就用什么。
-                    // 验活失败就**不用这次解锁结果**，落到下面常规地址选择.
+                    // 解锁地址验活：先按优先级并行验活「主地址 + 全部 backupUrl + 同档位其他编码流镜像」，
+                    // 若仍不可用再对非节点绑定地址并行换镜像（TryRebindAsync），避免单个 PCDN/mcdn 死节点丢掉整次解锁.
                     var unlockUsable = true;
                     var audioFallbackToNormal = string.IsNullOrEmpty(unlockedAudio) && aSeg is not null;
-                    if (unlockedVideo is not null
-                        && !await PlayUrlOptimizer.IsPlayableAsync(unlockedVideo, userAgent, referer).WaitAsync(probeToken))
+                    if (unlockedVideo is not null)
                     {
-                        var rebound = await PlayUrlOptimizer.TryRebindAsync(unlockedVideo, userAgent, referer).WaitAsync(probeToken);
-                        if (rebound is not null)
+                        var videoCandidates = new List<string>(1 + unlocked.VideoBackupUrls.Count) { unlockedVideo };
+                        videoCandidates.AddRange(unlocked.VideoBackupUrls);
+
+                        var reachableVideo = await PlayUrlOptimizer.PickFirstPlayableAsync(
+                            videoCandidates, userAgent, referer, probeToken);
+                        if (reachableVideo is not null)
                         {
-                            logger.LogInformation("画质解锁地址换节点后可用：{FromHost} => {ToHost}", ReadHost(unlockedVideo), ReadHost(rebound));
-                            unlockedVideo = rebound;
+                            if (!string.Equals(reachableVideo, unlockedVideo, StringComparison.OrdinalIgnoreCase))
+                            {
+                                logger.LogInformation("画质解锁视频改用备用候选可用：{FromHost} => {ToHost}", ReadHost(unlockedVideo), ReadHost(reachableVideo));
+                            }
+
+                            unlockedVideo = reachableVideo;
                         }
                         else
                         {
-                            logger.LogWarning("画质解锁地址验活失败（可能被劫持或该节点不可用），本次改用常规地址：{Host}", ReadHost(unlockedVideo));
-                            LastUnlockSummary = "否（解锁地址不可用）";
-                            LastUnlockDiagnostic = ReadHost(unlockedVideo);
-                            unlockUsable = false;
-                            QualityUnlockHistoryService.Record(
-                                success: false,
-                                isPgc: false,
-                                unlockRawId,
-                                unlockTitle,
-                                unlockAuthor,
-                                unlockCover,
-                                LastUnlockRequestedQuality,
-                                unlocked.Quality,
-                                unlocked.Server ?? QualityUnlockService.Server,
-                                "解锁地址验活失败（节点不可用或被劫持）",
-                                ReadHost(unlockedVideo));
+                            string? rebound = null;
+                            var rebindCandidate = videoCandidates.FirstOrDefault(static u => !Services.MediaCdnSignature.IsBoundToHost(u));
+                            if (rebindCandidate is not null)
+                            {
+                                rebound = await PlayUrlOptimizer.TryRebindAsync(rebindCandidate, userAgent, referer, probeToken);
+                            }
+
+                            if (rebound is not null)
+                            {
+                                logger.LogInformation("画质解锁地址换节点后可用：{FromHost} => {ToHost}", ReadHost(rebindCandidate), ReadHost(rebound));
+                                unlockedVideo = rebound;
+                            }
+                            else
+                            {
+                                logger.LogWarning("画质解锁地址验活失败（可能被劫持或该节点不可用），本次改用常规地址：{Host}（已试 {Count} 候选）", ReadHost(unlockedVideo), videoCandidates.Count);
+                                LastUnlockSummary = "否（解锁地址不可用）";
+                                LastUnlockDiagnostic = ReadHost(unlockedVideo);
+                                unlockUsable = false;
+
+                                // 立即驱逐已失效的解锁缓存，防止下次重试反复命中同一条死 PCDN/mcdn 地址.
+                                QualityUnlockService.InvalidateUnlockCache(
+                                    _snapshot.Video.Identifier.Id, _part.Identifier.Id, LastUnlockRequestedQuality, mid, routes.Plan);
+                                QualityUnlockService.InvalidateUnlockCache(
+                                    _snapshot.Video.Identifier.Id, _part.Identifier.Id, unlocked.Quality, mid, routes.Plan);
+
+                                QualityUnlockHistoryService.Record(
+                                    success: false,
+                                    isPgc: false,
+                                    unlockRawId,
+                                    unlockTitle,
+                                    unlockAuthor,
+                                    unlockCover,
+                                    LastUnlockRequestedQuality,
+                                    unlocked.Quality,
+                                    unlocked.Server ?? QualityUnlockService.Server,
+                                    "解锁地址验活失败（节点不可用或被劫持）",
+                                    ReadHost(unlockedVideo));
+                            }
                         }
                     }
 
+                    DashAudioTrack? selectedUnlockedAudioTrack = unlocked.AudioTrack.Url is not null ? unlocked.AudioTrack : null;
+                    var selectedUnlockedAudioId = unlocked.AudioId;
                     if (unlockUsable && unlockedAudio is not null && aSeg is not null)
                     {
-                        // 音频失败只回落音轨，不能让换镜像耗尽整个解锁视频的预算。
+                        // 音轨优先级：解锁首选音轨主备 → 解锁首选音轨并行换镜像 → 解锁响应的其他音轨 → 常规非 PCDN 音轨.
+                        // 画质解锁返回的地址始终高于其他一切 PCDN，绝不用未通过验活的常规 mcdn:8082 覆盖解锁音轨.
                         using var audioProbe = CancellationTokenSource.CreateLinkedTokenSource(probeToken);
-                        audioProbe.CancelAfter(TimeSpan.FromSeconds(2));
+                        audioProbe.CancelAfter(TimeSpan.FromSeconds(4));
                         try
                         {
-                            audioFallbackToNormal = !await PlayUrlOptimizer.IsPlayableAsync(
-                                unlockedAudio, userAgent, referer).WaitAsync(audioProbe.Token);
+                            IReadOnlyList<DashAudioTrackCandidate> audioTrackCandidates = unlocked.AudioCandidates.Count > 0
+                                ? unlocked.AudioCandidates
+                                : (DashAudioTrackCandidate[])[new DashAudioTrackCandidate(unlocked.AudioTrack, unlocked.AudioBackupUrls)];
+
+                            string? reachableAudio = null;
+                            foreach (var candidate in audioTrackCandidates)
+                            {
+                                if (string.IsNullOrEmpty(candidate.Track.Url))
+                                {
+                                    continue;
+                                }
+
+                                var urls = new List<string>(1 + candidate.BackupUrls.Count) { candidate.Track.Url };
+                                urls.AddRange(candidate.BackupUrls);
+                                reachableAudio = await PlayUrlOptimizer.PickFirstPlayableAsync(
+                                    urls, userAgent, referer, audioProbe.Token);
+                                if (reachableAudio is null)
+                                {
+                                    var rebindUrl = urls.FirstOrDefault(static u => !Services.MediaCdnSignature.IsBoundToHost(u));
+                                    if (rebindUrl is not null)
+                                    {
+                                        reachableAudio = await PlayUrlOptimizer.TryRebindAsync(
+                                            rebindUrl, userAgent, referer, audioProbe.Token);
+                                        if (reachableAudio is not null)
+                                        {
+                                            logger.LogInformation("画质解锁音轨换节点后可用：{ToHost}（audioId={Id}）", ReadHost(reachableAudio), candidate.Track.Id);
+                                        }
+                                    }
+                                }
+
+                                if (reachableAudio is not null)
+                                {
+                                    selectedUnlockedAudioTrack = candidate.Track with { Url = reachableAudio };
+                                    selectedUnlockedAudioId = candidate.Track.Id;
+                                    break;
+                                }
+                            }
+
+                            if (reachableAudio is not null)
+                            {
+                                unlockedAudio = reachableAudio;
+                                audioFallbackToNormal = false;
+                            }
+                            else
+                            {
+                                audioFallbackToNormal = true;
+                            }
                         }
                         catch (OperationCanceledException) when (!probeToken.IsCancellationRequested)
                         {
@@ -847,8 +924,24 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                         if (audioFallbackToNormal)
                         {
                             var fallback = await routes.FindAudioAsync(audioChoices, probeToken);
-                            aSeg = fallback.Track ?? aSeg;
-                            unlockedAudio = fallback.Url ?? aSeg?.BaseUrl;
+                            var fallbackIsPcdn = fallback.Url is not null && UnlockDashSelection.RankMediaUrl(fallback.Url) >= 2;
+                            if (fallback.Url is not null && (!fallbackIsPcdn || string.IsNullOrEmpty(unlocked.Audio)))
+                            {
+                                aSeg = fallback.Track ?? aSeg;
+                                unlockedAudio = fallback.Url;
+                            }
+                            else if (!string.IsNullOrEmpty(unlocked.Audio))
+                            {
+                                // 画质解锁返回的地址高于其他一切 PCDN：常规音轨全挂或仅剩 PCDN 时保留解锁音轨，绝不覆盖成未验活的 mcdn:8082.
+                                unlockedAudio = unlocked.Audio;
+                                selectedUnlockedAudioTrack = unlocked.AudioTrack;
+                                selectedUnlockedAudioId = unlocked.AudioId;
+                                audioFallbackToNormal = false;
+                                logger.LogWarning(
+                                    "常规音轨未找到非 PCDN 可用节点（fallback={FallbackHost}），按「画质解锁高于其他 PCDN」策略保留解锁音轨：{UnlockHost}",
+                                    ReadHost(fallback.Url),
+                                    ReadHost(unlockedAudio));
+                            }
                         }
 
                         ThrowIfStale(cancellationToken, generation);
@@ -895,8 +988,8 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                             LastUnlockServer,
                             null,
                             downgraded ? $"请求 {LastUnlockRequestedQuality} 实际 {actualQn}（片源/账号限制）" : null);
-                        routes.ExternalAudio = audioFallbackToNormal ? null : unlocked.AudioTrack;
-                        return routes.PreserveUnlock(unlockedVideo, unlockedAudio, audioFallbackToNormal ? aSeg?.Id : unlocked.AudioId, audioFallbackToNormal);
+                        routes.ExternalAudio = audioFallbackToNormal ? null : selectedUnlockedAudioTrack;
+                        return routes.PreserveUnlock(unlockedVideo, unlockedAudio, audioFallbackToNormal ? aSeg?.Id : selectedUnlockedAudioId, audioFallbackToNormal);
                     }
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)

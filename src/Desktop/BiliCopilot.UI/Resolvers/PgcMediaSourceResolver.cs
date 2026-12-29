@@ -614,15 +614,114 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 return null;
             }
 
+            // 番剧视频轨也走主备并发验活 + 并行换镜像兜底，避免单个 PCDN 死节点直接废掉解锁结果.
+            if (video is not null)
+            {
+                var videoCandidates = new List<string>(1 + unlocked.VideoBackupUrls.Count) { video };
+                videoCandidates.AddRange(unlocked.VideoBackupUrls);
+                var reachableVideo = await PlayUrlOptimizer.PickFirstPlayableAsync(
+                    videoCandidates, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, unlockToken);
+                if (reachableVideo is null)
+                {
+                    var rebindCandidate = videoCandidates.FirstOrDefault(static u => !MediaCdnSignature.IsBoundToHost(u));
+                    if (rebindCandidate is not null)
+                    {
+                        reachableVideo = await PlayUrlOptimizer.TryRebindAsync(
+                            rebindCandidate, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, unlockToken);
+                    }
+                }
+
+                if (reachableVideo is null)
+                {
+                    QualityUnlockHistoryService.Record(
+                        success: false,
+                        isPgc: true,
+                        epId,
+                        pgcTitle,
+                        "番剧/影视",
+                        pgcCover,
+                        targetQuality,
+                        unlocked.Quality,
+                        unlocked.Server ?? QualityUnlockService.Server,
+                        "解锁地址验活失败（节点不可用或被劫持）",
+                        CdnRoute.Host(video),
+                        pgcUrl);
+                    return null;
+                }
+
+                video = reachableVideo;
+            }
+
             var audioChoices = AudioTrackSelection.Candidates(
                 _playbackInfo?.Audios?.Select(a => new AudioCandidate(a.Id, a.BaseUrl, a.BackupUrls)), routes.Preference);
             var fallbackAudio = default(AudioCandidate);
-            if (audioChoices.Length > 0 && (audio is null || !await PlayUrlOptimizer.IsPlayableAsync(
-                audio, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer).WaitAsync(unlockToken)))
+            DashAudioTrack? selectedUnlockedAudioTrack = unlocked.AudioTrack.Url is not null ? unlocked.AudioTrack : null;
+            var selectedUnlockedAudioId = unlocked.AudioId;
+            if (audioChoices.Length > 0)
             {
-                var fallback = await routes.FindAudioAsync(audioChoices, unlockToken);
-                fallbackAudio = fallback.Track ?? audioChoices[0];
-                audio = fallback.Url ?? fallbackAudio.BaseUrl;
+                string? reachableAudio = null;
+                IReadOnlyList<DashAudioTrackCandidate> audioTrackCandidates = unlocked.AudioCandidates.Count > 0
+                    ? unlocked.AudioCandidates
+                    : (audio is not null ? (DashAudioTrackCandidate[])[new DashAudioTrackCandidate(unlocked.AudioTrack, unlocked.AudioBackupUrls)] : (DashAudioTrackCandidate[])[]);
+
+                using var audioProbe = CancellationTokenSource.CreateLinkedTokenSource(unlockToken);
+                audioProbe.CancelAfter(TimeSpan.FromSeconds(4));
+                try
+                {
+                    foreach (var candidate in audioTrackCandidates)
+                    {
+                        if (string.IsNullOrEmpty(candidate.Track.Url))
+                        {
+                            continue;
+                        }
+
+                        var urls = new List<string>(1 + candidate.BackupUrls.Count) { candidate.Track.Url };
+                        urls.AddRange(candidate.BackupUrls);
+                        reachableAudio = await PlayUrlOptimizer.PickFirstPlayableAsync(
+                            urls, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, audioProbe.Token);
+                        if (reachableAudio is null)
+                        {
+                            var audioRebind = urls.FirstOrDefault(static u => !MediaCdnSignature.IsBoundToHost(u));
+                            if (audioRebind is not null)
+                            {
+                                reachableAudio = await PlayUrlOptimizer.TryRebindAsync(
+                                    audioRebind, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, audioProbe.Token);
+                            }
+                        }
+
+                        if (reachableAudio is not null)
+                        {
+                            selectedUnlockedAudioTrack = candidate.Track with { Url = reachableAudio };
+                            selectedUnlockedAudioId = candidate.Track.Id;
+                            break;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (!unlockToken.IsCancellationRequested)
+                {
+                }
+
+                if (reachableAudio is not null)
+                {
+                    audio = reachableAudio;
+                }
+                else
+                {
+                    var fallback = await routes.FindAudioAsync(audioChoices, unlockToken);
+                    var fallbackIsPcdn = fallback.Url is not null && UnlockDashSelection.RankMediaUrl(fallback.Url) >= 2;
+                    if (fallback.Url is not null && (!fallbackIsPcdn || string.IsNullOrEmpty(unlocked.Audio)))
+                    {
+                        fallbackAudio = fallback.Track ?? audioChoices[0];
+                        audio = fallback.Url;
+                    }
+                    else if (!string.IsNullOrEmpty(unlocked.Audio))
+                    {
+                        // 画质解锁返回的地址高于其他一切 PCDN.
+                        audio = unlocked.Audio;
+                        selectedUnlockedAudioTrack = unlocked.AudioTrack;
+                        selectedUnlockedAudioId = unlocked.AudioId;
+                    }
+                }
             }
 
             ThrowIfStale(cancellationToken, generation);
@@ -646,8 +745,8 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 null,
                 pgcUrl);
             logger.LogInformation("番剧画质解锁成功：qn={Quality}", unlocked.Quality);
-            routes.ExternalAudio = fallbackAudio is null ? unlocked.AudioTrack : null;
-            return routes.PreserveUnlock(video, audio, fallbackAudio?.Id ?? unlocked.AudioId, fallbackAudio is not null);
+            routes.ExternalAudio = fallbackAudio is null ? selectedUnlockedAudioTrack : null;
+            return routes.PreserveUnlock(video, audio, fallbackAudio?.Id ?? selectedUnlockedAudioId, fallbackAudio is not null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
         {
