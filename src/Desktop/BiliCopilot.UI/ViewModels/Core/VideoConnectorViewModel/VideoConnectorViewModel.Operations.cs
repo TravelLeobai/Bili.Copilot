@@ -80,14 +80,35 @@ public sealed partial class VideoConnectorViewModel
     {
         try
         {
-            await this.Get<IPlayerService>().TripleVideoAsync(_view.Information.Identifier.Id);
-            IsLiked = true;
-            IsCoined = true;
-            IsFavorited = true;
+            var service = this.Get<IPlayerService>();
+            var aid = _view.Information.Identifier.Id;
+            if (!IsLiked)
+            {
+                try
+                {
+                    await service.ToggleVideoLikeAsync(aid, true);
+                    IsLiked = true;
+                }
+                catch (Exception ex) when (ex.Message.Contains("65006", StringComparison.Ordinal) || ex.Message.Contains("已赞", StringComparison.Ordinal))
+                {
+                    // TeachingTip 点三连前可能刚发过点赞请求，避免已赞状态中断后续投币.
+                    IsLiked = true;
+                }
+            }
+
+            if (!IsCoined)
+            {
+                await service.CoinVideoAsync(aid, 2, true);
+                IsCoined = true;
+                IsLiked = true;
+            }
+            // 注：新版 bili-kernel 的 TripleAsync 仅调用点赞+投币，不再自动收藏到默认收藏夹，
+            // 因此此处不虚置 IsFavorited = true，避免 UI 状态与服务端不一致.
         }
         catch (Exception ex)
         {
             this.Get<ILogger<VideoConnectorViewModel>>().LogError(ex, "尝试一键三连视频时失败.");
+            this.Get<AppViewModel>().ShowTipCommand.Execute(("三连失败，请检查硬币余额或登录状态", InfoType.Warning));
         }
     }
 

@@ -30,6 +30,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
     private TaskCompletionSource<bool>? _initTask;
     private CancellationTokenSource? _initCts;
     private DashMediaInformation? _playbackInfo;
+    private string? _unavailableMessage;
     private int _unlockedQuality;
     internal int LastUnlockRequestedQuality { get; private set; }
     private CancellationToken _mediaToken = CancellationToken.None;
@@ -47,6 +48,7 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
         _snapshot = snapshot;
         _episode = episode;
         _playbackInfo = default;
+        _unavailableMessage = null;
         _mediaToken = mediaToken;
         _mediaGeneration = mediaGeneration;
         _preResolvedSource = null;
@@ -460,6 +462,25 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
                 task.TrySetCanceled();
                 throw;
             }
+            catch (PgcPlaybackUnavailableException ex)
+            {
+                _unavailableMessage = ex.Reason switch
+                {
+                    PgcPlaybackUnavailableReason.LoginRequired => "该番剧需要登录后观看",
+                    PgcPlaybackUnavailableReason.NotEntitled => "该番剧需要大会员或购买后观看",
+                    PgcPlaybackUnavailableReason.RegionRestricted => "该番剧受地区版权限制，当前地区无法播放",
+                    PgcPlaybackUnavailableReason.ContentUnavailable => "该番剧内容暂不可用",
+                    _ => ex.Message,
+                };
+                logger.LogWarning(ex, "番剧播放不可用：{Title} reason={Reason} code={Code}", _episode.Identifier.Title, ex.Reason, ex.Code);
+                if (ReferenceEquals(_initTask, task))
+                {
+                    _initTask = null;
+                }
+
+                task.TrySetResult(false);
+                return;
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, $"获取 {_episode.Identifier.Title} 播放信息失败");
@@ -505,9 +526,18 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
 
         if (_playbackInfo?.Videos is null || _playbackInfo.Audios is null)
         {
+            // 新版 bili-kernel 会将试看响应显式标为 IsPreview 并带上 PreviewUrls；
+            // 解锁关闭或失败时直接回退播放试看流，避免误报「暂无可播地址」。
+            if (_playbackInfo?.IsPreview == true && _playbackInfo.PreviewUrls?.FirstOrDefault(u => !string.IsNullOrEmpty(u)) is { } previewUrl)
+            {
+                logger.LogWarning("番剧仅返回试看地址（play_check={PlayCheck}），回退播放试看流", _playbackInfo.PlayCheck ?? "-");
+                routes.VideoQuality = GetCurrentFormat()?.Quality ?? 0;
+                return (previewUrl, null);
+            }
+
             // 与 GetCurrentFormat 同一类问题：没有回放信息时给出可读错误，
             // 而不是让 `_playbackInfo!` 在这里炸 NullReferenceException（用户只看到「播放器错误」）。
-            throw new InvalidCastException("该内容暂无可播地址（可能需要大会员/购买，或受地区限制）");
+            throw new InvalidCastException(_unavailableMessage ?? "该内容暂无可播地址（可能需要大会员/购买，或受地区限制）");
         }
 
         var videoSegments = _playbackInfo.Videos;
@@ -657,55 +687,60 @@ internal sealed partial class PgcMediaSourceResolver(IPlayerService playerServic
             var fallbackAudio = default(AudioCandidate);
             DashAudioTrack? selectedUnlockedAudioTrack = unlocked.AudioTrack.Url is not null ? unlocked.AudioTrack : null;
             var selectedUnlockedAudioId = unlocked.AudioId;
-            if (audioChoices.Length > 0)
+            IReadOnlyList<DashAudioTrackCandidate> audioTrackCandidates = unlocked.AudioCandidates.Count > 0
+                ? unlocked.AudioCandidates
+                : (audio is not null ? (DashAudioTrackCandidate[])[new DashAudioTrackCandidate(unlocked.AudioTrack, unlocked.AudioBackupUrls)] : (DashAudioTrackCandidate[])[]);
+
+            // 无论常规 playurl 是否带有 Audios（试看响应为空），都必须对解锁音轨候选做验活与并行换镜像，
+            // 避免把未验活的首条死链/PCDN 直接交给 mpv。
+            if (audioTrackCandidates.Count > 0 || audioChoices.Length > 0)
             {
                 string? reachableAudio = null;
-                IReadOnlyList<DashAudioTrackCandidate> audioTrackCandidates = unlocked.AudioCandidates.Count > 0
-                    ? unlocked.AudioCandidates
-                    : (audio is not null ? (DashAudioTrackCandidate[])[new DashAudioTrackCandidate(unlocked.AudioTrack, unlocked.AudioBackupUrls)] : (DashAudioTrackCandidate[])[]);
-
-                using var audioProbe = CancellationTokenSource.CreateLinkedTokenSource(unlockToken);
-                audioProbe.CancelAfter(TimeSpan.FromSeconds(4));
-                try
+                if (audioTrackCandidates.Count > 0)
                 {
-                    foreach (var candidate in audioTrackCandidates)
+                    using var audioProbe = CancellationTokenSource.CreateLinkedTokenSource(unlockToken);
+                    audioProbe.CancelAfter(TimeSpan.FromSeconds(4));
+                    try
                     {
-                        if (string.IsNullOrEmpty(candidate.Track.Url))
+                        foreach (var candidate in audioTrackCandidates)
                         {
-                            continue;
-                        }
-
-                        var urls = new List<string>(1 + candidate.BackupUrls.Count) { candidate.Track.Url };
-                        urls.AddRange(candidate.BackupUrls);
-                        reachableAudio = await PlayUrlOptimizer.PickFirstPlayableAsync(
-                            urls, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, audioProbe.Token);
-                        if (reachableAudio is null)
-                        {
-                            var audioRebind = urls.FirstOrDefault(static u => !MediaCdnSignature.IsBoundToHost(u));
-                            if (audioRebind is not null)
+                            if (string.IsNullOrEmpty(candidate.Track.Url))
                             {
-                                reachableAudio = await PlayUrlOptimizer.TryRebindAsync(
-                                    audioRebind, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, audioProbe.Token);
+                                continue;
+                            }
+
+                            var urls = new List<string>(1 + candidate.BackupUrls.Count) { candidate.Track.Url };
+                            urls.AddRange(candidate.BackupUrls);
+                            reachableAudio = await PlayUrlOptimizer.PickFirstPlayableAsync(
+                                urls, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, audioProbe.Token);
+                            if (reachableAudio is null)
+                            {
+                                var audioRebind = urls.FirstOrDefault(static u => !MediaCdnSignature.IsBoundToHost(u));
+                                if (audioRebind is not null)
+                                {
+                                    reachableAudio = await PlayUrlOptimizer.TryRebindAsync(
+                                        audioRebind, InternalHttpExtensions.VideoUserAgent, InternalHttpExtensions.VideoReferer, audioProbe.Token);
+                                }
+                            }
+
+                            if (reachableAudio is not null)
+                            {
+                                selectedUnlockedAudioTrack = candidate.Track with { Url = reachableAudio };
+                                selectedUnlockedAudioId = candidate.Track.Id;
+                                break;
                             }
                         }
-
-                        if (reachableAudio is not null)
-                        {
-                            selectedUnlockedAudioTrack = candidate.Track with { Url = reachableAudio };
-                            selectedUnlockedAudioId = candidate.Track.Id;
-                            break;
-                        }
                     }
-                }
-                catch (OperationCanceledException) when (!unlockToken.IsCancellationRequested)
-                {
+                    catch (OperationCanceledException) when (!unlockToken.IsCancellationRequested)
+                    {
+                    }
                 }
 
                 if (reachableAudio is not null)
                 {
                     audio = reachableAudio;
                 }
-                else
+                else if (audioChoices.Length > 0)
                 {
                     var fallback = await routes.FindAudioAsync(audioChoices, unlockToken);
                     var fallbackIsPcdn = fallback.Url is not null && UnlockDashSelection.RankMediaUrl(fallback.Url) >= 2;

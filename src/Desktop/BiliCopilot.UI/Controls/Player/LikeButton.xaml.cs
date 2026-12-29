@@ -244,7 +244,7 @@ public sealed partial class LikeButton : LayoutUserControlBase
 
     private void OnBtnPointerAborted(object sender, PointerRoutedEventArgs e)
     {
-        if (_isHolding && !_chargeReady)
+        if (_isHolding || _isCharging || _chargeReady)
         {
             CancelAllTripleEffects();
         }

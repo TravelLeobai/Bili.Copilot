@@ -62,16 +62,36 @@ public sealed partial class PgcConnectorViewModel
     {
         try
         {
+            var service = this.Get<IPlayerService>();
             var aid = _episode.GetExtensionIfNotNull<long>(EpisodeExtensionDataId.Aid).ToString();
-            await this.Get<IPlayerService>().TripleVideoAsync(aid);
-            IsLiked = true;
-            IsCoined = true;
-            IsFavorited = true;
+            if (!IsLiked)
+            {
+                try
+                {
+                    await service.ToggleVideoLikeAsync(aid, true);
+                    IsLiked = true;
+                }
+                catch (Exception ex) when (ex.Message.Contains("65006", StringComparison.Ordinal) || ex.Message.Contains("已赞", StringComparison.Ordinal))
+                {
+                    // TeachingTip 点三连前可能刚发过点赞请求，避免已赞状态中断后续投币.
+                    IsLiked = true;
+                }
+            }
+
+            if (!IsCoined)
+            {
+                await service.CoinVideoAsync(aid, 2, true);
+                IsCoined = true;
+                IsLiked = true;
+            }
+            // 注：新版 bili-kernel 不再在三连中执行收藏，不虚置 IsFavorited = true；
+            // 由随后的 ReloadEpisodeOperationCommand 回读服务端真实状态.
             ReloadEpisodeOperationCommand.Execute(default);
         }
         catch (Exception ex)
         {
             this.Get<ILogger<PgcConnectorViewModel>>().LogError(ex, "尝试一键三连视频时失败.");
+            this.Get<AppViewModel>().ShowTipCommand.Execute(("三连失败，请检查硬币余额或登录状态", InfoType.Warning));
         }
     }
 
