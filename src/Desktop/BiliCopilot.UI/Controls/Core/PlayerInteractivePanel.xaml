@@ -16,18 +16,18 @@
                 <ResourceDictionary x:Key="Dark">
                     <AcrylicBrush
                         x:Key="PlayerContextMenuAcrylicBrush"
-                        FallbackColor="#E0242424"
+                        FallbackColor="#B8242424"
                         TintColor="#242424"
-                        TintLuminosityOpacity="0.68"
-                        TintOpacity="0.48" />
+                        TintLuminosityOpacity="0.38"
+                        TintOpacity="0.22" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <AcrylicBrush
                         x:Key="PlayerContextMenuAcrylicBrush"
-                        FallbackColor="#EBF8F8F8"
+                        FallbackColor="#C8F8F8F8"
                         TintColor="#F8F8F8"
-                        TintLuminosityOpacity="0.74"
-                        TintOpacity="0.48" />
+                        TintLuminosityOpacity="0.46"
+                        TintOpacity="0.22" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="PlayerContextMenuAcrylicBrush" Color="{ThemeResource SystemColorWindowColor}" />
