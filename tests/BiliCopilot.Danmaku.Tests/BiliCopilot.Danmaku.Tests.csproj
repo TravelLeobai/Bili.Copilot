@@ -16,7 +16,10 @@
 
   <ItemGroup>
     <PackageReference Include="Danmaku.Share" Version="0.0.1-preview6" />
-    <PackageReference Include="Richasy.BiliKernel.Abstractions" Version="0.0.2-preview1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\externals\bili-kernel\src\BiliKernel.Abstractions\BiliKernel.Abstractions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

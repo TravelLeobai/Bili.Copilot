@@ -187,8 +187,8 @@ public sealed partial class ArticleReaderPageViewModel : ViewModelBase
             return;
         }
 
-        IsLiked = Content.IsLiked;
-        IsFavorited = Content.IsFavorited;
+        IsLiked = Content.IsLiked ?? false;
+        IsFavorited = Content.IsFavorited ?? false;
         LikeCount = Content.CommunityInformation.LikeCount ?? 0;
         CommentCount = Content.CommunityInformation.CommentCount ?? 0;
         FavoriteCount = Content.CommunityInformation.FavoriteCount ?? 0;

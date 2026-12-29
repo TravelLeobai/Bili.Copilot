@@ -391,14 +391,6 @@
 	<PackageReference Include="Richasy.AgentKernel.Connectors.Volcano" />
 	<PackageReference Include="Richasy.AgentKernel.Connectors.XAI" />
 	<PackageReference Include="Richasy.AgentKernel.Connectors.ZhiPu" />
-    <PackageReference Include="Richasy.BiliKernel.Authorizers.TV" />
-    <PackageReference Include="Richasy.BiliKernel.Resolvers.WinUIQRCode" />
-    <PackageReference Include="Richasy.BiliKernel.Services.Article" />
-    <PackageReference Include="Richasy.BiliKernel.Services.Comment" />
-    <PackageReference Include="Richasy.BiliKernel.Services.Media" />
-    <PackageReference Include="Richasy.BiliKernel.Services.Moment" />
-    <PackageReference Include="Richasy.BiliKernel.Services.Search" />
-    <PackageReference Include="Richasy.BiliKernel.Services.User" />
     <PackageReference Include="Richasy.MpvKernel" />
     <PackageReference Include="Richasy.MpvKernel.Core" />
     <PackageReference Include="Richasy.MpvKernel.Player" />
@@ -415,6 +407,14 @@
   <ItemGroup>
     <ProjectReference Include="..\BiliCopilot.UI.Models\BiliCopilot.UI.Models.csproj" />
     <ProjectReference Include="..\BiliCopilot.Visor.Models\BiliCopilot.Visor.Models.csproj" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Authorizers\Authorizers.Tv\Authorizers.Tv.csproj" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Resolvers\Resolvers.WinUIQRCode\Resolvers.WinUIQRCode.csproj" SetPlatform="Platform=AnyCPU" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Article\Services.Article.csproj" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Comment\Services.Comment.csproj" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Media\Services.Media.csproj" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Moment\Services.Moment.csproj" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Search\Services.Search.csproj" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.User\Services.User.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Page Update="Controls\RootLayout.xaml">

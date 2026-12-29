@@ -54,15 +54,6 @@
     <PackageVersion Include="Richasy.AgentKernel.Connectors.Volcano" Version="0.0.8-preview5" />
     <PackageVersion Include="Richasy.AgentKernel.Connectors.XAI" Version="0.0.8-preview5" />
     <PackageVersion Include="Richasy.AgentKernel.Connectors.ZhiPu" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.BiliKernel.Abstractions" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Authorizers.TV" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Resolvers.WinUIQRCode" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Services.Article" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Services.Comment" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Services.Media" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Services.Moment" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Services.Search" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.BiliKernel.Services.User" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.MpvKernel" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.MpvKernel.Core" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.MpvKernel.Player" Version="0.0.2-preview2" />
@@ -73,7 +64,7 @@
     <PackageVersion Include="Serilog" Version="4.3.1-dev-02385" />
     <PackageVersion Include="Serilog.Extensions.Logging" Version="9.0.3-dev-02320" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
-    <PackageVersion Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.6901" />
+    <PackageVersion Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
     <PackageVersion Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
     <PackageVersion Include="System.Management" Version="10.0.0" />
     <PackageVersion Include="System.Runtime.InteropServices.WindowsRuntime" Version="4.3.0" />
