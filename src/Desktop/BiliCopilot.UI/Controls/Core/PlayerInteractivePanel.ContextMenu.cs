@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Controls.Danmaku;
+using BiliCopilot.UI.Controls.Player;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Toolkits;
@@ -113,6 +114,7 @@ public sealed partial class PlayerInteractivePanel
         // 顶部单列一栏：只放一次点击就能完成的常用动作，参照 Windows 11 右键菜单顶部工具栏.
         AddQuickActionBar(vm, close);
 
+        AddSubmenuRow("字幕设置", PlayerMenuIcons.Subtitles, BuildSubtitleSettingsFlyout, close);
         AddSubmenuRow("弹幕设置", PlayerMenuIcons.Chat, BuildDanmakuSettingsFlyout, close);
         AddSubmenuRow(
             "空降行为",
@@ -140,7 +142,6 @@ public sealed partial class PlayerInteractivePanel
         AddSeparator();
 
         AddActionRow(GetPanscanText(vm.UsingPanscan), PlayerMenuIcons.Crop, () => vm.TogglePanscanCommand.Execute(default), close);
-        AddActionRow("属性", PlayerMenuIcons.Info, () => vm.ToggleStatisticsCommand.Execute(default), close);
 
         AddSeparator();
 
@@ -161,13 +162,6 @@ public sealed partial class PlayerInteractivePanel
 
         AddQuickAction(
             bar,
-            text: ResourceToolkit.GetLocalizedString(StringNames.SubtitleSetting),
-            iconData: PlayerMenuIcons.Subtitles,
-            action: () => OnSubtitleSettingClick(this, new RoutedEventArgs()),
-            close,
-            enabled: vm.Player.IsPlaybackInitialized);
-        AddQuickAction(
-            bar,
             text: "重载",
             iconData: PlayerMenuIcons.Runtime,
             action: ReloadFromMenu,
@@ -183,6 +177,12 @@ public sealed partial class PlayerInteractivePanel
             text: ResourceToolkit.GetLocalizedString(StringNames.SendDanmaku),
             iconData: PlayerMenuIcons.Send,
             action: () => vm.SendDanmakuCommand.Execute(default),
+            close);
+        AddQuickAction(
+            bar,
+            text: "属性",
+            iconData: PlayerMenuIcons.Info,
+            action: () => vm.ToggleStatisticsCommand.Execute(default),
             close);
 
         ContextMenuPanel.Children.Add(bar);
@@ -240,6 +240,23 @@ public sealed partial class PlayerInteractivePanel
             close();
         };
         host.Children.Add(button);
+    }
+
+    private Flyout BuildSubtitleSettingsFlyout()
+    {
+        var panel = new SubtitleSettingsPanel
+        {
+            ViewModel = ViewModel,
+        };
+        return CreateContentFlyout(
+            new ScrollViewer
+            {
+                Width = 300,
+                MaxHeight = 600,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = panel,
+            });
     }
 
     private Flyout BuildDanmakuSettingsFlyout()
