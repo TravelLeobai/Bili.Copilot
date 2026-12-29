@@ -4,7 +4,7 @@
 
 个人自用的哔哩哔哩 Windows 桌面客户端。基于 **WinUI 3 + .NET 11（`net11.0-windows10.0.22621.0`）+ Microsoft.UI.Reactor + DevWinUI**，播放走 libmpv，热点路径接入了部分 Rust 原生库。
 
-当前版本 **2.3.68.65**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.65)，反馈交流见 [Telegram 群](https://t.me/+Rr2KLJ5-_eg1Mzdl)。
+当前版本 **2.3.68.67**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.67)，反馈交流见 [Telegram 群](https://t.me/+Rr2KLJ5-_eg1Mzdl)。
 
 上游是 [Bili.Copilot](https://github.com/azpanel/Bili.Copilot)（作者 **云之幻**），部分 UI 性能与失效收藏机制参考并移植自同源 GPL-3.0 分支 [BiliFluent](https://github.com/Better-Native-APPs/BiliFluent)。本仓库为自用主线分支 `master`，改动与问题由本仓库自行维护。
 
@@ -78,6 +78,17 @@
   - 凭据使用 DPAPI 加密落盘（`LocalState\credentials.*.dat`），不将 Cookie 明文写入 `LocalSettings`。
 - **DevWinUI 12.1.0 深度集成**
   - `StoriesViewer`（动态浮窗）、`GitHubActivityGrid`（AI 每日消费）、`ProgressButton`（设置页异步操作）、`BackToTop`（全中文化、阅读百分比）、`SegmentedToggle`（用户空间排序）、`SegmentedMeter`（评分色条）、`BubbleProgressButton`（一键三连）。
+
+---
+
+## v2.3.68.67 主要更新（相对 v2.3.68.66）
+
+- **播放器右键菜单重构**：改为自定义 `Flyout`（对齐 Windows 11 原生比例与薄亚克力半透明背景，适配浅色/深色主题）；顶部新增左对齐快捷栏（重载 / 截图 / 发送弹幕 / 属性）；字幕设置与弹幕设置相邻整合为子菜单，空降行为与 CDN 优选（含视频/音频 PCDN 节点状态）及 NVIDIA 画质增强（VSR + RTX Video HDR）分组收拢；子菜单左侧新增带弹性动画的 `ElasticPill` 状态条；右键菜单在指针右下展开并随窗口边界自动调整。
+- **真正的多层 `Layered` 图标**：取消统一 Accent 小圆点方案，重载 / 属性 / 切换节点 / 着色器直接复用 DevWinUI 内置 `App.ThemedIcons.*` 多层样式（`Refresh` / `Info` / `Actions.Sync` / `Settings.Experimental`），其余图标全部拆分为真实的 `Alt` / `Base` / `Accent` 语义图层。
+- **视频侧栏顶部标签栏优化**：仅在视频播放页侧栏移除评论区内部冗余顶栏，将「最热/最新评论」`ComboBox` 移至顶部 `SelectorBar` 右侧独立列并支持鼠标滚轮左右平滑滚动（楼中楼回复时自动隐藏）。
+- **画质解锁与 CDN 稳定性**：修复 `UnlockDashSelection` 误将 `*.mcdn.bilivideo.cn` 排在最前的 Bug，改为优先 `upos-*.bilivideo.com` 官方镜像并保留全部 `backupUrl` 与同档位其他编码流；视频与音轨验活改为并发探测与并行换镜像（`TryRebindAsync`），验活失败自动驱逐坏缓存；确立「画质解锁返回地址高于其他一切 PCDN」策略，避免未验活的 `mcdn:8082` 覆盖解锁音轨导致无声/加载失败；持久化 CDN 选择并按视频/音频偏好分别汇报路由。
+- **播放器渲染、步骤中心与互动修复**：修复 VSR / 着色器记忆加载（出帧后再按视频单独应用、重载前摘除旧滤镜）；步骤中心 `StatusCenter` 区分失败 / 警告 / 跳过图标；投票互动弹幕复用 `CommentVotePanel`；修复发评论与取消关注闪退（恢复 `PageProgressRingStyle` 并兜住 `TipPopup RO_E_CLOSED`）。
+- **头像、动态与加载动效**：新增 `ShimmerAvatar` 并统一头像加载与 `DevWinUI.Shimmer` 占位；弹幕列表匿名头像改用 `DevWinUI.Gravatar` 并修复滚轮被空状态层遮挡；「正在分析观看兴趣…」替换为 `DevWinUI.TypingIndicator` 气泡跳动圆点控件。
 
 ---
 
