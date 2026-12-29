@@ -389,9 +389,7 @@
 	<PackageReference Include="Richasy.AgentKernel.Connectors.Tencent" />
 	<PackageReference Include="Richasy.AgentKernel.Connectors.TogetherAI" />
 	<PackageReference Include="Richasy.AgentKernel.Connectors.Volcano" />
-	<PackageReference Include="Richasy.AgentKernel.Connectors.Windows" />
 	<PackageReference Include="Richasy.AgentKernel.Connectors.XAI" />
-	<PackageReference Include="Richasy.AgentKernel.Connectors.Youdao" />
 	<PackageReference Include="Richasy.AgentKernel.Connectors.ZhiPu" />
     <PackageReference Include="Richasy.BiliKernel.Authorizers.TV" />
     <PackageReference Include="Richasy.BiliKernel.Resolvers.WinUIQRCode" />
