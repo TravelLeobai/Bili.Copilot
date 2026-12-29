@@ -177,7 +177,8 @@ internal static class PlayUrlOptimizer
         => IsReachableAsync(url, userAgent, referer, cancellationToken);
 
     /// <summary>
-    /// 并行探测多个候选地址，按候选顺序返回首个可达地址（取消其余在飞请求）.
+    /// 按「非 PCDN 官方节点 → PCDN 节点」分层并发探测，同层内用 <see cref="Task.WhenAny(IEnumerable{Task})"/> 返回首个可达地址并立即取消其余在飞请求，
+    /// 避免单个慢节点（黑洞）阻塞其它已响应的健康节点，同时保持官方镜像高于 PCDN 的优先级.
     /// </summary>
     internal static async Task<string?> PickFirstPlayableAsync(
         IReadOnlyList<string> candidates,
@@ -200,16 +201,54 @@ internal static class PlayUrlOptimizer
             return await IsReachableAsync(list[0], userAgent, referer, cancellationToken) ? list[0] : null;
         }
 
+        // 分层竞速：先并发官方非 PCDN 节点（rank 0/1），全挂再并发 PCDN 节点（rank >= 2），
+        // 避免 PCDN 抢先 20ms 挤掉健康的官方镜像，也避免死掉的 list[0] 卡死整条链路.
+        var official = list.Where(static u => UnlockDashSelection.RankMediaUrl(u) < 2).ToArray();
+        if (official.Length > 0)
+        {
+            var hit = await RaceFirstPlayableAsync(official, userAgent, referer, cancellationToken);
+            if (hit is not null)
+            {
+                return hit;
+            }
+        }
+
+        var pcdn = list.Where(static u => UnlockDashSelection.RankMediaUrl(u) >= 2).ToArray();
+        if (pcdn.Length > 0)
+        {
+            return await RaceFirstPlayableAsync(pcdn, userAgent, referer, cancellationToken);
+        }
+
+        return null;
+    }
+
+    private static async Task<string?> RaceFirstPlayableAsync(
+        string[] list,
+        string userAgent,
+        string referer,
+        CancellationToken cancellationToken)
+    {
+        if (list.Length == 1)
+        {
+            return await IsReachableAsync(list[0], userAgent, referer, cancellationToken) ? list[0] : null;
+        }
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var tasks = list.Select(url => IsReachableAsync(url, userAgent, referer, cts.Token)).ToArray();
+        var pending = list
+            .Select(async url => (Url: url, Ok: await IsReachableAsync(url, userAgent, referer, cts.Token)))
+            .ToList();
+
         try
         {
-            for (var i = 0; i < tasks.Length; i++)
+            while (pending.Count > 0)
             {
-                if (await tasks[i])
+                var finished = await Task.WhenAny(pending);
+                pending.Remove(finished);
+                var (url, ok) = await finished;
+                if (ok)
                 {
                     await cts.CancelAsync();
-                    return list[i];
+                    return url;
                 }
             }
         }
