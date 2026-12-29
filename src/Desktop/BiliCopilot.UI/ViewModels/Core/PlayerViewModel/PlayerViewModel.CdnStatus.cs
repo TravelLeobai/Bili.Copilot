@@ -34,6 +34,24 @@ public sealed partial class PlayerViewModel : IStatusListener
             : $"视频 {CdnRoute.Host(routes.Video.Url)} · 音频 {CdnRoute.Host(routes.Audio.Url)}"
         : "暂无音视频选路结果";
 
+    /// <summary>
+    /// 视频轨当前 CDN 行（右键菜单分开显示，不再和音频挤在同一行）.
+    /// </summary>
+    internal string CurrentVideoCdnSummary => _sourceResolver?.SelectedRoutes is { } routes
+        ? routes.IsMuxed
+            ? $"视频 PCDN · 官方 MP4 · {CdnRoute.Host(routes.Video.Url)}"
+            : $"视频 PCDN · {CdnRoute.Host(routes.Video.Url)}"
+        : "视频 PCDN · 暂无选路结果";
+
+    /// <summary>
+    /// 音频轨当前 CDN 行.
+    /// </summary>
+    internal string CurrentAudioCdnSummary => _sourceResolver?.SelectedRoutes is { } routes
+        ? routes.IsMuxed
+            ? "音频 PCDN · 与视频同源"
+            : $"音频 PCDN · {CdnRoute.Host(routes.Audio.Url)}"
+        : "音频 PCDN · 暂无选路结果";
+
     private void LogCdnSelection(CdnPlayback? routes)
     {
         if (routes is null)
