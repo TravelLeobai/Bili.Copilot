@@ -110,7 +110,9 @@ public sealed partial class PlayerInteractivePanel
         ContextMenuPanel.Children.Clear();
         Action close = () => ContextMenuFlyout.Hide();
 
-        AddActionRow("字幕设置", PlayerMenuIcons.Subtitles, () => OnSubtitleSettingClick(this, new RoutedEventArgs()), close, enabled: vm.Player.IsPlaybackInitialized);
+        // 顶部单列一栏：只放一次点击就能完成的常用动作，参照 Windows 11 右键菜单顶部工具栏.
+        AddQuickActionBar(vm, close);
+
         AddSubmenuRow("弹幕设置", PlayerMenuIcons.Chat, BuildDanmakuSettingsFlyout, close);
         AddSubmenuRow(
             "空降行为",
@@ -119,20 +121,17 @@ public sealed partial class PlayerInteractivePanel
             close,
             active: SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true),
             rightText: GetAdSkipBehaviorText());
-        AddActionRow("重载", PlayerMenuIcons.Runtime, ReloadFromMenu, close);
 
         AddSeparator();
 
         var cdnEnabled = CdnAccelerator.IsEnabled && CdnAccelerator.Mode != CdnReplaceMode.None;
-        AddActionRow(
-            cdnEnabled ? "CDN 优选（已开启）" : "CDN 优选（已关闭）",
+        AddSubmenuRow(
+            "CDN 优选",
             PlayerMenuIcons.Globe,
-            ToggleCdn,
+            (panel, closeMenu) => BuildCdnMenu(panel, closeMenu),
             close,
-            active: cdnEnabled);
-        AddActionRow("换一个 CDN 节点", PlayerMenuIcons.Swap, SwitchCdn, close, enabled: vm.CanSwitchCdn);
-        AddInfoRow(vm.CurrentVideoCdnSummary, PlayerMenuIcons.Video);
-        AddInfoRow(vm.CurrentAudioCdnSummary, PlayerMenuIcons.Music);
+            active: cdnEnabled,
+            rightText: cdnEnabled ? "已开启" : "已关闭");
 
         AddSeparator();
 
@@ -140,16 +139,107 @@ public sealed partial class PlayerInteractivePanel
 
         AddSeparator();
 
-        AddActionRow(ResourceToolkit.GetLocalizedString(StringNames.Screenshot), PlayerMenuIcons.Screenshot, () => vm.TakeScreenshotCommand.Execute(default), close);
         AddActionRow(GetPanscanText(vm.UsingPanscan), PlayerMenuIcons.Crop, () => vm.TogglePanscanCommand.Execute(default), close);
         AddActionRow("属性", PlayerMenuIcons.Info, () => vm.ToggleStatisticsCommand.Execute(default), close);
-        AddActionRow(ResourceToolkit.GetLocalizedString(StringNames.SendDanmaku), PlayerMenuIcons.Send, () => vm.SendDanmakuCommand.Execute(default), close);
 
         AddSeparator();
 
         BuildFrameInterpolationSubmenu();
         BuildShadersSubmenu();
         BuildNvidiaSubmenu();
+    }
+
+    private void AddQuickActionBar(BiliCopilot.UI.ViewModels.Core.PlayerViewModel vm, Action close)
+    {
+        var bar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            Margin = new Thickness(0, 2, 0, 2),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+
+        AddQuickAction(
+            bar,
+            text: ResourceToolkit.GetLocalizedString(StringNames.SubtitleSetting),
+            iconData: PlayerMenuIcons.Subtitles,
+            action: () => OnSubtitleSettingClick(this, new RoutedEventArgs()),
+            close,
+            enabled: vm.Player.IsPlaybackInitialized);
+        AddQuickAction(
+            bar,
+            text: "重载",
+            iconData: PlayerMenuIcons.Runtime,
+            action: ReloadFromMenu,
+            close);
+        AddQuickAction(
+            bar,
+            text: ResourceToolkit.GetLocalizedString(StringNames.Screenshot),
+            iconData: PlayerMenuIcons.Screenshot,
+            action: () => vm.TakeScreenshotCommand.Execute(default),
+            close);
+        AddQuickAction(
+            bar,
+            text: ResourceToolkit.GetLocalizedString(StringNames.SendDanmaku),
+            iconData: PlayerMenuIcons.Send,
+            action: () => vm.SendDanmakuCommand.Execute(default),
+            close);
+
+        ContextMenuPanel.Children.Add(bar);
+        AddSeparator();
+    }
+
+    private void AddQuickAction(
+        Panel host,
+        string text,
+        string iconData,
+        Action action,
+        Action close,
+        bool enabled = true)
+    {
+        var stack = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Spacing = 4,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        stack.Children.Add(CreateThemedIcon(iconData, active: false, size: 20));
+        stack.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 64,
+        });
+
+        var button = new Button
+        {
+            Content = stack,
+            Style = (Style)Resources["PlayerContextMenuQuickActionStyle"],
+            IsEnabled = enabled,
+            Width = 64,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, text);
+        button.Click += (_, _) =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "播放器右键菜单顶部动作失败：{Text}", text);
+            }
+
+            close();
+        };
+        host.Children.Add(button);
     }
 
     private Flyout BuildDanmakuSettingsFlyout()
@@ -200,6 +290,22 @@ public sealed partial class PlayerInteractivePanel
         var enabled = SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true);
         var manual = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockManualMode, false);
         return !enabled ? "关闭" : (manual ? "仅提示" : "自动跳过");
+    }
+
+    private void BuildCdnMenu(StackPanel panel, Action close)
+    {
+        var vm = ViewModel;
+        if (vm is null)
+        {
+            return;
+        }
+
+        var cdnEnabled = CdnAccelerator.IsEnabled && CdnAccelerator.Mode != CdnReplaceMode.None;
+        AddToggleRow(panel, "CDN 优选", cdnEnabled, ToggleCdn, close);
+        AddActionRow(panel, "换一个 CDN 节点", PlayerMenuIcons.Swap, SwitchCdn, close, enabled: vm.CanSwitchCdn);
+        AddSeparator(panel);
+        AddInfoRow(panel, vm.CurrentVideoCdnSummary, PlayerMenuIcons.Video);
+        AddInfoRow(panel, vm.CurrentAudioCdnSummary, PlayerMenuIcons.Music);
     }
 
     private void BuildAiSkipSubmenu()
@@ -565,7 +671,7 @@ public sealed partial class PlayerInteractivePanel
         bool closeAfter = true,
         string? rightText = null)
     {
-        var button = CreateRow(text, iconData, active, enabled, hasChevron: false, rightText);
+        var button = CreateRow(text, iconData, active, enabled, hasChevron: false, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
         if (action is not null)
         {
             button.Click += (_, _) =>
@@ -607,7 +713,7 @@ public sealed partial class PlayerInteractivePanel
         bool active = false,
         string? rightText = null)
     {
-        var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText);
+        var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
         Flyout? flyout = null;
         var subPanel = new StackPanel { MinWidth = 252, Spacing = 1 };
         void CloseAll()
@@ -645,7 +751,7 @@ public sealed partial class PlayerInteractivePanel
         bool active = false,
         string? rightText = null)
     {
-        var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText);
+        var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
         button.Flyout = createFlyout();
         panel.Children.Add(button);
         _ = closeParent;
@@ -672,21 +778,24 @@ public sealed partial class PlayerInteractivePanel
 
     private void AddSeparator() => AddSeparator(ContextMenuPanel);
 
-    private Button CreateRow(string text, string? iconData, bool active, bool enabled, bool hasChevron, string? rightText)
+    private Button CreateRow(string text, string? iconData, bool active, bool enabled, bool hasChevron, string? rightText, bool showPill)
     {
         var grid = new Grid
         {
             ColumnSpacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(showPill ? 4 : 0) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var pill = new ElasticPill { IsActive = active };
-        Grid.SetColumn(pill, 0);
-        grid.Children.Add(pill);
+        if (showPill)
+        {
+            var pill = new ElasticPill { IsActive = active };
+            Grid.SetColumn(pill, 0);
+            grid.Children.Add(pill);
+        }
 
         if (!string.IsNullOrEmpty(iconData))
         {
@@ -773,19 +882,33 @@ public sealed partial class PlayerInteractivePanel
         return grid;
     }
 
-    private static ThemedIcon CreateThemedIcon(string data, bool active, double size = 16)
-        => new()
+    private static FrameworkElement CreateThemedIcon(string data, bool active, double size = 16)
+    {
+        // DevWinUI 的 ThemedIcon 会把 Path 宽高直接设成 IconSize；24px 的路径按 16 渲染会被裁掉边角，
+        // 所以先让它按 24 出完整图标，再套 Viewbox 缩到菜单需要的尺寸.
+        var icon = new ThemedIcon
         {
             OutlineIconData = data,
             FilledIconData = data,
             IconType = ThemedIconTypes.Outline,
             IconColorType = active ? ThemedIconColorType.Accent : ThemedIconColorType.Normal,
-            IconSize = size,
+            IconSize = 24,
             Foreground = active ? ResolveBrush("AccentTextFillColorPrimaryBrush") : ResolveBrush("TextFillColorPrimaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Child = icon,
+        };
+    }
 
     private Flyout CreateContentFlyout(UIElement content)
     {
