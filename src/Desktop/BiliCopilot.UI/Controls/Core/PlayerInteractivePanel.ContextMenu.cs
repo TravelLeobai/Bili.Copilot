@@ -490,13 +490,13 @@ public sealed partial class PlayerInteractivePanel
             PlayerMenuIcons.Wand,
             (panel, close) =>
             {
-                AddActionRow(panel, ResourceToolkit.GetLocalizedString(StringNames.ClearShaders), PlayerMenuIcons.Wand, () => vm.ClearShadersCommand.Execute(default), close, enabled: vm.IsClearShaderEnabled);
+                AddActionRow(panel, ResourceToolkit.GetLocalizedString(StringNames.ClearShaders), null, () => vm.ClearShadersCommand.Execute(default), close, enabled: vm.IsClearShaderEnabled);
                 AddSeparator(panel);
 
                 AddSubmenuRow(
                     panel,
                     "Anime4K",
-                    PlayerMenuIcons.Wand,
+                    null,
                     (sub, subClose) =>
                     {
                         AddRadioRow(sub, ResourceToolkit.GetLocalizedString(StringNames.Unset), vm.Anime4KMode == Anime4KMode.None, () => vm.ChangeAnime4KModeCommand.Execute(Anime4KMode.None), subClose);
@@ -522,7 +522,7 @@ public sealed partial class PlayerInteractivePanel
                 AddSubmenuRow(
                     panel,
                     "ArtCNN",
-                    PlayerMenuIcons.Wand,
+                    null,
                     (sub, subClose) =>
                     {
                         AddRadioRow(sub, ResourceToolkit.GetLocalizedString(StringNames.Unset), vm.ArtCNNMode == ArtCNNMode.None, () => vm.ChangeArtCNNModeCommand.Execute(ArtCNNMode.None), subClose);
@@ -545,7 +545,7 @@ public sealed partial class PlayerInteractivePanel
                 AddSubmenuRow(
                     panel,
                     "nnedi3",
-                    PlayerMenuIcons.Wand,
+                    null,
                     (sub, subClose) =>
                     {
                         AddRadioRow(sub, ResourceToolkit.GetLocalizedString(StringNames.Unset), vm.Nnedi3Mode == Nnedi3Mode.None, () => vm.ChangeNnedi3ModeCommand.Execute(Nnedi3Mode.None), subClose);
@@ -562,7 +562,7 @@ public sealed partial class PlayerInteractivePanel
                 AddSubmenuRow(
                     panel,
                     "ravu",
-                    PlayerMenuIcons.Wand,
+                    null,
                     (sub, subClose) =>
                     {
                         AddRadioRow(sub, ResourceToolkit.GetLocalizedString(StringNames.Unset), vm.RavuMode == RavuMode.None, () => vm.ChangeRavuModeCommand.Execute(RavuMode.None), subClose);
