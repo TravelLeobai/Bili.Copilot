@@ -128,6 +128,12 @@ public sealed partial class PlayerViewModel
             logger.LogInformation("mpv 播放失败，已回落到网页播放器，位置 {Position:F1} 秒", resumePosition);
             return true;
         }
+        catch (ObjectDisposedException ex)
+        {
+            logger.LogWarning(ex, "回落到网页播放器时 WebView2 已关闭，跳过本次回落");
+            _forceWebFallback = false;
+            return false;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "回落到网页播放器失败");
