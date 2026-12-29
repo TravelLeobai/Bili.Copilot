@@ -4,48 +4,32 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:dev="using:DevWinUI"
     xmlns:local="using:BiliCopilot.UI.Controls.Player"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <local:VideoPlayerControlBase.Resources>
-        <LinearGradientBrush
-            x:Key="SelectorRightFadeMask"
-            StartPoint="0,0.5"
-            EndPoint="1,0.5">
-            <GradientStop Offset="0.0" Color="#FFFFFFFF" />
-            <GradientStop Offset="0.78" Color="#FFFFFFFF" />
-            <GradientStop Offset="1.0" Color="#00FFFFFF" />
-        </LinearGradientBrush>
-    </local:VideoPlayerControlBase.Resources>
-
-    <Grid>
+    <Grid MinHeight="44">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <dev:OpacityMaskView
-            x:Name="SelectorFadeMask"
+        <ScrollViewer
+            x:Name="SelectorScrollViewer"
             Grid.Column="0"
+            Padding="8,0,8,0"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
-            HorizontalContentAlignment="Stretch"
-            VerticalContentAlignment="Stretch">
-            <ScrollViewer
-                x:Name="SelectorScrollViewer"
-                Padding="8,0,8,0"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
-                HorizontalScrollBarVisibility="Hidden"
-                HorizontalScrollMode="Enabled"
-                PointerWheelChanged="OnSelectorWheelChanged"
-                VerticalScrollBarVisibility="Hidden"
-                VerticalScrollMode="Disabled">
-                <SelectorBar x:Name="Selector" HorizontalAlignment="Left" />
-            </ScrollViewer>
-        </dev:OpacityMaskView>
+            HorizontalScrollBarVisibility="Hidden"
+            HorizontalScrollMode="Enabled"
+            PointerWheelChanged="OnSelectorWheelChanged"
+            VerticalScrollBarVisibility="Hidden"
+            VerticalScrollMode="Disabled">
+            <SelectorBar
+                x:Name="Selector"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center" />
+        </ScrollViewer>
 
         <ComboBox
             x:Name="CommentSortComboBox"
