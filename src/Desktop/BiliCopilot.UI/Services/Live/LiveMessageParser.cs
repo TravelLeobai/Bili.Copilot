@@ -69,6 +69,51 @@ public sealed class LiveInteractionItem
     /// </summary>
     public string EmoteUrl { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 直播头衔标识（形如 title-233-1，通过 bili-kernel TitleList 映射图标）.
+    /// </summary>
+    public string UserTitleId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 已解析的直播头衔图标地址.
+    /// </summary>
+    public string TitleIconUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 舰长船锚图标地址（勋章左侧）.
+    /// </summary>
+    public string MedalGuardIcon { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 粉丝勋章渐变起点色（Hex）.
+    /// </summary>
+    public string MedalColorStart { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 粉丝勋章渐变终点色（Hex）.
+    /// </summary>
+    public string MedalColorEnd { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 粉丝勋章文字颜色（Hex）.
+    /// </summary>
+    public string MedalTextColor { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 昵称颜色（装扮 Hex）.
+    /// </summary>
+    public string NameColor { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 是否为房管.
+    /// </summary>
+    public bool IsAdmin { get; set; }
+
+    /// <summary>
+    /// 是否为进房历史弹幕补屏.
+    /// </summary>
+    public bool IsHistory { get; set; }
+
     public DateTimeOffset Time { get; set; } = DateTimeOffset.Now;
 
     /// <summary>

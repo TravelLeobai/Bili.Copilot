@@ -38,6 +38,14 @@ public sealed partial class LiveInteractionViewModel : ObservableObject
         Avatar = item.Avatar;
         BackgroundColor = item.BackgroundColor;
         EmoteUrl = item.EmoteUrl;
+        TitleIconUrl = item.TitleIconUrl;
+        MedalGuardIcon = item.MedalGuardIcon;
+        MedalColorStart = item.MedalColorStart;
+        MedalColorEnd = item.MedalColorEnd;
+        MedalTextColor = item.MedalTextColor;
+        NameColor = item.NameColor;
+        IsAdmin = item.IsAdmin;
+        IsHistory = item.IsHistory;
         Time = item.Time;
 
         // 这几个文本原来是计算属性，列表每次重渲染、每条属性的每次绑定求值都会重新插值一遍
@@ -120,6 +128,73 @@ public sealed partial class LiveInteractionViewModel : ObservableObject
     /// </summary>
     public bool HasEmote => !string.IsNullOrEmpty(EmoteUrl);
 
+    /// <summary>直播头衔图标地址.</summary>
+    public string TitleIconUrl { get; } = string.Empty;
+
+    /// <summary>是否有头衔图标.</summary>
+    public bool HasTitleIcon => Uri.TryCreate(TitleIconUrl, UriKind.Absolute, out _);
+
+    /// <summary>头衔图标 URI.</summary>
+    public Uri? TitleIconUri => Uri.TryCreate(TitleIconUrl, UriKind.Absolute, out var uri) ? uri : null;
+
+    /// <summary>舰长船锚图标地址.</summary>
+    public string MedalGuardIcon { get; } = string.Empty;
+
+    /// <summary>是否有舰长船锚图标.</summary>
+    public bool HasMedalGuardIcon => Uri.TryCreate(MedalGuardIcon, UriKind.Absolute, out _);
+
+    /// <summary>舰长船锚图标 URI.</summary>
+    public Uri? MedalGuardIconUri => Uri.TryCreate(MedalGuardIcon, UriKind.Absolute, out var uri) ? uri : null;
+
+    /// <summary>勋章渐变起点色.</summary>
+    public string MedalColorStart { get; } = string.Empty;
+
+    /// <summary>勋章渐变终点色.</summary>
+    public string MedalColorEnd { get; } = string.Empty;
+
+    /// <summary>勋章文字颜色.</summary>
+    public string MedalTextColor { get; } = string.Empty;
+
+    /// <summary>装扮昵称颜色.</summary>
+    public string NameColor { get; } = string.Empty;
+
+    /// <summary>是否有自定义昵称颜色.</summary>
+    public bool HasCustomNameColor => !string.IsNullOrEmpty(NameColor) && TryParseColor(NameColor, out _);
+
+    /// <summary>是否房管.</summary>
+    public bool IsAdmin { get; }
+
+    /// <summary>是否进房历史补屏.</summary>
+    public bool IsHistory { get; }
+
+    /// <summary>自定义昵称画刷（仅在 <see cref="HasCustomNameColor"/> 为 true 时使用）.</summary>
+    public Brush NameForeground => _nameForeground ??= TryParseColor(NameColor, out var color)
+        ? new SolidColorBrush(color)
+        : new SolidColorBrush(Colors.White);
+
+    private Brush? _nameForeground;
+
+    /// <summary>勋章渐变背景画刷.</summary>
+    public Brush MedalBackground => _medalBackground ??= BuildMedalBackground();
+
+    private Brush? _medalBackground;
+
+    /// <summary>勋章前景画刷（仅在 <see cref="HasCustomMedalColor"/> 为 true 时使用）.</summary>
+    public Brush MedalForeground => _medalForeground ??= TryParseColor(MedalTextColor, out var color)
+        ? new SolidColorBrush(color)
+        : new SolidColorBrush(Colors.White);
+
+    private Brush? _medalForeground;
+
+    /// <summary>是否有自定义勋章渐变色.</summary>
+    public bool HasCustomMedalColor => TryParseColor(MedalColorStart, out _);
+
+    /// <summary>是否显示自定义勋章（带渐变背景/文字色）.</summary>
+    public bool ShowCustomMedal => HasMedal && HasCustomMedalColor;
+
+    /// <summary>是否显示普通主题勋章.</summary>
+    public bool ShowDefaultMedal => HasMedal && !HasCustomMedalColor;
+
     /// <summary>
     /// 收到时间.
     /// </summary>
@@ -198,21 +273,62 @@ public sealed partial class LiveInteractionViewModel : ObservableObject
             ? new SolidColorBrush(Colors.DarkOrange)
             : new SolidColorBrush(color);
 
+    private Brush BuildMedalBackground()
+    {
+        if (TryParseColor(MedalColorStart, out var start))
+        {
+            if (TryParseColor(MedalColorEnd, out var end) && start != end)
+            {
+                return new LinearGradientBrush
+                {
+                    StartPoint = new Windows.Foundation.Point(0, 0.5),
+                    EndPoint = new Windows.Foundation.Point(1, 0.5),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = start, Offset = 0 },
+                        new GradientStop { Color = end, Offset = 1 },
+                    },
+                };
+            }
+
+            return new SolidColorBrush(start);
+        }
+
+        return new SolidColorBrush(Windows.UI.Color.FromArgb(40, 255, 193, 7));
+    }
+
     private static bool TryParseColor(string hex, out Windows.UI.Color color)
     {
         color = Colors.Transparent;
-        var value = hex.AsSpan().TrimStart('#');
-        if (value.Length != 6)
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return false;
+        }
+
+        var value = hex.AsSpan().Trim().TrimStart('#');
+        if (value.Length is not (6 or 8))
         {
             return false;
         }
 
         try
         {
-            var r = byte.Parse(value[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var g = byte.Parse(value.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var b = byte.Parse(value.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            color = Windows.UI.Color.FromArgb(255, r, g, b);
+            if (value.Length == 8)
+            {
+                var a = byte.Parse(value[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                var r = byte.Parse(value.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                var g = byte.Parse(value.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                var b = byte.Parse(value.Slice(6, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                color = Windows.UI.Color.FromArgb(a, r, g, b);
+            }
+            else
+            {
+                var r = byte.Parse(value[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                var g = byte.Parse(value.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                var b = byte.Parse(value.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                color = Windows.UI.Color.FromArgb(255, r, g, b);
+            }
+
             return true;
         }
         catch (Exception)

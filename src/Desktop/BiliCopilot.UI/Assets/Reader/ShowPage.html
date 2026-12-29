@@ -67,6 +67,11 @@
 
             // 遍历每一个 <p> 标签
             paragraphs.forEach(function (p) {
+                // 跳过包含图片/媒体/分割线的段落，否则 Opus 的 <p><img .../></p> 会被误删.
+                if (p.querySelector('img,figure,svg,video,iframe,hr')) {
+                    return;
+                }
+
                 // 去除 <p> 标签的内容两端的空白字符
                 const content = p.textContent.trim();
 

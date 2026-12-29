@@ -189,10 +189,32 @@
                                                 Foreground="White"
                                                 Text="{x:Bind PriceText}" />
                                         </Border>
+                                        <Border
+                                            Padding="3,0"
+                                            Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}"
+                                            CornerRadius="3"
+                                            Visibility="{x:Bind IsAdmin}">
+                                            <TextBlock
+                                                FontFamily="{StaticResource ContentSmallFontFamily}"
+                                                FontSize="9"
+                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                Text="房管" />
+                                        </Border>
+                                        <Image
+                                            Height="14"
+                                            VerticalAlignment="Center"
+                                            Source="{x:Bind TitleIconUri, Converter={StaticResource UriToBitmapConverter}}"
+                                            Visibility="{x:Bind HasTitleIcon}" />
                                         <TextBlock
                                             FontSize="12"
                                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                            Text="{x:Bind UserName}" />
+                                            Text="{x:Bind UserName}"
+                                            Visibility="{x:Bind HasCustomNameColor, Converter={StaticResource BoolToVisibilityReverseConverter}}" />
+                                        <TextBlock
+                                            FontSize="12"
+                                            Foreground="{x:Bind NameForeground}"
+                                            Text="{x:Bind UserName}"
+                                            Visibility="{x:Bind HasCustomNameColor}" />
                                         <Border
                                             Padding="3,0"
                                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
@@ -207,10 +229,45 @@
                                             Padding="3,0"
                                             Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
                                             CornerRadius="3"
-                                            Visibility="{x:Bind HasMedal}">
-                                            <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
+                                            Visibility="{x:Bind ShowDefaultMedal}">
+                                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                                <Image
+                                                    Height="11"
+                                                    VerticalAlignment="Center"
+                                                    Source="{x:Bind MedalGuardIconUri, Converter={StaticResource UriToBitmapConverter}}"
+                                                    Visibility="{x:Bind HasMedalGuardIcon}" />
+                                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
+                                                    FontSize="9"
+                                                    Text="{x:Bind MedalText}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border
+                                            Padding="3,0"
+                                            Background="{x:Bind MedalBackground}"
+                                            CornerRadius="3"
+                                            Visibility="{x:Bind ShowCustomMedal}">
+                                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                                <Image
+                                                    Height="11"
+                                                    VerticalAlignment="Center"
+                                                    Source="{x:Bind MedalGuardIconUri, Converter={StaticResource UriToBitmapConverter}}"
+                                                    Visibility="{x:Bind HasMedalGuardIcon}" />
+                                                <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
+                                                    FontSize="9"
+                                                    Foreground="{x:Bind MedalForeground}"
+                                                    Text="{x:Bind MedalText}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border
+                                            Padding="3,0"
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="3"
+                                            Visibility="{x:Bind IsHistory}">
+                                            <TextBlock
+                                                FontFamily="{StaticResource ContentSmallFontFamily}"
                                                 FontSize="9"
-                                                Text="{x:Bind MedalText}" />
+                                                Opacity="0.65"
+                                                Text="历史" />
                                         </Border>
                                         <TextBlock FontFamily="{StaticResource ContentSmallFontFamily}"
                                             HorizontalAlignment="Right"

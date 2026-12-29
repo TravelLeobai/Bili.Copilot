@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.Web.WebView2.Core;
 using Richasy.BiliKernel.Models.Article;
 using Richasy.WinUIKernel.Share.Base;
+using System.Net;
 using System.Text.Json;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
@@ -83,8 +84,8 @@ public sealed partial class ArticleReader : LayoutUserControlBase
         localCss = localCss.Replace("$FontFamily$", fontFamily)
             .Replace("$FontSize$", $"{fontSize}")
             .Replace("$LineHeight$", $"{lineHeight}");
-        var title = article.Identifier.Title ?? string.Empty;
-        var author = article.Author?.Profile?.User?.Name ?? "未知作者";
+        var title = WebUtility.HtmlEncode(article.Identifier.Title ?? string.Empty);
+        var author = WebUtility.HtmlEncode(article.Author?.Profile?.User?.Name ?? "未知作者");
         var viewCount = article.CommunityInformation?.ViewCount ?? 0;
         var html = localHtml.Replace("$theme$", theme.ToLower())
             .Replace("$style$", localCss)
@@ -92,9 +93,22 @@ public sealed partial class ArticleReader : LayoutUserControlBase
             .Replace("$author$", author)
             .Replace("$date$", article.PublishTime.ToString("yyyy-MM-dd HH:mm:ss"))
             .Replace("$view$", AppToolkit.FormatCount(viewCount))
-            .Replace("$body$", article.HtmlContent ?? string.Empty);
+            .Replace("$body$", NormalizeOpusInlineStyle(article.HtmlContent ?? string.Empty));
         core.NavigateToString(html);
     }
+
+    /// <summary>
+    /// 修复新版 bili-kernel ArticleAdapter 输出的 <c>style="font-size:'17'"</c> 无单位引号样式，
+    /// 避免浏览器忽略字号或干扰章节标题识别.
+    /// </summary>
+    private static string NormalizeOpusInlineStyle(string html)
+        => string.IsNullOrEmpty(html)
+            ? string.Empty
+            : System.Text.RegularExpressions.Regex.Replace(
+                html,
+                @"font-size\s*:\s*['""]?(\d+(?:\.\d+)?)['""]?(?!\s*(?:px|em|rem|%))",
+                "font-size:$1px",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>
     /// 清除内容.
@@ -218,17 +232,24 @@ public sealed partial class ArticleReader : LayoutUserControlBase
                                 return { el: el, level: parseInt(el.tagName.substring(1), 10) || 2, text: (el.innerText || el.textContent || '').trim() };
                             });
                         } else {
-                            // 兼容 B 站专栏/Opus 常用「独占一段的加粗小标题」写法.
+                            // 兼容 B 站专栏/Opus 常用「独占一段的加粗/大字号小标题」写法；跳过包含子 <p> 的外层容器避免目录重复.
                             var paras = Array.from(body.querySelectorAll('p'));
                             for (var i = 0; i < paras.length; i++) {
                                 var p = paras[i];
+                                if (p.querySelector('p')) continue;
                                 var text = (p.innerText || p.textContent || '').trim();
                                 if (!text || text.length > 36) continue;
                                 var strong = p.querySelector('strong,b');
-                                if (!strong) continue;
-                                var strongText = (strong.innerText || strong.textContent || '').trim();
-                                if (strongText.length >= 2 && strongText.length >= text.length * 0.85) {
-                                    candidates.push({ el: p, level: 2, text: text });
+                                var fontSize = parseFloat(window.getComputedStyle(p).fontSize) || 0;
+                                if (strong) {
+                                    var strongText = (strong.innerText || strong.textContent || '').trim();
+                                    if (strongText.length >= 2 && strongText.length >= text.length * 0.85) {
+                                        candidates.push({ el: p, level: fontSize >= 22 ? 1 : 2, text: text });
+                                        continue;
+                                    }
+                                }
+                                if (fontSize >= 20 && text.length >= 2) {
+                                    candidates.push({ el: p, level: fontSize >= 24 ? 1 : 2, text: text });
                                 }
                             }
                         }

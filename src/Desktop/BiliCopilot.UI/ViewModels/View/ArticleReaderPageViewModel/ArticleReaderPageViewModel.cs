@@ -189,6 +189,11 @@ public sealed partial class ArticleReaderPageViewModel : ViewModelBase
 
         IsLiked = Content.IsLiked ?? false;
         IsFavorited = Content.IsFavorited ?? false;
+        if (Content.IsLiked is null || Content.IsFavorited is null)
+        {
+            _logger.LogInformation("文章点赞/收藏状态缺失（viewinfo 未返回），默认按未互动显示 cv={Id} liked={Liked} fav={Fav}", Content.Identifier.Id, Content.IsLiked, Content.IsFavorited);
+        }
+
         LikeCount = Content.CommunityInformation.LikeCount ?? 0;
         CommentCount = Content.CommunityInformation.CommentCount ?? 0;
         FavoriteCount = Content.CommunityInformation.FavoriteCount ?? 0;

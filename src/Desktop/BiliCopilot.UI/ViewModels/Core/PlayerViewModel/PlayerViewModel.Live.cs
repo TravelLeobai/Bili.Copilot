@@ -11,9 +11,11 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Richasy.BiliKernel.Bili.Authorization;
+using Richasy.BiliKernel.Bili.Media;
 using Richasy.MpvKernel.Core;
 using Richasy.BiliKernel.Bili.User;
 using Richasy.BiliKernel.Models;
+using Richasy.BiliKernel.Models.Media;
 using Richasy.BiliKernel.Models.User;
 using Richasy.WinUIKernel.Share.Base;
 
@@ -47,6 +49,9 @@ public sealed partial class PlayerViewModel
     private DispatcherQueueTimer? _liveUptimeTimer;
     private DateTimeOffset _liveUptimeBase = DateTimeOffset.MinValue;
     private readonly HashSet<string> _loggedRaw = new();
+    private static readonly Lock LiveTitleLock = new();
+    private static Dictionary<string, string>? _liveTitleMap;
+    private static Task? _liveTitleLoadTask;
 
     /// <summary>
     /// 互动消息（弹幕 / 礼物 / 醒目留言 / 上舰 / 进场）.
@@ -333,6 +338,8 @@ public sealed partial class PlayerViewModel
         await LoadLiveRoomInfoAsync(token);
         await LoadLiveListsAsync(token);
         await LoadLiveEmotesAsync(token);
+        _ = EnsureLiveTitlesLoadedAsync(token);
+        await LoadRecentLiveDanmakuAsync(token);
         await ConnectLiveDanmakuAsync(token);
         StartUptimeTimer();
     }
@@ -625,6 +632,11 @@ public sealed partial class PlayerViewModel
                 continue;
             }
 
+            if (string.IsNullOrEmpty(item.TitleIconUrl) && !string.IsNullOrEmpty(item.UserTitleId))
+            {
+                item.TitleIconUrl = ResolveLiveTitleUrl(item.UserTitleId);
+            }
+
             LiveInteractions.Add(new LiveInteractionViewModel(item));
             added++;
         }
@@ -806,7 +818,23 @@ public sealed partial class PlayerViewModel
         try
         {
             var emotes = await LiveRoomSendApi.GetEmoticonsAsync(LiveRoomId, GetCookieString(), logger);
-            if (token.IsCancellationRequested)
+            if ((emotes is null || emotes.Count == 0) && !token.IsCancellationRequested)
+            {
+                // 回退使用新版 bili-kernel 的表情包接口.
+                var kernelEmotes = await this.Get<IPlayerService>().GetLiveEmoticonsAsync(LiveRoomId, token);
+                if (kernelEmotes.Count > 0)
+                {
+                    emotes = kernelEmotes.Select(e => new LiveEmoteItem
+                    {
+                        Unique = e.Unique,
+                        Text = e.Text,
+                        Url = e.Url,
+                        IsLocked = false,
+                    }).ToList();
+                }
+            }
+
+            if (token.IsCancellationRequested || emotes is null)
             {
                 return;
             }
@@ -823,6 +851,145 @@ public sealed partial class PlayerViewModel
         catch (Exception ex)
         {
             logger.LogWarning(ex, "加载直播间表情失败");
+        }
+    }
+
+    private Task EnsureLiveTitlesLoadedAsync(CancellationToken token)
+    {
+        lock (LiveTitleLock)
+        {
+            if (_liveTitleMap is not null)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (_liveTitleLoadTask is { IsCompleted: false } existing)
+            {
+                return existing;
+            }
+
+            _liveTitleLoadTask = LoadLiveTitlesCoreAsync(token);
+            return _liveTitleLoadTask;
+        }
+    }
+
+    private async Task LoadLiveTitlesCoreAsync(CancellationToken token)
+    {
+        try
+        {
+            var titles = await this.Get<IPlayerService>().GetLiveTitlesAsync(token).ConfigureAwait(false);
+            if (titles.Count == 0)
+            {
+                return;
+            }
+
+            var map = new Dictionary<string, string>(titles.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in titles)
+            {
+                if (!string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Url))
+                {
+                    map[item.Id] = item.Url;
+                }
+            }
+
+            lock (LiveTitleLock)
+            {
+                _liveTitleMap = map;
+            }
+
+            logger.LogInformation("直播头衔图标表已加载：{Count} 项", map.Count);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "加载直播头衔列表失败");
+        }
+    }
+
+    private static string ResolveLiveTitleUrl(string? titleId)
+    {
+        if (string.IsNullOrWhiteSpace(titleId))
+        {
+            return string.Empty;
+        }
+
+        lock (LiveTitleLock)
+        {
+            return _liveTitleMap is not null && _liveTitleMap.TryGetValue(titleId, out var url)
+                ? url
+                : string.Empty;
+        }
+    }
+
+    private async Task LoadRecentLiveDanmakuAsync(CancellationToken token)
+    {
+        if (_snapshot?.Live is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var history = await this.Get<IPlayerService>().GetRecentLiveDanmakuAsync(_snapshot.Live.Identifier, token);
+            if (token.IsCancellationRequested || history.Count == 0)
+            {
+                return;
+            }
+
+            var items = new List<LiveInteractionItem>(history.Count);
+            foreach (var d in history)
+            {
+                var level = d.UserLevelNumber > 0
+                    ? d.UserLevelNumber
+                    : (int.TryParse(d.UserLevel, out var parsedLevel) ? parsedLevel : 0);
+                var medalLevel = int.TryParse(d.MedalLevel, out var parsedMedalLevel) ? parsedMedalLevel : 0;
+
+                if (d.Emotes is { Count: > 0 })
+                {
+                    foreach (var pair in d.Emotes)
+                    {
+                        if (!string.IsNullOrWhiteSpace(pair.Value.Url))
+                        {
+                            Services.Danmaku.DanmakuEmoteCatalog.Register(pair.Key, pair.Value.Url, 2);
+                        }
+                    }
+                }
+
+                items.Add(new LiveInteractionItem
+                {
+                    Kind = LiveInteractionKind.Danmaku,
+                    Command = "DANMU_MSG_HISTORY",
+                    UserName = d.UserName,
+                    Avatar = d.UserFace ?? string.Empty,
+                    Text = d.Text,
+                    UserLevel = level,
+                    MedalName = d.MedalName ?? string.Empty,
+                    MedalLevel = medalLevel,
+                    MedalGuardIcon = d.MedalGuardIcon ?? string.Empty,
+                    MedalColorStart = d.MedalColorStart ?? string.Empty,
+                    MedalColorEnd = d.MedalColorEnd ?? string.Empty,
+                    MedalTextColor = d.MedalTextColor ?? string.Empty,
+                    NameColor = d.NameColor ?? string.Empty,
+                    UserTitleId = d.UserTitleId ?? string.Empty,
+                    TitleIconUrl = ResolveLiveTitleUrl(d.UserTitleId),
+                    GuardLevel = d.GuardLevel,
+                    IsAdmin = d.IsAdmin,
+                    IsHistory = true,
+                    Time = DateTimeOffset.Now,
+                });
+            }
+
+            queue.TryEnqueue(() => AppendLiveInteractionBatch(items));
+            logger.LogInformation("直播进房补屏完成：{Room} 加载历史弹幕 {Count} 条", LiveRoomId, items.Count);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "直播进房补屏失败：{Room}", LiveRoomId);
         }
     }
 

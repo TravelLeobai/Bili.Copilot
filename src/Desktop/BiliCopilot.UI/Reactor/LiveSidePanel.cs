@@ -625,17 +625,63 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             ? "SystemFillColorAttentionBrush"
             : "TextFillColorPrimaryBrush";
 
-        Element badge = item.HasMedal
-            ? BuildMedalBadge(item)
-            : (Element)TextBlock(string.Empty);
-        var header = HStack(
-            0,
+        var headerChildren = new List<Element>(5);
+        if (item.IsAdmin)
+        {
+            headerChildren.Add(
+                Border(
+                    TextBlock("房管")
+                        .FontSize(9)
+                        .Foreground(ResolveBrush("SystemFillColorCriticalBrush")))
+                    .Background(ResolveBrush("SystemFillColorCriticalBackgroundBrush"))
+                    .CornerRadius(3)
+                    .Padding(3, 0, 3, 0)
+                    .Margin(0, 0, 4, 0)
+                    .VAlign(VerticalAlignment.Center));
+        }
+
+        if (item.HasTitleIcon && item.TitleIconUri is { } titleUri)
+        {
+            headerChildren.Add(
+                new XamlHostElement(
+                    () => new Image
+                    {
+                        Height = 14,
+                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+                        Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(titleUri),
+                    },
+                    _ => { })
+                    .Margin(0, 0, 4, 0)
+                    .VAlign(VerticalAlignment.Center));
+        }
+
+        headerChildren.Add(
             TextBlock(item.UserName)
                 .FontSize(12)
                 .FontWeight(FontWeights.SemiBold)
-                .Foreground(ResolveBrush(nameColor))
-                .VAlign(VerticalAlignment.Center),
-            badge);
+                .Foreground(item.HasCustomNameColor ? item.NameForeground : ResolveBrush(nameColor))
+                .VAlign(VerticalAlignment.Center));
+
+        if (item.HasMedal)
+        {
+            headerChildren.Add(BuildMedalBadge(item));
+        }
+
+        if (item.IsHistory)
+        {
+            headerChildren.Add(
+                Border(
+                    TextBlock("历史")
+                        .FontSize(9)
+                        .Opacity(0.65))
+                    .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
+                    .CornerRadius(3)
+                    .Padding(3, 0, 3, 0)
+                    .Margin(4, 0, 0, 0)
+                    .VAlign(VerticalAlignment.Center));
+        }
+
+        var header = HStack(0, headerChildren.ToArray());
 
         var avatar = AvatarOrFallback(item.Avatar, item.UserName, 24, 11);
 
@@ -683,32 +729,57 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     private static Element BuildMedalBadge(LiveInteractionViewModel item)
     {
         var (nameColor, levelColor) = ResolveMedalColors(item.MedalLevel);
+        var useCustom = item.HasCustomMedalColor;
+        var textBrush = useCustom ? item.MedalForeground : new SolidColorBrush(nameColor);
+        var levelBrush = useCustom ? item.MedalForeground : new SolidColorBrush(levelColor);
 
-        Element content = item.MedalLevel > 0
-            ? HStack(
-                3,
-                TextBlock(item.MedalName)
-                    .FontSize(9)
-                    .Foreground(new SolidColorBrush(nameColor))
-                    .FontFamily(MedalFontFamily),
+        var children = new List<Element>(3);
+        if (item.HasMedalGuardIcon && item.MedalGuardIconUri is { } guardUri)
+        {
+            children.Add(
+                new XamlHostElement(
+                    () => new Image
+                    {
+                        Height = 11,
+                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+                        Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(guardUri),
+                    },
+                    _ => { })
+                    .VAlign(VerticalAlignment.Center));
+        }
+
+        children.Add(
+            TextBlock(item.MedalName)
+                .FontSize(9)
+                .Foreground(textBrush)
+                .FontFamily(MedalFontFamily));
+
+        if (item.MedalLevel > 0)
+        {
+            children.Add(
                 TextBlock(item.MedalLevel.ToString())
                     .FontSize(9)
                     .SemiBold()
-                    .Foreground(new SolidColorBrush(levelColor))
-                    .FontFamily(MedalFontFamily))
-            : TextBlock(item.MedalName)
-                .FontSize(9)
-                .Foreground(new SolidColorBrush(nameColor))
-                .FontFamily(MedalFontFamily);
+                    .Foreground(levelBrush)
+                    .FontFamily(MedalFontFamily));
+        }
 
-        // 与等级同色的圆角描边，让勋章在弹幕里更有辨识度.
-        return Border(content)
-            .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
-            .WithBorder(new SolidColorBrush(nameColor), 1)
-            .CornerRadius(4)
-            .Padding(4, 0, 4, 0)
-            .Margin(6, 0, 0, 0)
-            .VAlign(VerticalAlignment.Center);
+        var content = HStack(3, children.ToArray());
+
+        return useCustom
+            ? Border(content)
+                .Background(item.MedalBackground)
+                .CornerRadius(4)
+                .Padding(4, 0, 4, 0)
+                .Margin(6, 0, 0, 0)
+                .VAlign(VerticalAlignment.Center)
+            : Border(content)
+                .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
+                .WithBorder(new SolidColorBrush(nameColor), 1)
+                .CornerRadius(4)
+                .Padding(4, 0, 4, 0)
+                .Margin(6, 0, 0, 0)
+                .VAlign(VerticalAlignment.Center);
     }
 
     /// <summary>

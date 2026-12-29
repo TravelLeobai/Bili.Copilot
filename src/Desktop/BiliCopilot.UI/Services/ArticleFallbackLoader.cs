@@ -38,6 +38,16 @@ internal static class ArticleFallbackLoader
             return null;
         }
 
+        var isOpusId = id.StartsWith("opus", StringComparison.OrdinalIgnoreCase)
+            || (id.Length >= 14 && id.All(char.IsDigit));
+        var rawId = id.StartsWith("opus", StringComparison.OrdinalIgnoreCase)
+            ? id[4..].TrimStart('/', ' ')
+            : (id.StartsWith("cv", StringComparison.OrdinalIgnoreCase) ? id[2..].TrimStart('/', ' ') : id);
+        if (string.IsNullOrEmpty(rawId))
+        {
+            return null;
+        }
+
         var cookie = GetCookieHeader();
         var title = identifier.Title ?? string.Empty;
         var authorName = "未知作者";
@@ -47,13 +57,18 @@ internal static class ArticleFallbackLoader
         var likeCount = 0;
         var replyCount = 0;
         var favoriteCount = 0;
+        bool? isLiked = null;
+        bool? isFavorited = null;
         var publishTime = DateTimeOffset.Now;
         string? htmlBody = null;
 
-        // 1. 直接请求 cv 页面（B 站会自动 302 到新版 opus 页面），优先解析 __INITIAL_STATE__.
+        // 1. 支持 cv 与 opus 双入口：长数字/opus 前缀直连 /opus/{id}，其余请求 /read/cv{id}/（B 站会自动 302 到新版 opus 页面）.
+        var pageUrl = isOpusId
+            ? $"https://www.bilibili.com/opus/{rawId}"
+            : $"https://www.bilibili.com/read/cv{rawId}/";
         try
         {
-            using var pageReq = CreateRequest($"https://www.bilibili.com/read/cv{id}/", cookie);
+            using var pageReq = CreateRequest(pageUrl, cookie);
             using var pageResp = await Client.SendAsync(pageReq, cancellationToken).ConfigureAwait(false);
             if (pageResp.IsSuccessStatusCode)
             {
@@ -71,6 +86,8 @@ internal static class ArticleFallbackLoader
                         ref likeCount,
                         ref replyCount,
                         ref favoriteCount,
+                        ref isLiked,
+                        ref isFavorited,
                         ref publishTime,
                         ref htmlBody);
                 }
@@ -81,28 +98,31 @@ internal static class ArticleFallbackLoader
                 }
 
                 logger?.LogInformation(
-                    "文章回退加载：cv={Id} finalUrl={Url} hasState={HasState} bodyLen={Len}",
-                    id,
+                    "文章回退加载：id={Id} opus={IsOpus} finalUrl={Url} hasState={HasState} liked={Liked} fav={Fav} bodyLen={Len}",
+                    rawId,
+                    isOpusId,
                     pageResp.RequestMessage?.RequestUri?.OriginalString,
                     !string.IsNullOrEmpty(stateJson),
+                    isLiked,
+                    isFavorited,
                     htmlBody?.Length ?? 0);
             }
             else
             {
-                logger?.LogWarning("文章回退加载：页面 HTTP {Code} cv={Id}", (int)pageResp.StatusCode, id);
+                logger?.LogWarning("文章回退加载：页面 HTTP {Code} url={Url}", (int)pageResp.StatusCode, pageUrl);
             }
         }
         catch (Exception ex)
         {
-            logger?.LogWarning(ex, "文章回退加载：网页抓取失败 cv={Id}", id);
+            logger?.LogWarning(ex, "文章回退加载：网页抓取失败 url={Url}", pageUrl);
         }
 
         // 2. 若仍缺作者/统计或正文，兜底尝试 x/article/view（可能返回 -352，失败静默忽略）.
-        if (string.IsNullOrWhiteSpace(htmlBody) || string.Equals(authorName, "未知作者", StringComparison.Ordinal))
+        if (!isOpusId && (string.IsNullOrWhiteSpace(htmlBody) || string.Equals(authorName, "未知作者", StringComparison.Ordinal)))
         {
             try
             {
-                using var viewReq = CreateRequest($"https://api.bilibili.com/x/article/view?id={id}", cookie);
+                using var viewReq = CreateRequest($"https://api.bilibili.com/x/article/view?id={rawId}", cookie);
                 using var viewResp = await Client.SendAsync(viewReq, cancellationToken).ConfigureAwait(false);
                 if (viewResp.IsSuccessStatusCode)
                 {
@@ -150,7 +170,46 @@ internal static class ArticleFallbackLoader
             }
             catch (Exception ex)
             {
-                logger?.LogDebug(ex, "文章回退加载：view 接口失败 cv={Id}", id);
+                logger?.LogDebug(ex, "文章回退加载：view 接口失败 cv={Id}", rawId);
+            }
+        }
+
+        // 3. 若缺失点赞/收藏状态，补充请求 x/article/viewinfo（非 opus 或可解析 cv 时）.
+        if (!isOpusId && (isLiked is null || isFavorited is null))
+        {
+            try
+            {
+                using var infoReq = CreateRequest($"https://api.bilibili.com/x/article/viewinfo?id={rawId}", cookie);
+                using var infoResp = await Client.SendAsync(infoReq, cancellationToken).ConfigureAwait(false);
+                if (infoResp.IsSuccessStatusCode)
+                {
+                    var json = await infoResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+                    {
+                        if (isLiked is null && data.TryGetProperty("like", out var likeEl) && likeEl.ValueKind == JsonValueKind.Number)
+                        {
+                            isLiked = likeEl.GetInt32() > 0;
+                        }
+
+                        if (isFavorited is null && data.TryGetProperty("favorite", out var favEl) && favEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        {
+                            isFavorited = favEl.GetBoolean();
+                        }
+
+                        if (data.TryGetProperty("stats", out var statsEl) && statsEl.ValueKind == JsonValueKind.Object)
+                        {
+                            viewCount = Math.Max(viewCount, ReadInt(statsEl, "view"));
+                            likeCount = Math.Max(likeCount, ReadInt(statsEl, "like"));
+                            replyCount = Math.Max(replyCount, ReadInt(statsEl, "reply"));
+                            favoriteCount = Math.Max(favoriteCount, ReadInt(statsEl, "favorite"));
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logger?.LogDebug(ex, "文章回退加载：viewinfo 接口失败 cv={Id}", rawId);
             }
         }
 
@@ -160,12 +219,12 @@ internal static class ArticleFallbackLoader
         }
 
         var cleanTitle = title.Replace(" - 哔哩哔哩", string.Empty, StringComparison.Ordinal).Trim();
-        var updatedId = new ArticleIdentifier(id, cleanTitle, identifier.Summary, identifier.Cover);
+        var updatedId = new ArticleIdentifier(identifier.Id, cleanTitle, identifier.Summary, identifier.Cover);
         var userProfile = new UserProfile(authorId, authorName, avatarUri is not null ? new BiliImage(avatarUri) : null);
         var userDetail = new UserDetailProfile(userProfile);
         var userCard = new UserCard(userDetail, new UserCommunityInformation(authorId));
-        var community = new ArticleCommunityInformation(id, viewCount, favoriteCount, likeCount, replyCount, 0, 0);
-        return new ArticleDetail(updatedId, userCard, community, htmlBody, publishTime, [], false, false);
+        var community = new ArticleCommunityInformation(identifier.Id, viewCount, favoriteCount, likeCount, replyCount, 0, 0);
+        return new ArticleDetail(updatedId, userCard, community, htmlBody, publishTime, [], isLiked, isFavorited);
     }
 
     private static void ParseOpusInitialState(
@@ -178,6 +237,8 @@ internal static class ArticleFallbackLoader
         ref int likeCount,
         ref int replyCount,
         ref int favoriteCount,
+        ref bool? isLiked,
+        ref bool? isFavorited,
         ref DateTimeOffset publishTime,
         ref string? htmlBody)
     {
@@ -277,6 +338,8 @@ internal static class ArticleFallbackLoader
                             likeCount = ReadStatCount(ms, "like", likeCount);
                             replyCount = ReadStatCount(ms, "comment", replyCount);
                             favoriteCount = ReadStatCount(ms, "favorite", favoriteCount);
+                            isLiked ??= ReadStatStatus(ms, "like");
+                            isFavorited ??= ReadStatStatus(ms, "favorite");
                         }
                         break;
 
@@ -537,6 +600,19 @@ internal static class ArticleFallbackLoader
         }
 
         return fallback;
+    }
+
+    private static bool? ReadStatStatus(JsonElement statsObj, string key)
+    {
+        if (statsObj.TryGetProperty(key, out var item)
+            && item.ValueKind == JsonValueKind.Object
+            && item.TryGetProperty("status", out var statusEl)
+            && statusEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return statusEl.GetBoolean();
+        }
+
+        return null;
     }
 
     private static HttpRequestMessage CreateRequest(string url, string? cookie)
