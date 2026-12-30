@@ -55,6 +55,7 @@
                                     Click="OnCollectionCardClick"
                                     IsChecked="{x:Bind IsSelected, Mode=OneWay}"
                                     IsEnableCheck="False"
+                                    RightTapped="OnCollectionCardRightTapped"
                                     Tag="{x:Bind}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -70,6 +71,12 @@
                                                 VerticalAlignment="Stretch"
                                                 HorizontalAlignment="Stretch"
                                                 Visibility="{x:Bind HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            <Border
+                                                Margin="6"
+                                                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                CornerRadius="4"
+                                                Opacity="0.65"
+                                                Visibility="{x:Bind IsAll, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
                                             <ic:SymbolIcon
                                                 HorizontalAlignment="Center"
                                                 VerticalAlignment="Center"

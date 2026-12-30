@@ -1,8 +1,12 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.ObjectModel;
+using BiliCopilot.UI.Models;
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Pages.Overlay;
+using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Toolkits;
+using BiliCopilot.UI.ViewModels.Core;
 using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -10,6 +14,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Richasy.BiliKernel.Bili.User;
 using Richasy.BiliKernel.Models.Media;
+using Richasy.BiliKernel.Models.User;
+using Richasy.WinUIKernel.Share.Base;
 using Richasy.WinUIKernel.Share.ViewModels;
 
 namespace BiliCopilot.UI.ViewModels.Components;
@@ -27,6 +33,7 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     private readonly ILogger<SubscribedSeasonMomentSectionDetailViewModel> _logger;
     private readonly List<CollectionVideoEntry> _allEntries = [];
     private string? _selectedSeasonId;
+    private bool _isUnsubscribing;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubscribedSeasonMomentSectionDetailViewModel"/> class.
@@ -62,6 +69,69 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     /// </summary>
     [ObservableProperty]
     public partial bool IsEmpty { get; set; }
+
+    /// <summary>
+    /// 进入该合集的 UP 主空间，并直接切到「订阅合集」分区.
+    /// </summary>
+    public void OpenUserSpace(SubscribedSeasonCollectionViewModel? collection)
+    {
+        var profile = collection?.User;
+        if (collection is null || collection.IsAll || profile is null || string.IsNullOrWhiteSpace(profile.Id))
+        {
+            return;
+        }
+
+        this.Get<NavigationViewModel>().NavigateToOver(
+            typeof(UserSpacePage),
+            new UserSpaceNavigationArgs(profile, OpenSeason: true));
+    }
+
+    /// <summary>
+    /// 退订该合集；成功后从侧栏和视频列表里移除.
+    /// </summary>
+    public async Task UnsubscribeAsync(SubscribedSeasonCollectionViewModel? collection)
+    {
+        if (collection is null || collection.IsAll || string.IsNullOrWhiteSpace(collection.SeasonId) || _isUnsubscribing)
+        {
+            return;
+        }
+
+        _isUnsubscribing = true;
+        try
+        {
+            var service = this.Get<SeasonSubscriptionService>();
+            var ok = await service.SetSubscribedAsync(collection.SeasonId, false).ConfigureAwait(true);
+            if (!ok)
+            {
+                this.Get<AppViewModel>().ShowTipCommand.Execute(("退订合集失败", InfoType.Error));
+                return;
+            }
+
+            var wasSelected = string.Equals(_selectedSeasonId, collection.SeasonId, StringComparison.OrdinalIgnoreCase);
+            Collections.Remove(collection);
+            _allEntries.RemoveAll(p => string.Equals(p.SeasonId, collection.SeasonId, StringComparison.OrdinalIgnoreCase));
+            if (wasSelected)
+            {
+                _selectedSeasonId = null;
+                foreach (var item in Collections)
+                {
+                    item.IsSelected = item.IsAll;
+                }
+            }
+
+            ApplyFilter();
+            this.Get<AppViewModel>().ShowTipCommand.Execute(("已退订合集", InfoType.Success));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "退订合集失败：{SeasonId}", collection.SeasonId);
+            this.Get<AppViewModel>().ShowTipCommand.Execute(("退订合集失败", InfoType.Error));
+        }
+        finally
+        {
+            _isUnsubscribing = false;
+        }
+    }
 
     /// <summary>
     /// 选中某个合集筛选（由侧栏卡片点击调用）.
@@ -206,7 +276,8 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                     season.Title ?? "未命名合集",
                     season.Cover?.Uri,
                     season.User?.Name ?? string.Empty,
-                    season.User?.Avatar?.Uri)
+                    season.User?.Avatar?.Uri,
+                    user: season.User)
                 {
                     IsSelected = string.Equals(_selectedSeasonId, season.Id, StringComparison.OrdinalIgnoreCase),
                 });

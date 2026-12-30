@@ -270,6 +270,11 @@ public sealed partial class LiveMomentSectionDetailControl : LiveSectionControlB
     }
     private void OnCardTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
+        if (IsFromCardButton(e.OriginalSource))
+        {
+            return;
+        }
+
         // x:Bind 模板里元素不一定带 DataContext，用 Tag="{x:Bind}" 直接拿到条目 VM.
         var card = ResolveCard(sender);
         Services.StartupTrace.Mark("LiveCard:tapped", card?.Title ?? "no-vm");
@@ -278,6 +283,11 @@ public sealed partial class LiveMomentSectionDetailControl : LiveSectionControlB
 
     private void OnCardPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        if (IsFromCardButton(e.OriginalSource))
+        {
+            return;
+        }
+
         var card = ResolveCard(sender);
         Services.StartupTrace.Mark("LiveCard:pointer-released", card?.Title ?? "no-vm");
         card?.PlayCommand.Execute(default);
@@ -321,13 +331,45 @@ public sealed partial class LiveMomentSectionDetailControl : LiveSectionControlB
         return null;
     }
 
+    /// <summary>
+    /// 点击卡片内部的按钮（浏览器打开）时，PointerReleased / Tapped 会冒泡到整张卡片，
+    /// 之前就会先触发整卡播放、再从浏览器打开，看起来像「还是从应用里打开」.
+    /// 这里沿视觉树确认来源是否在 Button 里，是就直接忽略卡片点击.
+    /// </summary>
+    private static bool IsFromCardButton(object originalSource)
+    {
+        if (originalSource is not DependencyObject element)
+        {
+            return false;
+        }
+
+        var current = element;
+        while (current is not null)
+        {
+            if (current is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase)
+            {
+                return true;
+            }
+
+            current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
     private async void OnOpenInBrowserClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement element
-            && element.DataContext is LiveSectionCardViewModel card
+            && element.Tag is LiveSectionCardViewModel card
             && !string.IsNullOrEmpty(card.BrowserUrl))
         {
             await Launcher.LaunchUriAsync(new Uri(card.BrowserUrl));
+        }
+        else if (sender is FrameworkElement element2
+            && element2.DataContext is LiveSectionCardViewModel card2
+            && !string.IsNullOrEmpty(card2.BrowserUrl))
+        {
+            await Launcher.LaunchUriAsync(new Uri(card2.BrowserUrl));
         }
     }
 }

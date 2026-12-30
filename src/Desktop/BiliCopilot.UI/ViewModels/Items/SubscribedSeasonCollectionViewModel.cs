@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using CommunityToolkit.Mvvm.ComponentModel;
+using Richasy.BiliKernel.Models.User;
 
 namespace BiliCopilot.UI.ViewModels.Items;
 
@@ -18,7 +19,8 @@ public sealed partial class SubscribedSeasonCollectionViewModel : ObservableObje
         Uri? coverUri,
         string authorName,
         Uri? avatarUri,
-        bool isAll = false)
+        bool isAll = false,
+        UserProfile? user = null)
     {
         SeasonId = seasonId;
         Title = string.IsNullOrWhiteSpace(title) ? "未命名合集" : title;
@@ -26,6 +28,7 @@ public sealed partial class SubscribedSeasonCollectionViewModel : ObservableObje
         AuthorName = authorName;
         AvatarUri = avatarUri;
         IsAll = isAll;
+        User = user;
     }
 
     /// <summary>合集 Id；「全部」为空字符串.</summary>
@@ -42,6 +45,9 @@ public sealed partial class SubscribedSeasonCollectionViewModel : ObservableObje
 
     /// <summary>UP 主头像.</summary>
     public Uri? AvatarUri { get; }
+
+    /// <summary>UP 主资料（用于打开 UP 主空间）.</summary>
+    public UserProfile? User { get; }
 
     /// <summary>是否为「全部订阅合集」项.</summary>
     public bool IsAll { get; }

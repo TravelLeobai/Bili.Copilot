@@ -88,6 +88,19 @@ public sealed partial class UserSpacePageViewModel : ViewModelBase
         Initialized?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// 直接切到该 UP 主的「订阅合集」分区（从订阅合集侧栏进入时使用）.
+    /// </summary>
+    [RelayCommand]
+    private void OpenSeasonSection()
+    {
+        var section = Sections?.FirstOrDefault(p => p.IsSeason());
+        if (section is not null)
+        {
+            SelectSection(section);
+        }
+    }
+
     [RelayCommand]
     private void Search(string text)
     {

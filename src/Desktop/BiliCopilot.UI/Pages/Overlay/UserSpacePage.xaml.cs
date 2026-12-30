@@ -1,5 +1,6 @@
 ﻿// Copyright (c) Bili Copilot. All rights reserved.
 
+using BiliCopilot.UI.Models;
 using BiliCopilot.UI.ViewModels.View;
 using Richasy.BiliKernel.Models.User;
 using Richasy.WinUIKernel.Share.Base;
@@ -22,7 +23,15 @@ public sealed partial class UserSpacePage : UserSpacePageBase, IParameterPage
 
     public void SetParameter(object? parameter)
     {
-        if (parameter is UserProfile profile)
+        if (parameter is UserSpaceNavigationArgs args)
+        {
+            ViewModel.InitializeCommand.Execute(args.Profile);
+            if (args.OpenSeason)
+            {
+                ViewModel.OpenSeasonSectionCommand.Execute(default);
+            }
+        }
+        else if (parameter is UserProfile profile)
         {
             ViewModel.InitializeCommand.Execute(profile);
         }
