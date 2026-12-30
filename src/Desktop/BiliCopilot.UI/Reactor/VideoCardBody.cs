@@ -78,7 +78,13 @@ public sealed class VideoCardBody : Component
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
             },
-            _ => { })
+            element =>
+            {
+                if (element is BasicCoverImage image && !Equals(image.Source, _viewModel.Cover))
+                {
+                    image.Source = _viewModel.Cover;
+                }
+            })
             .HAlign(HorizontalAlignment.Stretch)
             .VAlign(VerticalAlignment.Stretch);
     }

@@ -86,12 +86,19 @@ public sealed partial class VideoCardReactorHost : UserControl
             return;
         }
 
-        if (_host is null)
+        // 视图模型变了（列表筛选 / 容器回收）时不能继续用旧宿主：
+        // ReactorHostControl 换根时会复用旧树里的 XAML 宿主，而封面 XamlHostElement 的
+        // 更新回调不负责重新赋 Source，结果就是「标题换成新视频、封面还留着上一个」。
+        // 这里直接换一个干净宿主，保证每张卡拿到的都是新 VM 的封面和文字。
+        if (_host is not null)
         {
-            _host = new ReactorHostControl();
-            RootGrid.Children.Add(_host);
+            RootGrid.Children.Remove(_host);
+            _host.Dispose();
+            _host = null;
         }
 
+        _host = new ReactorHostControl();
+        RootGrid.Children.Add(_host);
         _host.Mount(new VideoCardBody(ViewModel, Layout));
         _mountedVm = ViewModel;
         _mountedLayout = Layout;
