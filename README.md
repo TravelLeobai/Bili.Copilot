@@ -4,7 +4,9 @@
 
 个人自用的哔哩哔哩 Windows 桌面客户端。基于 **WinUI 3 + .NET 11（`net11.0-windows10.0.22621.0`）+ Microsoft.UI.Reactor + DevWinUI**，播放走 libmpv，热点路径接入了部分 Rust 原生库。
 
-当前版本 **2.3.68.67**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.67)，反馈交流见 [Telegram 群](https://t.me/+Rr2KLJ5-_eg1Mzdl)。
+当前版本 **2.3.68.68**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.68)，反馈交流见 [Telegram 群](https://t.me/+Rr2KLJ5-_eg1Mzdl)。
+
+> **紧急更新（v2.3.68.68）**：本版包含动态页刷新后新版内容不显示、`shimmer` 永久停留/透出旧内容等严重体验问题的修复，同时调整了 bilihelper 备用源的默认行为与请求上限。请所有用户尽快升级到 **2.3.68.68**。
 
 上游是 [Bili.Copilot](https://github.com/azpanel/Bili.Copilot)（作者 **云之幻**），部分 UI 性能与失效收藏机制参考并移植自同源 GPL-3.0 分支 [BiliFluent](https://github.com/Better-Native-APPs/BiliFluent)。本仓库为自用主线分支 `master`，改动与问题由本仓库自行维护。
 
@@ -90,6 +92,37 @@
   - 凭据使用 DPAPI 加密落盘（`LocalState\credentials.*.dat`），不将 Cookie 明文写入 `LocalSettings`。
 - **DevWinUI 12.1.0 深度集成**
   - `StoriesViewer`（动态浮窗）、`GitHubActivityGrid`（AI 每日消费）、`ProgressButton`（设置页异步操作）、`BackToTop`（全中文化、阅读百分比）、`SegmentedToggle`（用户空间排序）、`SegmentedMeter`（评分色条）、`BubbleProgressButton`（一键三连）。
+
+---
+
+## v2.3.68.68 主要更新（相对 v2.3.68.67，31 笔提交）— 紧急更新
+
+> **请所有用户尽快同步到本版。** 本版修复动态页刷新后看不到新内容、`shimmer` 一直不消失/旧内容透出、订阅合集侧栏 UP 主头像缺失，以及 bilihelper 备用源未受控请求等问题。
+
+- **动态与订阅合集刷新（重点修复）**（`eb13428` `f60262e` `1ceadf1` `7d8e7e3` `2e41f48`）：
+  - 订阅合集刷新改为保留现有卡片、在原位置叠加卡片级 `shimmer`，请求返回后原地更新，不再清空整屏。
+  - 重做 `CardShimmerOverlay`：按封面、头像、标题、正文与操作栏槽位绘制骨架，使用 GPU 对角扫光，并区分视频卡片、综合动态与视频动态版式。
+  - 修复 `shimmer` 关闭后仍停留、半透明旧内容透出等问题：关闭逻辑改为立即停止并搭配 Composition 淡出与定时器兜底折叠；遮罩改为完全不透明。
+  - 刷新返回后若上游没有新增视频、动态或合集，立即取消 `shimmer` 并保留现有卡片，不再白等最短动画时长或重复替换列表。
+  - 动态 `shimmer` 卡片底色与视频卡片保持一致；订阅合集侧栏 UP 主头像缺失时从该合集首条视频的 UP 主信息补全。
+- **动态体验**（`6c396f5` `41de3b9` `f777b1d` `44d1fa8` `2e8957e` `ed5461a` `1c5d26a` `6bd0195` `94af195`）：
+  - 动态详情保留原始 GIF 地址以支持原生自动播放，加强底部渐变；图片灯箱替换为 `GalleryWindow`；内核同步 `MomentAdapter` 去重修复。
+  - 新增兴趣日志 AI 推荐重排，动态页新增订阅合集更新分区；订阅合集支持侧栏按合集筛选、标题上方显示合集名、侧栏右键菜单、全部合集封面底板、回顶按钮与卡片尺寸/封面标题错位修复。
+  - 修复直播卡片点击被内部按钮误触发浏览器打开的问题。
+- **画质解锁与 bilihelper 备用源**（`ebf4581` `9900758`）：
+  - 修复 bilihelper 额度总额被默认 100 截断的问题，按接口返回的 `points` / `remainingParses` 推断总额。
+  - bilihelper 备用源默认关闭，须在设置页单独开启；开启前弹出确认，要求先在 Telegram 群组 `https://t.me/alirdev` 完成 B 站 UID 绑定，并提供打开群组按钮。
+  - bilihelper 请求增加滚动 1 秒最多 5 次的限流（备用回退、额度查询与直连 bilihelper 均生效）；关闭备用源时不再回退或查询备用额度。
+- **播放器、直播、文章与 AI**（`c17686b` `60c63aa` `b41ee0a` `de597c4` `f35775c` `c075a76` `4329d8f` `461bcd3`）：
+  - 长按一键三连修复竞态，直播支持行内表情，点赞/投币/收藏交互与自定义字体（含 Pantone 奖牌色年度自动更新）同步改进。
+  - 专栏支持 `cv` → `opus` 阅读增强、`AnimatedToc` 与状态初始化，接入 bili-kernel 直播历史、标题、表情与装扮。
+  - 播放器右键菜单拆分 partial 并收口 `async void` 事件，`ElasticPill` 随主题响应；修复三连语义、重置中断与 PGC 预览/音轨解锁探测。
+  - CDN 节点选择改为分层 `WhenAny` 避免慢节点阻塞；直播通知补齐 `Origin`、批量间隔与 15 分钟冷却；AI 兴趣分析推理模型 `max_tokens` 提升至 4096 并记录 `finish_reason`。
+  - 关闭的 WebView2 回退降级处理 `ObjectDisposedException`。
+- **内核、依赖与构建**（`e74578c` `2c10516` `db7cf1a` `3457236` `e5ef393`）：
+  - 9 个 Richasy.BiliKernel 包切换至 `externals/bili-kernel` 源工程引用，随后升级至 GA 11.0 并同步动态去重修复。
+  - 移除未使用的 Windows / Youdao AgentKernel connector 包；剩余 `JsonSerializer` 调用统一接入 source-generated `JsonSerializerContext`。
+  - CI 增加 Pantone 年度奖牌色自动更新任务。
 
 ---
 
@@ -205,8 +238,8 @@ D:\dotnet\dotnet.exe build Bili.Copilot.sln -c Debug -p:Platform=x64 -m:1 -nodeR
 
 ```powershell
 pwsh -NoProfile -File tools\build-release.ps1 -RustupHome "D:\rust\rustup"   # -> dist\<sha12>\payload
-pwsh -NoProfile -File tools\make-msix.ps1 -DistDir "dist\<sha12>" -NewVersion 2.3.68.65
-# 安装/升级：pwsh -NoProfile -File tools\install-msix.ps1 -MsixPath "dist\<sha12>\msix\BiliCopilot.UI_2.3.68.65_x64.msix"
+pwsh -NoProfile -File tools\make-msix.ps1 -DistDir "dist\<sha12>" -NewVersion 2.3.68.68
+# 安装/升级：pwsh -NoProfile -File tools\install-msix.ps1 -MsixPath "dist\<sha12>\msix\BiliCopilot.UI_2.3.68.68_x64.msix"
 ```
 
 ## 边界说明与致谢
