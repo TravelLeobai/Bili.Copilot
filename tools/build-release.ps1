@@ -237,6 +237,10 @@ try {
 
     # ---------- 4. 解决方案构建 ----------
     $srcDir = Join-Path $wt 'src'
+    # Platform 用环境变量注入 UI 工程的默认值（x64），而不是命令行全局属性：
+    # 全局 Platform=x64 会把 kernel 源工程也编到 bin\x64，导致 PRI 路径错位/R2R 失败；
+    # kernel 引用通过 ProjectReference 的 AdditionalProperties 固定 AnyCPU。
+    $env:Platform = $Platform
     Push-Location $srcDir
     try {
         # 直接构建 UI 工程，而不是走 .sln：externals/bili-kernel 的源工程引用不在解决方案里，
@@ -247,8 +251,12 @@ try {
 
         # ---------- 5. publish ----------
         # SolutionDir 必须显式传（见 .DESCRIPTION 第 5 条）；PublishDir 指到主检出 dist。
-        # R2R 显式传 true/false：csproj 里是 False，靠命令行覆写才生效（全局属性）。
-        $publishArgs = @('publish', 'Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj', '-c', $Configuration, "-p:SolutionDir=$srcDir\", "-p:PublishDir=$payload\", "-p:PublishReadyToRun=$($ReadyToRun.IsPresent.ToString().ToLowerInvariant())", '-m:1', '-nodeReuse:false')
+        # R2R 默认由 UI csproj 的 PublishReadyToRun=true 提供（项目属性，不传给引用工程）；
+        # 显式 -NoReadyToRun 时才用命令行传 false（全局属性，仅此一种情况允许关闭）。
+        $publishArgs = @('publish', 'Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj', '-c', $Configuration, "-p:SolutionDir=$srcDir\", "-p:PublishDir=$payload\", '-m:1', '-nodeReuse:false')
+        if (-not $ReadyToRun) {
+            $publishArgs += '-p:PublishReadyToRun=false'
+        }
         Invoke-Logged 'dotnet publish UI' (Join-Path $logDir 'publish.log') {
             & $DotnetPath @publishArgs
         }

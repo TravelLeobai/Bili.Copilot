@@ -1558,7 +1558,7 @@
     
   <!-- Publish Properties -->
   <PropertyGroup>
-    <PublishReadyToRun>False</PublishReadyToRun>
+    <PublishReadyToRun>true</PublishReadyToRun>
     <!--
       PublishAot 刻意不再常开（.NET 11 审计结论，详见 docs/NET11_P0_FIXES.md）：
 
