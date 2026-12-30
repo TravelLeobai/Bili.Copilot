@@ -321,5 +321,19 @@ internal static class ImageUrlToolkit
         return target;
     }
 
+    /// <summary>
+    /// 把带 <c>@xxx</c> 缩放后缀的 URL 剥成原图；没有后缀就原样返回.
+    /// B 站图片常见形态：<c>https://i0.hdslb.com/bfs/xxx.jpg@672w_378h_1c.webp</c>.
+    /// </summary>
+    internal static Uri GetOriginalUri(Uri uri)
+    {
+        var text = uri.OriginalString;
+        var at = text.LastIndexOf('@');
+        if (at <= 0 || at == text.Length - 1)
+        {
+            return uri;
+        }
 
+        return Uri.TryCreate(text[..at], UriKind.Absolute, out var original) ? original : uri;
+    }
 }

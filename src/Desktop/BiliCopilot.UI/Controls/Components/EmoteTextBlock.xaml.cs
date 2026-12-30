@@ -1,7 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Buffers;
-using BiliCopilot.UI.Controls.Dialogs;
+using BiliCopilot.UI.Forms;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Richasy.BiliKernel.Models.Appearance;
@@ -370,20 +370,39 @@ public sealed partial class EmoteTextBlock : LayoutUserControlBase
             : Visibility.Collapsed;
     }
 
-    private async void OnImageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    private void OnImageTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
         if (sender is not FrameworkElement element || element.DataContext is not BiliImage image)
         {
             return;
         }
 
-        // 同一条评论/正文里的图聚成一个相册，灯箱里可以 ←/→ 连切.
+        // 统一复用已有的独立图片浏览窗口（GalleryWindow），不再弹出 ImageLightboxDialog 灯箱.
         var pictures = Text?.Pictures;
         var images = pictures is { Count: > 0 }
-            ? pictures.Where(static item => item.Uri is not null).Select(static item => item.Uri).ToList()
-            : [image.Uri];
-        var index = images.IndexOf(image.Uri);
-        await ImageLightboxDialog.ShowAsync(XamlRoot, images, index < 0 ? 0 : index, element);
+            ? pictures.Where(static item => item?.Uri is not null).ToList()
+            : [image];
+        if (!images.Contains(image))
+        {
+            var matched = images.FirstOrDefault(item => Equals(item.Uri, image.Uri));
+            if (matched is not null)
+            {
+                image = matched;
+            }
+            else
+            {
+                images.Insert(0, image);
+            }
+        }
+
+        try
+        {
+            new GalleryWindow(image, images).Activate();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "打开图片浏览窗口失败");
+        }
     }
 
     private void OnOverflowFlyoutOpened(object sender, object e)

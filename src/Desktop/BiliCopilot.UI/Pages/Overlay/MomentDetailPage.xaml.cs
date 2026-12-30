@@ -3,7 +3,6 @@
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using BiliCopilot.UI.Controls.Components;
-using BiliCopilot.UI.Controls.Dialogs;
 using BiliCopilot.UI.Extensions;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
@@ -274,7 +273,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         {
             var img = rawImages[i];
             var display = ImageUrlToolkit.BuildAspectPreservingSource(img.Uri, 1440) as Uri ?? img.Uri;
-            var original = ImageLightboxDialog.GetOriginalUri(img.Uri);
+            var original = ImageUrlToolkit.GetOriginalUri(img.Uri);
             _images.Add((display, original));
             stories.Add(new StoryItem
             {
