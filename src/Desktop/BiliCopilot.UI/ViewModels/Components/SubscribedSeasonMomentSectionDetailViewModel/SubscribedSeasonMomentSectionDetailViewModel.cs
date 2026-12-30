@@ -357,12 +357,24 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             };
             foreach (var season in seasons)
             {
+                // 收藏夹接口有时只给 UP 主昵称不给头像；用该合集首条视频的 UP 主信息补全，
+                // 避免侧栏名字左侧一直空着.
+                var fallbackVideo = videos.FirstOrDefault(entry =>
+                    string.Equals(entry.SeasonId, season.Id, StringComparison.OrdinalIgnoreCase));
+                var fallbackUser = fallbackVideo.Video?.Publisher?.User;
+                var authorName = season.User?.Name;
+                if (string.IsNullOrWhiteSpace(authorName))
+                {
+                    authorName = fallbackUser?.Name ?? string.Empty;
+                }
+
+                var avatarUri = season.User?.Avatar?.Uri ?? fallbackUser?.Avatar?.Uri;
                 desiredCollections.Add(new SubscribedSeasonCollectionViewModel(
                     season.Id,
                     season.Title ?? "未命名合集",
                     season.Cover?.Uri,
-                    season.User?.Name ?? string.Empty,
-                    season.User?.Avatar?.Uri,
+                    authorName,
+                    avatarUri,
                     user: season.User)
                 {
                     IsSelected = string.Equals(_selectedSeasonId, season.Id, StringComparison.OrdinalIgnoreCase),

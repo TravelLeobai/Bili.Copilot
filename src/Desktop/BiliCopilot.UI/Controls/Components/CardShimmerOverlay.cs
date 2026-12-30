@@ -346,8 +346,8 @@ public sealed class CardShimmerOverlay : Grid
         else
         {
             _bodyVeil.Background = new SolidColorBrush(isDark
-                ? Color.FromArgb(0xFF, 0x24, 0x24, 0x2A)
-                : Color.FromArgb(0xFF, 0xF6, 0xF6, 0xFA));
+                ? Color.FromArgb(0xFF, 0x26, 0x26, 0x2C)
+                : Color.FromArgb(0xFF, 0xF8, 0xF8, 0xFB));
         }
 
         UpdateGradientStops(isDark);
