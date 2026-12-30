@@ -85,8 +85,8 @@ public sealed partial class LikeButton : LayoutUserControlBase
         // ToggleButton 内部会标记 PointerPressed/Released 为 Handled，必须使用 handledEventsToo: true 才能稳定捕获长按蓄力.
         Btn.AddHandler(PointerPressedEvent, new PointerEventHandler(OnBtnPointerPressed), true);
         Btn.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnBtnPointerReleased), true);
-        Btn.AddHandler(PointerCanceledEvent, new PointerEventHandler(OnBtnPointerAborted), true);
-        Btn.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnBtnPointerAborted), true);
+        Btn.AddHandler(PointerCanceledEvent, new PointerEventHandler(OnBtnPointerCanceled), true);
+        Btn.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnBtnPointerCaptureLost), true);
     }
 
     private static void OnIsLikedChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -242,9 +242,32 @@ public sealed partial class LikeButton : LayoutUserControlBase
         }
     }
 
-    private void OnBtnPointerAborted(object sender, PointerRoutedEventArgs e)
+    private void OnBtnPointerCanceled(object sender, PointerRoutedEventArgs e)
     {
         if (_isHolding || _isCharging || _chargeReady)
+        {
+            CancelAllTripleEffects();
+        }
+    }
+
+    private async void OnBtnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isHolding)
+        {
+            return;
+        }
+
+        if (!_chargeReady)
+        {
+            CancelAllTripleEffects();
+            return;
+        }
+
+        // WinUI 3 ToggleButton 在松开鼠标左键时会先触发 PointerCaptureLost 再触发 PointerReleased，
+        // 若立刻 CancelAllTripleEffects 会导致蓄满松手永远无法触发三连与气泡爆裂；
+        // 这里延迟一小段窗口等待 PointerReleased 接管，仅在真正失焦（如 Alt+Tab）未松手时复位。
+        await Task.Delay(120);
+        if (_isHolding && _chargeReady)
         {
             CancelAllTripleEffects();
         }

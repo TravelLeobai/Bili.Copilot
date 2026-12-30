@@ -34,8 +34,23 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     private int _lastLoggedRowCount = -1;
     private int _contextMenuOpenCount;
 
-    // 粉丝团勋章用小号字 + 界面自定义字体链（跟随全局字体设置）.
-    private static string MedalFontFamily => BiliCopilot.UI.Services.UiFontService.CurrentFamilyString;
+    // 粉丝团勋章与直播面板文本统一跟随全局自定义字体设置.
+    private static string UiFontFamily => BiliCopilot.UI.Services.UiFontService.CurrentFamilyString;
+    private static string SmallFontFamily => BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString();
+    private static string MedalFontFamily => SmallFontFamily;
+
+    private readonly record struct PantoneColorSet(
+        Windows.UI.Color Bg,
+        Windows.UI.Color Border,
+        Windows.UI.Color Name,
+        Windows.UI.Color Level);
+
+    private readonly record struct PantoneMedalTier(
+        int MaxLevel,
+        PantoneColorSet Light,
+        PantoneColorSet Dark);
+
+    private static readonly Lazy<PantoneMedalTier[]> PantoneTiers = new(LoadPantoneTiers);
     private readonly PlayerViewModel _viewModel;
     private int _version;
     private SelectorBar? _tabBar;
@@ -168,14 +183,19 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         // 直接塞给 Reactor 的 Image 会抛「不是有效的绝对 URI」，统一走兜底.
         var avatar = AvatarOrFallback(vm.LiveUserAvatarUrl, vm.LiveUser?.Name, 40, 16);
 
+        var uiFont = UiFontFamily;
+        var smallFont = SmallFontFamily;
         var nameBlock = VStack(
             2,
-            TextBlock(vm.LiveUser?.Name ?? "未开播").FontSize(14).FontWeight(FontWeights.SemiBold),
+            TextBlock(vm.LiveUser?.Name ?? "未开播")
+                .FontFamily(uiFont)
+                .FontSize(14)
+                .FontWeight(FontWeights.SemiBold),
             HStack(
                 10,
-                TextBlock($"在线 {vm.LiveOnlineText}").FontSize(11).Opacity(0.7),
-                TextBlock($"粉丝 {vm.LiveFansText}").FontSize(11).Opacity(0.7),
-                TextBlock($"已播 {vm.LiveUptimeText}").FontSize(11).Opacity(0.7)));
+                TextBlock($"在线 {vm.LiveOnlineText}").FontFamily(smallFont).FontSize(11).Opacity(0.7),
+                TextBlock($"粉丝 {vm.LiveFansText}").FontFamily(smallFont).FontSize(11).Opacity(0.7),
+                TextBlock($"已播 {vm.LiveUptimeText}").FontFamily(smallFont).FontSize(11).Opacity(0.7)));
 
         // 关注按钮复用视频页 UP 卡片那颗心（UpSectionControl 里的同款）：
         // 已关注是实心 + 着色（B 站粉），未关注是空心灰；放在 UP 信息同一行最右边.
@@ -257,10 +277,15 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             return _tabBar;
         }
 
-        var bar = new SelectorBar { VerticalAlignment = VerticalAlignment.Center };
+        var uiFont = new FontFamily(UiFontFamily);
+        var bar = new SelectorBar
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            FontFamily = uiFont,
+        };
         foreach (var title in new[] { "互动", "榜单", "大航海" })
         {
-            bar.Items.Add(new SelectorBarItem { Text = title });
+            bar.Items.Add(new SelectorBarItem { Text = title, FontFamily = uiFont });
         }
 
         bar.SelectionChanged += (sender, _) =>
@@ -325,11 +350,11 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     /// <summary>
     /// 行构建器：三条选项卡的条目类型不同（榜单 / 大航海 / 互动），统一装箱成 object 后分派.
     /// </summary>
-    private static Element BuildLiveCell(object item, int _) => item switch
+    private static Element BuildLiveCell(object item, int _, bool isDark) => item switch
     {
         LiveRankItemViewModel rank => BuildRankRow(rank),
         LiveGuardItemViewModel guard => BuildGuardRow(guard),
-        LiveInteractionViewModel interaction => BuildInteractionRow(interaction),
+        LiveInteractionViewModel interaction => BuildInteractionRow(interaction, isDark),
         _ => TextBlock(string.Empty),
     };
 
@@ -346,6 +371,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
 
     private Element BuildContent(PlayerViewModel vm, ElementRef<ScrollView> scrollRef, object colorScheme)
     {
+        var isDark = colorScheme is ColorScheme scheme && scheme == ColorScheme.Dark;
         var items = SnapshotLiveItems(vm);
 
         // ItemsRepeater 把行的大规模实例化交给 WinUI 虚拟化（只 realize 视口内行），
@@ -356,7 +382,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             ? Border(Microsoft.UI.Reactor.Factories.ItemsRepeater(
                     items,
                     LiveItemKey,
-                    (item, index) => Memo((LiveItemKey(item), colorScheme), () => BuildLiveCell(item, index))))
+                    (item, index) => Memo((LiveItemKey(item), colorScheme), () => BuildLiveCell(item, index, isDark))))
                 .Padding(12, 0, 12, 8)
             : BiliCopilot.UI.Controls.EmptyStateThemeHelper.BuildReactorCard(
                     vm.LivePanelTab switch
@@ -504,6 +530,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                     PlaceholderText = "发个弹幕…",
                     MinWidth = 0,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
+                    FontFamily = new FontFamily(UiFontFamily),
                 };
 
                 // 右键菜单计时：记录右键按下到 ContextRequested 的间隔，
@@ -587,7 +614,13 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         => new XamlHostElement(
             () =>
             {
-                var button = new Button { Content = "发送", Padding = new Thickness(12, 4, 12, 4), Height = 32 };
+                var button = new Button
+                {
+                    Content = "发送",
+                    Padding = new Thickness(12, 4, 12, 4),
+                    Height = 32,
+                    FontFamily = new FontFamily(UiFontFamily),
+                };
                 // 点按钮时输入框还没回写 ViewModel，这里直接从框里取文本，跟回车走同一条路.
                 button.Click += (_, _) => SendLiveInput(vm, inputRef);
                 return button;
@@ -600,6 +633,11 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     /// 进场/系统提示压缩成一行小字，其余按评论卡片的样子排版：头像 + 名字/勋章 + 正文.
     /// </summary>
     internal static Element BuildInteractionRow(LiveInteractionViewModel item)
+        => BuildInteractionRow(
+            item,
+            Application.Current?.RequestedTheme == ApplicationTheme.Dark);
+
+    internal static Element BuildInteractionRow(LiveInteractionViewModel item, bool isDark)
     {
         if (item.Kind is LiveInteractionKind.Enter or LiveInteractionKind.System)
         {
@@ -610,6 +648,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                     : $"{item.UserName} 进入直播间";
 
             return TextBlock(line)
+                .FontFamily(SmallFontFamily)
                 .FontSize(11)
                 .Opacity(0.5)
                 .TextWrapping(TextWrapping.Wrap)
@@ -617,6 +656,8 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                 .WithKey("live-line-" + item.Id);
         }
 
+        var uiFont = UiFontFamily;
+        var smallFont = SmallFontFamily;
         var isGift = item.Kind == LiveInteractionKind.Gift;
         var body = isGift
             ? $"送出 {item.GiftName} ×{item.GiftCount}（{item.GiftPrice} 金瓜子）"
@@ -631,6 +672,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             headerChildren.Add(
                 Border(
                     TextBlock("房管")
+                        .FontFamily(smallFont)
                         .FontSize(9)
                         .Foreground(ResolveBrush("SystemFillColorCriticalBrush")))
                     .Background(ResolveBrush("SystemFillColorCriticalBackgroundBrush"))
@@ -657,6 +699,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
 
         headerChildren.Add(
             TextBlock(item.UserName)
+                .FontFamily(uiFont)
                 .FontSize(12)
                 .FontWeight(FontWeights.SemiBold)
                 .Foreground(item.HasCustomNameColor ? item.NameForeground : ResolveBrush(nameColor))
@@ -664,7 +707,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
 
         if (item.HasMedal)
         {
-            headerChildren.Add(BuildMedalBadge(item));
+            headerChildren.Add(BuildMedalBadge(item, isDark));
         }
 
         if (item.IsHistory)
@@ -672,6 +715,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
             headerChildren.Add(
                 Border(
                     TextBlock("历史")
+                        .FontFamily(smallFont)
                         .FontSize(9)
                         .Opacity(0.65))
                     .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
@@ -700,11 +744,18 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                 .HAlign(HorizontalAlignment.Left)
                 .Margin(8, 2, 0, 0)
                 .Grid(row: 1, column: 1)
-            : TextBlock(body)
-                .FontSize(12)
-                .TextWrapping(TextWrapping.Wrap)
-                .Margin(8, 2, 0, 0)
-                .Grid(row: 1, column: 1);
+            : (!isGift
+                && Services.Danmaku.DanmakuEmoteCatalog.TrySplit(body, out var segments)
+                && segments.Count > 0)
+                ? BuildMixedBodyElement(body, segments, uiFont)
+                    .Margin(8, 2, 0, 0)
+                    .Grid(row: 1, column: 1)
+                : TextBlock(body)
+                    .FontFamily(uiFont)
+                    .FontSize(12)
+                    .TextWrapping(TextWrapping.Wrap)
+                    .Margin(8, 2, 0, 0)
+                    .Grid(row: 1, column: 1);
 
         var content = Grid(
             new[] { GridSize.Auto, GridSize.Star() },
@@ -726,12 +777,61 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
     /// <summary>
     /// 粉丝团勋章：名称用官方等级段配色，等级数字同色相但更亮、更淡.
     /// </summary>
-    private static Element BuildMedalBadge(LiveInteractionViewModel item)
+    /// <summary>
+    /// 图文混排正文：使用 RichTextBlock 渲染普通文本与行内 [表情] 图片.
+    /// </summary>
+    private static Element BuildMixedBodyElement(string rawBody, List<Services.Danmaku.DanmakuSegment> segments, string fontFamily)
+        => new XamlHostElement(
+            () =>
+            {
+                var rtb = new RichTextBlock
+                {
+                    FontFamily = new FontFamily(fontFamily),
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = false,
+                };
+                var paragraph = new Microsoft.UI.Xaml.Documents.Paragraph();
+                for (var i = 0; i < segments.Count; i++)
+                {
+                    var seg = segments[i];
+                    if (seg.IsEmote && NormalizeEmoteUrl(seg.Url) is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                    {
+                        var size = seg.Size >= 2 ? 26d : 18d;
+                        var image = new Image
+                        {
+                            Width = size,
+                            Height = size,
+                            Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(1, 0, 1, -3),
+                            Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri),
+                        };
+                        ToolTipService.SetToolTip(image, seg.Text);
+                        paragraph.Inlines.Add(new Microsoft.UI.Xaml.Documents.InlineUIContainer { Child = image });
+                    }
+                    else if (!string.IsNullOrEmpty(seg.Text))
+                    {
+                        paragraph.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = seg.Text });
+                    }
+                }
+
+                if (paragraph.Inlines.Count == 0)
+                {
+                    paragraph.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = rawBody });
+                }
+
+                rtb.Blocks.Add(paragraph);
+                return rtb;
+            },
+            _ => { });
+
+    /// <summary>
+    /// 粉丝团勋章：统一采用潘通（Pantone）2019–2025 年度色衍生配色，自动跟随亮/暗色模式保持高对比度.
+    /// </summary>
+    private static Element BuildMedalBadge(LiveInteractionViewModel item, bool isDark)
     {
-        var (nameColor, levelColor) = ResolveMedalColors(item.MedalLevel);
-        var useCustom = item.HasCustomMedalColor;
-        var textBrush = useCustom ? item.MedalForeground : new SolidColorBrush(nameColor);
-        var levelBrush = useCustom ? item.MedalForeground : new SolidColorBrush(levelColor);
+        var (bg, border, nameColor, levelColor) = ResolvePantoneMedalColors(item.MedalLevel, isDark);
 
         var children = new List<Element>(3);
         if (item.HasMedalGuardIcon && item.MedalGuardIconUri is { } guardUri)
@@ -751,7 +851,7 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
         children.Add(
             TextBlock(item.MedalName)
                 .FontSize(9)
-                .Foreground(textBrush)
+                .Foreground(new SolidColorBrush(nameColor))
                 .FontFamily(MedalFontFamily));
 
         if (item.MedalLevel > 0)
@@ -760,48 +860,134 @@ public sealed class LiveSidePanel : Microsoft.UI.Reactor.Core.Component
                 TextBlock(item.MedalLevel.ToString())
                     .FontSize(9)
                     .SemiBold()
-                    .Foreground(levelBrush)
+                    .Foreground(new SolidColorBrush(levelColor))
                     .FontFamily(MedalFontFamily));
         }
 
-        var content = HStack(3, children.ToArray());
-
-        return useCustom
-            ? Border(content)
-                .Background(item.MedalBackground)
-                .CornerRadius(4)
-                .Padding(4, 0, 4, 0)
-                .Margin(6, 0, 0, 0)
-                .VAlign(VerticalAlignment.Center)
-            : Border(content)
-                .Background(ResolveBrush("ControlFillColorSecondaryBrush"))
-                .WithBorder(new SolidColorBrush(nameColor), 1)
-                .CornerRadius(4)
-                .Padding(4, 0, 4, 0)
-                .Margin(6, 0, 0, 0)
-                .VAlign(VerticalAlignment.Center);
+        return Border(HStack(3, children.ToArray()))
+            .Background(new SolidColorBrush(bg))
+            .WithBorder(new SolidColorBrush(border), 1)
+            .CornerRadius(4)
+            .Padding(4, 0, 4, 0)
+            .Margin(6, 0, 0, 0)
+            .VAlign(VerticalAlignment.Center);
     }
 
     /// <summary>
-    /// 官方粉丝团等级配色（名称色）与等级数字色（亮一档、饱和降一档）.
+    /// 潘通年度色分档配色：优先读取 <c>Assets/pantone-colors.json</c>（由 <c>tools/update-pantone-colors.ps1</c> 每年自动抓取），
+    /// 缺失或解析失败时回退至内置默认表，确保亮/暗双模式均保持高对比度.
     /// </summary>
-    private static (Windows.UI.Color Name, Windows.UI.Color Level) ResolveMedalColors(int level)
+    private static (Windows.UI.Color Bg, Windows.UI.Color Border, Windows.UI.Color Name, Windows.UI.Color Level) ResolvePantoneMedalColors(int level, bool isDark)
     {
-        var nameColor = level switch
+        var tiers = PantoneTiers.Value;
+        for (var i = 0; i < tiers.Length; i++)
         {
-            <= 0 => Windows.UI.Color.FromArgb(255, 0x6E, 0x6E, 0x6E),
-            <= 4 => Windows.UI.Color.FromArgb(255, 0x8A, 0x8A, 0x8A),
-            <= 8 => Windows.UI.Color.FromArgb(255, 0x35, 0x8D, 0xD4),
-            <= 12 => Windows.UI.Color.FromArgb(255, 0x8A, 0x5A, 0xC8),
-            <= 16 => Windows.UI.Color.FromArgb(255, 0xD0, 0x7A, 0x2C),
-            <= 20 => Windows.UI.Color.FromArgb(255, 0xCC, 0x4A, 0x46),
-            <= 24 => Windows.UI.Color.FromArgb(255, 0xA0, 0x28, 0x24),
-            _ => Windows.UI.Color.FromArgb(255, 0xB8, 0x91, 0x2A),
-        };
+            if (level <= tiers[i].MaxLevel)
+            {
+                var set = isDark ? tiers[i].Dark : tiers[i].Light;
+                return (set.Bg, set.Border, set.Name, set.Level);
+            }
+        }
 
-        var levelColor = ColorToolkit.WithLightnessAndSaturation(nameColor, 0.20, 0.72);
-        return (nameColor, levelColor);
+        var last = isDark ? tiers[^1].Dark : tiers[^1].Light;
+        return (last.Bg, last.Border, last.Name, last.Level);
     }
+
+    private static PantoneMedalTier[] LoadPantoneTiers()
+    {
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            try
+            {
+                baseDir = Windows.ApplicationModel.Package.Current.InstalledPath;
+            }
+            catch
+            {
+            }
+
+            var path = Path.Combine(baseDir, "Assets", "pantone-colors.json");
+            if (File.Exists(path))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+                if (doc.RootElement.TryGetProperty("tiers", out var tiersEl)
+                    && tiersEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    var list = new List<PantoneMedalTier>(8);
+                    foreach (var el in tiersEl.EnumerateArray())
+                    {
+                        var maxLevel = el.TryGetProperty("maxLevel", out var ml) && ml.TryGetInt32(out var v) ? v : 999;
+                        if (TryReadColorSet(el, "light", out var light) && TryReadColorSet(el, "dark", out var dark))
+                        {
+                            list.Add(new PantoneMedalTier(maxLevel, light, dark));
+                        }
+                    }
+
+                    if (list.Count > 0)
+                    {
+                        return list.ToArray();
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 回退至内置潘通配色表.
+        }
+
+        return
+        [
+            new(4,   new(Hex(0xECECED), Hex(0xB8BABD), Hex(0x4F5255), Hex(0x2F3133)), new(Hex(0x333538), Hex(0x63676B), Hex(0xCFD2D5), Hex(0xE8EAEC))),
+            new(8,   new(Hex(0xE4ECF4), Hex(0x7DA1C4), Hex(0x0F4C81), Hex(0x083157)), new(Hex(0x162C42), Hex(0x4D7BA6), Hex(0x9BC0E6), Hex(0xD0E4F7))),
+            new(12,  new(Hex(0xECECF6), Hex(0x9E9FCE), Hex(0x4B4C8F), Hex(0x33346B)), new(Hex(0x28294A), Hex(0x6F70B5), Hex(0xB8B9EB), Hex(0xDFDFFB))),
+            new(16,  new(Hex(0xF3ECE9), Hex(0xC7A899), Hex(0x734F3F), Hex(0x523629)), new(Hex(0x3B2C25), Hex(0x96705E), Hex(0xD9B6A6), Hex(0xF0DCD3))),
+            new(20,  new(Hex(0xFFF0E7), Hex(0xEAB290), Hex(0x9C4F28), Hex(0x703416)), new(Hex(0x422A1E), Hex(0xB57857), Hex(0xFFCAA9), Hex(0xFFE5D4))),
+            new(24,  new(Hex(0xFBE8EC), Hex(0xDC8A9D), Hex(0x9E1C3B), Hex(0x730F28)), new(Hex(0x451823), Hex(0xB54B65), Hex(0xF299AF), Hex(0xFCD0DB))),
+            new(28,  new(Hex(0xFFECEA), Hex(0xF0A098), Hex(0xB03A2E), Hex(0x7D2219)), new(Hex(0x47221E), Hex(0xBD6159), Hex(0xFFACA4), Hex(0xFFD6D2))),
+            new(999, new(Hex(0xFCF7DC), Hex(0xD9C046), Hex(0x786200), Hex(0x4F3F00)), new(Hex(0x3D3612), Hex(0xAD982B), Hex(0xF7E56F), Hex(0xFFF3A8))),
+        ];
+    }
+
+    private static bool TryReadColorSet(System.Text.Json.JsonElement parent, string name, out PantoneColorSet set)
+    {
+        set = default;
+        if (!parent.TryGetProperty(name, out var obj) || obj.ValueKind != System.Text.Json.JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (TryParseHexColor(obj, "bg", out var bg)
+            && TryParseHexColor(obj, "border", out var border)
+            && TryParseHexColor(obj, "name", out var fgName)
+            && TryParseHexColor(obj, "level", out var fgLevel))
+        {
+            set = new PantoneColorSet(bg, border, fgName, fgLevel);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseHexColor(System.Text.Json.JsonElement obj, string prop, out Windows.UI.Color color)
+    {
+        color = default;
+        if (!obj.TryGetProperty(prop, out var el) || el.ValueKind != System.Text.Json.JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var raw = el.GetString()?.Trim().TrimStart('#');
+        if (raw is not { Length: 6 } || !uint.TryParse(raw, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var rgb))
+        {
+            return false;
+        }
+
+        color = Hex(rgb);
+        return true;
+    }
+
+    private static Windows.UI.Color Hex(uint rgb)
+        => Windows.UI.Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
     private static Element BuildRankRow(LiveRankItemViewModel rank)
         => Border(

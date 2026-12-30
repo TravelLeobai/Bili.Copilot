@@ -70,12 +70,13 @@ public sealed class LiveInteractionList : Microsoft.UI.Reactor.Core.Component
             },
             Array.Empty<object>());
 
+        var isDark = colorScheme == ColorScheme.Dark;
         var items = vm.LiveInteractions;
         Element content = items.Count > 0
             ? Border(Microsoft.UI.Reactor.Factories.ItemsRepeater(
                     items,
                     static item => "live-msg-" + item.Id,
-                    (item, index) => Memo((item, colorScheme), () => LiveSidePanel.BuildInteractionRow(item))))
+                    (item, index) => Memo((item, colorScheme), () => LiveSidePanel.BuildInteractionRow(item, isDark))))
                 .Padding(12, 0, 12, 8)
             : VStack(0,
                 [

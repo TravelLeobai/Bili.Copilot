@@ -1,0 +1,158 @@
+{
+    "source":  "https://en.wikipedia.org/wiki/Pantone#Color_of_the_Year",
+    "updatedAt":  "2026-12-30T00:25:02Z",
+    "tiers":  [
+                  {
+                      "maxLevel":  4,
+                      "year":  2021,
+                      "name":  "Illuminating",
+                      "code":  "13-0647",
+                      "hex":  "#F5DF4D",
+                      "light":  {
+                                    "bg":  "#F5F3E5",
+                                    "border":  "#DACF81",
+                                    "name":  "#847515",
+                                    "level":  "#534A0E"
+                                },
+                      "dark":  {
+                                   "bg":  "#453F1C",
+                                   "border":  "#AB9B36",
+                                   "name":  "#EFE59F",
+                                   "level":  "#F8F3D3"
+                               }
+                  },
+                  {
+                      "maxLevel":  8,
+                      "year":  2021,
+                      "name":  "Ultimate Gray",
+                      "code":  "17-5104",
+                      "hex":  "#939597",
+                      "light":  {
+                                    "bg":  "#EDEDED",
+                                    "border":  "#ACADAF",
+                                    "name":  "#4B4D4E",
+                                    "level":  "#2F3031"
+                                },
+                      "dark":  {
+                                   "bg":  "#303031",
+                                   "border":  "#6E7072",
+                                   "name":  "#C6C7C8",
+                                   "level":  "#E5E6E6"
+                               }
+                  },
+                  {
+                      "maxLevel":  12,
+                      "year":  2022,
+                      "name":  "Very Peri",
+                      "code":  "17-3938",
+                      "hex":  "#6667AB",
+                      "light":  {
+                                    "bg":  "#E8E8F2",
+                                    "border":  "#9696C5",
+                                    "name":  "#343565",
+                                    "level":  "#212140"
+                                },
+                      "dark":  {
+                                   "bg":  "#22233F",
+                                   "border":  "#505091",
+                                   "name":  "#B7B8D6",
+                                   "level":  "#DEDFED"
+                               }
+                  },
+                  {
+                      "maxLevel":  16,
+                      "year":  2023,
+                      "name":  "Viva Magenta",
+                      "code":  "18-1750",
+                      "hex":  "#BB2649",
+                      "light":  {
+                                    "bg":  "#F5E5E9",
+                                    "border":  "#DA8196",
+                                    "name":  "#84152F",
+                                    "level":  "#530E1E"
+                                },
+                      "dark":  {
+                                   "bg":  "#451C26",
+                                   "border":  "#AB3651",
+                                   "name":  "#EAA4B4",
+                                   "level":  "#F6D5DD"
+                               }
+                  },
+                  {
+                      "maxLevel":  20,
+                      "year":  2024,
+                      "name":  "Peach Fuzz",
+                      "code":  "13-1023",
+                      "hex":  "#FFBE98",
+                      "light":  {
+                                    "bg":  "#F5EBE5",
+                                    "border":  "#DAA281",
+                                    "name":  "#843E15",
+                                    "level":  "#53270E"
+                                },
+                      "dark":  {
+                                   "bg":  "#452B1C",
+                                   "border":  "#AB6136",
+                                   "name":  "#EFBC9F",
+                                   "level":  "#F8E1D3"
+                               }
+                  },
+                  {
+                      "maxLevel":  24,
+                      "year":  2025,
+                      "name":  "Mocha Mousse",
+                      "code":  "17-1230",
+                      "hex":  "#A47864",
+                      "light":  {
+                                    "bg":  "#F2EBE9",
+                                    "border":  "#C3A598",
+                                    "name":  "#624437",
+                                    "level":  "#3E2B23"
+                                },
+                      "dark":  {
+                                   "bg":  "#3D2C24",
+                                   "border":  "#8D6553",
+                                   "name":  "#D5C2B9",
+                                   "level":  "#ECE3DF"
+                               }
+                  },
+                  {
+                      "maxLevel":  28,
+                      "year":  2026,
+                      "name":  "Cloud Dancer",
+                      "code":  "11-4201",
+                      "hex":  "#F0EFEA",
+                      "light":  {
+                                    "bg":  "#F0EFEA",
+                                    "border":  "#BBB6A0",
+                                    "name":  "#5B563E",
+                                    "level":  "#393628"
+                                },
+                      "dark":  {
+                                   "bg":  "#393628",
+                                   "border":  "#837D5D",
+                                   "name":  "#D0CDBE",
+                                   "level":  "#EAE8E1"
+                               }
+                  },
+                  {
+                      "maxLevel":  999,
+                      "year":  2027,
+                      "name":  "Aqua Splash",
+                      "code":  "14-4812",
+                      "hex":  "#87CED2",
+                      "light":  {
+                                    "bg":  "#E5F4F5",
+                                    "border":  "#88CFD2",
+                                    "name":  "#266F73",
+                                    "level":  "#184649"
+                                },
+                      "dark":  {
+                                   "bg":  "#1C4345",
+                                   "border":  "#3D9EA3",
+                                   "name":  "#AFDDDF",
+                                   "level":  "#DAEFF1"
+                               }
+                  }
+              ]
+}

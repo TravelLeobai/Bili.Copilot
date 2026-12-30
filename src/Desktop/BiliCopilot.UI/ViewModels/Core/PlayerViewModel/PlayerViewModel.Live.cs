@@ -818,7 +818,9 @@ public sealed partial class PlayerViewModel
     {
         try
         {
-            var emotes = await LiveRoomSendApi.GetEmoticonsAsync(LiveRoomId, GetCookieString(), logger);
+            var cookie = GetCookieString();
+            _ = Services.BiliEmoteService.EnsureLoadedAsync(cookie);
+            var emotes = await LiveRoomSendApi.GetEmoticonsAsync(LiveRoomId, cookie, logger);
             if ((emotes is null || emotes.Count == 0) && !token.IsCancellationRequested)
             {
                 // 回退使用新版 bili-kernel 的表情包接口.
@@ -846,6 +848,10 @@ public sealed partial class PlayerViewModel
                 foreach (var emote in emotes)
                 {
                     LiveEmotes.Add(emote);
+                    if (!string.IsNullOrWhiteSpace(emote.Text) && !string.IsNullOrWhiteSpace(emote.Url))
+                    {
+                        Services.Danmaku.DanmakuEmoteCatalog.Register(emote.Text, emote.Url, 1);
+                    }
                 }
             });
         }
