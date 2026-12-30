@@ -108,6 +108,12 @@ public sealed partial class VideoItemViewModel
     public partial bool IsSelected { get; set; }
 
     /// <summary>
+    /// 刷新中：在现有卡片上叠加 shimmer，请求返回后原地替换内容.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsRefreshing { get; set; }
+
+    /// <summary>
     /// 是否为收藏夹中已失效的视频.
     /// </summary>
     [ObservableProperty]

@@ -116,6 +116,15 @@
                                                     TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </StackPanel>
+
+                                        <base:Shimmer
+                                            Grid.ColumnSpan="2"
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch"
+                                            CornerRadius="4"
+                                            IsActive="{x:Bind IsRefreshing, Mode=OneWay}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind IsRefreshing, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
                                     </Grid>
                                 </base:AppToggleCard>
                             </DataTemplate>
@@ -135,9 +144,18 @@
                             Layout="{StaticResource MomentLayout}">
                             <repeater:AppRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="items:VideoItemViewModel">
-                                    <components:VideoCardControl
-                                        Style="{StaticResource RecommendVideoCardStyle}"
-                                        ViewModel="{x:Bind}" />
+                                    <Grid>
+                                        <components:VideoCardControl
+                                            Style="{StaticResource RecommendVideoCardStyle}"
+                                            ViewModel="{x:Bind}" />
+                                        <base:Shimmer
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch"
+                                            CornerRadius="4"
+                                            IsActive="{x:Bind IsRefreshing, Mode=OneWay}"
+                                            IsHitTestVisible="False"
+                                            Visibility="{x:Bind IsRefreshing, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    </Grid>
                                 </DataTemplate>
                             </repeater:AppRepeater.ItemTemplate>
                         </repeater:AppRepeater>

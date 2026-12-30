@@ -71,6 +71,12 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     public partial bool IsEmpty { get; set; }
 
     /// <summary>
+    /// 刷新中（保留现有卡片并在上面叠加 shimmer）.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsRefreshing { get; set; }
+
+    /// <summary>
     /// 进入该合集的 UP 主空间，并直接切到「订阅合集」分区.
     /// </summary>
     public void OpenUserSpace(SubscribedSeasonCollectionViewModel? collection)
@@ -158,28 +164,47 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     [RelayCommand]
     private async Task InitializeAsync()
     {
-        if (IsLoading || Collections.Count > 0)
+        if (IsLoading || IsRefreshing || Collections.Count > 0)
         {
             return;
         }
 
-        await LoadAsync();
+        await LoadAsync(false);
     }
 
     /// <summary>
     /// 刷新.
     /// </summary>
     [RelayCommand]
-    private void Refresh() => _ = LoadAsync();
+    private void Refresh() => _ = LoadAsync(true);
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool isRefresh)
     {
-        if (IsLoading)
+        if (IsLoading || IsRefreshing)
         {
             return;
         }
 
-        IsLoading = true;
+        // 已有卡片时不清空列表：给原卡片叠 shimmer，请求回来再原地替换内容.
+        var useShimmer = isRefresh && Items.Count > 0;
+        if (useShimmer)
+        {
+            IsRefreshing = true;
+            foreach (var entry in _allEntries)
+            {
+                entry.Item.IsRefreshing = true;
+            }
+
+            foreach (var collection in Collections)
+            {
+                collection.IsRefreshing = true;
+            }
+        }
+        else
+        {
+            IsLoading = true;
+        }
+
         try
         {
             var (groups, _) = await _service.GetVideoFavoriteGroupsAsync();
@@ -190,7 +215,7 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 .ToList() ?? [];
             if (seasons.Count == 0)
             {
-                Apply([], []);
+                Apply([], [], useShimmer);
                 return;
             }
 
@@ -236,20 +261,45 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 }
             }
 
-            Apply(seasons, all);
+            Apply(seasons, all, useShimmer);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "加载订阅合集更新失败");
-            Apply([], []);
+            if (useShimmer)
+            {
+                // 刷新失败保留旧卡片，只把 shimmer 停掉.
+                this.Get<DispatcherQueue>().TryEnqueue(StopShimmer);
+            }
+            else
+            {
+                Apply([], [], false);
+            }
         }
+    }
+
+    private void StopShimmer()
+    {
+        foreach (var entry in _allEntries)
+        {
+            entry.Item.IsRefreshing = false;
+        }
+
+        foreach (var collection in Collections)
+        {
+            collection.IsRefreshing = false;
+        }
+
+        IsRefreshing = false;
+        IsLoading = false;
     }
 
     private void Apply(
         IReadOnlyList<VideoFavoriteFolder> seasons,
-        IReadOnlyList<(VideoInformation Video, string CollectionTitle, string SeasonId)> videos)
+        IReadOnlyList<(VideoInformation Video, string CollectionTitle, string SeasonId)> videos,
+        bool wasRefreshing)
     {
-        _logger.LogInformation("订阅合集更新：{SeasonCount} 个合集，{VideoCount} 条视频", seasons.Count, videos.Count);
+        _logger.LogInformation("订阅合集更新：{SeasonCount} 个合集，{VideoCount} 条视频（shimmer={Shimmer}）", seasons.Count, videos.Count, wasRefreshing);
         this.Get<DispatcherQueue>().TryEnqueue(() =>
         {
             if (!string.IsNullOrEmpty(_selectedSeasonId)
@@ -258,20 +308,22 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 _selectedSeasonId = null;
             }
 
-            Collections.Clear();
-            Collections.Add(new SubscribedSeasonCollectionViewModel(
-                string.Empty,
-                "全部订阅合集",
-                null,
-                $"{seasons.Count} 个合集",
-                null,
-                isAll: true)
+            var desiredCollections = new List<SubscribedSeasonCollectionViewModel>
             {
-                IsSelected = string.IsNullOrEmpty(_selectedSeasonId),
-            });
+                new(
+                    string.Empty,
+                    "全部订阅合集",
+                    null,
+                    $"{seasons.Count} 个合集",
+                    null,
+                    isAll: true)
+                {
+                    IsSelected = string.IsNullOrEmpty(_selectedSeasonId),
+                },
+            };
             foreach (var season in seasons)
             {
-                Collections.Add(new SubscribedSeasonCollectionViewModel(
+                desiredCollections.Add(new SubscribedSeasonCollectionViewModel(
                     season.Id,
                     season.Title ?? "未命名合集",
                     season.Cover?.Uri,
@@ -282,6 +334,8 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                     IsSelected = string.Equals(_selectedSeasonId, season.Id, StringComparison.OrdinalIgnoreCase),
                 });
             }
+
+            ReconcileCollections(desiredCollections);
 
             _allEntries.Clear();
             foreach (var entry in videos)
@@ -295,20 +349,75 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             }
 
             ApplyFilter();
+            foreach (var entry in _allEntries)
+            {
+                entry.Item.IsRefreshing = false;
+            }
+
+            foreach (var collection in Collections)
+            {
+                collection.IsRefreshing = false;
+            }
+
+            IsRefreshing = false;
             IsLoading = false;
         });
     }
 
+    private void ReconcileCollections(IReadOnlyList<SubscribedSeasonCollectionViewModel> desired)
+    {
+        for (var i = 0; i < desired.Count; i++)
+        {
+            if (i < Collections.Count)
+            {
+                var existing = Collections[i];
+                if (string.Equals(existing.SeasonId, desired[i].SeasonId, StringComparison.OrdinalIgnoreCase)
+                    && existing.IsAll == desired[i].IsAll)
+                {
+                    existing.IsSelected = desired[i].IsSelected;
+                    existing.IsRefreshing = false;
+                    continue;
+                }
+
+                Collections[i] = desired[i];
+            }
+            else
+            {
+                Collections.Add(desired[i]);
+            }
+        }
+
+        while (Collections.Count > desired.Count)
+        {
+            Collections.RemoveAt(Collections.Count - 1);
+        }
+    }
+
     private void ApplyFilter()
     {
-        Items.Clear();
-        foreach (var entry in _allEntries)
-        {
-            if (string.IsNullOrEmpty(_selectedSeasonId)
+        var visible = _allEntries
+            .Where(entry => string.IsNullOrEmpty(_selectedSeasonId)
                 || string.Equals(entry.SeasonId, _selectedSeasonId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var item = visible[i].Item;
+            if (i < Items.Count)
             {
-                Items.Add(entry.Item);
+                if (!ReferenceEquals(Items[i], item))
+                {
+                    Items[i] = item;
+                }
             }
+            else
+            {
+                Items.Add(item);
+            }
+        }
+
+        while (Items.Count > visible.Count)
+        {
+            Items.RemoveAt(Items.Count - 1);
         }
 
         IsEmpty = Items.Count == 0;

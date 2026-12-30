@@ -61,4 +61,8 @@ public sealed partial class SubscribedSeasonCollectionViewModel : ObservableObje
     /// <summary>当前是否选中（选中时模板显示强调色边框）.</summary>
     [ObservableProperty]
     public partial bool IsSelected { get; set; }
+
+    /// <summary>刷新中：在原卡片上叠加 shimmer.</summary>
+    [ObservableProperty]
+    public partial bool IsRefreshing { get; set; }
 }
