@@ -272,8 +272,12 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         for (var i = 0; i < rawImages.Count; i++)
         {
             var img = rawImages[i];
-            var display = ImageUrlToolkit.BuildAspectPreservingSource(img.Uri, 1440) as Uri ?? img.Uri;
             var original = ImageUrlToolkit.GetOriginalUri(img.Uri);
+            // 动图不能追加 @1440w.webp（B 站会转成 WebP，WinUI BitmapImage 仅原生自动播放 GIF）；
+            // 保留原始 .gif 地址交给 StoriesViewer 内置 BitmapImage 自动播放.
+            var display = IsAnimatedGif(original)
+                ? original
+                : (ImageUrlToolkit.BuildAspectPreservingSource(img.Uri, 1440) as Uri ?? img.Uri);
             _images.Add((display, original));
             stories.Add(new StoryItem
             {
@@ -540,6 +544,14 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         PrefetchNeighborAnalysis(_currentIndex);
     }
 
+    private static bool IsAnimatedGif(Uri uri)
+        => uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+
+    private static Uri GetColorAnalysisUri(Uri display, Uri original)
+        => IsAnimatedGif(original)
+            ? (ImageUrlToolkit.BuildAspectPreservingSource(original, 480) as Uri ?? display)
+            : display;
+
     private async Task AnalyzeAndApplyImageAsync(int index)
     {
         if (index < 0 || index >= _images.Count)
@@ -549,7 +561,8 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
 
         var ct = _analysisCts?.Token ?? CancellationToken.None;
         var (display, original) = _images[index];
-        var analysis = await ImageColorAnalyzer.DownloadAndAnalyzeAsync(display, original, ct);
+        var analysisUri = GetColorAnalysisUri(display, original);
+        var analysis = await ImageColorAnalyzer.DownloadAndAnalyzeAsync(analysisUri, original, ct);
         if (ct.IsCancellationRequested || analysis is null)
         {
             return;
@@ -574,9 +587,10 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
             }
 
             var (display, original) = _images[idx];
+            var analysisUri = GetColorAnalysisUri(display, original);
             _ = Task.Run(async () =>
             {
-                var result = await ImageColorAnalyzer.DownloadAndAnalyzeAsync(display, original, ct).ConfigureAwait(false);
+                var result = await ImageColorAnalyzer.DownloadAndAnalyzeAsync(analysisUri, original, ct).ConfigureAwait(false);
                 if (result is not null && !ct.IsCancellationRequested)
                 {
                     DispatcherQueue?.TryEnqueue(() =>
