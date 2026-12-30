@@ -6,6 +6,9 @@
     <RootNamespace>BiliCopilot.UI</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Platforms>x86;x64;ARM64</Platforms>
+    <!-- 不让 -p:Platform 以全局属性形式下传：kernel 子模块工程是 AnyCPU，全局 x64 会把它们
+         编到 bin\x64 与 WinUI PRI 查找的 bin\Release 路径错位，并产生重复 PDB。 -->
+    <Platform Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">x64</Platform>
     <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
     <PublishProfile>win-$(Platform).pubxml</PublishProfile>
     <UseWinUI>true</UseWinUI>
