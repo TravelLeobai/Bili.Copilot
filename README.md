@@ -95,7 +95,7 @@
 
 ---
 
-## v2.3.68.68 主要更新（相对 v2.3.68.67，31 笔提交）— 紧急更新
+## v2.3.68.68 主要更新（相对 v2.3.68.67，33 笔提交）— 紧急更新
 
 > **请所有用户尽快同步到本版。** 本版修复动态页刷新后看不到新内容、`shimmer` 一直不消失/旧内容透出、订阅合集侧栏 UP 主头像缺失，以及 bilihelper 备用源未受控请求等问题。
 
@@ -119,9 +119,10 @@
   - 播放器右键菜单拆分 partial 并收口 `async void` 事件，`ElasticPill` 随主题响应；修复三连语义、重置中断与 PGC 预览/音轨解锁探测。
   - CDN 节点选择改为分层 `WhenAny` 避免慢节点阻塞；直播通知补齐 `Origin`、批量间隔与 15 分钟冷却；AI 兴趣分析推理模型 `max_tokens` 提升至 4096 并记录 `finish_reason`。
   - 关闭的 WebView2 回退降级处理 `ObjectDisposedException`。
-- **内核、依赖与构建**（`e74578c` `2c10516` `db7cf1a` `3457236` `e5ef393`）：
+- **内核、依赖与构建**（`e74578c` `2c10516` `db7cf1a` `3457236` `e5ef393` `541e9e6`）：
   - 9 个 Richasy.BiliKernel 包切换至 `externals/bili-kernel` 源工程引用，随后升级至 GA 11.0 并同步动态去重修复。
   - 移除未使用的 Windows / Youdao AgentKernel connector 包；剩余 `JsonSerializer` 调用统一接入 source-generated `JsonSerializerContext`。
+  - 修复 Release 构建中 kernel 子模块被误按 Debug 构建导致的 PRI 缺失/PDB 重复，以及 `PublishReadyToRun` 错误传入子模块导致的 `NETSDK1094`。
   - CI 增加 Pantone 年度奖牌色自动更新任务。
 
 ---
