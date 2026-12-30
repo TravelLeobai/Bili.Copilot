@@ -105,7 +105,8 @@ internal sealed class QualityUnlockQuotaCard : Component
                                 coinResetAvailable: false,
                                 sourceFamily,
                                 displayFamily,
-                                bodyFamily)
+                                bodyFamily,
+                                isBackup: true)
                             .Grid(row: 0, column: 1))
                     .Grid(row: 1, column: 1)
                     .Margin(0, 8, 0, 0))
@@ -125,7 +126,8 @@ internal sealed class QualityUnlockQuotaCard : Component
         bool coinResetAvailable,
         string sourceFamily,
         string displayFamily,
-        string bodyFamily)
+        string bodyFamily,
+        bool isBackup = false)
     {
         if (!available)
         {
@@ -141,7 +143,7 @@ internal sealed class QualityUnlockQuotaCard : Component
         var remaining = Math.Max(0, safeTotal - safeUsed);
         var percent = unlimited ? 0 : Math.Clamp(safeUsed * 100d / safeTotal, 0, 100);
         var isFull = !unlimited && safeUsed >= safeTotal;
-        var title = unlimited ? "不限次数" : $"{safeTotal} 次/日";
+        var title = unlimited ? "不限次数" : isBackup ? $"{safeTotal} 次" : $"{safeTotal} 次/日";
         var usedText = unlimited ? "当前账号解析次数不限" : $"已使用 {safeUsed} 次";
         var remainText = unlimited ? "剩余不限" : $"剩余 {remaining} 次";
         var updatedText = updated == DateTimeOffset.MinValue

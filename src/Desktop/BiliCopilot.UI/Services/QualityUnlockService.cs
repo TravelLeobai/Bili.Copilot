@@ -216,6 +216,7 @@ internal static class QualityUnlockService
             var remaining = ReadQuotaInt(data, "remainingParses", "remaining_parses", "remaining");
             var today = ReadQuotaInt(data, "today", "used", "usedCount", "used_count");
             var total = ReadQuotaInt(data, "total", "limit", "dailyLimit", "daily_limit", "quota", "max");
+            var points = ReadQuotaInt(data, "points", "balance", "credits");
             var coin = ReadQuotaInt(data, "coin") == 1;
 
             int nextTotal;
@@ -227,7 +228,16 @@ internal static class QualityUnlockService
             }
             else if (remaining.HasValue)
             {
-                nextTotal = Math.Max(1, total ?? DefaultDailyQuota);
+                // bilihelper 只返回 remainingParses/points，不返回 total；以前这里回退到默认 100，
+                // 剩余 147 会被压成「总额 100 / 已用 0 / 剩余 100」，和连接里抓到的数字对不上。
+                // 有 points 时按 points 作为总额，否则至少把 remaining 当总额，绝不把它截到 100.
+                var inferredTotal = total ?? points ?? remaining.Value;
+                if (inferredTotal < remaining.Value)
+                {
+                    inferredTotal = remaining.Value;
+                }
+
+                nextTotal = Math.Max(1, inferredTotal);
                 nextUsed = Math.Clamp(nextTotal - remaining.Value, 0, nextTotal);
             }
             else if (today.HasValue)
