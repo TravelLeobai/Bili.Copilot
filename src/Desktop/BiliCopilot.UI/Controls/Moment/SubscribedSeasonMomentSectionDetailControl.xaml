@@ -8,6 +8,7 @@
     xmlns:controls="using:BiliCopilot.UI.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:ext="using:BiliCopilot.UI.Extensions"
+    xmlns:ic="using:FluentIcons.WinUI"
     xmlns:items="using:BiliCopilot.UI.ViewModels.Items"
     xmlns:local="using:BiliCopilot.UI.Controls.Moment"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -15,34 +16,159 @@
     mc:Ignorable="d">
 
     <Grid>
-        <controls:IncrementVerticalScrollControl x:Name="View">
-            <controls:IncrementVerticalScrollControl.Element>
-                <Grid Margin="0,16">
-                    <repeater:AppRepeater
-                        ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
-                        Layout="{StaticResource MomentLayout}">
-                        <repeater:AppRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="items:VideoItemViewModel">
-                                <components:VideoCardControl
-                                    Style="{StaticResource RecommendVideoCardStyle}"
-                                    ViewModel="{x:Bind}" />
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="228" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!--  侧栏：沿用设置页侧栏的宽度与分区方式，卡片尺寸对齐视频信息面板里的选集卡片（高 86，封面列 120）  -->
+        <Border
+            Grid.Column="0"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="0,0,1,0">
+            <Grid Margin="8,0,8,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <StackPanel
+                    Grid.Row="0"
+                    Margin="8,12,8,8"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <ic:SymbolIcon
+                        VerticalAlignment="Center"
+                        FontSize="16"
+                        Symbol="Library" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontSize="16"
+                        FontWeight="SemiBold"
+                        Text="订阅合集" />
+                </StackPanel>
+
+                <ScrollViewer
+                    Grid.Row="1"
+                    HorizontalScrollBarVisibility="Disabled"
+                    HorizontalScrollMode="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+                    <ItemsRepeater
+                        HorizontalAlignment="Stretch"
+                        ItemsSource="{x:Bind ViewModel.Collections, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="0" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="items:SubscribedSeasonCollectionViewModel">
+                                <base:AppToggleCard
+                                    Height="86"
+                                    Margin="0,0,0,8"
+                                    Padding="0"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch"
+                                    AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="Transparent"
+                                    BorderThickness="2"
+                                    Click="OnCollectionCardClick"
+                                    IsChecked="{x:Bind IsSelected, Mode=OneWay}"
+                                    IsEnableCheck="False"
+                                    Tag="{x:Bind}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="120" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Grid Margin="6">
+                                            <controls:BasicCoverImage
+                                                CornerRadius="4"
+                                                DecodeWidth="160"
+                                                Source="{x:Bind CoverUri, Mode=OneWay}"
+                                                VerticalAlignment="Stretch"
+                                                HorizontalAlignment="Stretch"
+                                                Visibility="{x:Bind HasCover, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            <ic:SymbolIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontSize="28"
+                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                Symbol="Library"
+                                                Visibility="{x:Bind IsAll, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        </Grid>
+
+                                        <StackPanel
+                                            Grid.Column="1"
+                                            Padding="8"
+                                            VerticalAlignment="Center"
+                                            Spacing="8">
+                                            <TextBlock
+                                                FontSize="14"
+                                                MaxLines="2"
+                                                Text="{x:Bind Title, Mode=OneWay}"
+                                                TextTrimming="CharacterEllipsis"
+                                                TextWrapping="Wrap" />
+                                            <StackPanel
+                                                Orientation="Horizontal"
+                                                Spacing="6">
+                                                <controls:ShimmerAvatar
+                                                    Width="20"
+                                                    Height="20"
+                                                    CornerRadius="10"
+                                                    DecodeWidth="40"
+                                                    Source="{x:Bind AvatarUri, Mode=OneWay}"
+                                                    Visibility="{x:Bind HasAvatar, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                <TextBlock
+                                                    VerticalAlignment="Center"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                    MaxLines="1"
+                                                    Text="{x:Bind AuthorName, Mode=OneWay}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </base:AppToggleCard>
                             </DataTemplate>
-                        </repeater:AppRepeater.ItemTemplate>
-                    </repeater:AppRepeater>
-                </Grid>
-            </controls:IncrementVerticalScrollControl.Element>
-        </controls:IncrementVerticalScrollControl>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </ScrollViewer>
+            </Grid>
+        </Border>
 
-        <base:EmptyHolder
-            Margin="24,40"
-            VerticalAlignment="Center"
-            controls:EmptyStateThemeHelper.UseThemeIcon="True"
-            Description="还没有关注的订阅合集更新"
-            Emoji="&#x1F4DA;"
-            Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+        <!--  右侧：沿用原来的视频卡片网格  -->
+        <Grid Grid.Column="1">
+            <controls:IncrementVerticalScrollControl x:Name="View">
+                <controls:IncrementVerticalScrollControl.Element>
+                    <Grid Margin="0,16">
+                        <repeater:AppRepeater
+                            ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}"
+                            Layout="{StaticResource MomentLayout}">
+                            <repeater:AppRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="items:VideoItemViewModel">
+                                    <components:VideoCardControl
+                                        Style="{StaticResource RecommendVideoCardStyle}"
+                                        ViewModel="{x:Bind}" />
+                                </DataTemplate>
+                            </repeater:AppRepeater.ItemTemplate>
+                        </repeater:AppRepeater>
+                    </Grid>
+                </controls:IncrementVerticalScrollControl.Element>
+            </controls:IncrementVerticalScrollControl>
 
-        <base:LoadingWidget
-            Text="{ext:Locale Name=LoadingAndWait}"
-            Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
+            <base:EmptyHolder
+                Margin="24,40"
+                VerticalAlignment="Center"
+                controls:EmptyStateThemeHelper.UseThemeIcon="True"
+                Description="这个合集还没有更新"
+                Emoji="&#x1F4DA;"
+                Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+            <base:LoadingWidget
+                Text="{ext:Locale Name=LoadingAndWait}"
+                Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
+        </Grid>
     </Grid>
 </local:SubscribedSeasonSectionControlBase>

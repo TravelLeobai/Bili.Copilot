@@ -15,8 +15,7 @@ using Richasy.WinUIKernel.Share.ViewModels;
 namespace BiliCopilot.UI.ViewModels.Components;
 
 /// <summary>
-/// 动态页「订阅合集」分区：汇总关注的订阅合集最近更新的视频.
-/// 卡片框架复用视频页的 VideoCardControl + MomentLayout.
+/// 动态页「订阅合集」分区：左侧按合集筛选，右侧汇总订阅合集的最近更新.
 /// </summary>
 public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewModelBase, IMomentSectionDetailViewModel
 {
@@ -26,6 +25,8 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
 
     private readonly IFavoriteService _service;
     private readonly ILogger<SubscribedSeasonMomentSectionDetailViewModel> _logger;
+    private readonly List<CollectionVideoEntry> _allEntries = [];
+    private string? _selectedSeasonId;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubscribedSeasonMomentSectionDetailViewModel"/> class.
@@ -41,7 +42,12 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     public MomentSectionType SectionType => MomentSectionType.SubscribedSeason;
 
     /// <summary>
-    /// 卡片列表.
+    /// 左侧合集筛选项（第一项为「全部订阅合集」）.
+    /// </summary>
+    public ObservableCollection<SubscribedSeasonCollectionViewModel> Collections { get; } = new();
+
+    /// <summary>
+    /// 当前筛选后显示的视频卡片.
     /// </summary>
     public ObservableCollection<VideoItemViewModel> Items { get; } = new();
 
@@ -52,10 +58,29 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     public partial bool IsLoading { get; set; }
 
     /// <summary>
-    /// 没有内容.
+    /// 当前筛选下没有内容.
     /// </summary>
     [ObservableProperty]
     public partial bool IsEmpty { get; set; }
+
+    /// <summary>
+    /// 选中某个合集筛选（由侧栏卡片点击调用）.
+    /// </summary>
+    public void SelectCollection(SubscribedSeasonCollectionViewModel? collection)
+    {
+        if (collection is null)
+        {
+            return;
+        }
+
+        _selectedSeasonId = collection.IsAll ? null : collection.SeasonId;
+        foreach (var item in Collections)
+        {
+            item.IsSelected = ReferenceEquals(item, collection);
+        }
+
+        ApplyFilter();
+    }
 
     /// <summary>
     /// 加载订阅合集更新.
@@ -63,7 +88,7 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     [RelayCommand]
     private async Task InitializeAsync()
     {
-        if (IsLoading || Items.Count > 0)
+        if (IsLoading || Collections.Count > 0)
         {
             return;
         }
@@ -106,12 +131,12 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 try
                 {
                     var (videos, _, _) = await _service.GetUgcSeasonVideosAsync(season, 0).ConfigureAwait(false);
-                    var seasonTitle = season.Title ?? string.Empty;
+                    var seasonTitle = string.IsNullOrWhiteSpace(season.Title) ? "未命名合集" : season.Title;
                     return videos?
                         .Where(p => p?.Identifier is not null && !string.IsNullOrWhiteSpace(p.Identifier.Id))
                         .OrderByDescending(p => p.PublishTime ?? DateTimeOffset.MinValue)
                         .Take(MaxVideosPerSeason)
-                        .Select(p => (Video: p, CollectionTitle: seasonTitle))
+                        .Select(p => (Video: p, CollectionTitle: seasonTitle, SeasonId: season.Id))
                         .ToList() ?? [];
                 }
                 catch
@@ -125,12 +150,12 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             });
 
             var batches = await Task.WhenAll(tasks).ConfigureAwait(false);
-            var all = new List<(VideoInformation Video, string CollectionTitle)>();
+            var all = new List<(VideoInformation Video, string CollectionTitle, string SeasonId)>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in batches.SelectMany(static p => p)
                          .OrderByDescending(p => p.Video.PublishTime ?? DateTimeOffset.MinValue))
             {
-                var id = entry.Video.Identifier.Id ?? string.Empty;
+                var id = entry.Video.Identifier.Id;
                 if (id.Length > 0 && seen.Add(id))
                 {
                     all.Add(entry);
@@ -152,22 +177,71 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
 
     private void Apply(
         IReadOnlyList<VideoFavoriteFolder> seasons,
-        IReadOnlyList<(VideoInformation Video, string CollectionTitle)> videos)
+        IReadOnlyList<(VideoInformation Video, string CollectionTitle, string SeasonId)> videos)
     {
         _logger.LogInformation("订阅合集更新：{SeasonCount} 个合集，{VideoCount} 条视频", seasons.Count, videos.Count);
         this.Get<DispatcherQueue>().TryEnqueue(() =>
         {
-            Items.Clear();
-            foreach (var entry in videos)
+            if (!string.IsNullOrEmpty(_selectedSeasonId)
+                && seasons.All(p => !string.Equals(p.Id, _selectedSeasonId, StringComparison.OrdinalIgnoreCase)))
             {
-                Items.Add(new VideoItemViewModel(entry.Video, VideoCardStyle.Recommend)
+                _selectedSeasonId = null;
+            }
+
+            Collections.Clear();
+            Collections.Add(new SubscribedSeasonCollectionViewModel(
+                string.Empty,
+                "全部订阅合集",
+                null,
+                $"{seasons.Count} 个合集",
+                null,
+                isAll: true)
+            {
+                IsSelected = string.IsNullOrEmpty(_selectedSeasonId),
+            });
+            foreach (var season in seasons)
+            {
+                Collections.Add(new SubscribedSeasonCollectionViewModel(
+                    season.Id,
+                    season.Title ?? "未命名合集",
+                    season.Cover?.Uri,
+                    season.User?.Name ?? string.Empty,
+                    season.User?.Avatar?.Uri)
                 {
-                    CollectionTitle = entry.CollectionTitle,
+                    IsSelected = string.Equals(_selectedSeasonId, season.Id, StringComparison.OrdinalIgnoreCase),
                 });
             }
 
-            IsEmpty = Items.Count == 0;
+            _allEntries.Clear();
+            foreach (var entry in videos)
+            {
+                _allEntries.Add(new CollectionVideoEntry(
+                    new VideoItemViewModel(entry.Video, VideoCardStyle.Recommend)
+                    {
+                        CollectionTitle = entry.CollectionTitle,
+                    },
+                    entry.SeasonId));
+            }
+
+            ApplyFilter();
             IsLoading = false;
         });
     }
+
+    private void ApplyFilter()
+    {
+        Items.Clear();
+        foreach (var entry in _allEntries)
+        {
+            if (string.IsNullOrEmpty(_selectedSeasonId)
+                || string.Equals(entry.SeasonId, _selectedSeasonId, StringComparison.OrdinalIgnoreCase))
+            {
+                Items.Add(entry.Item);
+            }
+        }
+
+        IsEmpty = Items.Count == 0;
+    }
+
+    private sealed record CollectionVideoEntry(VideoItemViewModel Item, string SeasonId);
 }
