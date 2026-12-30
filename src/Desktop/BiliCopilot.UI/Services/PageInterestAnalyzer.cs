@@ -87,6 +87,11 @@ public static class PageInterestAnalyzer
             if (!string.IsNullOrWhiteSpace(text))
             {
                 Cache[pageKey] = text;
+                if (string.Equals(pageKey, "viewlater", StringComparison.OrdinalIgnoreCase)
+                    || pageKey.StartsWith("favorites", StringComparison.OrdinalIgnoreCase))
+                {
+                    AiInterestRecommendationService.RecordLog(pageKey, text);
+                }
             }
 
             return text;

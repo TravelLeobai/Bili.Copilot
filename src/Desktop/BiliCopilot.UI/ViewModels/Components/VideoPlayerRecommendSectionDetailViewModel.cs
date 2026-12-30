@@ -33,34 +33,66 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
             : items;
         Items = [.. filtered.Select(p => new VideoItemViewModel(p, VideoCardStyle.PlayerRecommend, playAction: Play))];
 
-        if (Services.AiVideoFilterService.IsEnabled
+        var shouldFilter = Services.AiVideoFilterService.IsEnabled
             && Services.AiVideoFilterService.ApplyToPlayerRecommend
-            && Services.AiVideoFilterService.IsAutoMonitorEnabled
-            && filtered.Count > 0)
+            && Services.AiVideoFilterService.IsAutoMonitorEnabled;
+        if (filtered.Count > 0 && (shouldFilter || Services.AiInterestRecommendationService.IsEnabled))
         {
             var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-            _ = FilterRecommendationsWithAiAsync(filtered.ToList(), dispatcher);
+            _ = RefreshRecommendationsAsync(filtered.ToList(), shouldFilter, dispatcher);
         }
     }
 
-    private async Task FilterRecommendationsWithAiAsync(
-        IReadOnlyList<VideoInformation> candidates,
+    private async Task RefreshRecommendationsAsync(
+        List<VideoInformation> candidates,
+        bool shouldFilter,
         Microsoft.UI.Dispatching.DispatcherQueue? dispatcher)
     {
         try
         {
-            var kept = await Services.AiVideoFilterService.FilterAsync(candidates);
-            if (kept.Count == candidates.Count)
+            IReadOnlyList<VideoInformation> current = candidates;
+            if (shouldFilter)
+            {
+                current = await Services.AiVideoFilterService.FilterAsync(candidates);
+            }
+
+            if (Services.AiInterestRecommendationService.IsEnabled && current.Count > 1)
+            {
+                current = await Services.AiInterestRecommendationService.RerankAsync(current, "player_recommend");
+            }
+
+            var initial = Items.ToList();
+            var byId = new Dictionary<string, VideoItemViewModel>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in initial)
+            {
+                var id = item.Data?.Identifier.Id;
+                if (!string.IsNullOrEmpty(id))
+                {
+                    byId[id] = item;
+                }
+            }
+
+            var updated = new List<VideoItemViewModel>(current.Count);
+            foreach (var video in current)
+            {
+                var id = video.Identifier.Id;
+                if (!string.IsNullOrEmpty(id) && byId.TryGetValue(id, out var item))
+                {
+                    updated.Add(item);
+                }
+            }
+
+            if (updated.Count == 0)
+            {
+                updated = [.. initial.Where(i => current.Any(v => string.Equals(v.Identifier.Id, i.Data?.Identifier.Id, StringComparison.OrdinalIgnoreCase)))];
+            }
+
+            if (updated.Count == initial.Count && updated.SequenceEqual(initial))
             {
                 return;
             }
 
-            var keptIds = kept.Select(static v => v.Identifier.Id ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            void Apply()
-            {
-                Items = [.. Items.Where(i => keptIds.Contains(i.Data?.Identifier.Id ?? string.Empty))];
-            }
-
+            void Apply() => Items = updated;
             if (dispatcher is null || dispatcher.HasThreadAccess)
             {
                 Apply();
@@ -72,7 +104,7 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
         }
         catch (Exception ex)
         {
-            Serilog.Log.Debug(ex, "播放页相关推荐 AI 过滤失败");
+            Serilog.Log.Debug(ex, "播放页相关推荐 AI 过滤/兴趣重排失败");
         }
     }
 

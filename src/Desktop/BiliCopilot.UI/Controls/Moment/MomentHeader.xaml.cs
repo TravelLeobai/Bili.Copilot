@@ -44,6 +44,7 @@ public sealed partial class MomentHeader : MomentHeaderBase
             MomentSectionType.Video => ResourceToolkit.GetLocalizedString(StringNames.Video),
             MomentSectionType.Comprehensive => ResourceToolkit.GetLocalizedString(StringNames.Comprehensive),
             MomentSectionType.Live => ResourceToolkit.GetLocalizedString(StringNames.Live),
+            MomentSectionType.SubscribedSeason => "订阅合集",
             _ => throw new ArgumentOutOfRangeException(nameof(type)),
         };
 

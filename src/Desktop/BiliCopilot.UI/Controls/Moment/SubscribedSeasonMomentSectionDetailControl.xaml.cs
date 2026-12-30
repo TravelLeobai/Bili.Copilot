@@ -1,0 +1,24 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using BiliCopilot.UI.ViewModels.Components;
+using Richasy.WinUIKernel.Share.Base;
+
+namespace BiliCopilot.UI.Controls.Moment;
+
+/// <summary>
+/// 动态页「订阅合集」分区控件. 卡片框架复用视频页的 VideoCardControl + MomentLayout.
+/// </summary>
+public sealed partial class SubscribedSeasonMomentSectionDetailControl : SubscribedSeasonSectionControlBase
+{
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SubscribedSeasonMomentSectionDetailControl"/> class.
+    /// </summary>
+    public SubscribedSeasonMomentSectionDetailControl() => InitializeComponent();
+}
+
+/// <summary>
+/// 订阅合集分区控件基类.
+/// </summary>
+public abstract class SubscribedSeasonSectionControlBase : LayoutUserControlBase<SubscribedSeasonMomentSectionDetailViewModel>
+{
+}

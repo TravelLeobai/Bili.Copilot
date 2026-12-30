@@ -32,6 +32,7 @@ public sealed class MomentShell : ReactiveComponentBase
     // 直播段的控件延迟创建：只有真的切到"直播"那一刻才实例化，
     // 万一这一段有隐藏问题，也不会拖累动态页其它分段.
     private readonly LiveMomentSectionDetailControl _liveControl = new();
+    private readonly SubscribedSeasonMomentSectionDetailControl _subscribedControl = new();
     private readonly CommentOverlayPanel _commentPanel = new();
     private int _commentsOpenVersion;
 
@@ -62,6 +63,7 @@ public sealed class MomentShell : ReactiveComponentBase
         var section = vm.SelectedSection;
         var isVideo = section is VideoMomentSectionDetailViewModel;
         var isLive = section is LiveMomentSectionDetailViewModel;
+        var isSubscribed = section is SubscribedSeasonMomentSectionDetailViewModel;
         if (section is VideoMomentSectionDetailViewModel videoSection)
         {
             _videoControl.ViewModel = videoSection;
@@ -73,6 +75,10 @@ public sealed class MomentShell : ReactiveComponentBase
         else if (section is LiveMomentSectionDetailViewModel liveSection)
         {
             _liveControl.ViewModel = liveSection;
+        }
+        else if (section is SubscribedSeasonMomentSectionDetailViewModel subscribedSection)
+        {
+            _subscribedControl.ViewModel = subscribedSection;
         }
 
         _commentPanel.ViewModel = vm.CommentModule;
@@ -90,8 +96,9 @@ public sealed class MomentShell : ReactiveComponentBase
         // 之前是在同一个位置换 TypeKey，Reactor 会重建宿主元素，挂在上面的控件实例
         // 跟着被丢掉，切回综合时整片内容（包括顶部 UP 主栏）都是空白.
         _videoControl.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
-        _comprehensiveControl.Visibility = !isVideo && !isLive ? Visibility.Visible : Visibility.Collapsed;
-            _liveControl.Visibility = isLive ? Visibility.Visible : Visibility.Collapsed;
+        _comprehensiveControl.Visibility = !isVideo && !isLive && !isSubscribed ? Visibility.Visible : Visibility.Collapsed;
+        _liveControl.Visibility = isLive ? Visibility.Visible : Visibility.Collapsed;
+        _subscribedControl.Visibility = isSubscribed ? Visibility.Visible : Visibility.Collapsed;
 
         var children = new List<Element>
         {
@@ -108,6 +115,9 @@ public sealed class MomentShell : ReactiveComponentBase
             new XamlHostElement(() => _liveControl, _ => { })
                 .Grid(row: 1)
                 .WithKey("moment-live"),
+            new XamlHostElement(() => _subscribedControl, _ => { })
+                .Grid(row: 1)
+                .WithKey("moment-subscribed"),
             // 评论面板常驻，开关只切它自己的 Visibility（绑 IsPanelOpened）.
             // 之前是按 IsCommentsOpened 决定要不要把它加进树：每次开关就是挂载/卸载一次，
             // 卸载时 OnControlUnloaded 会把里面挂着的 Reactor 宿主整个 dispose 掉，

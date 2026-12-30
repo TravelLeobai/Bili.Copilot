@@ -121,6 +121,7 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
         }
 
         SelectedSection = vm;
+        _interestRerankVersion++;
         var sectionId = vm switch
         {
             PopularSectionItemViewModel section => section.Type.ToString(),
@@ -189,6 +190,7 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
     [RelayCommand]
     private async Task RefreshVideoAsync()
     {
+        _interestRerankVersion++;
         Videos.Clear();
         _videoCache.Remove(SelectedSection);
         if (SelectedSection is PopularSectionItemViewModel section)

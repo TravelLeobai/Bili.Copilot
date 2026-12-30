@@ -28,6 +28,8 @@ internal sealed partial class MomentSectionTemplateSelector : DataTemplateSelect
         }
 
         var vm = (IMomentSectionDetailViewModel)item;
-        return vm.SectionType == Models.Constants.MomentSectionType.Video ? VideoTemplate : ComprehensiveTemplate;
+        return vm.SectionType is Models.Constants.MomentSectionType.Video or Models.Constants.MomentSectionType.SubscribedSeason
+            ? VideoTemplate
+            : ComprehensiveTemplate;
     }
 }

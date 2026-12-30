@@ -308,7 +308,41 @@ public sealed partial class PlayerViewModel
             .FirstOrDefault();
         if (section?.Items is { Count: > 0 } items)
         {
-            foreach (var item in items.Take(10))
+            var sourceItems = items.ToList();
+            var orderedItems = sourceItems;
+            if (Services.AiInterestRecommendationService.IsEnabled && sourceItems.Count > 1)
+            {
+                var orderedVideos = await Services.AiInterestRecommendationService.RerankAsync(
+                    sourceItems.Select(static p => p.Data).Where(static p => p?.Identifier is not null).ToList(),
+                    "player_end",
+                    logger);
+                var byId = new Dictionary<string, VideoItemViewModel>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in sourceItems)
+                {
+                    var id = item.Data?.Identifier.Id;
+                    if (!string.IsNullOrEmpty(id))
+                    {
+                        byId[id] = item;
+                    }
+                }
+
+                orderedItems = [];
+                foreach (var video in orderedVideos)
+                {
+                    var id = video.Identifier.Id;
+                    if (!string.IsNullOrEmpty(id) && byId.TryGetValue(id, out var item))
+                    {
+                        orderedItems.Add(item);
+                    }
+                }
+
+                if (orderedItems.Count == 0)
+                {
+                    orderedItems = sourceItems;
+                }
+            }
+
+            foreach (var item in orderedItems.Take(10))
             {
                 EndRecommendations.Add(item);
             }
@@ -323,6 +357,11 @@ public sealed partial class PlayerViewModel
             if (videos is null)
             {
                 return;
+            }
+
+            if (Services.AiInterestRecommendationService.IsEnabled && videos.Count > 1)
+            {
+                videos = await Services.AiInterestRecommendationService.RerankAsync(videos, "player_end", logger);
             }
 
             foreach (var video in videos.Take(10))

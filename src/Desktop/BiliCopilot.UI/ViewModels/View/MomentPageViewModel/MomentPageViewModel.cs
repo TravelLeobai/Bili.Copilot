@@ -6,6 +6,7 @@ using BiliCopilot.UI.ViewModels.Items;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
 using Richasy.BiliKernel.Bili.Moment;
+using Richasy.BiliKernel.Bili.User;
 using Richasy.BiliKernel.Models.Moment;
 using Richasy.WinUIKernel.Share.ViewModels;
 
@@ -40,6 +41,7 @@ public sealed partial class MomentPageViewModel : ViewModelBase
             new VideoMomentSectionDetailViewModel(_momentDiscoveryService),
             new ComprehensiveMomentSectionDetailViewModel(_momentDiscoveryService),
             new LiveMomentSectionDetailViewModel(_momentDiscoveryService),
+            new SubscribedSeasonMomentSectionDetailViewModel(this.Get<IFavoriteService>()),
         };
 
         // 记住上次停在哪一段：老设置只有"是不是视频"，用新键存完整的段类型.
@@ -47,9 +49,15 @@ public sealed partial class MomentPageViewModel : ViewModelBase
         // 连主界面都进不来 —— 之前就是被这个坑反复挡住.
         var lastType = Services.AppStateStore.GetInt(Models.Constants.SettingNames.LastMomentSectionType.ToString(), -1);
         var isLastVideoSection = Services.AppStateStore.GetBool(Models.Constants.SettingNames.LastMomentSectionIsVideo.ToString(), true);
-        var section = lastType == (int)Models.Constants.MomentSectionType.Video || lastType == (int)Models.Constants.MomentSectionType.Comprehensive
+        var canRestoreLastType = lastType == (int)Models.Constants.MomentSectionType.Video
+            || lastType == (int)Models.Constants.MomentSectionType.Comprehensive
+            || lastType == (int)Models.Constants.MomentSectionType.SubscribedSeason;
+        var section = canRestoreLastType
             ? Sections.FirstOrDefault(p => (int)p.SectionType == lastType)
-            : isLastVideoSection ? Sections.First() : Sections.Last();
+            : null;
+        section ??= isLastVideoSection
+            ? Sections.First()
+            : Sections.FirstOrDefault(p => p.SectionType != Models.Constants.MomentSectionType.Live) ?? Sections.First();
         SelectSectionCommand.Execute(section ?? Sections.First());
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () => Initialized?.Invoke(this, EventArgs.Empty));
         Services.StartupTrace.Mark("MomentPage:Initialize:exit");

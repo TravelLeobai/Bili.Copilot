@@ -21,5 +21,10 @@ public enum MomentSectionType
     /// 直播分区（关注 UP 主的直播与回放）.
     /// </summary>
     Live,
+
+    /// <summary>
+    /// 订阅合集分区（关注的订阅合集最近更新）.
+    /// </summary>
+    SubscribedSeason,
 }
 

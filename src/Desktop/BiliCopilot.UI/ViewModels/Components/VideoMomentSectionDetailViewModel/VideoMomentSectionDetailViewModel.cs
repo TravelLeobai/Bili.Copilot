@@ -606,6 +606,11 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                         return;
                     }
 
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        Services.AiInterestRecommendationService.RecordLog("moment_video", text);
+                    }
+
                     this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
                     {
                         WatchedInterestText = text;

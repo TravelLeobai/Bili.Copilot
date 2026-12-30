@@ -3,6 +3,7 @@
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.ViewModels.Items;
 using Microsoft.Extensions.Logging;
+using Microsoft.UI.Dispatching;
 using Richasy.BiliKernel.Models;
 using Richasy.BiliKernel.Models.Media;
 
@@ -25,6 +26,7 @@ public sealed partial class PopularPageViewModel
             }
 
             TryAddVideos(videos, VideoCardStyle.Recommend);
+            ScheduleInterestRerank();
         }
         catch (Exception ex)
         {
@@ -39,6 +41,7 @@ public sealed partial class PopularPageViewModel
             var (videos, nextOffset) = await _service.GetHotVideoListAsync(_hotOffset);
             _hotOffset = nextOffset;
             TryAddVideos(videos, VideoCardStyle.Hot);
+            ScheduleInterestRerank();
         }
         catch (Exception ex)
         {
@@ -94,6 +97,87 @@ public sealed partial class PopularPageViewModel
         }
 
         IsPartitionLoading = false;
+    }
+
+    /// <summary>
+    /// 列表先显示，再按兴趣日志异步重排；切换分区或刷新后旧结果自动作废.
+    /// </summary>
+    private void ScheduleInterestRerank()
+    {
+        if (!Services.AiInterestRecommendationService.IsEnabled || Videos.Count < 2)
+        {
+            return;
+        }
+
+        var snapshot = Videos
+            .Select(static p => p.Data)
+            .Where(static p => p?.Identifier is not null)
+            .ToList();
+        if (snapshot.Count < 2)
+        {
+            return;
+        }
+
+        var version = ++_interestRerankVersion;
+        var section = SelectedSection;
+        _ = RerankVideosAsync(snapshot, section, version);
+    }
+
+    private async Task RerankVideosAsync(
+        IReadOnlyList<VideoInformation> snapshot,
+        IPopularSectionItemViewModel section,
+        int version)
+    {
+        try
+        {
+            var ordered = await Services.AiInterestRecommendationService.RerankAsync(
+                snapshot,
+                "popular",
+                _logger).ConfigureAwait(false);
+            var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var id = ordered[i]?.Identifier.Id;
+                if (!string.IsNullOrEmpty(id))
+                {
+                    rank[id] = i;
+                }
+            }
+
+            if (rank.Count < 2 || version != _interestRerankVersion || !ReferenceEquals(SelectedSection, section))
+            {
+                return;
+            }
+
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
+            {
+                if (version != _interestRerankVersion || !ReferenceEquals(SelectedSection, section))
+                {
+                    return;
+                }
+
+                var current = Videos.ToList();
+                var reordered = current
+                    .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
+                    .ToList();
+                if (reordered.SequenceEqual(current))
+                {
+                    return;
+                }
+
+                Videos.Clear();
+                foreach (var item in reordered)
+                {
+                    Videos.Add(item);
+                }
+
+                _logger.LogInformation("流行视频已按兴趣日志重排（{Count} 条）", Videos.Count);
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "流行视频兴趣重排失败");
+        }
     }
 
     private void TryAddVideos(IReadOnlyList<VideoInformation> videos, VideoCardStyle style)

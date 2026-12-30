@@ -19,6 +19,7 @@ public sealed partial class PopularPageViewModel
 
     private long _recommendOffset;
     private long _hotOffset;
+    private int _interestRerankVersion;
     private string _lastOpenedVideoId;
     private Models.Constants.MomentVideoOpenedMarkStyle _openedMarkStyle;
 

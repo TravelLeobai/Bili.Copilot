@@ -31,6 +31,7 @@ public sealed partial class VideoSearchSectionDetailViewModel
     // 在飞的旧响应回来发现代次变了就整段丢弃，不往刚清空的列表里塞旧排序的页、也不把页码写回旧值.
     private int _loadToken;
     private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _interestCts;
 
     [ObservableProperty]
     public partial bool IsEmpty { get; set; }

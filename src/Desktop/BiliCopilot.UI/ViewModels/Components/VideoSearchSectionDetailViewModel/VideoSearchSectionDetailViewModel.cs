@@ -71,6 +71,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
             }
         }
 
+        CancelInterestRerank();
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, Items.Clear);
     }
 
@@ -94,6 +95,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 var added = AppendFilteredVideos(videos!);
                 ListUpdated?.Invoke(this, EventArgs.Empty);
                 ScheduleAiFilterIfNeeded(added, token);
+                ScheduleInterestRerank(token);
             }
 
             IsEmpty = Items.Count == 0;
@@ -121,6 +123,113 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         }
 
         return added;
+    }
+
+    private void CancelInterestRerank()
+    {
+        var previous = Interlocked.Exchange(ref _interestCts, null);
+        if (previous is null)
+        {
+            return;
+        }
+
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            previous.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 搜索结果加载后按兴趣日志做一次 AI 重排；不阻塞列表先显示.
+    /// </summary>
+    private void ScheduleInterestRerank(int token)
+    {
+        if (!AiInterestRecommendationService.IsEnabled || Items.Count < 2)
+        {
+            return;
+        }
+
+        var snapshot = Items
+            .Select(static p => p.Data)
+            .Where(static p => p?.Identifier is not null)
+            .ToList();
+        if (snapshot.Count < 2)
+        {
+            return;
+        }
+
+        CancelInterestRerank();
+        var cts = new CancellationTokenSource();
+        _interestCts = cts;
+        _ = RerankSearchResultsAsync(snapshot, token, cts.Token);
+    }
+
+    private async Task RerankSearchResultsAsync(
+        IReadOnlyList<VideoInformation> snapshot,
+        int token,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var ordered = await AiInterestRecommendationService.RerankAsync(
+                snapshot,
+                "search",
+                _logger,
+                cancellationToken).ConfigureAwait(false);
+            var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var id = ordered[i]?.Identifier.Id;
+                if (!string.IsNullOrEmpty(id))
+                {
+                    rank[id] = i;
+                }
+            }
+
+            if (rank.Count < 2 || cancellationToken.IsCancellationRequested || token != _loadToken)
+            {
+                return;
+            }
+
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
+            {
+                if (cancellationToken.IsCancellationRequested || token != _loadToken)
+                {
+                    return;
+                }
+
+                var current = Items.ToList();
+                var reordered = current
+                    .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
+                    .ToList();
+                if (reordered.SequenceEqual(current))
+                {
+                    return;
+                }
+
+                Items.Clear();
+                foreach (var item in reordered)
+                {
+                    Items.Add(item);
+                }
+
+                _logger.LogInformation("搜索结果已按兴趣日志重排（{Count} 条）", Items.Count);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "搜索结果兴趣重排失败");
+        }
     }
 
     private void ScheduleAiFilterIfNeeded(List<VideoInformation> batch, int token)
@@ -253,6 +362,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
             var added = AppendFilteredVideos(videos);
             ListUpdated?.Invoke(this, EventArgs.Empty);
             ScheduleAiFilterIfNeeded(added, token);
+            ScheduleInterestRerank(token);
         }
         catch (OperationCanceledException)
         {
