@@ -184,7 +184,7 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
         }
 
         VideoListUpdated?.Invoke(this, EventArgs.Empty);
-        this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () => IsVideoLoading = false);
+        this.Get<DispatcherQueue>().TryEnqueue(() => IsVideoLoading = false);
     }
 
     [RelayCommand]
@@ -244,7 +244,7 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
         }
         finally
         {
-            this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
             {
                 foreach (var item in Videos)
                 {

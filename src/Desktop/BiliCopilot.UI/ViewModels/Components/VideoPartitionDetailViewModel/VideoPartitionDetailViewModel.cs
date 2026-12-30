@@ -132,7 +132,6 @@ public sealed partial class VideoPartitionDetailViewModel : ViewModelBase<Partit
         finally
         {
             this.Get<Microsoft.UI.Dispatching.DispatcherQueue>().TryEnqueue(
-                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
                 () =>
                 {
                     foreach (var item in Videos)

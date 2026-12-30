@@ -167,7 +167,7 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
         }
         finally
         {
-            this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
             {
                 foreach (var item in _allItems)
                 {
@@ -703,7 +703,7 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                         Services.AiInterestRecommendationService.RecordLog("moment_video", text);
                     }
 
-                    this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+                    this.Get<DispatcherQueue>().TryEnqueue(() =>
                     {
                         WatchedInterestText = text;
                         OnPropertyChanged(nameof(HasWatchedInterest));
@@ -716,7 +716,7 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                 catch (Exception ex)
                 {
                     _logger.LogWarning(ex, "分析观看兴趣失败");
-                    this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () => IsInterestAnalyzing = false);
+                    this.Get<DispatcherQueue>().TryEnqueue(() => IsInterestAnalyzing = false);
                 }
             },
             token);

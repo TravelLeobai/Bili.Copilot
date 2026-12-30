@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Windows.UI;
 
 namespace BiliCopilot.UI.Controls.Components;
@@ -65,7 +64,7 @@ public sealed class CardShimmerOverlay : Grid
     private Compositor? _compositor;
     private ShapeVisual? _shapeVisual;
     private CompositionLinearGradientBrush? _shimmerBrush;
-    private Storyboard? _fadeStoryboard;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _hideTimer;
     private bool _sweepRunning;
 
     /// <summary>
@@ -151,8 +150,8 @@ public sealed class CardShimmerOverlay : Grid
 
     private void OnOverlayUnloaded(object sender, RoutedEventArgs e)
     {
-        _fadeStoryboard?.Stop();
-        _fadeStoryboard = null;
+        _hideTimer?.Stop();
+        _hideTimer = null;
         StopSweep();
     }
 
@@ -173,65 +172,101 @@ public sealed class CardShimmerOverlay : Grid
 
     private void TransitionActive(bool active)
     {
-        _fadeStoryboard?.Stop();
-        _fadeStoryboard = null;
+        _hideTimer?.Stop();
+        _hideTimer = null;
 
         if (active)
         {
             Visibility = Visibility.Visible;
+            Opacity = 1;
             ApplyVeilLayout();
             ApplyThemePalette();
             UpdateVeilBounds(ActualWidth, ActualHeight);
             EnsureVisualReady();
             RebuildGeometry();
             StartSweep();
-
-            var anim = new DoubleAnimation
-            {
-                From = Opacity,
-                To = 1.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(FadeInMs)),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            };
-            var sb = new Storyboard();
-            Storyboard.SetTarget(anim, this);
-            Storyboard.SetTargetProperty(anim, nameof(Opacity));
-            sb.Children.Add(anim);
-            _fadeStoryboard = sb;
-            sb.Begin();
+            StartVisualOpacityAnimation(1f, FadeInMs, collapseWhenDone: false);
         }
         else
         {
-            if (Visibility != Visibility.Visible || Opacity <= 0.01)
+            if (Visibility != Visibility.Visible)
             {
-                Opacity = 0;
+                return;
+            }
+
+            StartVisualOpacityAnimation(0f, FadeOutMs, collapseWhenDone: true);
+        }
+    }
+
+    /// <summary>
+    /// 用 Composition 直接驱动覆盖层整体的 Opacity，不依赖 Storyboard 的名字域/模板解析；
+    /// 淡出结束后由 DispatcherQueueTimer 兜底折叠，避免任何情况下 shimmer 永久停留.
+    /// </summary>
+    private void StartVisualOpacityAnimation(float to, double milliseconds, bool collapseWhenDone)
+    {
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(this);
+            var compositor = visual.Compositor;
+            visual.StopAnimation("Opacity");
+            var from = collapseWhenDone ? 1f : 0f;
+            visual.Opacity = from;
+            var animation = compositor.CreateScalarKeyFrameAnimation();
+            animation.Duration = TimeSpan.FromMilliseconds(milliseconds);
+            animation.InsertKeyFrame(0f, from);
+            animation.InsertKeyFrame(1f, to, compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0f), new Vector2(0.0f, 1f)));
+            visual.StartAnimation("Opacity", animation);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "CardShimmer 透明度动画失败，使用直接显隐");
+            if (collapseWhenDone)
+            {
                 Visibility = Visibility.Collapsed;
                 StopSweep();
                 return;
             }
-
-            var anim = new DoubleAnimation
-            {
-                From = Opacity,
-                To = 0.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(FadeOutMs)),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            };
-            var sb = new Storyboard();
-            Storyboard.SetTarget(anim, this);
-            Storyboard.SetTargetProperty(anim, nameof(Opacity));
-            sb.Children.Add(anim);
-            sb.Completed += (_, _) =>
-            {
-                if (!IsActive)
-                {
-                    Visibility = Visibility.Collapsed;
-                    StopSweep();
-                }
-            };
-            _fadeStoryboard = sb;
-            sb.Begin();
         }
+
+        if (!collapseWhenDone)
+        {
+            return;
+        }
+
+        var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        if (queue is null)
+        {
+            if (!IsActive)
+            {
+                Visibility = Visibility.Collapsed;
+                StopSweep();
+            }
+            return;
+        }
+
+        _hideTimer = queue.CreateTimer();
+        _hideTimer.Interval = TimeSpan.FromMilliseconds(milliseconds + 40);
+        _hideTimer.IsRepeating = false;
+        _hideTimer.Tick += (_, _) =>
+        {
+            _hideTimer?.Stop();
+            _hideTimer = null;
+            if (!IsActive)
+            {
+                Visibility = Visibility.Collapsed;
+                StopSweep();
+                try
+                {
+                    var v = ElementCompositionPreview.GetElementVisual(this);
+                    v.StopAnimation("Opacity");
+                    v.Opacity = 1f;
+                }
+                catch
+                {
+                }
+            }
+        };
+        _hideTimer.Start();
     }
 
     private void ApplyVeilLayout()
@@ -302,17 +337,17 @@ public sealed class CardShimmerOverlay : Grid
         {
             // 封面保留一层极淡原图轮廓感（半透柔雾底），文本区采用接近卡片底色的不透明遮罩，避免新旧文字重影.
             _coverVeil.Background = new SolidColorBrush(isDark
-                ? Color.FromArgb(0xB8, 0x1E, 0x1E, 0x24)
-                : Color.FromArgb(0xB8, 0xEE, 0xEE, 0xF3));
+                ? Color.FromArgb(0xFF, 0x1E, 0x1E, 0x24)
+                : Color.FromArgb(0xFF, 0xF0, 0xF0, 0xF5));
             _bodyVeil.Background = new SolidColorBrush(isDark
-                ? Color.FromArgb(0xF0, 0x26, 0x26, 0x2C)
-                : Color.FromArgb(0xF2, 0xF8, 0xF8, 0xFB));
+                ? Color.FromArgb(0xFF, 0x26, 0x26, 0x2C)
+                : Color.FromArgb(0xFF, 0xF8, 0xF8, 0xFB));
         }
         else
         {
             _bodyVeil.Background = new SolidColorBrush(isDark
-                ? Color.FromArgb(0xEE, 0x24, 0x24, 0x2A)
-                : Color.FromArgb(0xF0, 0xF6, 0xF6, 0xFA));
+                ? Color.FromArgb(0xFF, 0x24, 0x24, 0x2A)
+                : Color.FromArgb(0xFF, 0xF6, 0xF6, 0xFA));
         }
 
         UpdateGradientStops(isDark);

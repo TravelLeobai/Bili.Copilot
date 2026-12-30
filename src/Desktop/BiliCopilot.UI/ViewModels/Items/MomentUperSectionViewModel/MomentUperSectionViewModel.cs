@@ -43,7 +43,7 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
         _preventLoadMore = momentView.HasMoreMoments != true;
         _offset = momentView.Offset;
         _baseline = momentView.UpdateBaseline;
-        this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+        this.Get<DispatcherQueue>().TryEnqueue(() =>
         {
             CancelPendingFilters();
             _allItems.Clear();
@@ -208,7 +208,7 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
         }
         finally
         {
-            this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+            this.Get<DispatcherQueue>().TryEnqueue(() =>
             {
                 foreach (var item in _allItems)
                 {

@@ -313,6 +313,8 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
         _logger.LogInformation("订阅合集更新：{SeasonCount} 个合集，{VideoCount} 条视频（shimmer={Shimmer}）", seasons.Count, videos.Count, wasRefreshing);
         this.Get<DispatcherQueue>().TryEnqueue(() =>
         {
+            try
+            {
             if (!string.IsNullOrEmpty(_selectedSeasonId)
                 && seasons.All(p => !string.Equals(p.Id, _selectedSeasonId, StringComparison.OrdinalIgnoreCase)))
             {
@@ -369,15 +371,16 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             }
 
             ApplyFilter();
-
-            if (wasRefreshing)
-            {
-                // 延迟一轮低优调度再关闭 shimmer，确保新卡片先完成挂载渲染，再柔和淡出揭示新内容.
-                this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, StopShimmer);
             }
-            else
+            catch (Exception ex)
             {
+                _logger.LogError(ex, "应用订阅合集刷新结果失败");
+            }
+            finally
+            {
+                // 立即关闭 shimmer；覆盖层自己负责淡出，不再依赖低优调度（低优回调可能被持续渲染饿住）.
                 StopShimmer();
+                _logger.LogInformation("订阅合集刷新完成：{Count} 张卡片，shimmer 已关闭", Items.Count);
             }
         });
     }
