@@ -106,10 +106,12 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 try
                 {
                     var (videos, _, _) = await _service.GetUgcSeasonVideosAsync(season, 0).ConfigureAwait(false);
+                    var seasonTitle = season.Title ?? string.Empty;
                     return videos?
                         .Where(p => p?.Identifier is not null && !string.IsNullOrWhiteSpace(p.Identifier.Id))
                         .OrderByDescending(p => p.PublishTime ?? DateTimeOffset.MinValue)
                         .Take(MaxVideosPerSeason)
+                        .Select(p => (Video: p, CollectionTitle: seasonTitle))
                         .ToList() ?? [];
                 }
                 catch
@@ -123,15 +125,15 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             });
 
             var batches = await Task.WhenAll(tasks).ConfigureAwait(false);
-            var all = new List<VideoInformation>();
+            var all = new List<(VideoInformation Video, string CollectionTitle)>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var video in batches.SelectMany(static p => p)
-                         .OrderByDescending(p => p.PublishTime ?? DateTimeOffset.MinValue))
+            foreach (var entry in batches.SelectMany(static p => p)
+                         .OrderByDescending(p => p.Video.PublishTime ?? DateTimeOffset.MinValue))
             {
-                var id = video.Identifier.Id ?? string.Empty;
+                var id = entry.Video.Identifier.Id ?? string.Empty;
                 if (id.Length > 0 && seen.Add(id))
                 {
-                    all.Add(video);
+                    all.Add(entry);
                     if (all.Count >= MaxVideos)
                     {
                         break;
@@ -148,15 +150,20 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
         }
     }
 
-    private void Apply(IReadOnlyList<VideoFavoriteFolder> seasons, IReadOnlyList<VideoInformation> videos)
+    private void Apply(
+        IReadOnlyList<VideoFavoriteFolder> seasons,
+        IReadOnlyList<(VideoInformation Video, string CollectionTitle)> videos)
     {
         _logger.LogInformation("订阅合集更新：{SeasonCount} 个合集，{VideoCount} 条视频", seasons.Count, videos.Count);
         this.Get<DispatcherQueue>().TryEnqueue(() =>
         {
             Items.Clear();
-            foreach (var video in videos)
+            foreach (var entry in videos)
             {
-                Items.Add(new VideoItemViewModel(video, VideoCardStyle.Recommend));
+                Items.Add(new VideoItemViewModel(entry.Video, VideoCardStyle.Recommend)
+                {
+                    CollectionTitle = entry.CollectionTitle,
+                });
             }
 
             IsEmpty = Items.Count == 0;

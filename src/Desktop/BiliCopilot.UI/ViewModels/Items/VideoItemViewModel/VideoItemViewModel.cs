@@ -113,6 +113,11 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         TitleToolTip = BuildTitleToolTip();
     }
 
+    /// <summary>
+    /// 来源订阅合集名称（仅动态页「订阅合集」分区使用，显示在视频标题上方）.
+    /// </summary>
+    public string? CollectionTitle { get; set; }
+
     internal int FavPageNumber => _favPageNumber;
 
     internal void SetInvalidFavoriteRestoring(bool isRestoring)

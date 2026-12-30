@@ -96,13 +96,21 @@ public sealed class VideoCardBody : Component
 
     private Element RenderRecommend()
     {
-        var info = VStack(
-            8,
-            TextBlock(_viewModel.Author ?? string.Empty)
+        var header = string.IsNullOrWhiteSpace(_viewModel.CollectionTitle)
+            ? TextBlock(_viewModel.Author ?? string.Empty)
                 .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                 .FontSize(12)
                 .Foreground(Brush("TextFillColorTertiaryBrush"))
-                .MaxLines(1),
+                .MaxLines(1)
+            : TextBlock(_viewModel.CollectionTitle)
+                .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
+                .FontSize(12)
+                .Foreground(Brush("AccentTextFillColorPrimaryBrush"))
+                .MaxLines(1);
+
+        var info = VStack(
+            8,
+            header,
             TextBlock(_viewModel.Title ?? string.Empty)
                 .FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString)
                 .FontSize(14)
