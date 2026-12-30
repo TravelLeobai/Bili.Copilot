@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'BiliCopilot.UI'">
+    <!-- 给 UI 工程设定默认 x64（早于 BuildOutDir 计算）；不要用命令行/环境变量 Platform，
+         否则会以全局属性传到 kernel 子模块，打乱 AnyCPU 的 PRI 输出路径。 -->
+    <Platform Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">x64</Platform>
+  </PropertyGroup>
   <PropertyGroup>
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>

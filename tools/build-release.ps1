@@ -237,10 +237,6 @@ try {
 
     # ---------- 4. 解决方案构建 ----------
     $srcDir = Join-Path $wt 'src'
-    # Platform 用环境变量注入 UI 工程的默认值（x64），而不是命令行全局属性：
-    # 全局 Platform=x64 会把 kernel 源工程也编到 bin\x64，导致 PRI 路径错位/R2R 失败；
-    # kernel 引用通过 ProjectReference 的 AdditionalProperties 固定 AnyCPU。
-    $env:Platform = $Platform
     Push-Location $srcDir
     try {
         # 直接构建 UI 工程，而不是走 .sln：externals/bili-kernel 的源工程引用不在解决方案里，
