@@ -717,7 +717,7 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
 
         AnimateChromeElement(TopScrimBorder, TopScrimTranslate, targetOpacity, visible ? 0.0 : -44.0, animate, visible);
         AnimateChromeElement(TopAuthorHeader, TopAuthorTranslate, targetOpacity, visible ? 0.0 : -32.0, animate, visible);
-        AnimateChromeElement(BottomScrimBorder, BottomScrimTranslate, targetOpacity, visible ? 0.0 : 48.0, animate, visible);
+        AnimateChromeElement(BottomScrimBorder, BottomScrimTranslate, targetOpacity, visible ? 0.0 : 56.0, animate, visible);
         AnimateChromeElement(BottomChromeContent, BottomChromeTranslate, targetOpacity, visible ? 0.0 : 36.0, animate, visible);
 
         ApplyStoriesChromeContrast();

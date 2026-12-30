@@ -227,7 +227,7 @@
                         <!--  底部渐变阴影  -->
                         <Border
                             x:Name="BottomScrimBorder"
-                            Height="170"
+                            Height="220"
                             VerticalAlignment="Bottom"
                             CornerRadius="0,0,0,16"
                             IsHitTestVisible="False">
@@ -237,8 +237,9 @@
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                     <GradientStop Offset="0.0" Color="#00000000" />
-                                    <GradientStop Offset="0.45" Color="#55000000" />
-                                    <GradientStop Offset="1.0" Color="#A8000000" />
+                                    <GradientStop Offset="0.32" Color="#52000000" />
+                                    <GradientStop Offset="0.68" Color="#88000000" />
+                                    <GradientStop Offset="1.0" Color="#BA000000" />
                                 </LinearGradientBrush>
                             </Border.Background>
                         </Border>
