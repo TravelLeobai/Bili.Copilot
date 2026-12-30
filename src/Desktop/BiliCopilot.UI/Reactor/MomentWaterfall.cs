@@ -287,7 +287,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
             // 免得每次重排都重新请求一遍图片.
             if (!ReferenceEquals(card.Tag, items[i]))
             {
-                if (card.Tag is not null && !ReferenceEquals(card.ViewModel, items[i]))
+                if (card.Tag is not null && !ReferenceEquals(card.ViewModel, items[i]) && !items[i].IsRefreshing)
                 {
                     card.ViewModel = null;
                 }

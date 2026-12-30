@@ -34,6 +34,12 @@ public sealed partial class MomentItemViewModel
     [ObservableProperty]
     public partial bool IsLastOpened { get; set; }
 
+    /// <summary>
+    /// 刷新中：在原卡片封面与文本槽位上叠加 shimmer，请求返回后原地更新内容.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsRefreshing { get; set; }
+
     [ObservableProperty]
     public partial MomentVideoOpenedMarkStyle OpenedMarkStyle { get; set; }
 

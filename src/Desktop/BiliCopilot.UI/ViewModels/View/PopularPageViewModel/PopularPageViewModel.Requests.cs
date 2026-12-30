@@ -180,6 +180,50 @@ public sealed partial class PopularPageViewModel
         }
     }
 
+    private async Task<List<VideoItemViewModel>?> FetchSectionVideosAsync()
+    {
+        IReadOnlyList<VideoInformation>? videos = null;
+        var style = VideoCardStyle.Recommend;
+        if (SelectedSection is PopularSectionItemViewModel section)
+        {
+            if (section.Type == PopularSectionType.Recommend)
+            {
+                var (list, nextOffset) = await _service.GetRecommendVideoListAsync(_recommendOffset);
+                _recommendOffset = nextOffset;
+                if (list is not null && Services.AiVideoFilterService.IsEnabled)
+                {
+                    list = await Services.AiVideoFilterService.FilterAsync(list, _logger);
+                }
+
+                videos = list;
+                style = VideoCardStyle.Recommend;
+            }
+            else if (section.Type == PopularSectionType.Hot)
+            {
+                var (list, nextOffset) = await _service.GetHotVideoListAsync(_hotOffset);
+                _hotOffset = nextOffset;
+                videos = list;
+                style = VideoCardStyle.Hot;
+            }
+            else if (section.Type == PopularSectionType.Rank)
+            {
+                videos = await _service.GetGlobalRankingListAsync();
+                style = VideoCardStyle.Rank;
+            }
+        }
+        else if (SelectedSection is PopularRankPartitionViewModel partition)
+        {
+            videos = await _service.GetPartitionRankingListAsync(partition.Data);
+            style = VideoCardStyle.Rank;
+        }
+
+        return videos?.Select(item => new VideoItemViewModel(item, style, openedAction: MarkVideoOpened)
+        {
+            IsLastOpened = item.Identifier.Id == _lastOpenedVideoId,
+            OpenedMarkStyle = _openedMarkStyle,
+        }).ToList();
+    }
+
     private void TryAddVideos(IReadOnlyList<VideoInformation> videos, VideoCardStyle style)
     {
         if (videos is not null)

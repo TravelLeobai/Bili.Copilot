@@ -58,8 +58,20 @@ public sealed partial class ComprehensiveMomentSectionDetailViewModel : LayoutPa
     [RelayCommand]
     private void Refresh()
     {
+        if (SelectedUper is null)
+        {
+            return;
+        }
+
         if (SelectedUper.IsTotal)
         {
+            if (SelectedUper.Items.Count > 0)
+            {
+                CancelPendingFilters();
+                _ = SelectedUper.RefreshInPlaceAsync(ReconcileUpers);
+                return;
+            }
+
             CancelPendingFilters();
             Upers.Clear();
             this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, async () =>
@@ -73,6 +85,44 @@ public sealed partial class ComprehensiveMomentSectionDetailViewModel : LayoutPa
         {
             SelectedUper.RefreshCommand.Execute(default);
         }
+    }
+
+    private void ReconcileUpers(IReadOnlyList<Richasy.BiliKernel.Models.Moment.MomentProfile>? users)
+    {
+        if (users is null)
+        {
+            return;
+        }
+
+        this.Get<DispatcherQueue>().TryEnqueue(() =>
+        {
+            var existingByName = new Dictionary<string, MomentUperSectionViewModel>(StringComparer.Ordinal);
+            foreach (var u in Upers)
+            {
+                if (!u.IsTotal && !string.IsNullOrEmpty(u.Name))
+                {
+                    existingByName.TryAdd(u.Name, u);
+                }
+            }
+
+            var total = Upers.FirstOrDefault(static u => u.IsTotal) ?? new MomentUperSectionViewModel(default);
+            var desired = new List<MomentUperSectionViewModel>(users.Count + 1) { total };
+            foreach (var user in users)
+            {
+                var name = user?.User?.Name;
+                if (!string.IsNullOrEmpty(name) && existingByName.TryGetValue(name, out var existing))
+                {
+                    existing.HasUnread = user.IsUnread;
+                    desired.Add(existing);
+                }
+                else
+                {
+                    desired.Add(new MomentUperSectionViewModel(user));
+                }
+            }
+
+            Toolkits.RefreshShimmerHelper.ReconcileInPlace(Upers, desired);
+        });
     }
 
     [RelayCommand]

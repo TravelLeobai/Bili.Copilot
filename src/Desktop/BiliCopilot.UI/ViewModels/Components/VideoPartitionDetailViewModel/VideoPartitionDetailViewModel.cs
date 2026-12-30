@@ -69,6 +69,11 @@ public sealed partial class VideoPartitionDetailViewModel : ViewModelBase<Partit
     [RelayCommand]
     private async Task RefreshAsync()
     {
+        if (IsVideoLoading)
+        {
+            return;
+        }
+
         if (IsRecommend)
         {
             _recommendOffset = 0;
@@ -80,8 +85,62 @@ public sealed partial class VideoPartitionDetailViewModel : ViewModelBase<Partit
             _childPartitionOffsetCache.Remove(CurrentPartition.Data.Id);
         }
 
-        Videos.Clear();
-        await LoadVideosAsync();
+        if (Videos.Count == 0)
+        {
+            await LoadVideosAsync();
+            return;
+        }
+
+        // 原地 shimmer 刷新：保留现有卡片，请求返回后原位替换并淡出.
+        foreach (var item in Videos)
+        {
+            item.IsRefreshing = true;
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            IReadOnlyList<VideoInformation>? videos;
+            if (IsRecommend)
+            {
+                var (list, offset) = await _service.GetPartitionRecommendVideoListAsync(Data.Data, _recommendOffset);
+                _recommendOffset = offset;
+                videos = list;
+            }
+            else
+            {
+                var (list, nextOffset, nextPn) = await _service.GetChildPartitionVideoListAsync(CurrentPartition.Data, 0L, 0, SelectedSortType);
+                _childPartitionOffsetCache[CurrentPartition.Data.Id] = (nextOffset, nextPn);
+                videos = list;
+            }
+
+            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
+            if (videos is not null)
+            {
+                var fresh = videos.Select(item => new VideoItemViewModel(item, VideoCardStyle.Partition)
+                {
+                    IsRefreshing = true,
+                }).ToList();
+                RefreshShimmerHelper.ReconcileInPlace(Videos, fresh);
+                VideoListUpdated?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "原地刷新分区视频失败，保留旧卡片");
+        }
+        finally
+        {
+            this.Get<Microsoft.UI.Dispatching.DispatcherQueue>().TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () =>
+                {
+                    foreach (var item in Videos)
+                    {
+                        item.IsRefreshing = false;
+                    }
+                });
+        }
     }
 
     [RelayCommand]

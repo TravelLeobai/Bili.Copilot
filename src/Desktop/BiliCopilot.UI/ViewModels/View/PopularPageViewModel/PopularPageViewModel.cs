@@ -190,8 +190,12 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
     [RelayCommand]
     private async Task RefreshVideoAsync()
     {
+        if (IsVideoLoading)
+        {
+            return;
+        }
+
         _interestRerankVersion++;
-        Videos.Clear();
         _videoCache.Remove(SelectedSection);
         if (SelectedSection is PopularSectionItemViewModel section)
         {
@@ -205,7 +209,49 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
             }
         }
 
-        await LoadVideosAsync();
+        if (Videos.Count == 0)
+        {
+            await LoadVideosAsync();
+            return;
+        }
+
+        // 原地 shimmer 刷新：保留现有卡片，不清空列表、不弹出全屏 loading.
+        foreach (var item in Videos)
+        {
+            item.IsRefreshing = true;
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var fresh = await FetchSectionVideosAsync();
+            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
+            if (fresh is not null)
+            {
+                foreach (var item in fresh)
+                {
+                    item.IsRefreshing = true;
+                }
+
+                RefreshShimmerHelper.ReconcileInPlace(Videos, fresh);
+                VideoListUpdated?.Invoke(this, EventArgs.Empty);
+                ScheduleInterestRerank();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "原地刷新流行视频失败，保留旧卡片");
+        }
+        finally
+        {
+            this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                foreach (var item in Videos)
+                {
+                    item.IsRefreshing = false;
+                }
+            });
+        }
     }
 
     [RelayCommand]

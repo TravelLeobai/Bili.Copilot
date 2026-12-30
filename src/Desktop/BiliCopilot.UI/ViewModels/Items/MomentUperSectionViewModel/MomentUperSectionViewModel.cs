@@ -91,6 +91,12 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
             throw new Exception("请在外层视图模型中刷新综合动态，以便更新 UP 列表");
         }
 
+        if (Items.Count > 0)
+        {
+            _ = RefreshInPlaceAsync();
+            return;
+        }
+
         CancelPendingFilters();
         _offset = default;
         _baseline = default;
@@ -105,6 +111,121 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
             await LoadItemsAsync();
         });
     }
+
+    /// <summary>
+    /// 原地刷新动态列表：保留现有卡片并叠加 shimmer，请求返回后原位替换内容并柔和淡出.
+    /// </summary>
+    internal async Task RefreshInPlaceAsync(Action<IReadOnlyList<MomentProfile>?>? onUsersRefreshed = null)
+    {
+        if (IsLoading || _isRefreshing)
+        {
+            return;
+        }
+
+        CancelPendingFilters();
+        _isRefreshing = true;
+        foreach (var item in Items)
+        {
+            item.IsRefreshing = true;
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            IReadOnlyList<MomentInformation>? freshMoments = null;
+            string? nextOffset = null;
+            string? nextBaseline = null;
+            var hasMore = false;
+
+            if (IsTotal)
+            {
+                var view = await _service.GetComprehensiveMomentsAsync();
+                if (view is not null)
+                {
+                    freshMoments = view.Moments;
+                    nextOffset = view.Offset;
+                    nextBaseline = view.UpdateBaseline;
+                    hasMore = view.HasMoreMoments == true;
+                    onUsersRefreshed?.Invoke(view.Users);
+                }
+            }
+            else
+            {
+                var (moments, offset, more) = await _service.GetUserMomentsAsync(Data.User, default);
+                freshMoments = moments;
+                nextOffset = offset;
+                hasMore = more && !string.IsNullOrEmpty(offset);
+                if (HasUnread)
+                {
+                    HasUnread = false;
+                }
+            }
+
+            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
+            if (freshMoments is not null)
+            {
+                var filterLocal = Services.AiVideoFilterService.IsEnabled;
+                var newItems = new List<MomentItemViewModel>();
+                var added = new List<MomentInformation>();
+                foreach (var moment in freshMoments)
+                {
+                    if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(moment, out _))
+                    {
+                        continue;
+                    }
+
+                    newItems.Add(new MomentItemViewModel(moment, MomentCardStyle.Comprehensive, ShowComment)
+                    {
+                        IsRefreshing = true,
+                    });
+                    added.Add(moment);
+                }
+
+                this.Get<DispatcherQueue>().TryEnqueue(() =>
+                {
+                    _offset = nextOffset;
+                    _baseline = nextBaseline;
+                    _preventLoadMore = !hasMore;
+                    _allItems.Clear();
+                    _allItems.AddRange(newItems);
+                    _visibleCount = Math.Max(PageBatchSize, Math.Min(Items.Count, _allItems.Count));
+                    var target = Math.Min(_visibleCount, _allItems.Count);
+                    RefreshShimmerHelper.ReconcileInPlace(Items, _allItems.Take(target).ToList());
+                    IsEmpty = Items.Count == 0;
+                    ListUpdated?.Invoke(this, EventArgs.Empty);
+
+                    if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
+                    {
+                        var ct = GetOrCreateFilterToken(out var generation);
+                        _ = FilterAddedMomentsAsync(added, generation, ct);
+                    }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "原地刷新动态列表失败，保留旧卡片");
+        }
+        finally
+        {
+            this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                foreach (var item in _allItems)
+                {
+                    item.IsRefreshing = false;
+                }
+
+                foreach (var item in Items)
+                {
+                    item.IsRefreshing = false;
+                }
+
+                _isRefreshing = false;
+            });
+        }
+    }
+
+    private bool _isRefreshing;
 
     [RelayCommand]
     private async Task LoadItemsAsync()

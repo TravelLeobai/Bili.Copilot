@@ -55,8 +55,14 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
     [RelayCommand]
     private void Refresh()
     {
-        if (IsLoading || IsHistoryLoading || _areTimelineUpdatesSuspended)
+        if (IsLoading || IsHistoryLoading || _areTimelineUpdatesSuspended || _isRefreshing)
         {
+            return;
+        }
+
+        if (_allItems.Count > 0)
+        {
+            _ = RefreshInPlaceAsync();
             return;
         }
 
@@ -85,6 +91,92 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
             await LoadItemsAsync();
             SaveLastTenMomentIds();
         });
+    }
+
+    private bool _isRefreshing;
+
+    private async Task RefreshInPlaceAsync()
+    {
+        CancelPendingFilters();
+        _isRefreshing = true;
+        foreach (var item in _allItems)
+        {
+            item.IsRefreshing = true;
+        }
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var view = await _service.GetVideoMomentsAsync();
+            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
+            if (view is not null)
+            {
+                var filterLocal = Services.AiVideoFilterService.IsEnabled;
+                var newItems = new List<MomentItemViewModel>();
+                var newIds = new HashSet<string>();
+                var added = new List<Richasy.BiliKernel.Models.Moment.MomentInformation>();
+                foreach (var moment in view.Moments)
+                {
+                    if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(moment, out _))
+                    {
+                        continue;
+                    }
+
+                    if (newIds.Add(moment.Id))
+                    {
+                        var vm = CreateItem(moment);
+                        vm.IsRefreshing = true;
+                        newItems.Add(vm);
+                        added.Add(moment);
+                    }
+                }
+
+                this.Get<DispatcherQueue>().TryEnqueue(() =>
+                {
+                    _offset = view.Offset;
+                    _baseline = view.UpdateBaseline;
+                    _preventLoadMore = view.HasMoreMoments != true;
+                    _momentIds.Clear();
+                    foreach (var id in newIds)
+                    {
+                        _momentIds.Add(id);
+                    }
+
+                    _allItems.Clear();
+                    _allItems.AddRange(newItems);
+                    _visibleCount = Math.Max(PageBatchSize, Math.Min(Items.Count, _allItems.Count));
+                    _timelineAnchor = null;
+                    _isAtTop = true;
+                    TimelineTip = null;
+                    SynchronizeWatchedItems();
+                    IsEmpty = _allItems.Count == 0;
+                    SaveLastTenMomentIds();
+                    ListUpdated?.Invoke(this, EventArgs.Empty);
+
+                    if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
+                    {
+                        var ct = GetOrCreateFilterToken(out var generation);
+                        _ = FilterAddedMomentsAsync(added, generation, ct);
+                    }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "原地刷新视频动态失败，保留旧卡片");
+        }
+        finally
+        {
+            this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                foreach (var item in _allItems)
+                {
+                    item.IsRefreshing = false;
+                }
+
+                _isRefreshing = false;
+            });
+        }
     }
 
     [RelayCommand]

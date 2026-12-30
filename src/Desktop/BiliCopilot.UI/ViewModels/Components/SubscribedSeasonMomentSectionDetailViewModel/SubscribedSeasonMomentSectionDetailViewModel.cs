@@ -205,6 +205,7 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             IsLoading = true;
         }
 
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var (groups, _) = await _service.GetVideoFavoriteGroupsAsync();
@@ -215,6 +216,11 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 .ToList() ?? [];
             if (seasons.Count == 0)
             {
+                if (useShimmer)
+                {
+                    await RefreshShimmerHelper.EnsureMinDurationAsync(sw).ConfigureAwait(false);
+                }
+
                 Apply([], [], useShimmer);
                 return;
             }
@@ -259,6 +265,11 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                         break;
                     }
                 }
+            }
+
+            if (useShimmer)
+            {
+                await RefreshShimmerHelper.EnsureMinDurationAsync(sw).ConfigureAwait(false);
             }
 
             Apply(seasons, all, useShimmer);
@@ -344,23 +355,30 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                     new VideoItemViewModel(entry.Video, VideoCardStyle.Recommend)
                     {
                         CollectionTitle = entry.CollectionTitle,
+                        IsRefreshing = wasRefreshing,
                     },
                     entry.SeasonId));
             }
 
+            if (wasRefreshing)
+            {
+                foreach (var col in Collections)
+                {
+                    col.IsRefreshing = true;
+                }
+            }
+
             ApplyFilter();
-            foreach (var entry in _allEntries)
-            {
-                entry.Item.IsRefreshing = false;
-            }
 
-            foreach (var collection in Collections)
+            if (wasRefreshing)
             {
-                collection.IsRefreshing = false;
+                // 延迟一轮低优调度再关闭 shimmer，确保新卡片先完成挂载渲染，再柔和淡出揭示新内容.
+                this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, StopShimmer);
             }
-
-            IsRefreshing = false;
-            IsLoading = false;
+            else
+            {
+                StopShimmer();
+            }
         });
     }
 
