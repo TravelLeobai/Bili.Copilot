@@ -182,6 +182,10 @@ docs/                               截图、变更记录、任务台账与实�
 首次构建 x64 时，先恢复 [原生播放依赖](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/native-rife-x64-e5e5a519cf16)。该版本附有本地 mpv 源码和构建补丁。脚本按仓库中的 JSON 清单校验压缩包和每个文件的 SHA-256，已有文件全部匹配时可离线运行。校验失败时会中止。仅需标准版时可显式传入 `-Standard`，此版本不提供原生 RIFE。ARM64 沿用标准版。
 
 ```powershell
+# 克隆仓库（包含 externals/bili-kernel 子模块）
+git clone --recursive https://github.com/TravelLeobai/Bili.Copilot.git
+# 若已克隆但未初始化子模块：git submodule update --init --recursive
+
 # 建议将 TEMP/TMP 指到剩余空间充足的盘（Release 打包签名约需 1 GB）
 $env:TEMP = "E:\build-temp-dsh\tmp"; $env:TMP = "E:\build-temp-dsh\tmp"
 $env:RUSTUP_HOME = "D:\rust\rustup"; $env:CARGO_HOME = "D:\rust\cargo"

@@ -102,8 +102,31 @@ public sealed partial class VideoConnectorViewModel
                 IsCoined = true;
                 IsLiked = true;
             }
-            // 注：新版 bili-kernel 的 TripleAsync 仅调用点赞+投币，不再自动收藏到默认收藏夹，
-            // 因此此处不虚置 IsFavorited = true，避免 UI 状态与服务端不一致.
+
+            // 新版 bili-kernel 的 TripleAsync 仅调用点赞+投币，此处补一次默认收藏夹收藏，
+            // 让「一键三连」与三枚按钮的同步蓄力动画保持名副其实.
+            if (!IsFavorited)
+            {
+                try
+                {
+                    var (folders, ids) = await this.Get<IFavoriteService>().GetPlayingVideoFavoriteFoldersAsync(aid);
+                    if (ids.Count > 0)
+                    {
+                        IsFavorited = true;
+                    }
+                    else if ((folders.FirstOrDefault(f => string.Equals(f.Title, "默认收藏夹", StringComparison.Ordinal))
+                        ?? folders.FirstOrDefault()) is { } defaultFolder)
+                    {
+                        await service.FavoriteVideoAsync(aid, [defaultFolder.Id], []);
+                        IsFavorited = true;
+                        FavoriteFolders = default;
+                    }
+                }
+                catch (Exception favEx)
+                {
+                    this.Get<ILogger<VideoConnectorViewModel>>().LogWarning(favEx, "三连时自动收藏到默认收藏夹失败.");
+                }
+            }
         }
         catch (Exception ex)
         {

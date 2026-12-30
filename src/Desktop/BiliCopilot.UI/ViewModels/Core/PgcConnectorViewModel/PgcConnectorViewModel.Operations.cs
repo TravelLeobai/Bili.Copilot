@@ -84,8 +84,32 @@ public sealed partial class PgcConnectorViewModel
                 IsCoined = true;
                 IsLiked = true;
             }
-            // 注：新版 bili-kernel 不再在三连中执行收藏，不虚置 IsFavorited = true；
-            // 由随后的 ReloadEpisodeOperationCommand 回读服务端真实状态.
+
+            // 新版 bili-kernel 不再在三连中执行收藏，此处补一次默认收藏夹收藏，
+            // 随后由 ReloadEpisodeOperationCommand 回读服务端真实状态.
+            if (!IsFavorited)
+            {
+                try
+                {
+                    var (folders, ids) = await this.Get<IFavoriteService>().GetPlayingVideoFavoriteFoldersAsync(aid);
+                    if (ids.Count > 0)
+                    {
+                        IsFavorited = true;
+                    }
+                    else if ((folders.FirstOrDefault(f => string.Equals(f.Title, "默认收藏夹", StringComparison.Ordinal))
+                        ?? folders.FirstOrDefault()) is { } defaultFolder)
+                    {
+                        await service.FavoriteVideoAsync(aid, [defaultFolder.Id], []);
+                        IsFavorited = true;
+                        FavoriteFolders = default;
+                    }
+                }
+                catch (Exception favEx)
+                {
+                    this.Get<ILogger<PgcConnectorViewModel>>().LogWarning(favEx, "三连时自动收藏到默认收藏夹失败.");
+                }
+            }
+
             ReloadEpisodeOperationCommand.Execute(default);
         }
         catch (Exception ex)

@@ -338,8 +338,9 @@ public sealed partial class PlayerViewModel
         await LoadLiveRoomInfoAsync(token);
         await LoadLiveListsAsync(token);
         await LoadLiveEmotesAsync(token);
-        _ = EnsureLiveTitlesLoadedAsync(token);
-        await LoadRecentLiveDanmakuAsync(token);
+        _ = EnsureLiveTitlesLoadedAsync();
+        // 与 WebSocket 建连并发跑，避免历史补屏慢 1~2 秒拖慢实时弹幕首屏；回来后插入顶部并去重.
+        _ = LoadRecentLiveDanmakuAsync(token);
         await ConnectLiveDanmakuAsync(token);
         StartUptimeTimer();
     }
@@ -854,7 +855,7 @@ public sealed partial class PlayerViewModel
         }
     }
 
-    private Task EnsureLiveTitlesLoadedAsync(CancellationToken token)
+    private Task EnsureLiveTitlesLoadedAsync()
     {
         lock (LiveTitleLock)
         {
@@ -868,16 +869,19 @@ public sealed partial class PlayerViewModel
                 return existing;
             }
 
-            _liveTitleLoadTask = LoadLiveTitlesCoreAsync(token);
+            // 进程级静态缓存使用独立的 10 秒超时令牌，不绑单房间 token，
+            // 防止快速切房时前一个房间取消任务连带拖垮后一个房间.
+            _liveTitleLoadTask = LoadLiveTitlesCoreAsync();
             return _liveTitleLoadTask;
         }
     }
 
-    private async Task LoadLiveTitlesCoreAsync(CancellationToken token)
+    private async Task LoadLiveTitlesCoreAsync()
     {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
-            var titles = await this.Get<IPlayerService>().GetLiveTitlesAsync(token).ConfigureAwait(false);
+            var titles = await this.Get<IPlayerService>().GetLiveTitlesAsync(cts.Token).ConfigureAwait(false);
             if (titles.Count == 0)
             {
                 return;
@@ -899,12 +903,23 @@ public sealed partial class PlayerViewModel
 
             logger.LogInformation("直播头衔图标表已加载：{Count} 项", map.Count);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            logger.LogDebug("加载直播头衔列表超时（10s）");
         }
         catch (Exception ex)
         {
             logger.LogDebug(ex, "加载直播头衔列表失败");
+        }
+        finally
+        {
+            lock (LiveTitleLock)
+            {
+                if (_liveTitleMap is null)
+                {
+                    _liveTitleLoadTask = null;
+                }
+            }
         }
     }
 
@@ -981,7 +996,7 @@ public sealed partial class PlayerViewModel
                 });
             }
 
-            queue.TryEnqueue(() => AppendLiveInteractionBatch(items));
+            queue.TryEnqueue(() => PrependHistoryLiveInteractions(items));
             logger.LogInformation("直播进房补屏完成：{Room} 加载历史弹幕 {Count} 条", LiveRoomId, items.Count);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -990,6 +1005,49 @@ public sealed partial class PlayerViewModel
         catch (Exception ex)
         {
             logger.LogDebug(ex, "直播进房补屏失败：{Room}", LiveRoomId);
+        }
+    }
+
+    private void PrependHistoryLiveInteractions(IReadOnlyList<LiveInteractionItem> items)
+    {
+        // 并发回填：对已在 WS 里先到达的同用户同文本消息去重，并把历史消息插在实时消息之前.
+        var existingKeys = new HashSet<(string User, string Text)>();
+        for (var i = 0; i < LiveInteractions.Count; i++)
+        {
+            var existing = LiveInteractions[i];
+            if (existing.Kind == LiveInteractionKind.Danmaku)
+            {
+                existingKeys.Add((existing.UserName, existing.Text));
+            }
+        }
+
+        var insertIndex = 0;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (ShouldFilterLiveDanmaku(item))
+            {
+                continue;
+            }
+
+            var userName = string.IsNullOrEmpty(item.UserName) ? "匿名" : item.UserName;
+            if (!existingKeys.Add((userName, item.Text)))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(item.TitleIconUrl) && !string.IsNullOrEmpty(item.UserTitleId))
+            {
+                item.TitleIconUrl = ResolveLiveTitleUrl(item.UserTitleId);
+            }
+
+            LiveInteractions.Insert(insertIndex++, new LiveInteractionViewModel(item));
+        }
+
+        var overflow = LiveInteractions.Count - 200;
+        for (var i = 0; i < overflow; i++)
+        {
+            LiveInteractions.RemoveAt(0);
         }
     }
 
