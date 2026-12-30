@@ -239,8 +239,10 @@ try {
     $srcDir = Join-Path $wt 'src'
     Push-Location $srcDir
     try {
-        Invoke-Logged "dotnet build sln ($Configuration|$Platform)" (Join-Path $logDir 'build.log') {
-            & $DotnetPath build Bili.Copilot.sln -c $Configuration -p:Platform=$Platform -m:1 -nodeReuse:false
+        # 直接构建 UI 工程，而不是走 .sln：externals/bili-kernel 的源工程引用不在解决方案里，
+        # 解决方案构建的 AssignProjectConfiguration 会把它们默认成 Debug，导致 PRI 路径错位和 PDB 重复。
+        Invoke-Logged "dotnet build UI ($Configuration|$Platform)" (Join-Path $logDir 'build.log') {
+            & $DotnetPath build 'Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj' -c $Configuration -p:Platform=$Platform "-p:SolutionDir=$srcDir\" -m:1 -nodeReuse:false
         }
 
         # ---------- 5. publish ----------
