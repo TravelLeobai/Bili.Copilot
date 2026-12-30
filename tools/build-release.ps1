@@ -221,9 +221,13 @@ try {
     # -NativeArtifact 模式没有 worktree 构建，身份取主检出那份；主检出也没有就如实记 n/a
     # （仍然核对 artifact 的尺寸与哈希，见 6g）。
     $nativeIdentityPath = Join-Path $wt 'src\Native\BiliCopilot.Native\target\native-build.json'
-    if (-not (Test-Path $nativeIdentityPath) -and $NativeArtifact) {
-        $nativeIdentityPath = Join-Path $repoRoot 'src\Native\BiliCopilot.Native\target\native-build.json'
-        if (Test-Path $nativeIdentityPath) { Write-Host "==> 工具链身份取自主检出：$nativeIdentityPath" }
+    if ($NativeArtifact) {
+        # -NativeArtifact 时以主检出的身份文件为准（worktree 里可能还留着上一轮 cargo 产物）。
+        $mainIdentityPath = Join-Path $repoRoot 'src\Native\BiliCopilot.Native\target\native-build.json'
+        if (Test-Path $mainIdentityPath) {
+            $nativeIdentityPath = $mainIdentityPath
+            Write-Host "==> 工具链身份取自主检出：$nativeIdentityPath"
+        }
     }
     if (-not (Test-Path $nativeIdentityPath)) {
         if ($NativeArtifact) {
@@ -233,6 +237,11 @@ try {
         else { throw "缺少工具链身份文件（build-native.ps1 未产出）：$nativeIdentityPath" }
     }
     else { $nativeIdentity = Get-Content $nativeIdentityPath -Raw | ConvertFrom-Json }
+    if ($NativeArtifact) {
+        # 身份里的 dll 指纹必须对应实际传进来的 artifact，避免沿用旧值。
+        $nativeIdentity.dllBytes = (Get-Item $nativeDll).Length
+        $nativeIdentity.dllSha256 = (Get-FileHash $nativeDll -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     if (-not $nativeIdentity.cargoVersion) { throw "工具链身份文件缺少 cargoVersion：$nativeIdentityPath" }
 
     # ---------- 4. 解决方案构建 ----------
