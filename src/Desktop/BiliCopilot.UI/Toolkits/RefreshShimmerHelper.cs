@@ -16,6 +16,30 @@ internal static class RefreshShimmerHelper
     internal const int DefaultMinShimmerMs = 340;
 
     /// <summary>
+    /// 判断上游返回的内容里是否有当前列表还不存在的 key；没有就不该继续用 shimmer.
+    /// </summary>
+    internal static bool HasNewContent<TIncoming>(
+        IEnumerable<string> currentIds,
+        IEnumerable<TIncoming> incoming,
+        Func<TIncoming, string?> keySelector)
+    {
+        var currentKeys = new HashSet<string>(
+            currentIds.Where(static id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in incoming)
+        {
+            var key = keySelector(item);
+            if (!string.IsNullOrWhiteSpace(key) && !currentKeys.Contains(key))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 若请求耗时短于 <paramref name="minMs"/>，补足剩余等待时间.
     /// </summary>
     internal static async Task EnsureMinDurationAsync(Stopwatch stopwatch, int minMs = DefaultMinShimmerMs)

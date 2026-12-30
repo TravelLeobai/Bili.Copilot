@@ -187,6 +187,12 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
 
         // 已有卡片时不清空列表：给原卡片叠 shimmer，请求回来再原地替换内容.
         var useShimmer = isRefresh && Items.Count > 0;
+        var oldVideoIds = useShimmer
+            ? _allEntries.Select(entry => entry.Item.Data.Identifier.Id).ToList()
+            : [];
+        var oldSeasonIds = useShimmer
+            ? Collections.Where(collection => !collection.IsAll).Select(collection => collection.SeasonId).ToList()
+            : [];
         if (useShimmer)
         {
             IsRefreshing = true;
@@ -218,7 +224,9 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             {
                 if (useShimmer)
                 {
-                    await RefreshShimmerHelper.EnsureMinDurationAsync(sw).ConfigureAwait(false);
+                    _logger.LogInformation("订阅合集上游未返回合集，取消 shimmer 并保留旧卡片");
+                    this.Get<DispatcherQueue>().TryEnqueue(StopShimmer);
+                    return;
                 }
 
                 Apply([], [], useShimmer);
@@ -269,6 +277,19 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
 
             if (useShimmer)
             {
+                var oldSeasonSet = oldSeasonIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var hasNewSeason = seasons.Any(season => !oldSeasonSet.Contains(season.Id));
+                var hasNewVideo = RefreshShimmerHelper.HasNewContent(
+                    oldVideoIds,
+                    all,
+                    entry => entry.Video.Identifier.Id);
+                if (!hasNewSeason && !hasNewVideo)
+                {
+                    _logger.LogInformation("订阅合集上游无新增内容，取消 shimmer 并保留现有卡片");
+                    this.Get<DispatcherQueue>().TryEnqueue(StopShimmer);
+                    return;
+                }
+
                 await RefreshShimmerHelper.EnsureMinDurationAsync(sw).ConfigureAwait(false);
             }
 
@@ -357,17 +378,9 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                     new VideoItemViewModel(entry.Video, VideoCardStyle.Recommend)
                     {
                         CollectionTitle = entry.CollectionTitle,
-                        IsRefreshing = wasRefreshing,
+                        IsRefreshing = false,
                     },
                     entry.SeasonId));
-            }
-
-            if (wasRefreshing)
-            {
-                foreach (var col in Collections)
-                {
-                    col.IsRefreshing = true;
-                }
             }
 
             ApplyFilter();

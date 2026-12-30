@@ -216,6 +216,7 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
         }
 
         // 原地 shimmer 刷新：保留现有卡片，不清空列表、不弹出全屏 loading.
+        var oldIds = Videos.Select(item => item.Data.Identifier.Id).ToList();
         foreach (var item in Videos)
         {
             item.IsRefreshing = true;
@@ -225,14 +226,19 @@ public sealed partial class PopularPageViewModel : LayoutPageViewModelBase
         try
         {
             var fresh = await FetchSectionVideosAsync();
-            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
             if (fresh is not null)
             {
-                foreach (var item in fresh)
+                var hasNewContent = RefreshShimmerHelper.HasNewContent(
+                    oldIds,
+                    fresh,
+                    item => item.Data.Identifier.Id);
+                if (!hasNewContent)
                 {
-                    item.IsRefreshing = true;
+                    _logger.LogInformation("流行视频上游无新增内容，取消 shimmer 并保留现有卡片");
+                    return;
                 }
 
+                await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
                 RefreshShimmerHelper.ReconcileInPlace(Videos, fresh);
                 VideoListUpdated?.Invoke(this, EventArgs.Empty);
                 ScheduleInterestRerank();

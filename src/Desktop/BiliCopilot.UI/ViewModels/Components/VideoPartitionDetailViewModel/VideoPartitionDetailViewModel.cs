@@ -92,6 +92,7 @@ public sealed partial class VideoPartitionDetailViewModel : ViewModelBase<Partit
         }
 
         // 原地 shimmer 刷新：保留现有卡片，请求返回后原位替换并淡出.
+        var oldIds = Videos.Select(item => item.Data.Identifier.Id).ToList();
         foreach (var item in Videos)
         {
             item.IsRefreshing = true;
@@ -114,13 +115,20 @@ public sealed partial class VideoPartitionDetailViewModel : ViewModelBase<Partit
                 videos = list;
             }
 
-            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
             if (videos is not null)
             {
-                var fresh = videos.Select(item => new VideoItemViewModel(item, VideoCardStyle.Partition)
+                var hasNewContent = RefreshShimmerHelper.HasNewContent(
+                    oldIds,
+                    videos,
+                    item => item.Identifier.Id);
+                if (!hasNewContent)
                 {
-                    IsRefreshing = true,
-                }).ToList();
+                    _logger.LogInformation("分区视频上游无新增内容，取消 shimmer 并保留现有卡片");
+                    return;
+                }
+
+                await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
+                var fresh = videos.Select(item => new VideoItemViewModel(item, VideoCardStyle.Partition)).ToList();
                 RefreshShimmerHelper.ReconcileInPlace(Videos, fresh);
                 VideoListUpdated?.Invoke(this, EventArgs.Empty);
             }

@@ -99,6 +99,7 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
     {
         CancelPendingFilters();
         _isRefreshing = true;
+        var oldIds = _allItems.Select(item => item.Data.Id).ToList();
         foreach (var item in _allItems)
         {
             item.IsRefreshing = true;
@@ -108,7 +109,6 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
         try
         {
             var view = await _service.GetVideoMomentsAsync();
-            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
             if (view is not null)
             {
                 var filterLocal = Services.AiVideoFilterService.IsEnabled;
@@ -125,11 +125,19 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                     if (newIds.Add(moment.Id))
                     {
                         var vm = CreateItem(moment);
-                        vm.IsRefreshing = true;
                         newItems.Add(vm);
                         added.Add(moment);
                     }
                 }
+
+                var hasNewContent = RefreshShimmerHelper.HasNewContent(oldIds, newIds, id => id);
+                if (!hasNewContent)
+                {
+                    _logger.LogInformation("视频动态上游无新增内容，取消 shimmer 并保留现有卡片");
+                    return;
+                }
+
+                await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
 
                 this.Get<DispatcherQueue>().TryEnqueue(() =>
                 {

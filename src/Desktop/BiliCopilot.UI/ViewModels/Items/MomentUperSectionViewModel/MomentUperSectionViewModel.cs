@@ -124,6 +124,7 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
 
         CancelPendingFilters();
         _isRefreshing = true;
+        var oldIds = Items.Select(item => item.Data.Id).ToList();
         foreach (var item in Items)
         {
             item.IsRefreshing = true;
@@ -161,7 +162,6 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
                 }
             }
 
-            await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
             if (freshMoments is not null)
             {
                 var filterLocal = Services.AiVideoFilterService.IsEnabled;
@@ -174,12 +174,21 @@ public sealed partial class MomentUperSectionViewModel : ViewModelBase<MomentPro
                         continue;
                     }
 
-                    newItems.Add(new MomentItemViewModel(moment, MomentCardStyle.Comprehensive, ShowComment)
-                    {
-                        IsRefreshing = true,
-                    });
+                    newItems.Add(new MomentItemViewModel(moment, MomentCardStyle.Comprehensive, ShowComment));
                     added.Add(moment);
                 }
+
+                var hasNewContent = RefreshShimmerHelper.HasNewContent(
+                    oldIds,
+                    newItems,
+                    item => item.Data.Id);
+                if (!hasNewContent)
+                {
+                    _logger.LogInformation("综合动态上游无新增内容，取消 shimmer 并保留现有卡片");
+                    return;
+                }
+
+                await RefreshShimmerHelper.EnsureMinDurationAsync(sw);
 
                 this.Get<DispatcherQueue>().TryEnqueue(() =>
                 {
