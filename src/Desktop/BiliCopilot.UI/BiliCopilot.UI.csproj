@@ -410,14 +410,14 @@
   <ItemGroup>
     <ProjectReference Include="..\BiliCopilot.UI.Models\BiliCopilot.UI.Models.csproj" />
     <ProjectReference Include="..\BiliCopilot.Visor.Models\BiliCopilot.Visor.Models.csproj" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Authorizers\Authorizers.Tv\Authorizers.Tv.csproj" SetConfiguration="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Resolvers\Resolvers.WinUIQRCode\Resolvers.WinUIQRCode.csproj" SetConfiguration="Configuration=$(Configuration)" SetPlatform="Platform=AnyCPU" GlobalPropertiesToRemove="PublishReadyToRun" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Article\Services.Article.csproj" SetConfiguration="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Comment\Services.Comment.csproj" SetConfiguration="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Media\Services.Media.csproj" SetConfiguration="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Moment\Services.Moment.csproj" SetConfiguration="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Search\Services.Search.csproj" SetConfiguration="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.User\Services.User.csproj" SetConfiguration="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Authorizers\Authorizers.Tv\Authorizers.Tv.csproj" AdditionalProperties="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Resolvers\Resolvers.WinUIQRCode\Resolvers.WinUIQRCode.csproj" AdditionalProperties="Configuration=$(Configuration);Platform=AnyCPU" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Article\Services.Article.csproj" AdditionalProperties="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Comment\Services.Comment.csproj" AdditionalProperties="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Media\Services.Media.csproj" AdditionalProperties="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Moment\Services.Moment.csproj" AdditionalProperties="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.Search\Services.Search.csproj" AdditionalProperties="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\Services\Services.User\Services.User.csproj" AdditionalProperties="Configuration=$(Configuration)" GlobalPropertiesToRemove="PublishReadyToRun" />
   </ItemGroup>
   <ItemGroup>
     <Page Update="Controls\RootLayout.xaml">
