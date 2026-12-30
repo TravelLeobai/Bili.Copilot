@@ -816,8 +816,14 @@ internal static class SettingsCards
                 .IsVisible(vm.QualityUnlockEnabled),
             Card(FluentIcons.Common.Symbol.Globe, "上游主页", "上游主页，assets/home.txt 与用户脚本都从这里取", TextBox(vm.QualityUnlockHomePage, s => vm.QualityUnlockHomePage = s).MinWidth(240).AutomationName("上游主页"))
                 .IsVisible(vm.QualityUnlockEnabled),
-        Toggle(FluentIcons.Common.Symbol.Server, "允许向备用服务器发送个人数据", "MXD 没返回地址时回退 bilihelper.cv；开启后把发给 MXD 的同一份个人数据（ui 与请求体）发给它，关闭则只发匿名请求", vm.QualityUnlockShareToBackup, v => vm.QualityUnlockShareToBackup = v)
+        Toggle(FluentIcons.Common.Symbol.Server, "启用 bilihelper 备用源", "默认关闭。开启前请先加入 Telegram 群组 https://t.me/alirdev 并绑定 B 站 UID；开启后仅在 MXD 无可用地址时请求 bilihelper.cv，且最多每秒 5 次", vm.QualityUnlockAllowBackupSource, v => vm.SetQualityUnlockAllowBackupSource(v))
             .IsVisible(vm.QualityUnlockEnabled),
+            Card(
+                FluentIcons.Common.Symbol.Chat,
+                "绑定 bilihelper 的 B 站 UID",
+                "bilihelper 备用源需要先进入 Telegram 群组，按群内机器人提示私聊发送「bz+你的 B 站 UID」完成绑定；未绑定可能导致备用源请求失败。",
+                Button("打开 Telegram 群组", () => _ = OpenUriAsync("https://t.me/alirdev")))
+                .IsVisible(vm.QualityUnlockEnabled),
             Card(
                 FluentIcons.Common.Symbol.ArrowSync,
                 "同步状态",

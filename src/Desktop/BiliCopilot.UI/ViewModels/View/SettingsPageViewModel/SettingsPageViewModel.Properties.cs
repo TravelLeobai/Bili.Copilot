@@ -143,6 +143,12 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial bool QualityUnlockShareToBackup { get; set; }
 
+    /// <summary>
+    /// 是否启用 bilihelper 备用源（默认关闭；开启前需先在 Telegram 群绑定 B 站 UID）.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool QualityUnlockAllowBackupSource { get; set; }
+
     [ObservableProperty]
     public partial string QualityUnlockHomePage { get; set; } = string.Empty;
 

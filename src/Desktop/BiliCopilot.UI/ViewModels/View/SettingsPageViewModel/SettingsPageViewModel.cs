@@ -110,6 +110,7 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         QualityUnlockServer = Services.QualityUnlockService.Server;
         QualityUnlockHomePage = Services.QualityUnlockService.HomePage;
         QualityUnlockShareToBackup = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockShareToBackup, true);
+        QualityUnlockAllowBackupSource = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockAllowBackupSource, false);
         QualityUnlockStatusText = Services.QualityUnlockService.LastSync == DateTimeOffset.UnixEpoch
             ? "尚未同步"
             : $"上次同步：{Services.QualityUnlockService.LastSync:MM-dd HH:mm}";
@@ -1357,6 +1358,59 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
 
     partial void OnQualityUnlockShareToBackupChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockShareToBackup, value);
+
+    partial void OnQualityUnlockAllowBackupSourceChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.QualityUnlockAllowBackupSource, value);
+
+    /// <summary>
+    /// 设置页切换 bilihelper 备用源：开启前要求确认已加入 Telegram 群并绑定 B 站 UID.
+    /// </summary>
+    public void SetQualityUnlockAllowBackupSource(bool enable)
+    {
+        if (!enable)
+        {
+            QualityUnlockAllowBackupSource = false;
+            return;
+        }
+
+        _ = ConfirmEnableQualityUnlockBackupAsync();
+    }
+
+    private async Task ConfirmEnableQualityUnlockBackupAsync()
+    {
+        try
+        {
+            var xamlRoot = ResolveXamlRoot();
+            if (xamlRoot is null)
+            {
+                // 取不到窗口根时仍不允许静默开启，避免用户在未确认群绑定前就把个人数据送给备用源.
+                OnPropertyChanged(nameof(QualityUnlockAllowBackupSource));
+                return;
+            }
+
+            var dialog = new ContentDialog
+            {
+                Title = "启用 bilihelper 备用源",
+                Content = "请先加入 Telegram 群组 https://t.me/alirdev，按群内机器人提示私聊完成 B 站 UID 绑定，然后再开启备用源。\n\n未绑定 UID 时请求可能失败；开启后仅在 MXD 拿不到可用地址时才会请求 bilihelper.cv。",
+                PrimaryButtonText = "我已绑定，启用",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = xamlRoot,
+            };
+            var confirmed = await dialog.ShowAsync() == ContentDialogResult.Primary;
+            QualityUnlockAllowBackupSource = confirmed;
+            if (!confirmed)
+            {
+                OnPropertyChanged(nameof(QualityUnlockAllowBackupSource));
+            }
+        }
+        catch (Exception ex)
+        {
+            this.Get<ILogger<SettingsPageViewModel>>().LogError(ex, "确认启用 bilihelper 备用源失败");
+            QualityUnlockAllowBackupSource = false;
+            OnPropertyChanged(nameof(QualityUnlockAllowBackupSource));
+        }
+    }
 
     [RelayCommand]
     private async Task SyncQualityUnlockAsync()

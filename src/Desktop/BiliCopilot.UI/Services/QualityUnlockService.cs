@@ -192,6 +192,12 @@ internal static class QualityUnlockService
     }
 
     /// <summary>
+    /// 是否启用 bilihelper 备用源（默认关闭）.
+    /// </summary>
+    public static bool IsBackupSourceEnabled
+        => SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockAllowBackupSource, false);
+
+    /// <summary>
     /// 解析解锁服务器 /api/bzusta 的额度字段。
     /// MXD 返回 today（今日已用次数，满 100 提示上限），bilihelper 返回 remainingParses/unlimited；
     /// 两种格式都归一成「总额度 / 已用额度」.
@@ -334,10 +340,17 @@ internal static class QualityUnlockService
             var csrf = ExtractCookieValue(cookie, "bili_jct");
             var cookieForServer = await PrepareCookieForServerAsync(cookie, logger).ConfigureAwait(false);
             var uiPair = await BuildUiPairAsync(cookieForServer, csrf, mid, logger).ConfigureAwait(false);
-            var primary = QueryQuotaAsync(uiPair.Ui, Server, backup: false, logger);
-            var backup = QueryQuotaAsync(uiPair.RichUi, BackupServer, backup: true, logger);
-            var results = await Task.WhenAll(primary, backup).ConfigureAwait(false);
-            return results[0] || results[1];
+            var queries = new List<Task<bool>>
+            {
+                QueryQuotaAsync(uiPair.Ui, Server, backup: false, logger),
+            };
+            if (IsBackupSourceEnabled)
+            {
+                queries.Add(QueryQuotaAsync(uiPair.RichUi, BackupServer, backup: true, logger));
+            }
+
+            var results = await Task.WhenAll(queries).ConfigureAwait(false);
+            return results.Any(static result => result);
         }
         catch (Exception ex)
         {
@@ -359,6 +372,11 @@ internal static class QualityUnlockService
             request.Headers.TryAddWithoutValidation("Referer", $"{server}/hd2a/");
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
             var client = backup ? BackupClient : Client;
+            if (backup || IsBackupServer(server))
+            {
+                await WaitForBackupRateLimitAsync(timeout.Token).ConfigureAwait(false);
+            }
+
             logger?.LogInformation("画质解锁额度请求：源={Source} url={Url}", backup ? "bilihelper" : "primary", request.RequestUri);
             using var response = await client.SendAsync(request, timeout.Token).ConfigureAwait(false);
             var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
@@ -1153,6 +1171,9 @@ internal static class QualityUnlockService
     /// 把请求发给解析服务器并解析返回（bzview2 与 bzview3 共用）.
     /// </summary>
     private const string BackupServer = "https://bilihelper.cv";
+    private const int BackupMaxRequestsPerSecond = 5;
+    private static readonly Queue<long> BackupRequestTimes = new();
+    private static readonly SemaphoreSlim BackupRateGate = new(1, 1);
     private static readonly HttpClient BackupClient = new(new SocketsHttpHandler
     {
         UseCookies = false,
@@ -1160,32 +1181,93 @@ internal static class QualityUnlockService
         AutomaticDecompression = DecompressionMethods.All,
     });
 
+    private static bool IsBackupServer(string server)
+        => Uri.TryCreate(server, UriKind.Absolute, out var uri)
+            && uri.IdnHost.Equals("bilihelper.cv", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// bilihelper 源限流：滚动 1 秒窗口内最多 5 次请求，超过后等到最旧请求滑出窗口.
+    /// </summary>
+    private static async Task WaitForBackupRateLimitAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            TimeSpan wait;
+            await BackupRateGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                var now = Environment.TickCount64;
+                while (BackupRequestTimes.Count > 0 && now - BackupRequestTimes.Peek() >= 1000)
+                {
+                    BackupRequestTimes.Dequeue();
+                }
+
+                if (BackupRequestTimes.Count < BackupMaxRequestsPerSecond)
+                {
+                    BackupRequestTimes.Enqueue(now);
+                    return;
+                }
+
+                wait = TimeSpan.FromMilliseconds(Math.Max(20, 1000 - (now - BackupRequestTimes.Peek())));
+            }
+            finally
+            {
+                BackupRateGate.Release();
+            }
+
+            await Task.Delay(wait, token).ConfigureAwait(false);
+        }
+    }
+
     private static async Task<QualityUnlockResult> SendToServerAsync(
         UnlockPlaybackPlan plan, string apiPath, string ui, string body, string target, string context, ILogger? logger, string? richUi = null)
     {
         var primary = Server;
+        if (IsBackupServer(primary))
+        {
+            using var directTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+            var directUi = richUi ?? ui;
+            return await SendOnceAsync(
+                plan,
+                BackupClient,
+                primary,
+                apiPath,
+                directUi,
+                BuildBackupRequestBody(directUi, target),
+                context,
+                logger,
+                directTimeout.Token,
+                backup: true).ConfigureAwait(false);
+        }
+
+        QualityUnlockResult? first = null;
         if (!Uri.TryCreate(primary, UriKind.Absolute, out var endpoint)
             || !endpoint.IdnHost.Equals("bilihelper.cv", StringComparison.OrdinalIgnoreCase))
         {
             var isMxd = endpoint?.IdnHost.Equals("mxd.indevs.in", StringComparison.OrdinalIgnoreCase) == true;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(isMxd ? 14 : 60));
-            var first = await SendOnceAsync(plan, Client, primary, apiPath, ui, body, context, logger, timeout.Token, backup: false).ConfigureAwait(false);
+            first = await SendOnceAsync(plan, Client, primary, apiPath, ui, body, context, logger, timeout.Token, backup: false).ConfigureAwait(false);
             if (first.Success || !isMxd)
             {
                 return first;
             }
 
-        logger?.LogInformation("MXD 未返回视频地址，尝试备用服务 bilihelper.cv");
+            logger?.LogInformation("MXD 未返回视频地址，尝试备用服务 bilihelper.cv");
         }
 
-        // 默认把发给 MXD 的同一份个人数据（ui 与请求体）发给备用服务（设置可关）；
-        // 关掉后退回匿名请求：ui 为空、请求体只留 url，不复用主站请求体/凭据.
-        var sharePersonal = SettingsToolkit.ReadLocalSetting(SettingNames.QualityUnlockShareToBackup, true);
-        var backupUi = sharePersonal ? richUi ?? ui : null;
-        var backupBody = sharePersonal
-            ? BuildBackupRequestBody(richUi ?? ui, target)
-            : $"{{\"ui\":{{}},\"url\":\"{Escape(target)}\"}}";
-        using var fallbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(sharePersonal ? 14 : 3));
+        // bilihelper 备用源默认关闭；只有用户在设置里确认已绑定 Telegram 群 / B 站 UID 后才回退.
+        if (!IsBackupSourceEnabled)
+        {
+            logger?.LogInformation("MXD 未返回地址，bilihelper 备用源未启用，不回退");
+            return first ?? QualityUnlockResult.Failed(
+                "主解析服务不可用",
+                $"{context} · 卡在=主解析服务未返回地址，备用源未启用",
+                primary);
+        }
+
+        var backupUi = richUi ?? ui;
+        var backupBody = BuildBackupRequestBody(backupUi, target);
+        using var fallbackTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(14));
         return await SendOnceAsync(plan, BackupClient, BackupServer, apiPath, backupUi, backupBody,
             BackupServer, logger, fallbackTimeout.Token, backup: true).ConfigureAwait(false);
     }
@@ -1209,6 +1291,11 @@ internal static class QualityUnlockService
             if (!backup && ui is not null && apiPath.Equals("api/bzview2", StringComparison.Ordinal))
             {
                 _ = RegisterAsync(ui, logger, server, token);
+            }
+
+            if (backup || IsBackupServer(server))
+            {
+                await WaitForBackupRateLimitAsync(token).ConfigureAwait(false);
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{server}/{apiPath}")
