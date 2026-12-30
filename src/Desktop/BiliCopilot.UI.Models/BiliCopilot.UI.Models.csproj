@@ -17,6 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BiliCopilot.UI.ResourceGenerator\BiliCopilot.UI.ResourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\..\..\externals\bili-kernel\src\BiliKernel.Abstractions\BiliKernel.Abstractions.csproj" AdditionalProperties="Configuration=$(Configuration);Platform=AnyCPU" GlobalPropertiesToRemove="PublishReadyToRun" />
+    <ProjectReference Include="..\..\..\externals\bili-kernel\src\BiliKernel.Abstractions\BiliKernel.Abstractions.csproj" AdditionalProperties="Configuration=$(Configuration);Platform=AnyCPU" GlobalPropertiesToRemove="PublishReadyToRun;Platform" />
   </ItemGroup>
 </Project>
