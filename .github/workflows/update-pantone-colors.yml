@@ -1,0 +1,34 @@
+name: Update Pantone Medal Colors
+
+on:
+  schedule:
+    # 每年 1 月 15 日 UTC 06:00 自动检查潘通最新年度色
+    - cron: '0 6 15 1 *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-pantone:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch latest Pantone Color of the Year
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/update-pantone-colors.ps1
+
+      - name: Commit if updated
+        shell: pwsh
+        run: |
+          $diff = git diff --name-only -- src/Desktop/BiliCopilot.UI/Assets/pantone-colors.json
+          if (-not $diff) {
+            Write-Host "Pantone colors unchanged."
+            exit 0
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/Desktop/BiliCopilot.UI/Assets/pantone-colors.json
+          git commit -m "chore(live): auto-update Pantone Color of the Year medal palette"
+          git push
