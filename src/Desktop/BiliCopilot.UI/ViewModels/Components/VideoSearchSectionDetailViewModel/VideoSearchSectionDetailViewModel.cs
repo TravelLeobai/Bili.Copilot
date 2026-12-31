@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
@@ -118,11 +118,20 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 continue;
             }
 
-            Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search));
+            Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search, notInterestedAction: OnNotInterestedVideo));
             added.Add(item);
         }
 
         return added;
+    }
+
+    private void OnNotInterestedVideo(VideoItemViewModel item)
+    {
+        if (Items.Remove(item))
+        {
+            IsEmpty = Items.Count == 0;
+            ListUpdated?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void CancelInterestRerank()
@@ -193,7 +202,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 }
             }
 
-            if (rank.Count < 2 || cancellationToken.IsCancellationRequested || token != _loadToken)
+            if (cancellationToken.IsCancellationRequested || token != _loadToken)
             {
                 return;
             }
@@ -207,6 +216,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
 
                 var current = Items.ToList();
                 var reordered = current
+                    .Where(p => !AiInterestRecommendationService.IsNotInterested(p.Data?.Identifier.Id))
                     .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
                     .ToList();
                 if (reordered.SequenceEqual(current))
@@ -217,9 +227,11 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 Items.Clear();
                 foreach (var item in reordered)
                 {
+                    item.RefreshAiRecommendation();
                     Items.Add(item);
                 }
 
+                IsEmpty = Items.Count == 0;
                 _logger.LogInformation("搜索结果已按兴趣日志重排（{Count} 条）", Items.Count);
             });
         }

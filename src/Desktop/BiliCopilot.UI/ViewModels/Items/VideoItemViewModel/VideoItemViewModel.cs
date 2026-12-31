@@ -38,6 +38,11 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
     /// </summary>
     private readonly Action<VideoItemViewModel>? _selectionToggle;
 
+    /// <summary>
+    /// 标记「不感兴趣」后由列表宿主移除该卡片.
+    /// </summary>
+    private readonly Action<VideoItemViewModel>? _notInterestedAction;
+
     private readonly int _favPageNumber;
     private InvalidFavoriteMetadata? _restoredMetadata;
 
@@ -59,10 +64,12 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         Action<VideoItemViewModel>? openedAction = default,
         Action<VideoItemViewModel>? selectionToggle = default,
         int favPageNumber = 0,
-        bool startAsRestoring = false)
+        bool startAsRestoring = false,
+        Action<VideoItemViewModel>? notInterestedAction = default)
         : base(info)
     {
         _removeAction = removeAction;
+        _notInterestedAction = notInterestedAction;
         _favFolder = favFolder;
         _playAction = playAction;
         _openedAction = openedAction;
@@ -111,6 +118,42 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
 
         UpdateInvalidFavoriteVisualState();
         TitleToolTip = BuildTitleToolTip();
+        RefreshAiRecommendation();
+    }
+
+    /// <summary>
+    /// 从兴趣推荐服务刷新这张卡片的 AI 推荐理由/置信度（排序完成后调用）.
+    /// </summary>
+    public void RefreshAiRecommendation()
+    {
+        var id = Data?.Identifier.Id;
+        if (!Services.AiInterestRecommendationService.TryGetPresentation(id, out var presentation))
+        {
+            IsAiRecommended = false;
+            AiRecommendationText = null;
+            return;
+        }
+
+        var confidence = (int)Math.Round(Math.Clamp(presentation.Confidence, 0d, 1d) * 100d);
+        var reason = (presentation.Reason ?? string.Empty).Trim();
+        IsAiRecommended = true;
+        AiRecommendationText = string.IsNullOrWhiteSpace(reason)
+            ? $"AI 推荐 · 置信度 {confidence}%"
+            : $"推荐理由：{reason} · 置信度 {confidence}%";
+    }
+
+    [RelayCommand]
+    private void NotInterested()
+    {
+        if (Data?.Identifier.Id is null)
+        {
+            return;
+        }
+
+        Services.AiInterestRecommendationService.MarkNotInterested(Data);
+        IsNotInterested = true;
+        _notInterestedAction?.Invoke(this);
+        this.Get<AppViewModel>().ShowTipCommand.Execute(("已记录，不再推荐相似内容", InfoType.Information));
     }
 
     /// <summary>

@@ -332,6 +332,7 @@ public sealed partial class PlayerViewModel
                     var id = video.Identifier.Id;
                     if (!string.IsNullOrEmpty(id) && byId.TryGetValue(id, out var item))
                     {
+                        item.RefreshAiRecommendation();
                         orderedItems.Add(item);
                     }
                 }
@@ -366,7 +367,7 @@ public sealed partial class PlayerViewModel
 
             foreach (var video in videos.Take(10))
             {
-                EndRecommendations.Add(new VideoItemViewModel(video, VideoCardStyle.PlayerRecommend, playAction: PlayFromEnd));
+                EndRecommendations.Add(new VideoItemViewModel(video, VideoCardStyle.PlayerRecommend, playAction: PlayFromEnd, notInterestedAction: item => EndRecommendations.Remove(item)));
             }
         }
         catch (Exception ex)

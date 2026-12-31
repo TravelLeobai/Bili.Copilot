@@ -1,4 +1,4 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.ViewModels.Items;
@@ -144,7 +144,7 @@ public sealed partial class PopularPageViewModel
                 }
             }
 
-            if (rank.Count < 2 || version != _interestRerankVersion || !ReferenceEquals(SelectedSection, section))
+            if (version != _interestRerankVersion || !ReferenceEquals(SelectedSection, section))
             {
                 return;
             }
@@ -158,6 +158,7 @@ public sealed partial class PopularPageViewModel
 
                 var current = Videos.ToList();
                 var reordered = current
+                    .Where(p => !Services.AiInterestRecommendationService.IsNotInterested(p.Data?.Identifier.Id))
                     .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
                     .ToList();
                 if (reordered.SequenceEqual(current))
@@ -168,6 +169,7 @@ public sealed partial class PopularPageViewModel
                 Videos.Clear();
                 foreach (var item in reordered)
                 {
+                    item.RefreshAiRecommendation();
                     Videos.Add(item);
                 }
 
@@ -217,7 +219,7 @@ public sealed partial class PopularPageViewModel
             style = VideoCardStyle.Rank;
         }
 
-        return videos?.Select(item => new VideoItemViewModel(item, style, openedAction: MarkVideoOpened)
+        return videos?.Select(item => new VideoItemViewModel(item, style, openedAction: MarkVideoOpened, notInterestedAction: RemoveNotInterestedVideo)
         {
             IsLastOpened = item.Identifier.Id == _lastOpenedVideoId,
             OpenedMarkStyle = _openedMarkStyle,
@@ -230,12 +232,17 @@ public sealed partial class PopularPageViewModel
         {
             foreach (var item in videos)
             {
-                Videos.Add(new VideoItemViewModel(item, style, openedAction: MarkVideoOpened)
+                Videos.Add(new VideoItemViewModel(item, style, openedAction: MarkVideoOpened, notInterestedAction: RemoveNotInterestedVideo)
                 {
                     IsLastOpened = item.Identifier.Id == _lastOpenedVideoId,
                     OpenedMarkStyle = _openedMarkStyle,
                 });
             }
         }
+    }
+
+    private void RemoveNotInterestedVideo(VideoItemViewModel item)
+    {
+        Videos.Remove(item);
     }
 }

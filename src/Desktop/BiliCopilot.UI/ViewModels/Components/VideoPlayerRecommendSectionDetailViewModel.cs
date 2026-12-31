@@ -31,7 +31,7 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
         var filtered = Services.AiVideoFilterService.IsEnabled && Services.AiVideoFilterService.ApplyToPlayerRecommend
             ? items.Where(p => !Services.AiVideoFilterService.ShouldHideLocal(p, out _)).ToList()
             : items;
-        Items = [.. filtered.Select(p => new VideoItemViewModel(p, VideoCardStyle.PlayerRecommend, playAction: Play))];
+        Items = [.. filtered.Select(p => new VideoItemViewModel(p, VideoCardStyle.PlayerRecommend, playAction: Play, notInterestedAction: OnNotInterestedVideo))];
 
         var shouldFilter = Services.AiVideoFilterService.IsEnabled
             && Services.AiVideoFilterService.ApplyToPlayerRecommend
@@ -78,6 +78,7 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
                 var id = video.Identifier.Id;
                 if (!string.IsNullOrEmpty(id) && byId.TryGetValue(id, out var item))
                 {
+                    item.RefreshAiRecommendation();
                     updated.Add(item);
                 }
             }
@@ -116,6 +117,14 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
     [RelayCommand]
     private static Task TryFirstLoadAsync()
         => Task.CompletedTask;
+
+    private void OnNotInterestedVideo(VideoItemViewModel item)
+    {
+        if (Items.Contains(item))
+        {
+            Items.Remove(item);
+        }
+    }
 
     private void Play(VideoItemViewModel vm)
     {

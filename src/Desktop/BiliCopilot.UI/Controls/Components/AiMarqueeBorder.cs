@@ -1,0 +1,230 @@
+// Copyright (c) Bili Copilot. All rights reserved.
+
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace BiliCopilot.UI.Controls.Components;
+
+/// <summary>
+/// 参考 Apple Intelligence 跑马灯的流光渐变边框：蓝紫粉橙循环，沿矩形边缘缓慢流动，并带一层柔和的内发光.
+/// </summary>
+public sealed partial class AiMarqueeBorder : UserControl
+{
+    /// <summary>
+    /// 标识 <see cref="IsActive"/> 依赖属性.
+    /// </summary>
+    public static readonly DependencyProperty IsActiveProperty = DependencyProperty.Register(
+        nameof(IsActive),
+        typeof(bool),
+        typeof(AiMarqueeBorder),
+        new PropertyMetadata(false, OnIsActiveChanged));
+
+    /// <summary>
+    /// 标识 <see cref="StrokeThickness"/> 依赖属性.
+    /// </summary>
+    public static readonly DependencyProperty StrokeThicknessProperty = DependencyProperty.Register(
+        nameof(StrokeThickness),
+        typeof(Thickness),
+        typeof(AiMarqueeBorder),
+        new PropertyMetadata(new Thickness(2d)));
+
+    /// <summary>
+    /// 标识 <see cref="Radius"/> 依赖属性.
+    /// </summary>
+    public static readonly DependencyProperty RadiusProperty = DependencyProperty.Register(
+        nameof(Radius),
+        typeof(CornerRadius),
+        typeof(AiMarqueeBorder),
+        new PropertyMetadata(new CornerRadius(4d)));
+
+    private static readonly Color[] Palette =
+    [
+        Color.FromArgb(255, 94, 156, 255),   // Apple blue
+        Color.FromArgb(255, 142, 124, 255),  // violet
+        Color.FromArgb(255, 247, 122, 193),  // pink
+        Color.FromArgb(255, 255, 159, 110),  // peach
+        Color.FromArgb(255, 255, 214, 120),  // warm yellow
+        Color.FromArgb(255, 124, 215, 255),  // cyan
+    ];
+
+    private readonly LinearGradientBrush _glowBrush;
+    private readonly LinearGradientBrush _strokeBrush;
+    private readonly List<GradientStop> _glowStops;
+    private readonly List<GradientStop> _strokeStops;
+    private DispatcherQueueTimer? _timer;
+    private double _phase;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AiMarqueeBorder"/> class.
+    /// </summary>
+    public AiMarqueeBorder()
+    {
+        IsHitTestVisible = false;
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalAlignment = VerticalAlignment.Stretch;
+
+        _glowStops = CreateStops();
+        _strokeStops = CreateStops();
+        _glowBrush = CreateBrush(_glowStops);
+        _strokeBrush = CreateBrush(_strokeStops);
+
+        var glowBorder = new Border
+        {
+            BorderBrush = _glowBrush,
+            BorderThickness = new Thickness(6d),
+            Opacity = 0.42d,
+            IsHitTestVisible = false,
+        };
+        glowBorder.SetBinding(RadiusProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Radius)) });
+
+        var strokeBorder = new Border
+        {
+            BorderBrush = _strokeBrush,
+            IsHitTestVisible = false,
+        };
+        strokeBorder.SetBinding(StrokeThicknessProperty, new Binding { Source = this, Path = new PropertyPath(nameof(StrokeThickness)) });
+        strokeBorder.SetBinding(RadiusProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Radius)) });
+
+        var root = new Grid();
+        root.Children.Add(glowBorder);
+        root.Children.Add(strokeBorder);
+        Content = root;
+
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        UpdateColors();
+    }
+
+    /// <summary>
+    /// 获取或设置是否运行动画.
+    /// </summary>
+    public bool IsActive
+    {
+        get => (bool)GetValue(IsActiveProperty);
+        set => SetValue(IsActiveProperty, value);
+    }
+
+    /// <summary>
+    /// 获取或设置边框粗细.
+    /// </summary>
+    public Thickness StrokeThickness
+    {
+        get => (Thickness)GetValue(StrokeThicknessProperty);
+        set => SetValue(StrokeThicknessProperty, value);
+    }
+
+    /// <summary>
+    /// 获取或设置圆角.
+    /// </summary>
+    public CornerRadius Radius
+    {
+        get => (CornerRadius)GetValue(RadiusProperty);
+        set => SetValue(RadiusProperty, value);
+    }
+
+    private static List<GradientStop> CreateStops()
+        => Enumerable.Range(0, 9)
+            .Select(index => new GradientStop { Offset = index / 8d })
+            .ToList();
+
+    private static LinearGradientBrush CreateBrush(List<GradientStop> stops)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0.5),
+            EndPoint = new Point(1, 0.5),
+        };
+        foreach (var stop in stops)
+        {
+            brush.GradientStops.Add(stop);
+        }
+
+        return brush;
+    }
+
+    private static void OnIsActiveChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        => ((AiMarqueeBorder)d).UpdateTimerState();
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+        => UpdateTimerState();
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+        => StopTimer();
+
+    private void UpdateTimerState()
+    {
+        if (!IsLoaded || !IsActive)
+        {
+            StopTimer();
+            return;
+        }
+
+        _timer ??= DispatcherQueue.CreateTimer();
+        _timer.Interval = TimeSpan.FromMilliseconds(33);
+        _timer.Tick -= OnTimerTick;
+        _timer.Tick += OnTimerTick;
+        _timer.Start();
+    }
+
+    private void StopTimer()
+    {
+        if (_timer is not null)
+        {
+            _timer.Stop();
+            _timer.Tick -= OnTimerTick;
+        }
+    }
+
+    private void OnTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        _phase = (_phase + 0.006d) % 1d;
+        UpdateColors();
+    }
+
+    private void UpdateColors()
+    {
+        // 让渐变方向绕中心缓慢旋转，颜色沿矩形四边流动，而不是整块一起闪.
+        var angle = _phase * Math.PI * 2d;
+        var dx = Math.Cos(angle) * 0.5d;
+        var dy = Math.Sin(angle) * 0.5d;
+        var start = new Point(0.5d - dx, 0.5d - dy);
+        var end = new Point(0.5d + dx, 0.5d + dy);
+        _glowBrush.StartPoint = start;
+        _glowBrush.EndPoint = end;
+        _strokeBrush.StartPoint = start;
+        _strokeBrush.EndPoint = end;
+
+        UpdateStops(_strokeStops, 0d);
+        UpdateStops(_glowStops, 0.08d);
+    }
+
+    private void UpdateStops(List<GradientStop> stops, double offset)
+    {
+        for (var index = 0; index < stops.Count; index++)
+        {
+            var position = (_phase * 1.6d) + offset + (index / (double)(stops.Count - 1));
+            stops[index].Color = SamplePalette(position);
+        }
+    }
+
+    private static Color SamplePalette(double value)
+    {
+        var normalized = value - Math.Floor(value);
+        var scaled = normalized * Palette.Length;
+        var index = (int)Math.Floor(scaled) % Palette.Length;
+        var next = (index + 1) % Palette.Length;
+        var fraction = scaled - Math.Floor(scaled);
+        var from = Palette[index];
+        var to = Palette[next];
+        return Color.FromArgb(
+            255,
+            (byte)Math.Round(from.R + ((to.R - from.R) * fraction)),
+            (byte)Math.Round(from.G + ((to.G - from.G) * fraction)),
+            (byte)Math.Round(from.B + ((to.B - from.B) * fraction)));
+    }
+}

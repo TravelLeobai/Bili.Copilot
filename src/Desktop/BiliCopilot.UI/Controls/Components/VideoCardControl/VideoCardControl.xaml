@@ -36,12 +36,18 @@
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="*" />
-                                    <RowDefinition Height="116" />
+                                    <RowDefinition Height="156" />
                                 </Grid.RowDefinitions>
                                 <controls:BasicCoverImage
                                     CornerRadius="4,4,0,0"
                                     DecodeWidth="600"
                                     Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                            <local:AiMarqueeBorder
+                                Grid.Row="0"
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended}"
+                                StrokeThickness="2"
+                                Radius="4,4,0,0"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended, Converter={StaticResource BoolToVisibilityConverter}}" />
                                 <Border
                                     Margin="8"
                                     Padding="4"
@@ -76,7 +82,7 @@
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition />
-                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <base:TrimTextBlock
                                         HorizontalAlignment="Left"
@@ -90,7 +96,17 @@
                                         Grid.Row="1"
                                         HorizontalAlignment="Left"
                                         Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
-                                    <Grid Grid.Row="2" ColumnSpacing="8">
+                                    <TextBlock
+                                        Grid.Row="2"
+                                        FontFamily="{ThemeResource ContentDisplayFontFamily}"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        MaxLines="2"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText}"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="Wrap"
+                                        Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText, Converter={StaticResource ObjectToVisibilityConverter}}" />
+                                    <Grid Grid.Row="3" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition />
                                             <ColumnDefinition Width="Auto" />
@@ -417,12 +433,18 @@
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
-                                <RowDefinition Height="116" />
+                                <RowDefinition Height="156" />
                             </Grid.RowDefinitions>
                             <controls:BasicCoverImage
                                 CornerRadius="4,4,0,0"
                                 DecodeWidth="600"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                            <local:AiMarqueeBorder
+                                Grid.Row="0"
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended}"
+                                StrokeThickness="2"
+                                Radius="4,4,0,0"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <Border
                                 Margin="8"
                                 Padding="4"
@@ -444,7 +466,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition />
-                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <TextBlock
                                     HorizontalAlignment="Left"
@@ -460,7 +482,17 @@
                                     Grid.Row="1"
                                     HorizontalAlignment="Left"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
-                                <Grid Grid.Row="2">
+                                    <TextBlock
+                                        Grid.Row="2"
+                                        FontFamily="{ThemeResource ContentDisplayFontFamily}"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        MaxLines="2"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText}"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="Wrap"
+                                        Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText, Converter={StaticResource ObjectToVisibilityConverter}}" />
+                                <Grid Grid.Row="3">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition />
                                         <ColumnDefinition Width="Auto" />
@@ -1026,7 +1058,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="local:VideoCardControl">
-                    <base:CardControl x:Name="RootCard" Height="104">
+                    <base:CardControl x:Name="RootCard" Height="144">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="148" />
@@ -1038,6 +1070,13 @@
                                 CornerRadius="4"
                                 DecodeWidth="200"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
+                            <local:AiMarqueeBorder
+                                Grid.Column="0"
+                                Margin="6"
+                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended}"
+                                StrokeThickness="2"
+                                Radius="4"
+                                Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended, Converter={StaticResource BoolToVisibilityConverter}}" />
                             <Border
                                 Margin="8"
                                 Padding="4"
@@ -1060,7 +1099,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition />
-                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <TextBlock
                                     HorizontalAlignment="Left"
@@ -1077,8 +1116,18 @@
                                     HorizontalAlignment="Left"
                                     MaxLines="2"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
-                                <StackPanel
+                                <TextBlock
                                     Grid.Row="2"
+                                    FontFamily="{ThemeResource ContentDisplayFontFamily}"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    MaxLines="2"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="Wrap"
+                                    Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText, Converter={StaticResource ObjectToVisibilityConverter}}" />
+                                <StackPanel
+                                    Grid.Row="3"
                                     Orientation="Horizontal"
                                     Spacing="12">
                                     <StackPanel

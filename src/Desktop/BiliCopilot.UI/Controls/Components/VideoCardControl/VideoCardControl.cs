@@ -1,5 +1,6 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
+using System.ComponentModel;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
@@ -21,6 +22,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
     private bool _flyoutIsInvalidFavorite;
     private bool _flyoutIsUserValid;
     private bool _flyoutIsInvalidFavoriteRestored;
+    private VideoItemViewModel? _subscribedViewModel;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoCardControl"/> class.
@@ -57,6 +59,19 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
     /// <inheritdoc/>
     protected override void OnViewModelChanged(VideoItemViewModel? oldValue, VideoItemViewModel? newValue)
     {
+        if (_subscribedViewModel is not null)
+        {
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+
+        _subscribedViewModel = newValue;
+        if (_subscribedViewModel is not null)
+        {
+            _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+
+        UpdateNotInterestedVisibility();
+
         if (_rootCard is not null)
         {
             _rootCard.Command = newValue?.PlayCommand;
@@ -197,6 +212,16 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         };
     }
 
+    private static MenuFlyoutItem CreateNotInterestedItem()
+    {
+        return new MenuFlyoutItem()
+        {
+            Text = "不感兴趣",
+            Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.ThumbDislike },
+            Tag = nameof(ViewModel.NotInterestedCommand),
+        };
+    }
+
     private static MenuFlyoutItem CreateOpenInBiliPlusItem()
     {
         return new MenuFlyoutItem()
@@ -206,6 +231,17 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
             Tag = nameof(ViewModel.OpenInBiliPlusCommand),
         };
     }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) || string.Equals(e.PropertyName, nameof(VideoItemViewModel.IsNotInterested), StringComparison.Ordinal))
+        {
+            UpdateNotInterestedVisibility();
+        }
+    }
+
+    private void UpdateNotInterestedVisibility()
+        => Visibility = ViewModel?.IsNotInterested == true ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
 
     private void OnContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
@@ -267,6 +303,8 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         menuFlyout.Items.Add(CreateOpenInBroswerItem());
         menuFlyout.Items.Add(CreateCopyUriItem());
         menuFlyout.Items.Add(CreatePinItem());
+        menuFlyout.Items.Add(new MenuFlyoutSeparator());
+        menuFlyout.Items.Add(CreateNotInterestedItem());
         if (ViewModel.Style == VideoCardStyle.ViewLater)
         {
             menuFlyout.Items.Add(CreateRemoveViewLaterItem());
@@ -332,6 +370,9 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
                     break;
                 case nameof(ViewModel.OpenInBiliPlusCommand):
                     item.Command = ViewModel.OpenInBiliPlusCommand;
+                    break;
+                case nameof(ViewModel.NotInterestedCommand):
+                    item.Command = ViewModel.NotInterestedCommand;
                     break;
                 default:
                     break;

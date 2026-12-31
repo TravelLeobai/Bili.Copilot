@@ -70,6 +70,9 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial string AiBlockedLogSummaryText { get; set; } = string.Empty;
 
+    [ObservableProperty]
+    public partial string AiInterestFeedbackSummaryText { get; set; } = string.Empty;
+
     private void LoadAiFilterSettings()
     {
         AiCommentFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterEnabled, false);
@@ -93,6 +96,7 @@ public sealed partial class SettingsPageViewModel
         AiVideoFilterConfidenceThreshold = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterConfidenceThreshold, 0.8d), 0.5d, 0.99d);
         AiVideoFilterStatusText = $"当前本地缓存 {AiVideoFilterService.CacheCount} 条视频判定";
         AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条被屏蔽内容，可点击查看表格与网页链接";
+        AiInterestFeedbackSummaryText = $"已记录 {AiInterestRecommendationService.FeedbackCount} 条「不感兴趣」修正";
     }
 
     partial void OnAiCommentFilterEnabledChanged(bool value)
@@ -168,6 +172,13 @@ public sealed partial class SettingsPageViewModel
     {
         AiVideoFilterService.ClearCache();
         AiVideoFilterStatusText = "已清空视频推荐过滤缓存";
+    }
+
+    [RelayCommand]
+    private void ClearAiInterestFeedback()
+    {
+        AiInterestRecommendationService.ClearFeedback();
+        AiInterestFeedbackSummaryText = "已清空「不感兴趣」修正记录";
     }
 
     [RelayCommand]

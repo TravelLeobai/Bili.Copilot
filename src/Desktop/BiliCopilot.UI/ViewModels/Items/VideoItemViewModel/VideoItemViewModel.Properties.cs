@@ -79,6 +79,24 @@ public sealed partial class VideoItemViewModel
     public string? RecommendReason { get; init; }
 
     /// <summary>
+    /// 是否由 AI 兴趣排序推荐.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsAiRecommended { get; set; }
+
+    /// <summary>
+    /// AI 推荐理由与置信度（标题下方一行）.
+    /// </summary>
+    [ObservableProperty]
+    public partial string? AiRecommendationText { get; set; }
+
+    /// <summary>
+    /// 是否已被用户标记为「不感兴趣」.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsNotInterested { get; set; }
+
+    /// <summary>
     /// 收集时间.
     /// </summary>
     public string? CollectTime { get; init; }

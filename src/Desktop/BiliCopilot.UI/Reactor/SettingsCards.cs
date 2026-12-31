@@ -1274,7 +1274,12 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.Key, "阿里云密钥", "DashScope API Key", PasswordBox(vm.DashScopeKey, t => vm.DashScopeKey = t ?? string.Empty).MinWidth(280).AutomationName("阿里云密钥")),
             Card(FluentIcons.Common.Symbol.Chat, "转写模型", "DashScope 转写模型名", TextBox(vm.DashScopeModel, t => vm.DashScopeModel = t ?? string.Empty).MinWidth(220).AutomationName("转写模型")),
             Toggle(FluentIcons.Common.Symbol.Heart, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
-            Card(FluentIcons.Common.Symbol.TextDescription, "兴趣分析正文长度上限", "写进提示词并按该上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")));
+            Card(FluentIcons.Common.Symbol.TextDescription, "兴趣分析正文长度上限", "写进提示词并按该上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")),
+            Card(FluentIcons.Common.Symbol.ThumbDislike, "不感兴趣修正",
+                string.IsNullOrWhiteSpace(vm.AiInterestFeedbackSummaryText)
+                    ? "在视频卡片上右键选「不感兴趣」，后续兴趣推荐会降低相似内容权重"
+                    : vm.AiInterestFeedbackSummaryText,
+                Button("清空修正记录", () => vm.ClearAiInterestFeedbackCommand.Execute(null))));
 
     public static Element AiCommentFilterPage(SettingsPageViewModel vm)
         => CardStack(
