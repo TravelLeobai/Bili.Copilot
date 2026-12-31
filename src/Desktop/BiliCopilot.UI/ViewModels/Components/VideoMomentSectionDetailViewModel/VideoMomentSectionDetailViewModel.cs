@@ -99,8 +99,9 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
     {
         CancelPendingFilters();
         _isRefreshing = true;
-        var oldIds = _allItems.Select(item => item.Data.Id).ToList();
-        foreach (var item in _allItems)
+        var oldItems = _allItems.ToList();
+        var oldIds = oldItems.Select(item => item.Data.Id).ToList();
+        foreach (var item in oldItems)
         {
             item.IsRefreshing = true;
         }
@@ -115,6 +116,16 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                 var newItems = new List<MomentItemViewModel>();
                 var newIds = new HashSet<string>();
                 var added = new List<Richasy.BiliKernel.Models.Moment.MomentInformation>();
+                var oldById = new Dictionary<string, MomentItemViewModel>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in oldItems)
+                {
+                    var oldId = item.Data?.Id;
+                    if (!string.IsNullOrEmpty(oldId))
+                    {
+                        oldById.TryAdd(oldId, item);
+                    }
+                }
+
                 foreach (var moment in view.Moments)
                 {
                     if (filterLocal && Services.AiVideoFilterService.ShouldHideMomentLocal(moment, out _))
@@ -124,7 +135,11 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
 
                     if (newIds.Add(moment.Id))
                     {
-                        var vm = CreateItem(moment);
+                        // 同一条动态复用原 VM：卡片容器保持不变，shimmer 结束后原地露出的就是它；
+                        // 只有真正新增的动态才创建新 VM.
+                        var vm = oldById.TryGetValue(moment.Id, out var existing)
+                            ? existing
+                            : CreateItem(moment);
                         newItems.Add(vm);
                         added.Add(moment);
                     }
@@ -159,6 +174,16 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
                     SynchronizeWatchedItems();
                     IsEmpty = _allItems.Count == 0;
                     SaveLastTenMomentIds();
+                    foreach (var item in oldItems)
+                    {
+                        item.IsRefreshing = false;
+                    }
+
+                    foreach (var item in _allItems)
+                    {
+                        item.IsRefreshing = false;
+                    }
+
                     ListUpdated?.Invoke(this, EventArgs.Empty);
 
                     if (added.Count > 0 && filterLocal && Services.AiVideoFilterService.IsAutoMonitorEnabled)
@@ -177,6 +202,14 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
         {
             this.Get<DispatcherQueue>().TryEnqueue(() =>
             {
+                // 刷新成功后 _allItems 已经换成新的 VM；旧卡片的容器可能还被 ItemsRepeater
+                // 复用着，所以新旧两份都要清掉，否则旧 VM 的 IsRefreshing 会一直为 true，
+                // 表现为只露出一两张新卡片、其余卡片一直停在 shimmer.
+                foreach (var item in oldItems)
+                {
+                    item.IsRefreshing = false;
+                }
+
                 foreach (var item in _allItems)
                 {
                     item.IsRefreshing = false;
