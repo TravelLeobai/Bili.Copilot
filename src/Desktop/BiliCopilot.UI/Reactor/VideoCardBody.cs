@@ -159,19 +159,6 @@ public sealed class VideoCardBody : ReactiveComponentBase
                 .FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString)
                 .FontSize(14)
                 .MaxLines(2),
-        };
-        if (!string.IsNullOrWhiteSpace(_viewModel.AiRecommendationText))
-        {
-            infoChildren.Add(
-                TextBlock(_viewModel.AiRecommendationText)
-                    .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
-                    .FontSize(11)
-                    .MaxLines(2)
-                    .TextWrapping(TextWrapping.Wrap)
-                    .Foreground(Brush("AccentTextFillColorPrimaryBrush")));
-        }
-
-        infoChildren.Add(
             HStack(
                 8,
                 TextBlock(string.IsNullOrWhiteSpace(_viewModel.TagName) ? string.Empty : $"#{_viewModel.TagName}")
@@ -180,7 +167,8 @@ public sealed class VideoCardBody : ReactiveComponentBase
                     .MaxLines(1),
                 TextBlock(PlayCountText(_viewModel.PlayCount))
                     .FontSize(12)
-                    .Foreground(Brush("TextFillColorTertiaryBrush"))));
+                    .Foreground(Brush("TextFillColorTertiaryBrush"))),
+        };
 
         var info = VStack(8, infoChildren.ToArray())
             .Padding(16, 12, 16, 12)

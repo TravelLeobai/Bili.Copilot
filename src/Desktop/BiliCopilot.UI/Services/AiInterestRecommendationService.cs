@@ -305,6 +305,23 @@ internal static class AiInterestRecommendationService
             return videos;
         }
 
+        var ranked = videos
+            .Select((video, index) => (video, index, id: video?.Identifier.Id ?? string.Empty))
+            .OrderByDescending(p => scores.TryGetValue(p.id, out var score) ? score.Score : 0d)
+            .ThenBy(p => p.index)
+            .ToList();
+        // 只挑一小部分高分视频作为「AI 推荐」，其余保持原顺序；避免整页都变成 AI 卡片.
+        var promotedCount = Math.Clamp((int)Math.Ceiling(videos.Count / 4d), 1, 3);
+        var promotedIds = ranked
+            .Where(p => scores.TryGetValue(p.id, out var score) && score.Score > 0.01d)
+            .Take(promotedCount)
+            .Select(p => p.id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (promotedIds.Count == 0)
+        {
+            return videos;
+        }
+
         lock (StateLock)
         {
             foreach (var video in candidates)
@@ -312,19 +329,55 @@ internal static class AiInterestRecommendationService
                 var id = video.Identifier.Id ?? string.Empty;
                 if (scores.TryGetValue(id, out var result))
                 {
-                    Presentations[id] = new AiRecommendationPresentation(result.Score, result.Confidence, result.Reason);
+                    Presentations[id] = new AiRecommendationPresentation(
+                        result.Score,
+                        result.Confidence,
+                        result.Reason,
+                        promotedIds.Contains(id));
+                }
+                else
+                {
+                    Presentations.Remove(id);
                 }
             }
         }
 
-        var ordered = videos
-            .Select((video, index) => (video, index, id: video?.Identifier.Id ?? string.Empty))
-            .OrderByDescending(p => scores.TryGetValue(p.id, out var score) ? score.Score : 0.5d)
-            .ThenBy(p => p.index)
+        // 把 AI 推荐以固定间隔混进正常推荐流，正常视频之间的相对顺序不变.
+        var promoted = ranked
+            .Where(p => promotedIds.Contains(p.id))
             .Select(static p => p.video)
             .ToList();
-        Serilog.Log.Information("兴趣推荐排序完成：scene={Scene} candidates={Count} scored={Scored}", scene, videos.Count, scores.Count);
-        return ordered;
+        var normal = videos
+            .Where(video => !promotedIds.Contains(video?.Identifier.Id ?? string.Empty))
+            .ToList();
+        var mixed = new List<VideoInformation>(videos.Count);
+        var normalIndex = 0;
+        var promotedIndex = 0;
+        for (var position = 0; position < videos.Count; position++)
+        {
+            var takePromoted = promotedIndex < promoted.Count
+                && (position % 3 == 0 || normalIndex >= normal.Count);
+            if (takePromoted)
+            {
+                mixed.Add(promoted[promotedIndex++]);
+            }
+            else if (normalIndex < normal.Count)
+            {
+                mixed.Add(normal[normalIndex++]);
+            }
+            else if (promotedIndex < promoted.Count)
+            {
+                mixed.Add(promoted[promotedIndex++]);
+            }
+        }
+
+        Serilog.Log.Information(
+            "兴趣推荐排序完成：scene={Scene} candidates={Count} scored={Scored} promoted={Promoted}",
+            scene,
+            videos.Count,
+            scores.Count,
+            promoted.Count);
+        return mixed;
     }
 
     private static (string Profile, string Fingerprint) BuildProfile()
@@ -793,5 +846,5 @@ internal static class AiInterestRecommendationService
     /// <summary>
     /// 一次兴趣排序给单个视频生成的展示信息.
     /// </summary>
-    internal sealed record AiRecommendationPresentation(double Score, double Confidence, string Reason);
+    internal sealed record AiRecommendationPresentation(double Score, double Confidence, string Reason, bool IsPromoted);
 }

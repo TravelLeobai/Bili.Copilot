@@ -161,6 +161,11 @@ public sealed partial class PopularPageViewModel
                     .Where(p => !Services.AiInterestRecommendationService.IsNotInterested(p.Data?.Identifier.Id))
                     .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
                     .ToList();
+                foreach (var item in reordered)
+                {
+                    item.RefreshAiRecommendation();
+                }
+
                 if (reordered.SequenceEqual(current))
                 {
                     return;
@@ -169,7 +174,6 @@ public sealed partial class PopularPageViewModel
                 Videos.Clear();
                 foreach (var item in reordered)
                 {
-                    item.RefreshAiRecommendation();
                     Videos.Add(item);
                 }
 

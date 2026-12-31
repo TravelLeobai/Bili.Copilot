@@ -67,6 +67,9 @@ public sealed partial class AiMarqueeBorder : UserControl
         IsHitTestVisible = false;
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         _glowStops = CreateStops();
         _strokeStops = CreateStops();
@@ -75,6 +78,7 @@ public sealed partial class AiMarqueeBorder : UserControl
 
         var glowBorder = new Border
         {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderBrush = _glowBrush,
             BorderThickness = new Thickness(6d),
             Opacity = 0.42d,
@@ -84,13 +88,18 @@ public sealed partial class AiMarqueeBorder : UserControl
 
         var strokeBorder = new Border
         {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderBrush = _strokeBrush,
             IsHitTestVisible = false,
         };
         strokeBorder.SetBinding(StrokeThicknessProperty, new Binding { Source = this, Path = new PropertyPath(nameof(StrokeThickness)) });
         strokeBorder.SetBinding(RadiusProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Radius)) });
 
-        var root = new Grid();
+        var root = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
         root.Children.Add(glowBorder);
         root.Children.Add(strokeBorder);
         Content = root;

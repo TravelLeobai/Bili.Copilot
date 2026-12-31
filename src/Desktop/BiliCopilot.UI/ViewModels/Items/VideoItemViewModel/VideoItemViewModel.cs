@@ -127,7 +127,8 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
     public void RefreshAiRecommendation()
     {
         var id = Data?.Identifier.Id;
-        if (!Services.AiInterestRecommendationService.TryGetPresentation(id, out var presentation))
+        if (!Services.AiInterestRecommendationService.TryGetPresentation(id, out var presentation)
+            || !presentation.IsPromoted)
         {
             IsAiRecommended = false;
             AiRecommendationText = null;

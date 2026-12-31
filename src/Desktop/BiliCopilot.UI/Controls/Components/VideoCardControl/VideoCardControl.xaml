@@ -36,7 +36,7 @@
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="*" />
-                                    <RowDefinition Height="156" />
+                                    <RowDefinition Height="116" />
                                 </Grid.RowDefinitions>
                                 <controls:BasicCoverImage
                                     CornerRadius="4,4,0,0"
@@ -82,7 +82,7 @@
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition />
-                                        <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <base:TrimTextBlock
                                         HorizontalAlignment="Left"
@@ -96,17 +96,7 @@
                                         Grid.Row="1"
                                         HorizontalAlignment="Left"
                                         Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
-                                    <TextBlock
-                                        Grid.Row="2"
-                                        FontFamily="{ThemeResource ContentDisplayFontFamily}"
-                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                        MaxLines="2"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText}"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="Wrap"
-                                        Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText, Converter={StaticResource ObjectToVisibilityConverter}}" />
-                                    <Grid Grid.Row="3" ColumnSpacing="8">
+                                    <Grid Grid.Row="2" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition />
                                             <ColumnDefinition Width="Auto" />
@@ -433,7 +423,7 @@
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
-                                <RowDefinition Height="156" />
+                                <RowDefinition Height="116" />
                             </Grid.RowDefinitions>
                             <controls:BasicCoverImage
                                 CornerRadius="4,4,0,0"
@@ -466,7 +456,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition />
-                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <TextBlock
                                     HorizontalAlignment="Left"
@@ -482,17 +472,7 @@
                                     Grid.Row="1"
                                     HorizontalAlignment="Left"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
-                                    <TextBlock
-                                        Grid.Row="2"
-                                        FontFamily="{ThemeResource ContentDisplayFontFamily}"
-                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                        MaxLines="2"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText}"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="Wrap"
-                                        Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText, Converter={StaticResource ObjectToVisibilityConverter}}" />
-                                <Grid Grid.Row="3">
+                                <Grid Grid.Row="2">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition />
                                         <ColumnDefinition Width="Auto" />
@@ -1058,7 +1038,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="local:VideoCardControl">
-                    <base:CardControl x:Name="RootCard" Height="144">
+                    <base:CardControl x:Name="RootCard" Height="104">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="148" />
@@ -1099,7 +1079,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition />
-                                    <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <TextBlock
                                     HorizontalAlignment="Left"
@@ -1116,18 +1096,8 @@
                                     HorizontalAlignment="Left"
                                     MaxLines="2"
                                     Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Title}" />
-                                <TextBlock
-                                    Grid.Row="2"
-                                    FontFamily="{ThemeResource ContentDisplayFontFamily}"
-                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                    MaxLines="2"
-                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                    Text="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText}"
-                                    TextTrimming="CharacterEllipsis"
-                                    TextWrapping="Wrap"
-                                    Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.AiRecommendationText, Converter={StaticResource ObjectToVisibilityConverter}}" />
                                 <StackPanel
-                                    Grid.Row="3"
+                                    Grid.Row="2"
                                     Orientation="Horizontal"
                                     Spacing="12">
                                     <StackPanel
