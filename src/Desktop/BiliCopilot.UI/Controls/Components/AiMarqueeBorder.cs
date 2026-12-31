@@ -3,7 +3,6 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI;
@@ -12,8 +11,9 @@ namespace BiliCopilot.UI.Controls.Components;
 
 /// <summary>
 /// 参考 Apple Intelligence 跑马灯的流光渐变边框：蓝紫粉橙循环，沿矩形边缘缓慢流动，并带一层柔和的内发光.
+/// 直接继承 Grid，避免 UserControl 的 ContentControl 默认对齐把内容压成 0 尺寸而不显示.
 /// </summary>
-public sealed partial class AiMarqueeBorder : UserControl
+public sealed partial class AiMarqueeBorder : Grid
 {
     /// <summary>
     /// 标识 <see cref="IsActive"/> 依赖属性.
@@ -31,7 +31,7 @@ public sealed partial class AiMarqueeBorder : UserControl
         nameof(StrokeThickness),
         typeof(Thickness),
         typeof(AiMarqueeBorder),
-        new PropertyMetadata(new Thickness(2d)));
+        new PropertyMetadata(new Thickness(2d), OnStrokeThicknessChanged));
 
     /// <summary>
     /// 标识 <see cref="Radius"/> 依赖属性.
@@ -40,7 +40,7 @@ public sealed partial class AiMarqueeBorder : UserControl
         nameof(Radius),
         typeof(CornerRadius),
         typeof(AiMarqueeBorder),
-        new PropertyMetadata(new CornerRadius(4d)));
+        new PropertyMetadata(new CornerRadius(4d), OnRadiusChanged));
 
     private static readonly Color[] Palette =
     [
@@ -56,6 +56,7 @@ public sealed partial class AiMarqueeBorder : UserControl
     private readonly LinearGradientBrush _strokeBrush;
     private readonly List<GradientStop> _glowStops;
     private readonly List<GradientStop> _strokeStops;
+    private readonly Border _glowBorder;
     private DispatcherQueueTimer? _timer;
     private double _phase;
 
@@ -67,8 +68,6 @@ public sealed partial class AiMarqueeBorder : UserControl
         IsHitTestVisible = false;
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
-        HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        VerticalContentAlignment = VerticalAlignment.Stretch;
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         _glowStops = CreateStops();
@@ -76,33 +75,26 @@ public sealed partial class AiMarqueeBorder : UserControl
         _glowBrush = CreateBrush(_glowStops);
         _strokeBrush = CreateBrush(_strokeStops);
 
-        var glowBorder = new Border
+        // Grid 自身支持 BorderBrush / BorderThickness / CornerRadius，直接用面板边框，
+        // 不依赖空 Border 子元素是否被拉伸，保证在任何卡片尺寸下都能看到描边。
+        BorderBrush = _strokeBrush;
+        BorderThickness = StrokeThickness;
+        CornerRadius = Radius;
+
+        _glowBorder = new Border
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderBrush = _glowBrush,
             BorderThickness = new Thickness(6d),
-            Opacity = 0.42d,
+            Opacity = 0.45d,
+            CornerRadius = Radius,
             IsHitTestVisible = false,
-        };
-        glowBorder.SetBinding(RadiusProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Radius)) });
-
-        var strokeBorder = new Border
-        {
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderBrush = _strokeBrush,
-            IsHitTestVisible = false,
-        };
-        strokeBorder.SetBinding(StrokeThicknessProperty, new Binding { Source = this, Path = new PropertyPath(nameof(StrokeThickness)) });
-        strokeBorder.SetBinding(RadiusProperty, new Binding { Source = this, Path = new PropertyPath(nameof(Radius)) });
-
-        var root = new Grid
-        {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
-        root.Children.Add(glowBorder);
-        root.Children.Add(strokeBorder);
-        Content = root;
+
+        Children.Add(_glowBorder);
+        Children.Add(new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false });
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -158,6 +150,20 @@ public sealed partial class AiMarqueeBorder : UserControl
 
     private static void OnIsActiveChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         => ((AiMarqueeBorder)d).UpdateTimerState();
+
+    private static void OnStrokeThicknessChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var border = (AiMarqueeBorder)d;
+        border.BorderThickness = (Thickness)e.NewValue;
+    }
+
+    private static void OnRadiusChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var border = (AiMarqueeBorder)d;
+        var radius = (CornerRadius)e.NewValue;
+        border.CornerRadius = radius;
+        border._glowBorder.CornerRadius = radius;
+    }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
         => UpdateTimerState();
