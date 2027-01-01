@@ -25,6 +25,7 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
 {
     private const double DefaultScale = 2.0;
     private const uint SwpNoActivate = 0x0010;
+    private const int SwHide = 0;
     private const int RgnDiff = 4;
 
     private static readonly Lock ActiveLock = new();
@@ -466,31 +467,13 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
         }
 
         _disposed = true;
-        if (_client is not null)
-        {
-            _client.ReachFileEnd -= OnReachFileEnd;
-            _client.ReachFileLoaded -= OnReachFileLoaded;
-            try
-            {
-                await _client.StopAsync();
-            }
-            catch
-            {
-                // 释放期失败不掩盖主流程.
-            }
 
-            try
-            {
-                await _client.DisposeAsync();
-            }
-            catch
-            {
-                // 同上.
-            }
-
-            _client = null;
-        }
-
+        // 离页时要立刻退出全局活跃集合，并先把 mpv 子窗口藏掉；
+        // 否则 StopAsync/DisposeAsync 在 UI 线程上排队期间，子窗口还会盖在别的页面上，
+        // 而主播放器关闭时的 Resume 也可能把正在释放的实例重新唤醒.
+        var client = _client;
+        var mpvWindow = _mpvWindow;
+        _client = null;
         _mpvWindow = IntPtr.Zero;
         _vsrApplied = false;
         _suspendedForVideo = false;
@@ -499,8 +482,43 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
             ActivePlayers.Remove(this);
         }
 
+        if (mpvWindow != IntPtr.Zero && IsWindow(mpvWindow))
+        {
+            try
+            {
+                _ = ShowWindow(mpvWindow, SwHide);
+            }
+            catch
+            {
+                // 窗口可能已经随 mpv 销毁.
+            }
+        }
+
+        if (client is not null)
+        {
+            client.ReachFileEnd -= OnReachFileEnd;
+            client.ReachFileLoaded -= OnReachFileLoaded;
+            try
+            {
+                await client.StopAsync();
+            }
+            catch
+            {
+                // 释放期失败不掩盖主流程.
+            }
+
+            try
+            {
+                await client.DisposeAsync();
+            }
+            catch
+            {
+                // 同上.
+            }
+        }
+
         _replayGate.Dispose();
-        Serilog.Log.Information("背景超分：已停止背景 mpv");
+        Serilog.Log.Information("背景超分：已释放背景 mpv（离页释放）");
     }
 
     private sealed class BackgroundMpvLogger : ILogger
@@ -529,6 +547,9 @@ internal sealed class BackgroundVsrPlayer : IAsyncDisposable
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
