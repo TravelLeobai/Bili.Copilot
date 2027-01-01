@@ -116,11 +116,15 @@ internal static class CdnAccelerator
 
     public static string CurrentHost => AutoSelect ? "自动（按轨测速）" : ManualHost;
 
-    internal static CdnPlayback StartPlayback()
+    internal static CdnPlayback StartPlayback(string? cookie = null)
         => new(ReadPolicy(), QualityUnlockService.IsEnabled,
             new(QualityUnlockService.AudioPreference, QualityUnlockService.Preference == UnlockQualityPreference.FullHd60),
-            ProbeAsync, (url, backups, token) => PlayUrlOptimizer.CheckSuppliedAsync(
-                url, backups, Extensions.InternalHttpExtensions.VideoUserAgent, Extensions.InternalHttpExtensions.VideoReferer, token));
+            (url, audio, token) => CdnPolicy.ProbeAsync(HttpClient, url,
+                Extensions.InternalHttpExtensions.VideoUserAgent, Extensions.InternalHttpExtensions.VideoReferer,
+                audio, token, cookie),
+            (url, backups, token) => PlayUrlOptimizer.CheckSuppliedAsync(
+                url, backups, Extensions.InternalHttpExtensions.VideoUserAgent, Extensions.InternalHttpExtensions.VideoReferer,
+                token, cookie: cookie));
 
     internal static Task<(string Url, int Quality, CdnSample Sample)?> GetOfficialMp4Async(
         string videoId, string cid, int quality, CancellationToken token)
@@ -154,10 +158,6 @@ internal static class CdnAccelerator
         RaiseHostChanged();
         return next;
     }
-
-    private static Task<CdnSample?> ProbeAsync(string url, bool audio, CancellationToken token)
-        => CdnPolicy.ProbeAsync(HttpClient, url, Extensions.InternalHttpExtensions.VideoUserAgent,
-            Extensions.InternalHttpExtensions.VideoReferer, audio, token);
 
     /// <summary>
     /// 直接连 443，粗略衡量节点可达性与延迟.

@@ -368,6 +368,7 @@ public sealed partial class PlayerViewModel
         // （PlayerViewModel.InitializeCoreAsync 里那条 reusePlayer 分支），都会重新下发一遍。
         // 旧实现在 if 里面，换集时完全不重读设置.
         await ApplyCacheOptionsAsync();
+        ApplyPlaybackDiagnosticOptions();
 
         if (_rightKeyLongPressTimer == null)
         {
@@ -737,6 +738,109 @@ public sealed partial class PlayerViewModel
     }
 
     /// <summary>
+    /// 下一场异常播放的定位开关：关闭 mpv 的内置 ytdl hook（B站直链不需要它，避免误触发外部解析），
+    /// 同时把 ao 日志级别临时调到 verbose，确认音频 underrun 是否来自 WASAPI 设备缓冲.
+    /// </summary>
+    private void ApplyPlaybackDiagnosticOptions()
+    {
+        var bridge = _cacheBridge;
+        if (bridge is null)
+        {
+            logger.LogDebug("跳过播放诊断选项下发：mpv 属性桥不可用");
+            return;
+        }
+
+        var ytdlOk = bridge.TrySetString("ytdl", "no", out var ytdlError);
+        logger.LogInformation(
+            "mpv 诊断：ytdl=no {Result}",
+            ytdlOk ? "已下发" : $"下发失败（{ytdlError}）");
+
+        var msgOk = bridge.TrySetString("msg-level", "ao=v", out var msgError);
+        logger.LogInformation(
+            "mpv 诊断：msg-level=ao=v {Result}",
+            msgOk ? "已下发" : $"下发失败（{msgError}）");
+    }
+
+    /// <summary>
+    /// 记录异常播放瞬间的 mpv 状态：audio-buffer / ao / hwdec / VSR 与当时帧率.
+    /// 每次媒体代次只记第一条，避免 underrun 连续刷屏；用于判断问题在 WASAPI 缓冲、解码链还是渲染链.
+    /// </summary>
+    private void LogPlaybackDiagnostics(string reason, string? detail = null)
+    {
+        var generation = _mediaGeneration;
+        if (_lastDiagnosticGeneration == generation)
+        {
+            return;
+        }
+
+        _lastDiagnosticGeneration = generation;
+        var bridge = _cacheBridge;
+        string audioBuffer;
+        if (bridge is not null && bridge.TryGetDouble("audio-buffer", out var bufferSeconds))
+        {
+            audioBuffer = $"{bufferSeconds:F2}s";
+        }
+        else if (bridge is not null && bridge.TryGetString("audio-buffer", out var bufferText) && !string.IsNullOrWhiteSpace(bufferText))
+        {
+            audioBuffer = bufferText;
+        }
+        else
+        {
+            audioBuffer = "unknown";
+        }
+
+        string ao;
+        if (bridge is not null && bridge.TryGetString("current-ao", out var currentAo) && !string.IsNullOrWhiteSpace(currentAo))
+        {
+            ao = currentAo;
+        }
+        else if (bridge is not null && bridge.TryGetString("ao", out var aoOption) && !string.IsNullOrWhiteSpace(aoOption))
+        {
+            ao = aoOption;
+        }
+        else
+        {
+            ao = "unknown";
+        }
+
+        string hwdec;
+        if (bridge is not null && bridge.TryGetString("hwdec", out var hwdecValue) && !string.IsNullOrWhiteSpace(hwdecValue))
+        {
+            hwdec = hwdecValue;
+        }
+        else
+        {
+            hwdec = SettingsToolkit.ReadLocalSetting(SettingNames.PreferDecode, PreferDecodeType.Auto).ToString();
+        }
+
+        string fps;
+        if (bridge is not null && bridge.TryGetDouble("estimated-vf-fps", out var estimatedFps) && estimatedFps > 0)
+        {
+            fps = $"{estimatedFps:F2}";
+        }
+        else if (bridge is not null && bridge.TryGetDouble("container-fps", out var containerFps) && containerFps > 0)
+        {
+            fps = $"{containerFps:F2}(container)";
+        }
+        else
+        {
+            fps = "unknown";
+        }
+
+        logger.LogWarning(
+            "播放异常诊断：gen={Gen} reason={Reason} audio-buffer={AudioBuffer} ao={Ao} hwdec={Hwdec} vsr={Vsr} vsrLive={VsrLive} fps={Fps} detail={Detail}",
+            generation,
+            reason,
+            audioBuffer,
+            ao,
+            hwdec,
+            VsrScale,
+            _vsrFilterLive,
+            fps,
+            detail ?? "-");
+    }
+
+    /// <summary>
     /// 把「缓冲」这一组 mpv 属性按当前设置下发一遍.
     /// <para>
     /// 与改动之前的区别（三个缺陷）：<br/>
@@ -868,6 +972,17 @@ public sealed partial class PlayerViewModel
         }
         else if (e == MpvError.VoInitFailed)
         {
+            // VoInitFailed 也可能是「媒体根本没打开」导致的输出链初始化失败（Failed to open / HTTP error）；
+            // 这类不是设备丢失，不能拿去重建着色器/超分（会把问题误判成设备异常并多绕一轮）.
+            var lastError = MpvLogWatcher.LastErrorLine;
+            if (IsMediaOpenFailure(lastError))
+            {
+                LogPlaybackDiagnostics("vo-init-media-open", lastError);
+                await HandleMediaOpenFailureAsync(lastError ?? "VoInitFailed");
+                return;
+            }
+
+            LogPlaybackDiagnostics("vo-init-failed", lastError);
             // 视频输出初始化失败时，先回退着色器/超分并重建输出，避免一直白屏.
             await RecoverPlaybackEnhancementsAsync();
         }
@@ -950,6 +1065,8 @@ public sealed partial class PlayerViewModel
             return;
         }
 
+        LogPlaybackDiagnostics("media-open-failure", message);
+
         // 已经换过一次节点还是打不开：先回落网页播放器，别把用户停在错误页上。
         // mpv 报 Could not resolve hostname 这类失败是「这条 CDN 地址在 mpv 侧根本连不上」，
         // 换节点也不一定救得回来（签名绑节点的地址不能换 host），网页播放器走的是另一条链路，能起来就先让它起.
@@ -970,7 +1087,8 @@ public sealed partial class PlayerViewModel
         _isOpenRecoveryRunning = true;
         try
         {
-            if (CanSwitchCdn && CdnAccelerator.StallRecovery)
+            var routes = _sourceResolver?.SelectedRoutes;
+            if (CanSwitchCdnForRecovery && (CdnAccelerator.StallRecovery || routes?.Unlocked == true))
             {
                 await SwitchCdnAsync(automatic: true);
                 return;
@@ -989,6 +1107,18 @@ public sealed partial class PlayerViewModel
             _isOpenRecoveryRunning = false;
         }
     }
+
+    /// <summary>
+    /// 判断 mpv 错误行是不是「媒体根本没打开」，用于把 VoInitFailed 从设备异常里分流出来.
+    /// </summary>
+    private static bool IsMediaOpenFailure(string? message)
+        => !string.IsNullOrWhiteSpace(message)
+            && (message.Contains("Failed to open", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("Could not resolve hostname", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("HTTP error", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("Connection refused", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("No route to host", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("Error opening", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 拼出「播放失败」错误页要显示的文字：通用文案 + mpv 原始错误 + 出错主机.
@@ -1518,8 +1648,23 @@ public sealed partial class PlayerViewModel
                 _firstFrameLoggedGeneration = _mediaGeneration;
                 Volatile.Read(ref _firstFrameWait)?.TrySetResult(true);
                 var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_mediaInitStartTimestamp).TotalMilliseconds;
-                Services.PlayerLifecycle.Log("first-frame", $"PlayerVM#{LifecycleId}", $"gen={_mediaGeneration} elapsed={elapsed:F0}ms");
+                var segments = _sourceResolver?.LastResolveTiming ?? default;
+                var mpvLoadMs = _mpvLoadStartTimestamp > 0
+                    ? System.Diagnostics.Stopwatch.GetElapsedTime(_mpvLoadStartTimestamp).TotalMilliseconds
+                    : 0;
+                Services.PlayerLifecycle.Log(
+                    "first-frame",
+                    $"PlayerVM#{LifecycleId}",
+                    $"gen={_mediaGeneration} elapsed={elapsed:F0}ms detail-api={segments.DetailApiMs:F0}ms unlock-api={segments.UnlockApiMs:F0}ms probe={segments.ProbeMs:F0}ms mpv-load={mpvLoadMs:F0}ms");
                 logger.LogInformation("首帧就绪：gen={Gen} elapsed={Elapsed}ms", _mediaGeneration, elapsed);
+                logger.LogInformation(
+                    "首帧分段：gen={Gen} detail-api={DetailApi}ms unlock-api={UnlockApi}ms probe={Probe}ms mpv-load={MpvLoad}ms total={Elapsed}ms",
+                    _mediaGeneration,
+                    segments.DetailApiMs,
+                    segments.UnlockApiMs,
+                    segments.ProbeMs,
+                    mpvLoadMs,
+                    elapsed);
                 TryApplyPendingEnhancements();
             }
 

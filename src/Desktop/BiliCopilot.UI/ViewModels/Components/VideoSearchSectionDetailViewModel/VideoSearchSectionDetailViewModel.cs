@@ -221,7 +221,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                     .ToList();
                 foreach (var item in reordered)
                 {
-                    item.RefreshAiRecommendation();
+                    item.RefreshAiRecommendation("search");
                 }
 
                 if (reordered.SequenceEqual(current))

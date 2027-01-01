@@ -139,12 +139,17 @@ internal sealed record CdnPolicy(CdnReplaceMode Mode, bool Auto, string Manual, 
         || uri.IdnHost == "upos-sz-mirror14b.bilivideo.com"
         || (Akamai && uri.IdnHost.EndsWith(".akamaized.net", StringComparison.OrdinalIgnoreCase));
 
-    internal static async Task<CdnSample?> ProbeAsync(HttpClient client, string url, string userAgent, string referer, bool audio, CancellationToken token)
+    internal static async Task<CdnSample?> ProbeAsync(HttpClient client, string url, string userAgent, string referer, bool audio, CancellationToken token, string? cookie = null)
     {
         var size = audio ? 64 * 1024 : 128 * 1024;
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
         request.Headers.TryAddWithoutValidation("Referer", referer);
+        if (!string.IsNullOrWhiteSpace(cookie))
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
+        }
+
         request.Headers.Range = new RangeHeaderValue(0, size - 1);
         var watch = Stopwatch.StartNew();
         try

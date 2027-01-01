@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Diagnostics;
 using System.Globalization;
 using BiliCopilot.UI.Extensions;
 using BiliCopilot.UI.Models;
@@ -42,6 +43,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
     private int _mediaGeneration;
     private MpvMediaSource? _preResolvedSource;
     private int _preResolvedGeneration = -1;
+    private double _lastDetailApiMs;
+    private double _lastUnlockApiMs;
+    private double _lastProbeMs;
 
     public void Initialize(MediaSnapshot snapshot, VideoPart part)
         => Initialize(snapshot, part, CancellationToken.None, 0);
@@ -274,11 +278,16 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             MediaName = _snapshot.Video.Identifier.Title,
         };
 
+        _lastDetailApiMs = 0;
+        _lastUnlockApiMs = 0;
+        _lastProbeMs = 0;
+        var detailWatch = Stopwatch.StartNew();
         await LoadMediaInfoAsync(cancellationToken);
+        _lastDetailApiMs = detailWatch.Elapsed.TotalMilliseconds;
         ThrowIfStale(cancellationToken, generation);
 
         // 续期成功后的一次"快速重载"：直接用新地址，不再重解析 playurl（见 TryStageRefreshedAddress 注释）.
-        var routes = CdnAccelerator.StartPlayback();
+        var routes = CdnAccelerator.StartPlayback(cookies);
         var pending = PendingSwitch;
         PendingSwitch = null;
         var (videoUrl, audioUrl) = pending is not null && !forceNormal && routes.CanReuse(pending)
@@ -359,6 +368,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
         ThrowIfStale(cancellationToken, generation);
         SelectedRoutes = routes;
+        LastResolveTiming = new ResolveSegmentTiming(_lastDetailApiMs, _lastUnlockApiMs, _lastProbeMs);
         return new MpvMediaSource(fileUrl, _snapshot.Video.Identifier.Id, _snapshot.Video.Identifier.Title, options);
     }
 
@@ -681,6 +691,81 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         const string userAgent = InternalHttpExtensions.VideoUserAgent;
         const string referer = InternalHttpExtensions.VideoReferer;
 
+        // 解锁请求和常规源候选探测互不依赖：先并发启动常规源探测，避免等完解锁再串行测一遍 CDN.
+        var normalProbeWatch = Stopwatch.StartNew();
+        _lastUnlockApiMs = 0;
+        _lastProbeMs = 0;
+        var normalCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var normalRoutes = routes.CreateProbeCopy();
+        normalRoutes.VideoQuality = selectedFormat.Quality;
+
+        async Task<(string? video, string? audio)> RunNormalProbeAsync()
+        {
+            try
+            {
+                return await normalRoutes.SelectAsync(
+                    vSeg?.BaseUrl, vSeg?.BackupUrls, aSeg?.BaseUrl, aSeg?.BackupUrls, aSeg?.Id, false,
+                    normalCts.Token, audioChoices.Skip(1));
+            }
+            finally
+            {
+                normalProbeWatch.Stop();
+            }
+        }
+
+        var normalTask = RunNormalProbeAsync();
+        var normalConsumed = false;
+
+#pragma warning disable VSTHRD003 // 常规源探测并发启动，由本次取源显式接管/观察
+        async Task ObserveNormalAsync()
+        {
+            try
+            {
+                await normalTask;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "常规源候选探测任务异常（结果未采用）");
+            }
+            finally
+            {
+                normalCts.Dispose();
+            }
+        }
+
+        void CancelNormalProbe()
+        {
+            if (!normalTask.IsCompleted)
+            {
+                normalCts.Cancel();
+            }
+
+            _ = ObserveNormalAsync();
+        }
+
+        async Task<(string? video, string? audio)> TakeNormalAsync()
+        {
+            normalConsumed = true;
+            try
+            {
+                var result = await normalTask;
+                _lastProbeMs = normalProbeWatch.Elapsed.TotalMilliseconds;
+                routes.ApplyFrom(normalRoutes);
+                return result;
+            }
+            finally
+            {
+                normalCts.Dispose();
+            }
+        }
+#pragma warning restore VSTHRD003
+
+        try
+        {
+
         // 启用了画质解锁且未走「只取普通源」重试时，先试可选的第三方解锁（默认因凭证隔离直接本地失败）.
         LastUnlockRequestedQuality = 0;
         LastUnlockedQuality = 0;
@@ -726,6 +811,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
             unlockCts.CancelAfter(TimeSpan.FromSeconds(UnlockBudgetSeconds));
             var unlockToken = unlockCts.Token;
             var unlockBudgetExpired = false;
+            var unlockApiWatch = Stopwatch.StartNew();
             try
             {
                 unlocked = await routes.Plan.ResolveAsync(ladder, candidate =>
@@ -747,6 +833,10 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                 logger.LogWarning(
                     "画质解锁：{Budget}s 预算用完，改用普通播放地址（不阻塞起播）",
                     UnlockBudgetSeconds);
+            }
+            finally
+            {
+                _lastUnlockApiMs = unlockApiWatch.Elapsed.TotalMilliseconds;
             }
 
             // 请求已成功的话不要再把「预算到期」当失败：token 取消不应把已拿到的解锁结果丢掉.
@@ -778,6 +868,7 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
 
             if (unlocked.Success)
             {
+                var unlockProbeWatch = Stopwatch.StartNew();
                 try
                 {
 
@@ -796,13 +887,15 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     // 若仍不可用再对非节点绑定地址并行换镜像（TryRebindAsync），避免单个 PCDN/mcdn 死节点丢掉整次解锁.
                     var unlockUsable = true;
                     var audioFallbackToNormal = string.IsNullOrEmpty(unlockedAudio) && aSeg is not null;
+                    var unlockedVideoAlternates = Array.Empty<string>();
+                    var unlockedAudioAlternates = Array.Empty<string>();
                     if (unlockedVideo is not null)
                     {
                         var videoCandidates = new List<string>(1 + unlocked.VideoBackupUrls.Count) { unlockedVideo };
                         videoCandidates.AddRange(unlocked.VideoBackupUrls);
 
                         var reachableVideo = await PlayUrlOptimizer.PickFirstPlayableAsync(
-                            videoCandidates, userAgent, referer, probeToken);
+                            videoCandidates, userAgent, referer, probeToken, cookie);
                         if (reachableVideo is not null)
                         {
                             if (!string.Equals(reachableVideo, unlockedVideo, StringComparison.OrdinalIgnoreCase))
@@ -811,6 +904,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                             }
 
                             unlockedVideo = reachableVideo;
+                            unlockedVideoAlternates = videoCandidates
+                                .Where(u => !string.Equals(u, unlockedVideo, StringComparison.OrdinalIgnoreCase))
+                                .ToArray();
                         }
                         else
                         {
@@ -818,13 +914,18 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                             var rebindCandidate = videoCandidates.FirstOrDefault(static u => !Services.MediaCdnSignature.IsBoundToHost(u));
                             if (rebindCandidate is not null)
                             {
-                                rebound = await PlayUrlOptimizer.TryRebindAsync(rebindCandidate, userAgent, referer, probeToken);
+                                rebound = await PlayUrlOptimizer.TryRebindAsync(rebindCandidate, userAgent, referer, probeToken, cookie);
                             }
 
                             if (rebound is not null)
                             {
                                 logger.LogInformation("画质解锁地址换节点后可用：{FromHost} => {ToHost}", ReadHost(rebindCandidate), ReadHost(rebound));
                                 unlockedVideo = rebound;
+                                unlockedVideoAlternates = videoCandidates
+                                    .Append(rebound)
+                                    .Where(u => !string.Equals(u, unlockedVideo, StringComparison.OrdinalIgnoreCase))
+                                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                                    .ToArray();
                             }
                             else
                             {
@@ -880,14 +981,14 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                                 var urls = new List<string>(1 + candidate.BackupUrls.Count) { candidate.Track.Url };
                                 urls.AddRange(candidate.BackupUrls);
                                 reachableAudio = await PlayUrlOptimizer.PickFirstPlayableAsync(
-                                    urls, userAgent, referer, audioProbe.Token);
+                                    urls, userAgent, referer, audioProbe.Token, cookie);
                                 if (reachableAudio is null)
                                 {
                                     var rebindUrl = urls.FirstOrDefault(static u => !Services.MediaCdnSignature.IsBoundToHost(u));
                                     if (rebindUrl is not null)
                                     {
                                         reachableAudio = await PlayUrlOptimizer.TryRebindAsync(
-                                            rebindUrl, userAgent, referer, audioProbe.Token);
+                                            rebindUrl, userAgent, referer, audioProbe.Token, cookie);
                                         if (reachableAudio is not null)
                                         {
                                             logger.LogInformation("画质解锁音轨换节点后可用：{ToHost}（audioId={Id}）", ReadHost(reachableAudio), candidate.Track.Id);
@@ -899,6 +1000,9 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                                 {
                                     selectedUnlockedAudioTrack = candidate.Track with { Url = reachableAudio };
                                     selectedUnlockedAudioId = candidate.Track.Id;
+                                    unlockedAudioAlternates = urls
+                                        .Where(u => !string.Equals(u, reachableAudio, StringComparison.OrdinalIgnoreCase))
+                                        .ToArray();
                                     break;
                                 }
                             }
@@ -989,7 +1093,15 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                             null,
                             downgraded ? $"请求 {LastUnlockRequestedQuality} 实际 {actualQn}（片源/账号限制）" : null);
                         routes.ExternalAudio = audioFallbackToNormal ? null : selectedUnlockedAudioTrack;
-                        return routes.PreserveUnlock(unlockedVideo, unlockedAudio, audioFallbackToNormal ? aSeg?.Id : selectedUnlockedAudioId, audioFallbackToNormal);
+                        unlockProbeWatch.Stop();
+                        _lastProbeMs = unlockProbeWatch.Elapsed.TotalMilliseconds;
+                        return routes.PreserveUnlock(
+                            unlockedVideo,
+                            unlockedAudio,
+                            audioFallbackToNormal ? aSeg?.Id : selectedUnlockedAudioId,
+                            audioFallbackToNormal,
+                            unlockedVideoAlternates,
+                            audioFallbackToNormal ? null : unlockedAudioAlternates);
                     }
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_mediaToken.IsCancellationRequested)
@@ -1073,14 +1185,13 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
                     source.Video, null, proxyAudio, null, proxyAudioId, true, cancellationToken);
 
                 ThrowIfStale(cancellationToken, generation);
+                _lastProbeMs = normalProbeWatch.Elapsed.TotalMilliseconds;
                 SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, routes.VideoQuality);
                 return (proxiedVideo, proxiedAudio);
             }
         }
 
-        var (videoUrl, audioUrl) = await routes.SelectAsync(
-            vSeg?.BaseUrl, vSeg?.BackupUrls, aSeg?.BaseUrl, aSeg?.BackupUrls, aSeg?.Id, false, cancellationToken,
-            audioChoices.Skip(1));
+        var (videoUrl, audioUrl) = await TakeNormalAsync();
 
         if (routes.NeedsOfficialFallback && vSeg is not null)
         {
@@ -1097,6 +1208,14 @@ internal sealed partial class VideoMediaSourceResolver(IPlayerService playerServ
         ThrowIfStale(cancellationToken, generation);
         SettingsToolkit.WriteLocalSetting(SettingNames.LastSelectedVideoQuality, selectedFormat.Quality);
         return (videoUrl, audioUrl);
+        }
+        finally
+        {
+            if (!normalConsumed)
+            {
+                CancelNormalProbe();
+            }
+        }
     }
 
     private static string ExtractCookie(string cookie, string name)

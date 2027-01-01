@@ -56,9 +56,11 @@ public sealed partial class WheelScrollManager : IDisposable
             return;
         }
 
+        Process[]? allProcesses = null;
         try
         {
-            var rodelProcesses = Process.GetProcesses()
+            allProcesses = Process.GetProcesses();
+            var rodelProcesses = allProcesses
                 .Where(p => p.ProcessName.Equals("BiliCopilot.UI", StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
@@ -124,6 +126,16 @@ public sealed partial class WheelScrollManager : IDisposable
         catch (Exception ex)
         {
             Console.WriteLine($"Error in CheckAndAdjust: {ex.Message}");
+        }
+        finally
+        {
+            if (allProcesses is not null)
+            {
+                foreach (var process in allProcesses)
+                {
+                    process.Dispose();
+                }
+            }
         }
     }
 
@@ -274,7 +286,16 @@ public sealed partial class WheelScrollManager : IDisposable
 
     public void Dispose()
     {
+        _timer?.Change(Timeout.Infinite, Timeout.Infinite);
         _timer?.Dispose();
+        if (_isInitialized && _originalSpeed > 0 && _currentSpeed != _originalSpeed)
+        {
+            // 退出时把系统滚轮速度还原，避免加速状态被留在注册表里.
+            SetWheelSpeed(_originalSpeed);
+            _currentSpeed = _originalSpeed;
+        }
+
+        _isInitialized = false;
     }
 
     #region P/Invoke

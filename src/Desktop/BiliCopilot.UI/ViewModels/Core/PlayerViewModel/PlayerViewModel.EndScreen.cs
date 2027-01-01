@@ -332,7 +332,7 @@ public sealed partial class PlayerViewModel
                     var id = video.Identifier.Id;
                     if (!string.IsNullOrEmpty(id) && byId.TryGetValue(id, out var item))
                     {
-                        item.RefreshAiRecommendation();
+                        item.RefreshAiRecommendation("player_end");
                         orderedItems.Add(item);
                     }
                 }

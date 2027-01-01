@@ -22,7 +22,9 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
     private bool _flyoutIsInvalidFavorite;
     private bool _flyoutIsUserValid;
     private bool _flyoutIsInvalidFavoriteRestored;
+    private bool _flyoutIsAiRecommended;
     private VideoItemViewModel? _subscribedViewModel;
+    private bool _isLoaded;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoCardControl"/> class.
@@ -50,24 +52,28 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
 
     /// <inheritdoc/>
     protected override void OnControlLoaded()
-        => ContextRequested += OnContextRequested;
+    {
+        _isLoaded = true;
+        ContextRequested += OnContextRequested;
+        SubscribeViewModel();
+    }
 
     /// <inheritdoc/>
     protected override void OnControlUnloaded()
-        => ContextRequested -= OnContextRequested;
+    {
+        _isLoaded = false;
+        ContextRequested -= OnContextRequested;
+        UnsubscribeViewModel();
+    }
 
     /// <inheritdoc/>
     protected override void OnViewModelChanged(VideoItemViewModel? oldValue, VideoItemViewModel? newValue)
     {
-        if (_subscribedViewModel is not null)
-        {
-            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        }
-
+        UnsubscribeViewModel();
         _subscribedViewModel = newValue;
-        if (_subscribedViewModel is not null)
+        if (_isLoaded)
         {
-            _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            SubscribeViewModel();
         }
 
         UpdateNotInterestedVisibility();
@@ -216,7 +222,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
     {
         return new MenuFlyoutItem()
         {
-            Text = "不感兴趣",
+            Text = ResourceToolkit.GetLocalizedString(StringNames.NotInterested),
             Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.ThumbDislike },
             Tag = nameof(ViewModel.NotInterestedCommand),
         };
@@ -230,6 +236,25 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
             Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.Globe },
             Tag = nameof(ViewModel.OpenInBiliPlusCommand),
         };
+    }
+
+    private void SubscribeViewModel()
+    {
+        if (_subscribedViewModel is null)
+        {
+            return;
+        }
+
+        _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void UnsubscribeViewModel()
+    {
+        if (_subscribedViewModel is not null)
+        {
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -254,7 +279,8 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
             || _flyoutStyle != ViewModel.Style
             || _flyoutIsInvalidFavorite != ViewModel.IsInvalidFavorite
             || _flyoutIsUserValid != ViewModel.IsUserValid
-            || _flyoutIsInvalidFavoriteRestored != ViewModel.IsInvalidFavoriteRestored;
+            || _flyoutIsInvalidFavoriteRestored != ViewModel.IsInvalidFavoriteRestored
+            || _flyoutIsAiRecommended != ViewModel.IsAiRecommended;
         if (needsRebuild)
         {
             CreateContextFlyout();
@@ -275,6 +301,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         _flyoutIsInvalidFavorite = ViewModel.IsInvalidFavorite;
         _flyoutIsUserValid = ViewModel.IsUserValid;
         _flyoutIsInvalidFavoriteRestored = ViewModel.IsInvalidFavoriteRestored;
+        _flyoutIsAiRecommended = ViewModel.IsAiRecommended;
 
         if (ViewModel.Style == VideoCardStyle.Favorite && ViewModel.IsInvalidFavorite)
         {
@@ -303,8 +330,18 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         menuFlyout.Items.Add(CreateOpenInBroswerItem());
         menuFlyout.Items.Add(CreateCopyUriItem());
         menuFlyout.Items.Add(CreatePinItem());
-        menuFlyout.Items.Add(new MenuFlyoutSeparator());
-        menuFlyout.Items.Add(CreateNotInterestedItem());
+        var hasNotInterested = ViewModel.IsAiRecommended;
+        var hasRemoveAction = ViewModel.Style is VideoCardStyle.ViewLater or VideoCardStyle.History or VideoCardStyle.Favorite;
+        if (hasNotInterested || hasRemoveAction)
+        {
+            menuFlyout.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        if (hasNotInterested)
+        {
+            menuFlyout.Items.Add(CreateNotInterestedItem());
+        }
+
         if (ViewModel.Style == VideoCardStyle.ViewLater)
         {
             menuFlyout.Items.Add(CreateRemoveViewLaterItem());

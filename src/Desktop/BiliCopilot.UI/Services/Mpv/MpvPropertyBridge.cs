@@ -77,6 +77,27 @@ public sealed class MpvPropertyBridge : IMpvPropertyBridge
     }
 
     /// <inheritdoc/>
+    public bool TryGetString(string name, out string value)
+    {
+        value = string.Empty;
+        try
+        {
+            if (!MpvNodePropertyReader.TryReadString(_handle, name, out var result) || result is null)
+            {
+                return false;
+            }
+
+            value = result;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "读取 mpv 属性 {Property}（String）时原生调用异常", name);
+            return false;
+        }
+    }
+
+    /// <inheritdoc/>
     public bool TryGetInt64(string name, out long value)
     {
         value = 0;

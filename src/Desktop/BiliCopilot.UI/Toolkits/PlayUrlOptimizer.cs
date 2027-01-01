@@ -1,7 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Net;
-using System.Net.Http.Headers;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
 using Microsoft.Extensions.Logging;
@@ -38,12 +37,13 @@ internal static class PlayUrlOptimizer
         IEnumerable<string>? backupUrls,
         string userAgent,
         string referer,
-        ILogger? logger = null)
-        => (await CheckSuppliedAsync(baseUrl, backupUrls, userAgent, referer, CancellationToken.None, logger)).Url;
+        ILogger? logger = null,
+        string? cookie = null)
+        => (await CheckSuppliedAsync(baseUrl, backupUrls, userAgent, referer, CancellationToken.None, logger, cookie)).Url;
 
     internal static async Task<(string Url, bool Reachable)> CheckSuppliedAsync(
         string? baseUrl, IEnumerable<string>? backupUrls, string userAgent, string referer,
-        CancellationToken token, ILogger? logger = null)
+        CancellationToken token, ILogger? logger = null, string? cookie = null)
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(baseUrl))
@@ -90,7 +90,7 @@ internal static class PlayUrlOptimizer
             .ToArray();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(TimeSpan.FromMilliseconds(2600));
-        var checks = candidates.Select(url => IsReachableAsync(url, userAgent, referer, cts.Token)).ToArray();
+        var checks = candidates.Select(url => IsReachableAsync(url, userAgent, referer, cts.Token, cookie)).ToArray();
         for (var i = 0; i < checks.Length; i++)
         {
             if (await checks[i])
@@ -106,7 +106,7 @@ internal static class PlayUrlOptimizer
         var rebindTarget = candidates.FirstOrDefault(static u => !MediaCdnSignature.IsBoundToHost(u));
         if (rebindTarget is not null)
         {
-            var rebound = await TryRebindAsync(rebindTarget, userAgent, referer, token);
+            var rebound = await TryRebindAsync(rebindTarget, userAgent, referer, token, cookie);
             if (rebound is not null)
             {
                 logger?.LogInformation("播放地址换镜像后可用：{FromHost} => {ToHost}", GetHost(rebindTarget), GetHost(rebound));
@@ -168,13 +168,15 @@ internal static class PlayUrlOptimizer
     /// <param name="userAgent">UA.</param>
     /// <param name="referer">Referer.</param>
     /// <param name="cancellationToken">取消令牌.</param>
+    /// <param name="cookie">与播放器一致的 Cookie（为空则不带）.</param>
     /// <returns>是否可用.</returns>
     public static Task<bool> IsPlayableAsync(
         string url,
         string userAgent,
         string referer,
-        CancellationToken cancellationToken = default)
-        => IsReachableAsync(url, userAgent, referer, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? cookie = null)
+        => IsReachableAsync(url, userAgent, referer, cancellationToken, cookie);
 
     /// <summary>
     /// 按「非 PCDN 官方节点 → PCDN 节点」分层并发探测，同层内用 <see cref="Task.WhenAny(IEnumerable{Task})"/> 返回首个可达地址并立即取消其余在飞请求，
@@ -184,7 +186,8 @@ internal static class PlayUrlOptimizer
         IReadOnlyList<string> candidates,
         string userAgent,
         string referer,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? cookie = null)
     {
         var list = candidates
             .Where(static u => !string.IsNullOrWhiteSpace(u))
@@ -198,7 +201,7 @@ internal static class PlayUrlOptimizer
 
         if (list.Length == 1)
         {
-            return await IsReachableAsync(list[0], userAgent, referer, cancellationToken) ? list[0] : null;
+            return await IsReachableAsync(list[0], userAgent, referer, cancellationToken, cookie) ? list[0] : null;
         }
 
         // 分层竞速：先并发官方非 PCDN 节点（rank 0/1），全挂再并发 PCDN 节点（rank >= 2），
@@ -206,7 +209,7 @@ internal static class PlayUrlOptimizer
         var official = list.Where(static u => UnlockDashSelection.RankMediaUrl(u) < 2).ToArray();
         if (official.Length > 0)
         {
-            var hit = await RaceFirstPlayableAsync(official, userAgent, referer, cancellationToken);
+            var hit = await RaceFirstPlayableAsync(official, userAgent, referer, cancellationToken, cookie);
             if (hit is not null)
             {
                 return hit;
@@ -216,7 +219,7 @@ internal static class PlayUrlOptimizer
         var pcdn = list.Where(static u => UnlockDashSelection.RankMediaUrl(u) >= 2).ToArray();
         if (pcdn.Length > 0)
         {
-            return await RaceFirstPlayableAsync(pcdn, userAgent, referer, cancellationToken);
+            return await RaceFirstPlayableAsync(pcdn, userAgent, referer, cancellationToken, cookie);
         }
 
         return null;
@@ -226,16 +229,17 @@ internal static class PlayUrlOptimizer
         string[] list,
         string userAgent,
         string referer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? cookie = null)
     {
         if (list.Length == 1)
         {
-            return await IsReachableAsync(list[0], userAgent, referer, cancellationToken) ? list[0] : null;
+            return await IsReachableAsync(list[0], userAgent, referer, cancellationToken, cookie) ? list[0] : null;
         }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var pending = list
-            .Select(async url => (Url: url, Ok: await IsReachableAsync(url, userAgent, referer, cts.Token)))
+            .Select(async url => (Url: url, Ok: await IsReachableAsync(url, userAgent, referer, cts.Token, cookie)))
             .ToList();
 
         try
@@ -267,7 +271,8 @@ internal static class PlayUrlOptimizer
         string url,
         string userAgent,
         string referer,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? cookie = null)
     {
         if (MediaCdnSignature.IsBoundToHost(url) || !CdnPolicy.ValidHost(CdnRoute.Host(url)))
         {
@@ -288,7 +293,7 @@ internal static class PlayUrlOptimizer
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var pending = replacements
-            .Select(async candidate => (Url: candidate, Ok: await IsReachableAsync(candidate, userAgent, referer, cts.Token)))
+            .Select(async candidate => (Url: candidate, Ok: await IsReachableAsync(candidate, userAgent, referer, cts.Token, cookie)))
             .ToList();
 
         while (pending.Count > 0)
@@ -306,7 +311,7 @@ internal static class PlayUrlOptimizer
         return null;
     }
 
-    private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer, CancellationToken token = default)
+    private static async Task<bool> IsReachableAsync(string url, string userAgent, string referer, CancellationToken token = default, string? cookie = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
@@ -318,8 +323,13 @@ internal static class PlayUrlOptimizer
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
             request.Headers.TryAddWithoutValidation("Referer", referer);
-            request.Headers.Range = new RangeHeaderValue(0, 9);
+            if (!string.IsNullOrWhiteSpace(cookie))
+            {
+                request.Headers.TryAddWithoutValidation("Cookie", cookie);
+            }
 
+            // 不再发 Range: bytes=0-9：mpv 实际请求的是普通 GET（带 Cookie、无 Range）。
+            // 假可用案例里探测拿 206、mpv 拿 403，就是探测请求形状和真实播放请求不一致造成的。
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMilliseconds(2800));
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -340,7 +350,15 @@ internal static class PlayUrlOptimizer
                 return target is not null && IsTrustedCdnHost(target.Host);
             }
 
-            return response.IsSuccessStatusCode;
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            return string.IsNullOrEmpty(mediaType)
+                || (!mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
+                    && !mediaType.Contains("json", StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception)
         {

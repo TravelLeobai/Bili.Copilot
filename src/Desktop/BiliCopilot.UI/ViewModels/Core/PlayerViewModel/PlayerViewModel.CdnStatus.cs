@@ -24,10 +24,12 @@ public sealed partial class PlayerViewModel : IStatusListener
     private (string? Owner, CdnPlayback Routes)? _pendingCdnSwitch;
     private int _bufferingVersion;
 
-    internal bool CanSwitchCdn => !_disposed && Player is { IsWebEngine: false } && !IsLive && !IsConnecting
-        && CdnAccelerator.IsEnabled && CdnAccelerator.Mode != CdnReplaceMode.None
+    internal bool CanSwitchCdnForRecovery => !_disposed && Player is { IsWebEngine: false } && !IsLive
         && _sourceResolver?.SelectedRoutes is { CanSwitch: true } routes
-        && routes.Policy.Mode == CdnAccelerator.Mode;
+        && (routes.Unlocked || (CdnAccelerator.IsEnabled && CdnAccelerator.Mode != CdnReplaceMode.None
+            && routes.Policy.Mode == CdnAccelerator.Mode));
+
+    internal bool CanSwitchCdn => CanSwitchCdnForRecovery && !IsConnecting;
 
     internal string CurrentCdnSummary => _sourceResolver?.SelectedRoutes is { } routes
         ? routes.IsMuxed ? $"官方 MP4 音视频 · {CdnRoute.Host(routes.Video.Url)}"
@@ -68,9 +70,9 @@ public sealed partial class PlayerViewModel : IStatusListener
             _ => "不替换",
         };
         var reason = $"{source} · {mode} · {(routes.Policy.Auto ? "自动" : "手动")}";
-        if (routes.Unlocked && routes.Policy.Mode != CdnReplaceMode.None)
+        if (routes.Unlocked)
         {
-            reason += " · 为避免与画质解锁冲突，本次不改写、不自动换线";
+            reason += " · 画质解锁优先；打开失败时按备用候选换线";
         }
         RecordSessionLog(SessionCategoryCdn, $"视频轨 · {routes.Video.Summary}", $"{reason}\n{routes.Video.Detail}", isWarning: routes.IsMuxed);
         RecordSessionLog(SessionCategoryCdn, $"音频轨 · {routes.Audio.Summary}", $"{routes.AudioDetail}\n{reason}\n{routes.Audio.Detail}", isWarning: routes.IsMuxed);
@@ -80,8 +82,8 @@ public sealed partial class PlayerViewModel : IStatusListener
 
     internal async Task SwitchCdnAsync(bool automatic)
     {
-        if (!CanSwitchCdn || _pendingCdnSwitch is not null || _sourceResolver?.SelectedRoutes is not { } routes
-            || (automatic && (_isCdnRotated || !CdnAccelerator.StallRecovery)))
+        if (!CanSwitchCdnForRecovery || _pendingCdnSwitch is not null || _sourceResolver?.SelectedRoutes is not { } routes
+            || (automatic && (_isCdnRotated || (!CdnAccelerator.StallRecovery && !routes.Unlocked))))
         {
             return;
         }

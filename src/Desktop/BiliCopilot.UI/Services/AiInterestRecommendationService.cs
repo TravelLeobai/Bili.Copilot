@@ -23,6 +23,8 @@ internal static class AiInterestRecommendationService
     private const int MaxCandidates = 40;
     private const int MaxCacheEntries = 1600;
     private const int MaxFeedbackEntries = 200;
+    private const double MinPresentationConfidence = 0.2d;
+    private const char PresentationKeySeparator = '\u001F';
     private const string FileName = "ai-interest-logs.json";
     private const string FeedbackFileName = "ai-interest-feedback.json";
 
@@ -109,7 +111,7 @@ internal static class AiInterestRecommendationService
             }
 
             ScoreCache.Remove(id);
-            Presentations.Remove(id);
+            RemovePresentationsForIdLocked(id);
             SaveFeedbackLocked();
         }
 
@@ -139,7 +141,7 @@ internal static class AiInterestRecommendationService
     /// <summary>
     /// 取上一次兴趣排序给某个视频生成的展示信息（理由 / 置信度 / 分数）.
     /// </summary>
-    public static bool TryGetPresentation(string? videoId, out AiRecommendationPresentation presentation)
+    public static bool TryGetPresentation(string? videoId, out AiRecommendationPresentation presentation, string? scene = null)
     {
         if (string.IsNullOrWhiteSpace(videoId))
         {
@@ -148,9 +150,10 @@ internal static class AiInterestRecommendationService
         }
 
         EnsureLoaded();
+        var key = BuildPresentationKey(scene, videoId);
         lock (StateLock)
         {
-            if (Presentations.TryGetValue(videoId, out var found))
+            if (Presentations.TryGetValue(key, out var found))
             {
                 presentation = found;
                 return true;
@@ -313,33 +316,35 @@ internal static class AiInterestRecommendationService
         // 只挑一小部分高分视频作为「AI 推荐」，其余保持原顺序；避免整页都变成 AI 卡片.
         var promotedCount = Math.Clamp((int)Math.Ceiling(videos.Count / 4d), 1, 3);
         var promotedIds = ranked
-            .Where(p => scores.TryGetValue(p.id, out var score) && score.Score > 0.01d)
+            .Where(p => scores.TryGetValue(p.id, out var score)
+                && score.Score > 0.01d
+                && score.Confidence >= MinPresentationConfidence)
             .Take(promotedCount)
             .Select(p => p.id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (promotedIds.Count == 0)
-        {
-            return videos;
-        }
 
         lock (StateLock)
         {
+            // 这一轮结果就是该场景的当前真相：先清掉上一轮遗留标签，
+            // 否则已被移除或不在本轮候选里的视频仍会带着 AI 边框.
+            RemoveScenePresentationsLocked(scene);
             foreach (var video in candidates)
             {
                 var id = video.Identifier.Id ?? string.Empty;
                 if (scores.TryGetValue(id, out var result))
                 {
-                    Presentations[id] = new AiRecommendationPresentation(
+                    Presentations[BuildPresentationKey(scene, id)] = new AiRecommendationPresentation(
                         result.Score,
                         result.Confidence,
                         result.Reason,
                         promotedIds.Contains(id));
                 }
-                else
-                {
-                    Presentations.Remove(id);
-                }
             }
+        }
+
+        if (promotedIds.Count == 0)
+        {
+            return videos;
         }
 
         // 把 AI 推荐以固定间隔混进正常推荐流，正常视频之间的相对顺序不变.
@@ -395,7 +400,7 @@ internal static class AiInterestRecommendationService
             feedbackSnapshot = [.. Feedback];
         }
 
-        if (snapshot.Count == 0)
+        if (snapshot.Count == 0 && feedbackSnapshot.Count == 0)
         {
             return (string.Empty, string.Empty);
         }
@@ -425,6 +430,32 @@ internal static class AiInterestRecommendationService
         var profile = builder.ToString().Trim();
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(profile));
         return (profile, Convert.ToHexString(hash));
+    }
+
+    private static string BuildPresentationKey(string? scene, string videoId)
+        => string.IsNullOrWhiteSpace(scene)
+            ? videoId
+            : $"{scene.Trim()}{PresentationKeySeparator}{videoId}";
+
+    private static void RemoveScenePresentationsLocked(string scene)
+    {
+        var prefix = $"{scene.Trim()}{PresentationKeySeparator}";
+        foreach (var key in Presentations.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+        {
+            Presentations.Remove(key);
+        }
+    }
+
+    private static void RemovePresentationsForIdLocked(string id)
+    {
+        var suffix = $"{PresentationKeySeparator}{id}";
+        foreach (var key in Presentations.Keys
+            .Where(key => string.Equals(key, id, StringComparison.OrdinalIgnoreCase)
+                || key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            .ToList())
+        {
+            Presentations.Remove(key);
+        }
     }
 
     private static string GetSourceLabel(string source)

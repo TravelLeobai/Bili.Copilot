@@ -117,8 +117,7 @@ public sealed class VideoCardBody : ReactiveComponentBase
                 }
             })
             .HAlign(HorizontalAlignment.Stretch)
-            .VAlign(VerticalAlignment.Stretch)
-            .WithKey("video-card-ai-marquee");
+            .VAlign(VerticalAlignment.Stretch);
 
         return Grid(
             new[] { GridSize.Star() },

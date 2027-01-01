@@ -42,6 +42,13 @@ public sealed partial class AiMarqueeBorder : Grid
         typeof(AiMarqueeBorder),
         new PropertyMetadata(new CornerRadius(4d), OnRadiusChanged));
 
+    private static readonly Windows.UI.ViewManagement.UISettings SystemUiSettings = new();
+
+    private static bool _systemAnimationsEnabled = SystemUiSettings.AnimationsEnabled;
+
+    static AiMarqueeBorder()
+        => SystemUiSettings.AnimationsEnabledChanged += (_, _) => _systemAnimationsEnabled = SystemUiSettings.AnimationsEnabled;
+
     private static readonly Color[] Palette =
     [
         Color.FromArgb(255, 94, 156, 255),   // Apple blue
@@ -173,7 +180,7 @@ public sealed partial class AiMarqueeBorder : Grid
 
     private void UpdateTimerState()
     {
-        if (!IsLoaded || !IsActive)
+        if (!IsLoaded || !IsActive || !_systemAnimationsEnabled)
         {
             StopTimer();
             return;
@@ -197,6 +204,12 @@ public sealed partial class AiMarqueeBorder : Grid
 
     private void OnTimerTick(DispatcherQueueTimer sender, object args)
     {
+        if (!_systemAnimationsEnabled)
+        {
+            StopTimer();
+            return;
+        }
+
         _phase = (_phase + 0.006d) % 1d;
         UpdateColors();
     }

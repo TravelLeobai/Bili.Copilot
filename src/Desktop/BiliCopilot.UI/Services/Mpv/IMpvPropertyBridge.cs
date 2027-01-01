@@ -54,6 +54,14 @@ public interface IMpvPropertyBridge
     bool TrySetString(string name, string value, out string? error);
 
     /// <summary>
+    /// 按字符串读属性（通过 MPV_FORMAT_NODE 读取并释放节点；避免 GetPropertyString 的堆损坏路径）.
+    /// </summary>
+    /// <param name="name">属性名.</param>
+    /// <param name="value">读到的值.</param>
+    /// <returns>是否读到.</returns>
+    bool TryGetString(string name, out string value);
+
+    /// <summary>
     /// 按整数读属性（不会分配内存，安全）.
     /// </summary>
     /// <param name="name">属性名.</param>

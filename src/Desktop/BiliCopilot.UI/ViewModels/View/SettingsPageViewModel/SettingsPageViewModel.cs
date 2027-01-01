@@ -43,6 +43,7 @@ public sealed partial class SettingsPageViewModel : ViewModelBase
         if (_isInitialized)
         {
             LoadCdnSettings();
+            RefreshAiInterestFeedbackSummary();
             await LoadCacheSizeAsync();
             return;
         }

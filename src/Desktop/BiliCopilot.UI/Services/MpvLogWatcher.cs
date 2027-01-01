@@ -60,6 +60,10 @@ internal sealed class MpvLogWatcher(ILogger inner, Action<string> onSuspect, Act
         // 播放器每次都是「Failed to open」然后直接收工）。
         "Failed to open",
         "Could not resolve hostname",
+
+        // WASAPI 设备缓冲 underrun：只做诊断记录，不算设备丢失.
+        "Audio device underrun detected",
+        "Audio underrun",
     ],
     StringComparison.OrdinalIgnoreCase);
 

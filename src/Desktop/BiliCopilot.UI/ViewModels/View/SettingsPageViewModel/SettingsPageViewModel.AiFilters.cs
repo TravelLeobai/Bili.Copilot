@@ -96,8 +96,11 @@ public sealed partial class SettingsPageViewModel
         AiVideoFilterConfidenceThreshold = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterConfidenceThreshold, 0.8d), 0.5d, 0.99d);
         AiVideoFilterStatusText = $"当前本地缓存 {AiVideoFilterService.CacheCount} 条视频判定";
         AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条被屏蔽内容，可点击查看表格与网页链接";
-        AiInterestFeedbackSummaryText = $"已记录 {AiInterestRecommendationService.FeedbackCount} 条「不感兴趣」修正";
+        RefreshAiInterestFeedbackSummary();
     }
+
+    private void RefreshAiInterestFeedbackSummary()
+        => AiInterestFeedbackSummaryText = $"已记录 {AiInterestRecommendationService.FeedbackCount} 条「不感兴趣」修正";
 
     partial void OnAiCommentFilterEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterEnabled, value);

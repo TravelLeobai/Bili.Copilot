@@ -161,20 +161,40 @@ public sealed partial class PopularPageViewModel
                     .Where(p => !Services.AiInterestRecommendationService.IsNotInterested(p.Data?.Identifier.Id))
                     .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
                     .ToList();
-                foreach (var item in reordered)
+                // 按目标顺序搬动现有卡片，不要 Clear/Add：Clear/Add 会让 ItemsRepeater
+                // 把复用容器按槽位重新绑定，AI 跑马灯这类挂在卡片上的覆盖层会留在原槽位，
+                // 看起来就是「边框不跟着 AI 推荐的视频走」。Move 保留每个容器与 VM 的对应关系.
+                if (!reordered.SequenceEqual(current))
                 {
-                    item.RefreshAiRecommendation();
+                    var keep = new HashSet<VideoItemViewModel>(reordered);
+                    for (var i = Videos.Count - 1; i >= 0; i--)
+                    {
+                        if (!keep.Contains(Videos[i]))
+                        {
+                            Videos.RemoveAt(i);
+                        }
+                    }
+
+                    for (var targetIndex = 0; targetIndex < reordered.Count; targetIndex++)
+                    {
+                        var desired = reordered[targetIndex];
+                        var currentIndex = Videos.IndexOf(desired);
+                        if (currentIndex < 0)
+                        {
+                            Videos.Insert(targetIndex, desired);
+                        }
+                        else if (currentIndex != targetIndex)
+                        {
+                            Videos.Move(currentIndex, targetIndex);
+                        }
+                    }
                 }
 
-                if (reordered.SequenceEqual(current))
-                {
-                    return;
-                }
-
-                Videos.Clear();
+                // 顺序稳定后再刷新 AI 状态：此时卡片容器已经跟到目标位置，
+                // 跑马灯只会出现在真正被 AI 推荐的视频上.
                 foreach (var item in reordered)
                 {
-                    Videos.Add(item);
+                    item.RefreshAiRecommendation("popular");
                 }
 
                 _logger.LogInformation("流行视频已按兴趣日志重排（{Count} 条）", Videos.Count);

@@ -35,7 +35,16 @@ public sealed class VisorPipeServer : IDisposable
     public void Stop()
     {
         _cancellationTokenSource.Cancel();
-        _serverTask?.Wait(TimeSpan.FromSeconds(5));
+        try
+        {
+            _serverTask?.Wait(TimeSpan.FromSeconds(5));
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.All(inner => inner is OperationCanceledException))
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private async Task RunServerAsync(CancellationToken cancellationToken)
@@ -93,6 +102,12 @@ public sealed class VisorPipeServer : IDisposable
             do
             {
                 bytesRead = await pipeServer.ReadAsync(buffer, cancellationToken);
+                if (bytesRead == 0)
+                {
+                    // 客户端在消息中途断开：不退出的话 IsMessageComplete 可能永远为 false，空转 100% CPU.
+                    return null;
+                }
+
                 await memoryStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
             }
             while (!pipeServer.IsMessageComplete);

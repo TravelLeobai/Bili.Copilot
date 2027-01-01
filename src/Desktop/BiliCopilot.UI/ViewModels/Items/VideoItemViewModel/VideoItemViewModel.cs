@@ -118,16 +118,16 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
 
         UpdateInvalidFavoriteVisualState();
         TitleToolTip = BuildTitleToolTip();
-        RefreshAiRecommendation();
+        RefreshAiRecommendation(ResolveAiScene(style));
     }
 
     /// <summary>
     /// 从兴趣推荐服务刷新这张卡片的 AI 推荐理由/置信度（排序完成后调用）.
     /// </summary>
-    public void RefreshAiRecommendation()
+    public void RefreshAiRecommendation(string? scene = null)
     {
         var id = Data?.Identifier.Id;
-        if (!Services.AiInterestRecommendationService.TryGetPresentation(id, out var presentation)
+        if (!Services.AiInterestRecommendationService.TryGetPresentation(id, out var presentation, scene)
             || !presentation.IsPromoted)
         {
             IsAiRecommended = false;
@@ -143,6 +143,15 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
             : $"推荐理由：{reason} · 置信度 {confidence}%";
     }
 
+    private static string? ResolveAiScene(VideoCardStyle style)
+        => style switch
+        {
+            VideoCardStyle.Recommend or VideoCardStyle.Hot => "popular",
+            VideoCardStyle.Search => "search",
+            VideoCardStyle.PlayerRecommend => "player_recommend",
+            _ => null,
+        };
+
     [RelayCommand]
     private void NotInterested()
     {
@@ -154,7 +163,7 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         Services.AiInterestRecommendationService.MarkNotInterested(Data);
         IsNotInterested = true;
         _notInterestedAction?.Invoke(this);
-        this.Get<AppViewModel>().ShowTipCommand.Execute(("已记录，不再推荐相似内容", InfoType.Information));
+        this.Get<AppViewModel>().ShowTipCommand.Execute((ResourceToolkit.GetLocalizedString(StringNames.NotInterestedRecorded), InfoType.Information));
     }
 
     /// <summary>

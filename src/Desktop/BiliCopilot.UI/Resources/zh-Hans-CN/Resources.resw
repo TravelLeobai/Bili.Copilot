@@ -3359,4 +3359,10 @@
   <data name="InvalidFavoriteRestoreNotFoundTip" xml:space="preserve">
     <value>未找到该失效视频的归档信息</value>
   </data>
+  <data name="NotInterested" xml:space="preserve">
+    <value>不感兴趣</value>
+  </data>
+  <data name="NotInterestedRecorded" xml:space="preserve">
+    <value>已记录，不再推荐相似内容</value>
+  </data>
 </root>

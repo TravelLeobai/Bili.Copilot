@@ -45,6 +45,8 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     // 取源、内核初始化、迟到回调都按它判断是否还属于当前媒体，避免旧代次写回状态或 UI.
     private int _mediaGeneration;
     private long _mediaInitStartTimestamp;
+    private long _mpvLoadStartTimestamp;
+    private int _lastDiagnosticGeneration = -1;
     private int _firstFrameLoggedGeneration = -1;
     private int _firstPositionLoggedGeneration = -1;
     private TaskCompletionSource<bool>? _firstFrameWait;
@@ -444,6 +446,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         _initCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         var generation = ++_mediaGeneration;
         _mediaInitStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        _mpvLoadStartTimestamp = 0;
         _firstFrameLoggedGeneration = -1;
         _firstPositionLoggedGeneration = -1;
         _pendingRifeFirstFrame = false;
@@ -1111,6 +1114,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
                 // 而释放流程会把 client 连句柄一起 mpv_destroy —— 那条链的下一格闭包就撞悬空句柄
                 // （t81 21:37 的 MpvNative.SetOption ← MpvClient.<PlayAsync>b__5 正是它）。
                 // 所以先把原始 task 记下来，释放前等它跑完（见 PlayerViewModel.KernelQuiesce.cs）.
+                _mpvLoadStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
                 mpvInitTask = Player.InitializeAsync();
                 TrackMpvInitTask(mpvInitTask);
                 await mpvInitTask.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
@@ -1381,10 +1385,17 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         // ② 打开媒体就失败：mpv 只把这条打进日志（Failed to open / Could not resolve hostname），
 //    不会走 MpvError 回调。这里接住，交给「换 CDN 节点重载」那条路径，否则播放器会直接收工.
-        if (message.Contains("Failed to open", StringComparison.OrdinalIgnoreCase)
-            || message.Contains("Could not resolve hostname", StringComparison.OrdinalIgnoreCase))
+        if (IsMediaOpenFailure(message))
         {
             queue.TryEnqueue(() => _ = HandleMediaOpenFailureAsync(message));
+            return;
+        }
+
+        // ③a 音频设备 underrun：只记录一次播放诊断，不触发设备恢复/重建（避免把 WASAPI 缓冲问题当显卡异常）.
+        if (message.Contains("Audio device underrun detected", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("Audio underrun", StringComparison.OrdinalIgnoreCase))
+        {
+            queue.TryEnqueue(() => LogPlaybackDiagnostics("audio-underrun", message));
             return;
         }
 
@@ -1403,6 +1414,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
         _isDeviceRecovering = true;
         _mpvDeviceLost = true;
+        LogPlaybackDiagnostics("device-lost", message);
 
         // 会话级计数：超分开着时每丢一次设备就 +1；累计到阈值就把本场超分挂起，
         // 不再让「重建 surface → 重挂 NVvsr → 再丢」滚成 ~6 秒一圈的循环（log-2026-12-01 09:14）。
@@ -1516,6 +1528,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
     /// <param name="message">mpv 日志原文.</param>
     private async Task HandleMediaReadFailureAsync(string message)
     {
+        LogPlaybackDiagnostics("media-read-failure", message);
         var now = Environment.TickCount64;
         if (_mediaReadRecovered || now - _lastMediaReadFailureTick < MediaReadFailureThrottleMs)
         {

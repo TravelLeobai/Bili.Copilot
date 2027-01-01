@@ -28,15 +28,36 @@ internal sealed class CdnPlayback(
     internal string AudioDetail => $"音质偏好：{AudioTrackSelection.Options[Preference]} · 实际音轨："
         + (IsMuxed ? "MP4 内嵌音轨" : string.IsNullOrEmpty(Audio.Url) ? "无独立音轨" : AudioTrackSelection.Label(AudioId));
 
-    internal (string?, string?) PreserveUnlock(string? video, string? audio, string? audioId, bool fallbackAudio = false)
+    internal (string?, string?) PreserveUnlock(
+        string? video, string? audio, string? audioId, bool fallbackAudio = false,
+        IEnumerable<string>? videoAlternates = null, IEnumerable<string>? audioAlternates = null)
     {
         Unlocked = true;
         AudioId = audioId;
-        const string reason = "画质解锁优先，跳过替换";
-        Video = CdnRoute.Direct(video, reason);
-        Audio = CdnRoute.Direct(audio, fallbackAudio ? "解锁音轨不可用，回退常规音轨" : reason);
+        const string videoReason = "画质解锁优先，跳过替换";
+        var videoAlt = CleanAlternates(videoAlternates, video);
+        var audioAlt = CleanAlternates(audioAlternates, audio);
+        Video = new CdnRoute(
+            video,
+            string.IsNullOrEmpty(video) ? "无独立轨道" : $"{videoReason} · {CdnRoute.Host(video)}",
+            "画质解锁返回的地址（保留备用候选，打开失败可换线）",
+            videoAlt);
+        Audio = new CdnRoute(
+            audio,
+            string.IsNullOrEmpty(audio)
+                ? (fallbackAudio ? "解锁音轨不可用，回退常规音轨 · 无独立轨道" : "无独立轨道")
+                : $"{(fallbackAudio ? "解锁音轨不可用，回退常规音轨" : videoReason)} · {CdnRoute.Host(audio)}",
+            "画质解锁返回的地址（保留备用候选，打开失败可换线）",
+            audioAlt);
         return (video, audio);
     }
+
+    private static string[] CleanAlternates(IEnumerable<string>? alternates, string? selected)
+        => (alternates ?? [])
+            .Where(url => !string.IsNullOrWhiteSpace(url)
+                && !string.Equals(url, selected, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
     internal (string?, string?) UseOfficialMp4(string url, int actual, CdnSample sample)
     {
@@ -52,13 +73,31 @@ internal sealed class CdnPlayback(
         return (url, null);
     }
 
-    internal bool CanSwitch => !Unlocked && !IsMuxed && (Video.Alternates.Length > 0 || Audio.Alternates.Length > 0);
+    internal bool CanSwitch => !IsMuxed && (Video.Alternates.Length > 0 || Audio.Alternates.Length > 0);
+
+    internal CdnPlayback CreateProbeCopy()
+        => new(Policy, UnlockEnabled, Plan, probe, fallback);
+
+    internal void ApplyFrom(CdnPlayback source)
+    {
+        Video = source.Video;
+        Audio = source.Audio;
+        AudioId = source.AudioId;
+        ExternalAudio = source.ExternalAudio;
+        Unlocked = source.Unlocked;
+        FromProxy = source.FromProxy;
+        VideoUnavailable = source.VideoUnavailable;
+        AudioUnavailable = source.AudioUnavailable;
+        IsMuxed = source.IsMuxed;
+        VideoQuality = source.VideoQuality;
+    }
 
     internal bool CanReuse(CdnPlayback previous)
-        => previous.CanSwitch && UnlockEnabled == previous.UnlockEnabled && Plan == previous.Plan
-            && Policy.Mode == previous.Policy.Mode && Policy.Auto == previous.Policy.Auto
-            && (Policy.Auto || Policy.Manual == previous.Policy.Manual)
-            && Policy.FilterPort == previous.Policy.FilterPort && Policy.Akamai == previous.Policy.Akamai;
+        => previous.CanSwitch && UnlockEnabled == previous.UnlockEnabled
+            && (previous.Unlocked || (Plan == previous.Plan
+                && Policy.Mode == previous.Policy.Mode && Policy.Auto == previous.Policy.Auto
+                && (Policy.Auto || Policy.Manual == previous.Policy.Manual)
+                && Policy.FilterPort == previous.Policy.FilterPort && Policy.Akamai == previous.Policy.Akamai));
 
     internal (string?, string?) Switch(CdnPlayback previous)
     {
@@ -76,6 +115,7 @@ internal sealed class CdnPlayback(
 
         ExternalAudio = previous.ExternalAudio;
         VideoQuality = previous.VideoQuality;
+        Unlocked = previous.Unlocked;
         Video = Next(previous.Video);
         Audio = Next(previous.Audio);
         AudioId = previous.AudioId;

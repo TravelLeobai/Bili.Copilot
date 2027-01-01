@@ -8,6 +8,8 @@ using Richasy.MpvKernel.Player.Models;
 
 namespace BiliCopilot.UI.Resolvers;
 
+internal readonly record struct ResolveSegmentTiming(double DetailApiMs, double UnlockApiMs, double ProbeMs);
+
 internal abstract class MediaSourceResolverBase : IMpvMediaSourceResolver
 {
     private static long s_nextInstanceId;
@@ -16,6 +18,9 @@ internal abstract class MediaSourceResolverBase : IMpvMediaSourceResolver
 
     internal CdnPlayback? PendingSwitch { get; set; }
     internal CdnPlayback? SelectedRoutes { get; private protected set; }
+
+    /// <summary>上一次取源的分段耗时（detail-api / unlock-api / probe，毫秒）.</summary>
+    internal ResolveSegmentTiming LastResolveTiming { get; private protected set; }
 
     public IntPtr WindowHandle { get; set; }
 

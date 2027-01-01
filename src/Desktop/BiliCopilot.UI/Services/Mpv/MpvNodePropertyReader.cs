@@ -68,6 +68,46 @@ internal static partial class MpvNodePropertyReader
     }
 
     /// <summary>
+    /// 读一个字符串属性（MPV_FORMAT_NODE，读完释放节点内容）.
+    /// </summary>
+    /// <param name="handle">mpv 客户端句柄.</param>
+    /// <param name="name">属性名.</param>
+    /// <param name="value">读到的字符串.</param>
+    /// <returns>是否读到.</returns>
+    public static bool TryReadString(MpvInteropHandle handle, string name, out string? value)
+    {
+        value = null;
+        if (!handle)
+        {
+            return false;
+        }
+
+        MpvNode node = default;
+        try
+        {
+            if (MpvNative.GetProperty(handle, name, MpvFormat.Node, out node) != MpvError.Success
+                || node.Format != MpvFormat.String)
+            {
+                return false;
+            }
+
+            value = node.StringValue;
+            return value is not null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            if (node.Format != MpvFormat.None)
+            {
+                FreeNodeContents(node);
+            }
+        }
+    }
+
+    /// <summary>
     /// 读 <c>demuxer-cache-state</c> 的字段（fw-bytes / file-cache-bytes / bof-cached / eof-cached / seekable-ranges）.
     /// 与 <c>MpvClient.CacheStateChanged</c> 事件同源数据，但按需实时读，不依赖事件是否已经到过.
     /// </summary>
