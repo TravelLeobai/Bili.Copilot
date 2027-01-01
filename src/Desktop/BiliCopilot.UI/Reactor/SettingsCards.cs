@@ -758,13 +758,6 @@ internal static class SettingsCards
             Toggle(FluentIcons.Common.Symbol.ContactCard, L(StringNames.GenCommandWithoutCredential), L(StringNames.GenCommandWithoutCredentialDescription), vm.WithoutCredentialWhenGenDownloadCommand, v => vm.WithoutCredentialWhenGenDownloadCommand = v)
                 .IsVisible(vm.UseExternalBBDown));
 
-    public static Element PromptTemplatePage(SettingsPageViewModel vm)
-        => CardStack(
-            Card(FluentIcons.Common.Symbol.Document, L(StringNames.VideoSummarize), L(StringNames.CustomVideoSummarizeDescription), Button("编辑", () => vm.EditVideoSummarizeCommand.Execute(null))),
-            Card(FluentIcons.Common.Symbol.Document, L(StringNames.VideoEvaluation), L(StringNames.CustomVideoEvaluationDescription), Button("编辑", () => vm.EditVideoEvaluationCommand.Execute(null))),
-            Card(FluentIcons.Common.Symbol.Document, L(StringNames.ArticleSummarize), L(StringNames.CustomArticleSummarizeDescription), Button("编辑", () => vm.EditArticleSummarizeCommand.Execute(null))),
-            Card(FluentIcons.Common.Symbol.Document, L(StringNames.ArticleEvaluation), L(StringNames.CustomArticleEvaluationDescription), Button("编辑", () => vm.EditArticleEvaluationCommand.Execute(null))));
-
     public static Element QualityUnlockPage(SettingsPageViewModel vm)
     {
         var prefs = vm.UnlockQualityPreferenceCollection;
@@ -988,7 +981,6 @@ internal static class SettingsCards
             ("bili-kernel-rs", "GPL-3.0", "https://github.com/TravelLeobai/bili-kernel-rs"),
             ("Richasy bili-kernel", "GPL-3.0", "https://github.com/Richasy/bili-kernel"),
             ("Richasy.MpvKernel / WinUIKernel", "MIT", null),
-            ("Richasy.AgentKernel", "MIT", null),
             ("DevWinUI", "MIT", "https://github.com/ghost1372/DevWinUI"),
             ("Danmaku.Core / Legacy / Share", "MIT", null),
             ("Rodel.Mpv / Rodel.Danmaku", "MIT", null),

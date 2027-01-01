@@ -138,21 +138,10 @@ public sealed partial class VideoConnectorViewModel
     /// <summary>当前视频的平台章节.</summary>
     internal List<Services.VideoChapter> ChapterItems => _chapters;
 
-    [ObservableProperty]
-    public partial bool IsAISectionPanelVisible { get; set; }
-
-    [ObservableProperty]
-    public partial bool IsAISectionPanelLoaded { get; set; }
-
     /// <summary>
     /// 下载视图模型.
     /// </summary>
     public DownloadViewModel Downloader { get; }
-
-    /// <summary>
-    /// AI 视图模型.
-    /// </summary>
-    public AIViewModel AI { get; }
 
     /// <summary>
     /// 播放视图模型.

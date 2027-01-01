@@ -10,10 +10,8 @@ using BiliCopilot.UI.ViewModels.View;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
-using Richasy.AgentKernel;
 using Richasy.BiliKernel;
 using Richasy.BiliKernel.Bili.Authorization;
-using Richasy.WinUIKernel.AI;
 using Richasy.WinUIKernel.Share;
 using Richasy.WinUIKernel.Share.Toolkits;
 using Richasy.WinUIKernel.Share.ViewModels;
@@ -41,7 +39,6 @@ internal static class GlobalDependencies
             .AddSerilog()
             .AddDispatcherQueue()
             .AddShareToolkits()
-            .AddConfigManager()
             .AddXamlRootProvider()
 
             .AddBiliClient()
@@ -72,29 +69,6 @@ internal static class GlobalDependencies
             .AddSubtitleService()
             .AddPlayerService()
 
-            .AddOpenAIChatService()
-            .AddAzureOpenAIChatService()
-            .AddAzureAIChatService()
-            .AddXAIChatService()
-            .AddZhiPuChatService()
-            .AddLingYiChatService()
-            .AddAnthropicChatService()
-            .AddMoonshotChatService()
-            .AddGeminiChatService()
-            .AddDeepSeekChatService()
-            .AddQwenChatService()
-            .AddErnieChatService()
-            .AddHunyuanChatService()
-            .AddSparkChatService()
-            .AddDoubaoChatService()
-            .AddSiliconFlowChatService()
-            .AddOpenRouterChatService()
-            .AddTogetherAIChatService()
-            .AddGroqChatService()
-            .AddOllamaChatService()
-            .AddMistralChatService()
-            .AddPerplexityChatService()
-
             .AddTransient<CommentMainViewModel>()
             .AddSingleton<PinnerViewModel>()
             .AddSingleton<AppViewModel>()
@@ -122,7 +96,6 @@ internal static class GlobalDependencies
             .AddSingleton<UserSpacePageViewModel>()
             .AddSingleton<NotificationViewModel>()
             .AddTransient<SubtitleViewModel>()
-            .AddTransient<AIViewModel>()
             .AddTransient<UserMomentDetailViewModel>()
             .AddTransient<DownloadViewModel>()
             .AddTransient<VideoMediaSourceResolver>()
@@ -161,7 +134,6 @@ internal static class GlobalDependencies
         }
 
         Kernel.InitializeShareKernel(Kernel.Get<ILogger<App>>());
-        Kernel.InitializeAIKernel();
     }
 
     public static IKernelBuilder AddDispatcherQueue(this IKernelBuilder builder)
@@ -195,13 +167,6 @@ internal static class GlobalDependencies
     public static IKernelBuilder AddXamlRootProvider(this IKernelBuilder builder)
     {
         builder.Services.AddSingleton<IXamlRootProvider, XamlRootProvider>();
-        return builder;
-    }
-
-    public static IKernelBuilder AddConfigManager(this IKernelBuilder builder)
-    {
-        builder.Services
-            .AddSingleton<IChatConfigManager, ChatConfigManager>();
         return builder;
     }
 

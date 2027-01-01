@@ -60,9 +60,6 @@ public sealed partial class ArticleReaderPageViewModel
     [ObservableProperty]
     public partial bool IsCommentsOpened { get; set; }
 
-    [ObservableProperty]
-    public partial bool IsAIOverlayOpened { get; set; }
-
     /// <summary>
     /// 文章已加载.
     /// </summary>
@@ -82,9 +79,4 @@ public sealed partial class ArticleReaderPageViewModel
     /// 评论模块.
     /// </summary>
     public CommentMainViewModel CommentModule { get; }
-
-    /// <summary>
-    /// AI 模块.
-    /// </summary>
-    public AIViewModel AI { get; }
 }

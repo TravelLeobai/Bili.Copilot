@@ -1,6 +1,5 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
-using BiliCopilot.UI.Controls.AI;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.Services.Favorites;
@@ -12,10 +11,10 @@ using Humanizer;
 using Microsoft.Extensions.Logging;
 using Richasy.MpvKernel;
 using Richasy.MpvKernel.Core.Enums;
-using Richasy.WinUIKernel.AI.ViewModels;
 using Richasy.WinUIKernel.Share;
 using Richasy.WinUIKernel.Share.Base;
 using Richasy.WinUIKernel.Share.Toolkits;
+using Richasy.WinUIKernel.Share.ViewModels;
 using Windows.Storage;
 using Windows.System;
 using Microsoft.UI.Xaml;
@@ -26,12 +25,17 @@ namespace BiliCopilot.UI.ViewModels.View;
 /// <summary>
 /// 设置页面视图模型.
 /// </summary>
-public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
+public sealed partial class SettingsPageViewModel : ViewModelBase
 {
     /// <summary>
     /// 「自动优选」这一项不对应具体主机，选中它等于开启自动优选.
     /// </summary>
     public const string AutoCdnServerOption = "自动优选（跟随测速）";
+
+    /// <summary>
+    /// 旧 AI 服务保存钩子已随旧 AI 套件移除；保留空实现给设置页离开和窗口关闭时调用.
+    /// </summary>
+    public Task CheckSaveServicesAsync() => Task.CompletedTask;
 
     [RelayCommand]
     private async Task InitializeAsync()
@@ -447,54 +451,6 @@ public sealed partial class SettingsPageViewModel : AISettingsViewModelBase
         }
 
         await Launcher.LaunchFolderPathAsync(DefaultDownloadPath);
-    }
-
-    [RelayCommand]
-    private async Task EditVideoSummarizeAsync()
-    {
-        if (!FileToolkit.IsLocalDataExist("video_summarize.txt", "Prompt"))
-        {
-            await this.Get<IFileToolkit>().WriteLocalDataAsync("video_summarize.txt", PromptConstants.VideoSummaryPrompt, default, "Prompt");
-        }
-
-        await new CustomPromptDialog("video_summarize", ResourceToolkit.GetLocalizedString(StringNames.VideoSummarize))
-        { XamlRoot = this.Get<AppViewModel>().ActivatedWindow.Content.XamlRoot }.ShowAsync();
-    }
-
-    [RelayCommand]
-    private async Task EditVideoEvaluationAsync()
-    {
-        if (!FileToolkit.IsLocalDataExist("video_evaluation.txt", "Prompt"))
-        {
-            await this.Get<IFileToolkit>().WriteLocalDataAsync("video_evaluation.txt", PromptConstants.VideoEvaluationPrompt, default, "Prompt");
-        }
-
-        await new CustomPromptDialog("video_evaluation", ResourceToolkit.GetLocalizedString(StringNames.VideoEvaluation))
-        { XamlRoot = this.Get<AppViewModel>().ActivatedWindow.Content.XamlRoot }.ShowAsync();
-    }
-
-    [RelayCommand]
-    private async Task EditArticleSummarizeAsync()
-    {
-        if (!FileToolkit.IsLocalDataExist("article_summarize.txt", "Prompt"))
-        {
-            await this.Get<IFileToolkit>().WriteLocalDataAsync("article_summarize.txt", PromptConstants.ArticleSummaryPrompt, default, "Prompt");
-        }
-
-        await new CustomPromptDialog("article_summarize", ResourceToolkit.GetLocalizedString(StringNames.ArticleSummarize))
-        { XamlRoot = this.Get<AppViewModel>().ActivatedWindow.Content.XamlRoot }.ShowAsync();
-    }
-
-    [RelayCommand]
-    private async Task EditArticleEvaluationAsync()
-    {
-        if (!FileToolkit.IsLocalDataExist("article_evaluation.txt", "Prompt"))
-        {
-            await this.Get<IFileToolkit>().WriteLocalDataAsync("article_evaluation.txt", PromptConstants.ArticleEvaluationPrompt, default, "Prompt");
-        }
-
-        await new CustomPromptDialog("article_evaluation", ResourceToolkit.GetLocalizedString(StringNames.ArticleEvaluation))
-        { XamlRoot = this.Get<AppViewModel>().ActivatedWindow.Content.XamlRoot }.ShowAsync();
     }
 
     [RelayCommand]

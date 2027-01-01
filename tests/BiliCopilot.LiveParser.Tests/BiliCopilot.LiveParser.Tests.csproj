@@ -14,7 +14,6 @@
 
   <ItemGroup>
     <Compile Include="*.cs" />
-    <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Live\IpV4Connector.cs" Link="Product\IpV4Connector.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Live\BiliWbiSigner.cs" Link="Product\BiliWbiSigner.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Live\LiveProtobufHelper.cs" Link="Product\LiveProtobufHelper.cs" />
     <Compile Include="..\..\src\Desktop\BiliCopilot.UI\Services\Live\NativeLiveParser.cs" Link="Product\NativeLiveParser.cs" />

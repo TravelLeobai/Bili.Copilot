@@ -28,8 +28,6 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
         Services.PerfWidgetMountTrace.Mark("comments-vm-ready");
         Downloader = this.Get<DownloadViewModel>();
         Services.PerfWidgetMountTrace.Mark("downloader-vm-ready");
-        AI = this.Get<AIViewModel>();
-        Services.PerfWidgetMountTrace.Mark("ai-vm-ready");
     }
 
     public async Task InitializeAsync(MediaSnapshot snapshot, IMpvMediaSourceResolver sourceResolver)
@@ -326,7 +324,6 @@ public sealed partial class VideoConnectorViewModel : ViewModelBase, IPlayerConn
             // 再把区间起点挪到"区块建完"这一刻：Detail.Panel.Mount 从这里开始算到侧栏 Loaded.
             VideoPlayerInfoSectionDetailViewModel.BeginPanelMountProbe();
             VideoPlayerInfoSectionDetailViewModel.CompleteFirstLoadProbe(Tags?.Count ?? 0);
-            AI.InjectVideoAsync(_view, _part);
         }
         catch (OperationCanceledException)
         {

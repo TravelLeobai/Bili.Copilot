@@ -33,32 +33,11 @@
     <PackageVersion Include="Microsoft.UI.Reactor" Version="0.1.0-preview.17" />
     <PackageVersion Include="Microsoft.UI.Reactor.Advanced" Version="0.1.0-preview.17" />
     <PackageVersion Include="Microsoft.Windows.CsWin32" Version="0.3.257" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Ali" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Anthropic" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Azure" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Baidu" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.DeepSeek" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Google" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Groq" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.IFlyTek" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.LingYi" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Mistral" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Moonshot" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Ollama" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.OpenAI" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.OpenRouter" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Perplexity" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.SiliconFlow" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Tencent" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.TogetherAI" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.Volcano" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.XAI" Version="0.0.8-preview5" />
-    <PackageVersion Include="Richasy.AgentKernel.Connectors.ZhiPu" Version="0.0.8-preview5" />
     <PackageVersion Include="Richasy.MpvKernel" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.MpvKernel.Core" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.MpvKernel.Player" Version="0.0.2-preview2" />
     <PackageVersion Include="Richasy.MpvKernel.WinUI" Version="0.0.2-preview2" />
-    <PackageVersion Include="Richasy.WinUIKernel.AI" Version="0.0.12-preview3" />
+    <PackageVersion Include="Richasy.WinUIKernel.Share" Version="0.0.12-preview3" />
     <PackageVersion Include="RichasyKernel.Core" Version="0.0.1" />
     <PackageVersion Include="Roman-Numerals" Version="2.0.1" />
     <PackageVersion Include="Serilog" Version="4.3.1-dev-02385" />

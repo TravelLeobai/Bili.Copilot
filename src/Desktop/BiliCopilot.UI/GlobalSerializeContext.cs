@@ -1,8 +1,7 @@
-﻿// Copyright (c) Bili Copilot. All rights reserved.
+// Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models;
 using BiliCopilot.Visor.Models;
-using Richasy.AgentKernel;
 using Richasy.BiliKernel.Models.Media;
 using System.Text.Json.Serialization;
 
@@ -12,7 +11,6 @@ namespace BiliCopilot.UI;
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(MediaIdentifier))]
 [JsonSerializable(typeof(List<string>))]
-[JsonSerializable(typeof(ChatClientConfiguration))]
 [JsonSerializable(typeof(PinItem))]
 [JsonSerializable(typeof(List<PinItem>))]
 [JsonSerializable(typeof(VisorCommand))]
