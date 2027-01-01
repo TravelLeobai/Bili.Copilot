@@ -475,10 +475,11 @@ public sealed class MediaBufferProxy : IDisposable
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
             MaxConnectionsPerServer = 4,
         };
-        _upstream = new HttpClient(handler, disposeHandler: true)
+        _upstream = new HttpClient(Http3Experiment.WrapHandler(handler), disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+        Http3Experiment.ApplyClientDefaults(_upstream);
     }
 
     /// <summary>

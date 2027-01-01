@@ -449,15 +449,22 @@ internal static class QualityUnlockService
     /// </summary>
     internal static void WarmUp() => _ = UnlockSuccessTtl;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        // 解析服务器要拿 cookie 自己去 B 站取 playurl，实测一次 12~21 秒，
-        // 原来给 12 秒会卡在半路（表现为 TaskCanceledException / Timeout of 12 seconds）.
-        Timeout = TimeSpan.FromSeconds(60),
-    };
+        var client = new HttpClient(Http3Experiment.WrapHandler(new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+        }))
+        {
+            // 解析服务器要拿 cookie 自己去 B 站取 playurl，实测一次 12~21 秒，
+            // 原来给 12 秒会卡在半路（表现为 TaskCanceledException / Timeout of 12 seconds）.
+            Timeout = TimeSpan.FromSeconds(60),
+        };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     /// <summary>
     /// 是否启用画质解锁.
@@ -1174,12 +1181,19 @@ internal static class QualityUnlockService
     private const int BackupMaxRequestsPerSecond = 5;
     private static readonly Queue<long> BackupRequestTimes = new();
     private static readonly SemaphoreSlim BackupRateGate = new(1, 1);
-    private static readonly HttpClient BackupClient = new(new SocketsHttpHandler
+    private static readonly HttpClient BackupClient = CreateBackupClient();
+
+    private static HttpClient CreateBackupClient()
     {
-        UseCookies = false,
-        AllowAutoRedirect = false,
-        AutomaticDecompression = DecompressionMethods.All,
-    });
+        var client = new HttpClient(Http3Experiment.WrapHandler(new SocketsHttpHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.All,
+        }));
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     private static bool IsBackupServer(string server)
         => Uri.TryCreate(server, UriKind.Absolute, out var uri)

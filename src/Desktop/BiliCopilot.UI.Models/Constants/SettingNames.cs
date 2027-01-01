@@ -91,6 +91,8 @@ public enum SettingNames
     PlayerAutoFallback,
     RememberPlaybackEnhancements,
     QualityUnlockEnabled,
+    /// <summary>实验性 HTTP/3（QUIC）开关；默认关闭，自动回落 HTTP/2/1.1.</summary>
+    ExperimentalHttp3,
     QualityUnlockAutoMax,
     UnlockQualityPreference,
     QualityUnlockServer,

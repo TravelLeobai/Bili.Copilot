@@ -204,6 +204,7 @@ internal static class StartupStaticWarmup
     {
         _ = CdnAccelerator.KnownProxyServers;
         QualityUnlockService.WarmUp();
+        Http3Experiment.WarmUp();
     }
 }
 

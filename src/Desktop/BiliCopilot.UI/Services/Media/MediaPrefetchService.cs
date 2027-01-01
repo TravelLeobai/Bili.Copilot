@@ -453,10 +453,11 @@ public sealed class MediaPrefetchService : IDisposable
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             MaxConnectionsPerServer = Math.Max(2, _options.MaxConcurrent),
         };
-        _client = new HttpClient(handler, disposeHandler: true)
+        _client = new HttpClient(Http3Experiment.WrapHandler(handler), disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+        Http3Experiment.ApplyClientDefaults(_client);
         _hitBaseline = proxy.Cache.GetStatistics().HitBytes;
     }
 

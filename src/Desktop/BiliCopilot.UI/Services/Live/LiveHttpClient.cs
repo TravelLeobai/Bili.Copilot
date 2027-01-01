@@ -48,6 +48,8 @@ internal static class LiveHttpClient
             // 见类型注释：显式关掉，保持「每次调用都不带服务端 cookie」的原有语义.
             UseCookies = false,
         };
-        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler)) { Timeout = TimeSpan.FromSeconds(15) };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
     }
 }

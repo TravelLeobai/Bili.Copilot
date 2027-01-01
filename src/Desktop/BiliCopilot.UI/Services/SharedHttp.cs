@@ -45,8 +45,12 @@ internal static class SharedHttp
     /// 创建指定超时的共享配置 <see cref="HttpClient"/>.
     /// </summary>
     public static HttpClient CreateClient(TimeSpan timeout, bool allowAutoRedirect = true)
-        => new(CreateHandler(allowAutoRedirect))
+    {
+        var client = new HttpClient(Http3Experiment.WrapHandler(CreateHandler(allowAutoRedirect)))
         {
             Timeout = timeout,
         };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 }
