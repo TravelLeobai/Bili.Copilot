@@ -1128,7 +1128,8 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.Server, "首选代理服务器", "默认服务器不稳定，建议换成自己信任的解析服务器", TextBox(vm.ProxyServer, t => vm.ProxyServer = t ?? string.Empty).MinWidth(280).AutomationName("首选代理服务器")),
             Card(FluentIcons.Common.Symbol.Server, "自定义港澳代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerHk, t => vm.ProxyServerHk = t ?? string.Empty).MinWidth(280).AutomationName("自定义港澳代理服务器")),
             Card(FluentIcons.Common.Symbol.Server, "自定义台湾代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerTw, t => vm.ProxyServerTw = t ?? string.Empty).MinWidth(280).AutomationName("自定义台湾代理服务器")),
-            Card(FluentIcons.Common.Symbol.Server, "自定义大陆代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerCn, t => vm.ProxyServerCn = t ?? string.Empty).MinWidth(280).AutomationName("自定义大陆代理服务器")));
+            Card(FluentIcons.Common.Symbol.Server, "自定义大陆代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerCn, t => vm.ProxyServerCn = t ?? string.Empty).MinWidth(280).AutomationName("自定义大陆代理服务器")),
+            Toggle(FluentIcons.Common.Symbol.Globe, "实验性 HTTP/3（QUIC）", "开启后支持 QUIC 的请求优先 HTTP/3，不支持或失败时自动回落 HTTP/2/1.1；协商版本统计写入日志", vm.IsExperimentalHttp3Enabled, v => vm.IsExperimentalHttp3Enabled = v));
 
     public static Element CdnPage(SettingsPageViewModel vm)
         => CardStack(

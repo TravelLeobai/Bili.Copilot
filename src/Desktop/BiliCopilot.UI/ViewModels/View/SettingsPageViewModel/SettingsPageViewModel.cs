@@ -56,6 +56,7 @@ public sealed partial class SettingsPageViewModel : ViewModelBase
         HideMainWindowOnPlay = SettingsToolkit.ReadLocalSetting(SettingNames.HideMainWindowOnPlay, true);
         IsAcrylicBackdropEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.EnableAcrylicBackdrop, true);
         IsSponsorBlockEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true);
+        IsExperimentalHttp3Enabled = SettingsToolkit.ReadLocalSetting(SettingNames.ExperimentalHttp3, false);
         MomentVideoLayoutPreset = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.MomentVideoLayoutPreset, 0), 0, 4);
         MomentVideoOpenedMarkStyleCollection = Enum.GetValues<MomentVideoOpenedMarkStyle>().ToList();
         MomentVideoOpenedMarkStyle = SettingsToolkit.ReadLocalSetting(
@@ -1145,6 +1146,12 @@ public sealed partial class SettingsPageViewModel : ViewModelBase
 
     partial void OnIsSponsorBlockEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.EnableSponsorBlock, value);
+
+    partial void OnIsExperimentalHttp3EnabledChanged(bool value)
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.ExperimentalHttp3, value);
+        Serilog.Log.Information("HTTP/3 实验开关：{State}", value ? "已开启（QUIC 不可用时自动回落）" : "已关闭");
+    }
 
     partial void OnIsAcrylicBackdropEnabledChanged(bool value)
     {

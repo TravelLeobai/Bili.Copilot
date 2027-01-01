@@ -23,6 +23,7 @@ internal static class BiliEmoteService
     private static readonly HttpClient Client = SharedHttp.Default;
 
     private static readonly Dictionary<string, BiliEmote> Cache = new(StringComparer.Ordinal);
+    private static readonly Lock CacheLock = new();
     private static DateTimeOffset _lastSync = DateTimeOffset.MinValue;
     private static bool _syncing;
 
@@ -37,7 +38,7 @@ internal static class BiliEmoteService
     /// <returns>表情列表.</returns>
     public static IReadOnlyList<BiliEmote> GetAll()
     {
-        lock (Cache)
+        lock (CacheLock)
         {
             return Cache.Values.ToList();
         }
@@ -49,7 +50,7 @@ internal static class BiliEmoteService
     /// <param name="token">形如 <c>[名字]</c> 的占位文本.</param>
     public static BiliEmote? TryGet(string token)
     {
-        lock (Cache)
+        lock (CacheLock)
         {
             return Cache.TryGetValue(token, out var emote) ? emote : null;
         }
@@ -138,7 +139,7 @@ internal static class BiliEmoteService
             }
 
             var added = 0;
-            lock (Cache)
+            lock (CacheLock)
             {
                 foreach (var package in packages.EnumerateArray())
                 {

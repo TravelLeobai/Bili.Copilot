@@ -31,7 +31,22 @@ internal static class Http3Experiment
     /// <summary>
     /// 本地实验开关（SettingNames.ExperimentalHttp3），默认关闭.
     /// </summary>
-    public static bool IsEnabled => SettingsToolkit.ReadLocalSetting(SettingNames.ExperimentalHttp3, false);
+    public static bool IsEnabled
+    {
+        get
+        {
+            try
+            {
+                return SettingsToolkit.ReadLocalSetting(SettingNames.ExperimentalHttp3, false);
+            }
+            catch (Exception ex)
+            {
+                // 启动期静态构造可能早于 Kernel/Application 初始化；此处回退关闭，不能把异常抛出到类型初始化器.
+                Serilog.Log.Debug(ex, "读取 HTTP/3 实验开关失败，按关闭处理");
+                return false;
+            }
+        }
+    }
 
     /// <summary>
     /// 本机是否支持 QUIC.

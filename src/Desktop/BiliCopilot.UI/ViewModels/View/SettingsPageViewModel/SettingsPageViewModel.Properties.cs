@@ -44,6 +44,10 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial bool IsSponsorBlockEnabled { get; set; }
 
+    /// <summary>实验性 HTTP/3（QUIC）开关；关闭时保持默认 HTTP/2.</summary>
+    [ObservableProperty]
+    public partial bool IsExperimentalHttp3Enabled { get; set; }
+
     [ObservableProperty]
     public partial int MomentVideoLayoutPreset { get; set; }
 

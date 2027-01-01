@@ -17,6 +17,7 @@ internal static class CommentEmoteEnricher
     private static readonly HttpClient Client = CreateClient();
 
     private static readonly HashSet<string> FetchedPages = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Lock FetchedPagesLock = new();
 
     /// <summary>
     /// 拉一页评论的 emote 映射并注册到表情服务.
@@ -36,7 +37,7 @@ internal static class CommentEmoteEnricher
         }
 
         var key = $"{targetType}:{oid}:{page}:{sort}";
-        lock (FetchedPages)
+        lock (FetchedPagesLock)
         {
             if (!FetchedPages.Add(key))
             {

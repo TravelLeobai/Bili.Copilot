@@ -14,6 +14,7 @@ internal static class LiveEmoteService
 {
     private static readonly HttpClient Client = CreateClient();
     private static readonly Dictionary<string, List<LiveEmotePackage>> RoomCache = new();
+    private static readonly Lock RoomCacheLock = new();
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
     /// <summary>
@@ -30,7 +31,7 @@ internal static class LiveEmoteService
             return [];
         }
 
-        lock (RoomCache)
+        lock (RoomCacheLock)
         {
             if (RoomCache.TryGetValue(roomId, out var cached) && cached.Count > 0)
             {
@@ -41,7 +42,7 @@ internal static class LiveEmoteService
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            lock (RoomCache)
+            lock (RoomCacheLock)
             {
                 if (RoomCache.TryGetValue(roomId, out var cached) && cached.Count > 0)
                 {
@@ -101,7 +102,7 @@ internal static class LiveEmoteService
                 }
             }
 
-            lock (RoomCache)
+            lock (RoomCacheLock)
             {
                 RoomCache[roomId] = result;
             }

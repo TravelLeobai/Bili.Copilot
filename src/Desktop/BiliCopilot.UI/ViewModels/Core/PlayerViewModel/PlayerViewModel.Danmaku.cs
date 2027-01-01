@@ -49,6 +49,7 @@ public sealed partial class PlayerViewModel
         // 降一点并发、加上失败预算与退避，避免「一条失败 → 立刻补发下一条 → 继续失败」把日志刷满.
         using var semaphore = new SemaphoreSlim(4, 4);
         var danmakus = new List<DanmakuInformation>();
+        var danmakuLock = new Lock();
         var segmentCount = 0;
         var failedAttempts = 0;
         var skippedSegments = 0;
@@ -217,7 +218,7 @@ public sealed partial class PlayerViewModel
 
                         if (danmaku?.Count > 0)
                         {
-                            lock (danmakus)
+                            lock (danmakuLock)
                             {
                                 danmakus.AddRange(danmaku);
                             }
