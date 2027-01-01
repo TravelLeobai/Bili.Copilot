@@ -101,15 +101,22 @@ public abstract class ReactiveComponentBase : Microsoft.UI.Reactor.Core.Componen
 
     /// <summary>
     /// 订阅界面自定义字体变更，并返回当前正文、小字（micro/small opsz）与标题（display opsz）字体链.
+    /// 当外层组件已通过 <see cref="ReactorFontContext.UiFonts"/> 提供字体上下文时，不再重复订阅全局事件.
     /// </summary>
     protected (string BodyFamily, string SmallFamily, string DisplayFamily) UseUiFonts()
     {
         var provided = UseContext(ReactorFontContext.UiFonts);
+        var hasProvider = provided is not null;
         var (version, setVersion) = UseState(0);
         _ = version;
         UseEffect(
             () =>
             {
+                if (hasProvider)
+                {
+                    return static () => { };
+                }
+
                 var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
                 void OnFontChanged(object? sender, EventArgs e)
                 {
@@ -125,7 +132,7 @@ public abstract class ReactiveComponentBase : Microsoft.UI.Reactor.Core.Componen
                 Services.UiFontService.FontChanged += OnFontChanged;
                 return () => Services.UiFontService.FontChanged -= OnFontChanged;
             },
-            Array.Empty<object>());
+            hasProvider);
 
         if (provided is not null)
         {

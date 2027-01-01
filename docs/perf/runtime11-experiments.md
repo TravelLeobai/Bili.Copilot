@@ -23,16 +23,26 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug -m:1 -nodeReu
 
 ```json
 "System.Runtime.TieredPGO": true,
-"System.Runtime.TieredCompilation.QuickJitForLoops": true
+"System.Runtime.TieredCompilation.QuickJitForLoops": true,
+"System.GC.DynamicAdaptationMode": 1,
+"System.GC.ConserveMemory": 5,
+"MVVMTOOLKIT_ENABLE_INOTIFYPROPERTYCHANGING_SUPPORT": false,
+"System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization": false,
+"CSWINRT_USE_WINDOWS_UI_XAML_PROJECTIONS": false,
+"Reactor.DevtoolsSupport": true
 ```
 
-当前默认全量写入 `System.GC.DynamicAdaptationMode=1`、`System.GC.ConserveMemory=5`、`System.Runtime.TieredPGO=true`、`System.Runtime.TieredCompilation.QuickJitForLoops=true`，并设置 `EnablePreviewFeatures=true`。
+当前默认全量写入 `System.GC.DynamicAdaptationMode=1`、`System.GC.ConserveMemory=5`、`System.Runtime.TieredPGO=true`、`System.Runtime.TieredCompilation.QuickJitForLoops=true`，并设置 `EnablePreviewFeatures=true` 与 `Features=;runtime-async=on`。
 `PublishReadyToRun=true` 仍在 csproj 中；本地增量构建为避开 `crossgen2` 长耗时临时传了 `-p:PublishReadyToRun=false`。
 
-## C# 14 语法试点
+## C# 14 语法试点（已扩大到生产链路）
 
-新增 `ExperimentalSyntaxProbe` 验证 `field` 关键字与 `extension(...)` 扩展成员在 .NET 11 SDK + `LangVersion=preview` 下可编译；
-本次未改动业务语义，后续可把该探针替换为真实重构。
+- `ExperimentalSyntaxProbe`：扩展成员 `extension(string? text)` 提供 `IsBlank` / `OrFallback(...)` / `TrimToMax(...)`，以及 `field` 关键字（`Counter` 边界校验），已直接用于 `Http3Experiment` 与 `Http3ExperimentCard`。
+- `Http3Experiment`：`IsEnabled` 使用 C# 14 `field` 关键字做可重读缓存；新增 `extension(HttpResponseMessage response)`（`AltSvcHeader` / `AdvertisesHttp3`）统一识别 `Alt-Svc: h3`；已接入 `SharedHttp`、`MediaBufferProxy`、`MediaPrefetchService`、`QualityUnlockService`、`PlayUrlOptimizer`、`Danmaku*`（互动/评分/屏蔽/表情/防挡蒙版）、`LiveRoomApi`/`LiveRoomSendApi`、`VideoMomentWebFetcher`、`VideoConnectorViewModel`、`GalleryPageViewModel` 等 25+ 客户端入口（保留需独立编译的 `SponsorServerRegistry` / `CommentVoteService` / `BiliWbiSigner` / `LiveDanmakuClient` 与第三方 `InvalidFavoriteRestoreService` 不动）。
+
+## `System.Threading.Lock` 审计结果
+
+- 全仓 `src/` 共 **273** 处 `lock(...)` 语句、**62** 个 `System.Threading.Lock` 声明，**0** 个旧 `object` 锁残留（其余同名成员均为 `SemaphoreSlim` / `MediaPrefetchPriorityGate`）；`MediaBufferProxy.ProbeGate` 已迁为 `System.Threading.Lock`。
 
 ## 待补测量
 

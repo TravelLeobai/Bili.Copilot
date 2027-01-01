@@ -1148,10 +1148,7 @@ public sealed partial class SettingsPageViewModel : ViewModelBase
         => SettingsToolkit.WriteLocalSetting(SettingNames.EnableSponsorBlock, value);
 
     partial void OnIsExperimentalHttp3EnabledChanged(bool value)
-    {
-        SettingsToolkit.WriteLocalSetting(SettingNames.ExperimentalHttp3, value);
-        Serilog.Log.Information("HTTP/3 实验开关：{State}", value ? "已开启（QUIC 不可用时自动回落）" : "已关闭");
-    }
+        => Services.Http3Experiment.SetEnabled(value);
 
     partial void OnIsAcrylicBackdropEnabledChanged(bool value)
     {

@@ -16,13 +16,21 @@ namespace BiliCopilot.UI.ViewModels.Core;
 
 public sealed partial class VideoConnectorViewModel
 {
-    private static readonly HttpClient RelationClient = new(new SocketsHttpHandler
+    private static readonly HttpClient RelationClient = CreateRelationClient();
+
+    private static HttpClient CreateRelationClient()
     {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(8),
-    };
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        var client = new HttpClient(Services.Http3Experiment.WrapHandler(handler))
+        {
+            Timeout = TimeSpan.FromSeconds(8),
+        };
+        Services.Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     private static readonly ConcurrentDictionary<string, long> FansCache = new(StringComparer.Ordinal);
 

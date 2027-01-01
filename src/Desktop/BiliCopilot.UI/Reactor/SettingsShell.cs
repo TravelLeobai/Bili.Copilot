@@ -15,7 +15,7 @@ namespace BiliCopilot.UI.Reactor;
 /// <summary>
 /// 设置页使用两级导航，分类与搜索共用 Reactor 设置卡片。
 /// </summary>
-public sealed class SettingsShell : Component
+public sealed class SettingsShell : ReactiveComponentBase
 {
     private readonly List<SettingCategory> _categories;
     private readonly SettingsPageViewModel _viewModel;
@@ -162,6 +162,12 @@ public sealed class SettingsShell : Component
         var (sectionIndex, setSectionIndex) = UseState(-1);
         var (query, setQuery) = UseState(string.Empty);
         var (tick, setTick) = UseState(0);
+        var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
+        var fontSet = UseMemo(
+            () => new ReactorFontSet(bodyFamily, smallFamily, displayFamily),
+            bodyFamily,
+            smallFamily,
+            displayFamily);
 
         // Reactor 版卡片的可见性/选项依赖 VM 属性（比如画质解锁开着时隐藏「画质偏好」），
         // VM 一改就整页重渲染一次（设置页属性都是低频，不做白名单）.
@@ -212,6 +218,7 @@ public sealed class SettingsShell : Component
             .Select(entry => new NavItemState(
                 entry,
                 sectionIndex == entry.CategoryIndex,
+                fontSet,
                 setQuery,
                 setSectionIndex))
             .ToList();
@@ -282,7 +289,7 @@ public sealed class SettingsShell : Component
 
         // 首页卡片同样按分类 Key 复用元素（hook 必须无条件调用，保持在 Render 里的固定顺序）.
         var overviewStates = _categories
-            .Select((category, index) => new OverviewCardState(category, index, setSectionIndex))
+            .Select((category, index) => new OverviewCardState(category, index, fontSet, setSectionIndex))
             .ToList();
         var overviewCards = this.UseMemoCellsByKey(
             overviewStates,
@@ -335,7 +342,8 @@ public sealed class SettingsShell : Component
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Star()],
             breadcrumb.Grid(row: 0),
-            body.Grid(row: 1));
+            body.Grid(row: 1))
+            .Provide(ReactorFontContext.UiFonts, fontSet);
     }
 
     private Element BuildBreadcrumb(IReadOnlyList<string> crumbs)
@@ -379,7 +387,7 @@ public sealed class SettingsShell : Component
     // 用静态方法组当 UseMemoCellsByKey 的 builder（而非 lambda）：
     // 闭包捕获全部经由条目状态传入，REACTOR_HOOKS_007 才能确认依赖齐全.
     private static Element BuildNavCell(NavItemState state, int _)
-        => BuildNavItem(state.Entry.Title, state.Entry.Icon, state.IsSelected, () =>
+        => BuildNavItem(state.Entry.Title, state.Entry.Icon, state.IsSelected, state.Fonts, () =>
             {
                 state.SetQuery(string.Empty);
                 state.SetSectionIndex(state.Entry.CategoryIndex);
@@ -387,7 +395,7 @@ public sealed class SettingsShell : Component
             .WithKey("nav-" + state.Entry.Key);
 
     private static Element BuildOverviewCell(OverviewCardState state, int _)
-        => BuildCard(state.Category.Title, BuildCategorySummary(state.Category), state.Category.Icon,
+        => BuildCard(state.Category.Title, BuildCategorySummary(state.Category), state.Category.Icon, state.Fonts,
                 () => state.SetSectionIndex(state.Index))
             .WithKey(state.Category.Key);
 
@@ -419,10 +427,10 @@ public sealed class SettingsShell : Component
             : string.Join("、", items);
     }
 
-    private static Element BuildNavItem(string title, FluentIcons.Common.Symbol icon, bool selected, Action onClick)
+    private static Element BuildNavItem(string title, FluentIcons.Common.Symbol icon, bool selected, ReactorFontSet fonts, Action onClick)
     {
         var iconElement = new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { });
-        var item = Button(HStack(10, iconElement, TextBlock(title).FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14)), onClick)
+        var item = Button(HStack(10, iconElement, TextBlock(title).FontFamily(fonts.Body).FontSize(14)), onClick)
             .AutomationName(title)
             .SubtleButton()
             .HAlign(HorizontalAlignment.Stretch)
@@ -442,14 +450,14 @@ public sealed class SettingsShell : Component
         return item;
     }
 
-    private static Element BuildCard(string title, string description, FluentIcons.Common.Symbol icon, Action onClick)
+    private static Element BuildCard(string title, string description, FluentIcons.Common.Symbol icon, ReactorFontSet fonts, Action onClick)
         => Button(
                 HStack(
                     12,
                     new XamlHostElement(() => new FluentIcons.WinUI.SymbolIcon { Symbol = icon }, _ => { }),
                     VStack(2,
-                        TextBlock(title).FontFamily(BiliCopilot.UI.Services.UiFontService.CurrentFamilyString).FontSize(14).SemiBold(),
-                        TextBlock(description).FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString()).FontSize(12).Opacity(0.7))),
+                        TextBlock(title).FontFamily(fonts.Body).FontSize(14).SemiBold(),
+                        TextBlock(description).FontFamily(fonts.Small).FontSize(12).Opacity(0.7))),
                 onClick)
             .AutomationName(title)
             .SubtleButton()
@@ -621,7 +629,7 @@ public sealed class SettingsShell : Component
         return root;
     }
 
-    private sealed class SettingsGroupHostComponent : Component
+    private sealed class SettingsGroupHostComponent : ReactiveComponentBase
     {
         private readonly SettingGroup _group;
         private readonly SettingsPageViewModel _viewModel;
@@ -636,6 +644,12 @@ public sealed class SettingsShell : Component
         {
             var (tick, setTick) = UseState(0);
             _ = UseColorScheme();
+            var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
+            var fontSet = UseMemo(
+                () => new ReactorFontSet(bodyFamily, smallFamily, displayFamily),
+                bodyFamily,
+                smallFamily,
+                displayFamily);
             UseEffect(
                 () =>
                 {
@@ -654,7 +668,8 @@ public sealed class SettingsShell : Component
                 cards[i] = leaf.Builder().WithKey(leaf.Key);
             }
 
-            return VStack(8, cards);
+            // 每个分组挂载在独立 ReactorHostControl 中，在此重新提供字体 Context 供组内卡片共享单一订阅.
+            return VStack(8, cards).Provide(ReactorFontContext.UiFonts, fontSet);
         }
     }
 
@@ -699,18 +714,21 @@ public sealed class SettingsShell : Component
     /// <summary>单次渲染的侧栏行状态：Entry 决定 key，IsSelected 参与值比较，选中变化才重建该行.</summary>
     /// <param name="Entry">导航条目.</param>
     /// <param name="IsSelected">是否选中.</param>
+    /// <param name="Fonts">共享字体集合（变更时触发侧栏行重建）.</param>
     /// <param name="SetQuery">UseState 的稳定 setter（跨渲染同一实例，不破坏值相等）.</param>
     /// <param name="SetSectionIndex">UseState 的稳定 setter.</param>
     private sealed record NavItemState(
         NavEntry Entry,
         bool IsSelected,
+        ReactorFontSet Fonts,
         Action<string> SetQuery,
         Action<int> SetSectionIndex);
 
     /// <summary>单次渲染的首页卡片状态（SetSectionIndex 是稳定 setter）.</summary>
     /// <param name="Category">分类.</param>
     /// <param name="Index">分类索引.</param>
+    /// <param name="Fonts">共享字体集合（变更时触发卡片重建）.</param>
     /// <param name="SetSectionIndex">打开该分类.</param>
-    private sealed record OverviewCardState(SettingCategory Category, int Index, Action<int> SetSectionIndex);
+    private sealed record OverviewCardState(SettingCategory Category, int Index, ReactorFontSet Fonts, Action<int> SetSectionIndex);
 }
 

@@ -4,19 +4,33 @@ namespace BiliCopilot.UI.Services;
 
 /// <summary>
 /// C# 14 语法试点：field 关键字与 extension(...) 扩展成员.
-/// 仅用于确认 .NET 11 SDK + LangVersion=preview 下两种语法可编译并可用于后续改造.
+/// 已在 Http3Experiment / Http3ExperimentCard 等生产链路中直接复用.
 /// </summary>
 internal static class ExperimentalSyntaxProbe
 {
     public static int Counter
     {
         get => field;
-        set => field = value;
+        set => field = value < 0 ? 0 : value;
     }
 
-    extension(string text)
+    extension(string? text)
     {
         public bool IsBlank => string.IsNullOrWhiteSpace(text);
+
+        public string OrFallback(string fallback)
+            => string.IsNullOrWhiteSpace(text) ? fallback : text;
+
+        public string TrimToMax(int maxLength)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return string.Empty;
+            }
+
+            var trimmed = text.Trim();
+            return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength] + "…";
+        }
     }
 
     public static string Describe()
@@ -26,5 +40,5 @@ internal static class ExperimentalSyntaxProbe
     }
 
     public static string Normalize(string? input)
-        => input is null ? string.Empty : input.IsBlank ? string.Empty : input.Trim();
+        => input.OrFallback(string.Empty).Trim();
 }

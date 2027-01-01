@@ -16,12 +16,13 @@ namespace BiliCopilot.UI.Reactor;
 /// <summary>
 /// 画质解锁额度卡片：主服务器（MXD）与 bilihelper 两个来源分两列显示已用/剩余额度.
 /// </summary>
-internal sealed class QualityUnlockQuotaCard : Component
+internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
 {
     private int _version;
 
     public override Element Render()
     {
+        var (bodyFamily, sourceFamily, displayFamily) = UseUiFonts();
         var (version, setVersion) = UseState(0);
         _ = version;
         UseEffect(() =>
@@ -29,18 +30,7 @@ internal sealed class QualityUnlockQuotaCard : Component
             var dispatcher = DispatcherQueue.GetForCurrentThread();
             void OnQuotaChanged(object? sender, EventArgs e)
             {
-                if (dispatcher is null)
-                {
-                    setVersion(++_version);
-                    return;
-                }
-
-                dispatcher.TryEnqueue(() => setVersion(++_version));
-            }
-
-            void OnFontChanged(object? sender, EventArgs e)
-            {
-                if (dispatcher is null)
+                if (dispatcher is null || dispatcher.HasThreadAccess)
                 {
                     setVersion(++_version);
                     return;
@@ -50,18 +40,9 @@ internal sealed class QualityUnlockQuotaCard : Component
             }
 
             QualityUnlockService.QuotaChanged += OnQuotaChanged;
-            UiFontService.FontChanged += OnFontChanged;
             _ = QualityUnlockService.RefreshQuotaAsync();
-            return () =>
-            {
-                QualityUnlockService.QuotaChanged -= OnQuotaChanged;
-                UiFontService.FontChanged -= OnFontChanged;
-            };
+            return () => QualityUnlockService.QuotaChanged -= OnQuotaChanged;
         }, []);
-
-        var bodyFamily = UiFontService.CurrentFamilyString;
-        var sourceFamily = UiFontService.ResolveSmallFamilyString();
-        var displayFamily = UiFontService.ResolveDisplayFamilyString();
 
         return Grid(
                 columns: [GridSize.Auto, GridSize.Star()],

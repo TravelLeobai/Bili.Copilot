@@ -112,7 +112,7 @@ public sealed partial class GalleryPageViewModel : ViewModelBase
         }
 
         using var stream = await file.OpenStreamForWriteAsync();
-        using var client = new HttpClient();
+        var client = BiliCopilot.UI.Services.SharedHttp.Default;
         using var response = await client.GetAsync(SelectedImage.SourceUri);
         await response.Content.CopyToAsync(stream);
         this.Get<AppViewModel>().ShowTipCommand.Execute((ResourceToolkit.GetLocalizedString(StringNames.Saved), InfoType.Success));
@@ -131,7 +131,7 @@ public sealed partial class GalleryPageViewModel : ViewModelBase
         var folder = await Microsoft.Windows.Storage.ApplicationData.GetDefault().LocalFolder.CreateFolderAsync("TempImages", CreationCollisionOption.OpenIfExists);
         var file = await folder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
         using var stream = await file.OpenStreamForWriteAsync();
-        using var client = new HttpClient();
+        var client = BiliCopilot.UI.Services.SharedHttp.Default;
         using var response = await client.GetAsync(SelectedImage.SourceUri);
         await response.Content.CopyToAsync(stream);
         var result = isWallPaper

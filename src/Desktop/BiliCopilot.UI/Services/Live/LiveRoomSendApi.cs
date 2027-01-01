@@ -290,8 +290,9 @@ public static class LiveRoomSendApi
 
     private static HttpClient CreateClient()
     {
-        var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All };
-        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler)) { Timeout = TimeSpan.FromSeconds(15) };
+        Http3Experiment.ApplyClientDefaults(client);
         return client;
     }
     private static string ExtractCsrf(string cookie)

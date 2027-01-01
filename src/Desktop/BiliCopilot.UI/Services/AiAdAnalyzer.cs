@@ -679,8 +679,14 @@ public static class AiAdAnalyzer
         // 之前开 DecompressionMethods.All 时，B 站 CDN 会回一个声称 Content-Encoding: gzip
         // 但内容其实是原始 m4s 的响应，.NET 解压时抛 "Decoder ran into invalid data."，
         // 音频识别就整个失败了（日志里反复出现的那条）.
-        var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.None };
-        return new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.None,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler)) { Timeout = TimeSpan.FromMinutes(10) };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
     }
     /// <summary>
     /// 手工拼 chat/completions 请求体（避开裁剪程序的反射序列化限制）.

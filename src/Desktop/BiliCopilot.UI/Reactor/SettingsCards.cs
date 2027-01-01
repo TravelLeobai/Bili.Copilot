@@ -1129,7 +1129,7 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.Server, "自定义港澳代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerHk, t => vm.ProxyServerHk = t ?? string.Empty).MinWidth(280).AutomationName("自定义港澳代理服务器")),
             Card(FluentIcons.Common.Symbol.Server, "自定义台湾代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerTw, t => vm.ProxyServerTw = t ?? string.Empty).MinWidth(280).AutomationName("自定义台湾代理服务器")),
             Card(FluentIcons.Common.Symbol.Server, "自定义大陆代理服务器", "留空则使用首选代理服务器", TextBox(vm.ProxyServerCn, t => vm.ProxyServerCn = t ?? string.Empty).MinWidth(280).AutomationName("自定义大陆代理服务器")),
-            Toggle(FluentIcons.Common.Symbol.Globe, "实验性 HTTP/3（QUIC）", "开启后支持 QUIC 的请求优先 HTTP/3，不支持或失败时自动回落 HTTP/2/1.1；协商版本统计写入日志", vm.IsExperimentalHttp3Enabled, v => vm.IsExperimentalHttp3Enabled = v));
+            Section("实验性 HTTP/3（QUIC）", "支持运行期切换、Alt-Svc h3 宣称识别与一键连通性探测", static () => Component<Http3ExperimentCard>()));
 
     public static Element CdnPage(SettingsPageViewModel vm)
         => CardStack(

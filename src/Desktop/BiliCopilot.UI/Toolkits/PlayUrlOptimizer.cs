@@ -368,10 +368,11 @@ internal static class PlayUrlOptimizer
 
     private static HttpClient CreateHttpClient()
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
             UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
 
             // 不自动跟随跳转：验活要看第一跳是谁。
             // 实测 2026-12-01：upos-sz-mirrorhw.bilivideo.com 对 m4s 请求回 302，
@@ -381,10 +382,12 @@ internal static class PlayUrlOptimizer
             AllowAutoRedirect = false,
         };
 
-        return new HttpClient(handler)
+        var client = new HttpClient(Services.Http3Experiment.WrapHandler(handler))
         {
             Timeout = TimeSpan.FromSeconds(8),
         };
+        Services.Http3Experiment.ApplyClientDefaults(client);
+        return client;
     }
 
     /// <summary>

@@ -428,7 +428,9 @@ public static class LiveRoomApi
     private static HttpClient CreateClient()
     {
         var handler = new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All };
-        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler)) { Timeout = TimeSpan.FromSeconds(15) };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
     }
 }
 

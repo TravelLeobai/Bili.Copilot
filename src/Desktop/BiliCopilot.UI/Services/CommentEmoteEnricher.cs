@@ -155,8 +155,11 @@ internal static class CommentEmoteEnricher
         {
             AutomaticDecompression = DecompressionMethods.All,
             ConnectTimeout = TimeSpan.FromSeconds(8),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
-        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler)) { Timeout = TimeSpan.FromSeconds(12) };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
     }
 }
 

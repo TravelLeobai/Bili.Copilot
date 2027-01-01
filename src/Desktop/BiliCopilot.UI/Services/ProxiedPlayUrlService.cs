@@ -261,14 +261,17 @@ internal static class ProxiedPlayUrlService
 
     private static HttpClient CreateHttpClient()
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
 
-        return new HttpClient(handler)
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
         {
             Timeout = TimeSpan.FromSeconds(12),
         };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
     }
 }

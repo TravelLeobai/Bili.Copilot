@@ -23,13 +23,22 @@ internal static class SubtitleSampler
     /// </summary>
     private const int SnippetLength = 320;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(10),
-    };
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
+        {
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     /// <summary>
     /// 抓若干视频的字幕节选。

@@ -30,6 +30,21 @@ internal sealed class DanmakuPlaybackClock
     public double AnchorMs => _anchorMs;
 
     /// <summary>
+    /// 小幅抖动死区（毫秒）：在此范围内的 mpv 推送波动直接忽略，避免弹幕左右微抖.
+    /// </summary>
+    private const double DriftDeadbandMs = 12d;
+
+    /// <summary>
+    /// 跳变判定阈值（毫秒）：仅在真实 Seek/换集时重置渲染窗口，避免正常播放时每条事件都触发 Seek 分支.
+    /// </summary>
+    private const double JumpThresholdMs = 400d;
+
+    /// <summary>
+    /// 单次锚定对小幅偏差的软纠偏比例（平滑收敛漂移，不硬拉造成回跳）.
+    /// </summary>
+    private const double SoftCorrectionGain = 0.25d;
+
+    /// <summary>
     /// 用一条真实播放位置重新锚定.
     /// </summary>
     /// <param name="positionMs">播放位置（毫秒）.</param>
@@ -37,13 +52,47 @@ internal sealed class DanmakuPlaybackClock
     /// <returns>本次锚定是否视为一次「跳变」（Seek/换集），调用方据此重置渲染窗口.</returns>
     public bool Anchor(double positionMs, double playbackRate = 1d)
     {
-        var jump = _hasAnchor
-            && (!_paused || Math.Abs(positionMs - ExpectedMs()) > 400d);
-        _anchorMs = Math.Max(0d, positionMs);
-        _anchorTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-        _rate = playbackRate > 0.01 && double.IsFinite(playbackRate) ? playbackRate : 1d;
-        _hasAnchor = true;
-        return jump;
+        var clamped = Math.Max(0d, positionMs);
+        var safeRate = playbackRate > 0.01 && double.IsFinite(playbackRate) ? playbackRate : 1d;
+        var nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        if (!_hasAnchor || _paused)
+        {
+            var pausedJump = _hasAnchor && Math.Abs(clamped - ExpectedMs(nowTicks)) > JumpThresholdMs;
+            _anchorMs = clamped;
+            _anchorTicks = nowTicks;
+            _rate = safeRate;
+            _hasAnchor = true;
+            return pausedJump;
+        }
+
+        var expected = ExpectedMs(nowTicks);
+        var drift = clamped - expected;
+        var rateChanged = Math.Abs(safeRate - _rate) > 0.01d;
+        var jump = Math.Abs(drift) > JumpThresholdMs;
+
+        if (jump || rateChanged)
+        {
+            _anchorMs = clamped;
+            _anchorTicks = nowTicks;
+            _rate = safeRate;
+            return jump;
+        }
+
+        // 小幅负向/正向抖动落在死区内：保留平滑单调外推，防止滚动弹幕左右回弹抖动.
+        if (Math.Abs(drift) <= DriftDeadbandMs)
+        {
+            return false;
+        }
+
+        // 中等偏差按比例软收敛；正常播放期间不允许因为单次迟到事件让时间轴明显倒退.
+        var corrected = drift < 0d && drift > -80d
+            ? expected
+            : expected + (drift * SoftCorrectionGain);
+        _anchorMs = Math.Max(0d, corrected);
+        _anchorTicks = nowTicks;
+        _rate = safeRate;
+        return false;
     }
 
     /// <summary>暂停：之后 <see cref="Now"/> 恒定等于锚点，不随时间漂移.</summary>
@@ -100,15 +149,15 @@ internal sealed class DanmakuPlaybackClock
         return _anchorMs + (elapsedMs * _rate);
     }
 
-    /// <summary>按当前速率外推到此刻（锚定前判断用）.</summary>
-    private double ExpectedMs()
+    /// <summary>按当前速率外推到指定时刻（锚定前判断用）.</summary>
+    private double ExpectedMs(long nowTicks)
     {
         if (_paused)
         {
             return _anchorMs;
         }
 
-        var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _anchorTicks) * 1000d
+        var elapsedMs = (nowTicks - _anchorTicks) * 1000d
             / System.Diagnostics.Stopwatch.Frequency;
         return _anchorMs + (elapsedMs * _rate);
     }

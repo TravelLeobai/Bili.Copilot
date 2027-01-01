@@ -264,7 +264,7 @@ public sealed class MediaProxyRegistration : IDisposable
     /// <summary>
     /// 探测任务的锁.
     /// </summary>
-    internal object ProbeGate { get; } = new();
+    internal Lock ProbeGate { get; } = new();
 
     internal MediaCacheLease Lease { get; }
 

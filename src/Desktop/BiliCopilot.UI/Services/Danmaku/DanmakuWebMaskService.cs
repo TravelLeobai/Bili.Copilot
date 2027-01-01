@@ -50,13 +50,21 @@ internal sealed class MaskFrame
 /// </summary>
 internal sealed partial class DanmakuWebMaskService
 {
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(15),
-    };
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     private static readonly Lock Gate = new();
     private static List<MaskFrame> _frames = [];

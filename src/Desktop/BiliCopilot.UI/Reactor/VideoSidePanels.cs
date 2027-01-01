@@ -664,6 +664,7 @@ public sealed class VideoPlaylistPanel : ReactiveComponentBase
         var viewModel = _viewModel;
         UsePropertySubscription(viewModel, nameof(VideoPlayerPlaylistSectionDetailViewModel.Items));
         var colorScheme = UseColorScheme();
+        var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
 
         var cards = new List<Element>();
         foreach (var item in viewModel.Items)
@@ -671,13 +672,19 @@ public sealed class VideoPlaylistPanel : ReactiveComponentBase
             var itemViewModel = item;
 
             // 列表刷新/追加时按条目实例复用卡片元素：没变的条目不再重建 XAML 宿主.
-            var card = Memo((itemViewModel, colorScheme), () => new XamlHostElement(
-                    () => new VideoCardControl { Style = ResolveStyle("PlayerPlaylistVideoCardStyle"), ViewModel = itemViewModel },
+            var card = Memo((itemViewModel, colorScheme, bodyFamily, smallFamily, displayFamily), () => new XamlHostElement(
+                    () =>
+                    {
+                        var control = new VideoCardControl { Style = ResolveStyle("PlayerPlaylistVideoCardStyle"), ViewModel = itemViewModel };
+                        control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control);
+                        return control;
+                    },
                     element =>
                     {
                         var control = (VideoCardControl)element;
                         control.Style = ResolveStyle("PlayerPlaylistVideoCardStyle");
                         control.ViewModel = itemViewModel;
+                        Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
                     })
                 .Margin(0, 0, 0, 8)
                 .WithKey("playlist-card-" + itemViewModel.Data.Identifier.Id));

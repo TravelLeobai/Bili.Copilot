@@ -246,15 +246,17 @@ internal sealed class DanmakuListLoader
 
     private static HttpClient CreateHttpClient()
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
 
-        var client = new HttpClient(handler)
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
         {
             Timeout = TimeSpan.FromSeconds(20),
         };
+        Http3Experiment.ApplyClientDefaults(client);
 
         client.DefaultRequestHeaders.TryAddWithoutValidation(
             "User-Agent",

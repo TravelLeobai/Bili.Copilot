@@ -645,14 +645,14 @@ public static class SponsorBlockService
     {
         // UseCookies = false 是硬要求：默认 handler 会带 CookieContainer，
         // 一旦复用内核那份 HttpClient，B 站 Cookie 就会被发到第三方节点.
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
             UseCookies = false,
-            UseDefaultCredentials = false,
-            Credentials = null,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
-        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler)) { Timeout = TimeSpan.FromSeconds(8) };
+        Http3Experiment.ApplyClientDefaults(client);
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgentString);
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
         return client;

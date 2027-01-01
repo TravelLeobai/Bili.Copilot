@@ -49,10 +49,18 @@ internal static class BiliEmoteService
     /// </summary>
     /// <param name="token">形如 <c>[名字]</c> 的占位文本.</param>
     public static BiliEmote? TryGet(string token)
+        => TryGet(token.AsSpan());
+
+    /// <summary>
+    /// 按字符切片查找表情（未命中时不分配新字符串）.
+    /// </summary>
+    /// <param name="token">形如 <c>[名字]</c> 的占位切片.</param>
+    public static BiliEmote? TryGet(ReadOnlySpan<char> token)
     {
         lock (CacheLock)
         {
-            return Cache.TryGetValue(token, out var emote) ? emote : null;
+            var lookup = Cache.GetAlternateLookup<ReadOnlySpan<char>>();
+            return lookup.TryGetValue(token, out var emote) ? emote : null;
         }
     }
 

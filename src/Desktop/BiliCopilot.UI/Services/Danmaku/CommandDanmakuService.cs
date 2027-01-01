@@ -30,13 +30,21 @@ public sealed class CommandDanmakuService
     /// <summary>最多记几个分 P 的缓存（一部视频的分 P 数通常远小于这个）.</summary>
     private const int CacheCapacity = 8;
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(15),
-    };
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     private readonly IBiliCookiesResolver _cookies;
     private readonly TimeProvider _clock;

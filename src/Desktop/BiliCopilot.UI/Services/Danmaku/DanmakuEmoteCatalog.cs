@@ -28,13 +28,21 @@ internal readonly record struct DecodedEmoteImage(byte[] Pixels, int Width, int 
 /// </summary>
 internal static class DanmakuEmoteCatalog
 {
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(10),
-    };
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
+        {
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     private static readonly ConcurrentDictionary<string, (string Url, int Size)> DynamicEmotes = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DecodedEmoteImage> DecodedCache = new(StringComparer.Ordinal);
@@ -84,9 +92,16 @@ internal static class DanmakuEmoteCatalog
 
     /// <summary>按占位文本查找表情 URL（优先直播/动态，其次账号表情面板缓存）.</summary>
     public static bool TryResolve(string token, out string url, out int size)
+        => TryResolveSpan(token.AsSpan(), out url, out size);
+
+    private static bool TryResolveSpan(ReadOnlySpan<char> token, out string url, out int size)
     {
-        if (TryResolveDynamic(token, out url, out size))
+        // 弹幕里每个 [xxx] / 整句 token 都先走 span 查表（动态优先，再兜底标准/账号表情缓存），未命中不再分配子串.
+        var lookup = DynamicEmotes.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.TryGetValue(token, out var dyn))
         {
+            url = dyn.Url;
+            size = dyn.Size;
             return true;
         }
 
@@ -95,22 +110,6 @@ internal static class DanmakuEmoteCatalog
         {
             url = NormalizeUrl(standard.Url);
             size = Math.Max(1, standard.Size);
-            return true;
-        }
-
-        url = string.Empty;
-        size = 1;
-        return false;
-    }
-
-    private static bool TryResolveDynamic(ReadOnlySpan<char> token, out string url, out int size)
-    {
-        // 弹幕里每个 [xxx] / 整句 token 都先走 span 查表，未命中的候选不再先分配子串.
-        var lookup = DynamicEmotes.GetAlternateLookup<ReadOnlySpan<char>>();
-        if (lookup.TryGetValue(token, out var dyn))
-        {
-            url = dyn.Url;
-            size = dyn.Size;
             return true;
         }
 
@@ -129,7 +128,7 @@ internal static class DanmakuEmoteCatalog
         }
 
         // 直播间 dm_type=1 表情弹幕通常不带方括号（如 "喝奶茶" / "sakuna5"），优先做精确整句命中.
-        if (TryResolveDynamic(text.AsSpan(), out var exactUrl, out var exactSize))
+        if (TryResolveSpan(text.AsSpan(), out var exactUrl, out var exactSize))
         {
             segments.Add(new DanmakuSegment(true, text, exactUrl, exactSize));
             LogFirstMatch(text, exactUrl);
@@ -159,7 +158,7 @@ internal static class DanmakuEmoteCatalog
             }
 
             var tokenSpan = s.AsSpan(open, close - open + 1);
-            if (TryResolveDynamic(tokenSpan, out var url, out var size))
+            if (TryResolveSpan(tokenSpan, out var url, out var size))
             {
                 var token = tokenSpan.ToString();
                 if (open > pos)

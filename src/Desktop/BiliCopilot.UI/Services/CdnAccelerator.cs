@@ -182,11 +182,18 @@ internal static class CdnAccelerator
         }
     }
 
-    private static HttpClient CreateHttpClient() => new(new HttpClientHandler
+    private static HttpClient CreateHttpClient()
     {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-    });
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler));
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 }
 
 /// <summary>

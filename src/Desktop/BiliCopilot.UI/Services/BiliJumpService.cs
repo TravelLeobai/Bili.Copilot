@@ -26,11 +26,20 @@ internal static class BiliJumpService
 
     private const string Sql = "SELECT data FROM bilijump WHERE cid = ? LIMIT 1;";
 
-    private static readonly HttpClient Client = new(
-        new SocketsHttpHandler())
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        Timeout = TimeSpan.FromSeconds(8),
-    };
+        var client = new HttpClient(Http3Experiment.WrapHandler(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        }))
+        {
+            Timeout = TimeSpan.FromSeconds(8),
+        };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     // bvid#page → cid：换 P 会换键，所以解析结果不会跨分 P 复用.
     private static readonly ConcurrentDictionary<string, string> CidCache = new(StringComparer.Ordinal);

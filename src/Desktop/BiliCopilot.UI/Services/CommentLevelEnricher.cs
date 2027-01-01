@@ -120,14 +120,17 @@ internal static class CommentLevelEnricher
 
     private static HttpClient CreateClient()
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
 
-        return new HttpClient(handler)
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
     }
 }

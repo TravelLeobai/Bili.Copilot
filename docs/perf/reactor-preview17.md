@@ -6,9 +6,10 @@
 ## 1. 本仓库已经用上的
 
 - 组件：`Component` / `ReactiveComponentBase`、`Factories`（`VStack` / `HStack` / `Grid` / `Border` 等）
-- 状态：`UseState`、`UseReducer`（`SearchBackgroundSettingsSection` 的背景管理状态机）、`UseEffect`、`UseMemo`、`UseRef`
-- 上下文：`Context<T>` + `.Provide(...)` + `UseContext`（`ReactorFontContext`，`AiBalanceCard` → `AiUsageActivityCard`）
+- 状态：`UseState`、`UseReducer`（`SearchBackgroundSettingsSection` 背景管理状态机、`Http3ExperimentCard` HTTP/3 探测与统计状态机）、`UseEffect`、`UseMemo`、`UseRef`
+- 上下文：`Context<T>` + `.Provide(...)` + `UseContext`（`ReactorFontContext`：由 `SettingsShell`、`SettingsGroupHostComponent` 与 `AiBalanceCard` 提供；`AiUsageActivityCard`、`Http3ExperimentCard`、`QualityUnlockQuotaCard` 等后代共享读取。已修复 `ReactiveComponentBase.UseUiFonts()` 在已有外层 Provider 时仍重复订阅全局 `FontChanged` 的问题；`SettingsShell` 导航与首页卡片也改为通过 `ReactorFontSet` 随字体变更刷新；`VideoPlaylistPanel` 已接入 `UseUiFonts()`。注：播放页 8 个侧栏面板各自挂在独立 XAML `ReactorHostControl` 中，`PlayerShell` 外层 `Provide` 无法跨 XAML 宿主穿透，因此保持面板级订阅。）
 - 订阅：`UsePropertySubscription` / `UseCollectionSubscription`（仓库自建基类）、`UseObservableProperty`、`UseCollection`
+- 主题：`UseColorScheme`（`Http3ExperimentCard` 徽标与诊断行亮/暗主题自适应、`SettingsShell`）
 - 列表：`UseMemoCellsByKey`（`SettingsShell` 导航与卡片）、`UseMemoCells`
 - 原生互操作：`XamlHostElement`（91 处用法，保留成熟 XAML 控件）
 

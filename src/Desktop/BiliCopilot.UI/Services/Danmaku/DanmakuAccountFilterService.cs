@@ -25,13 +25,21 @@ internal static class DanmakuAccountFilterService
     private const string UserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
-    private static readonly HttpClient Client = new(new SocketsHttpHandler
+    private static readonly HttpClient Client = CreateClient();
+
+    private static HttpClient CreateClient()
     {
-        AutomaticDecompression = DecompressionMethods.All,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(15),
-    };
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        var client = new HttpClient(Http3Experiment.WrapHandler(handler))
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        Http3Experiment.ApplyClientDefaults(client);
+        return client;
+    }
 
     private static readonly Lock Gate = new();
     private static bool _cacheLoaded;
