@@ -167,9 +167,10 @@ internal static class PrefetchTests
         {
             using var gate = new MediaPrefetchPriorityGate(TimeSpan.FromMilliseconds(500));
             var events = new List<IReadOnlyList<MediaPrefetchCandidate>>();
+            var eventsLock = new Lock();
             gate.Stabilized += list =>
             {
-                lock (events)
+                lock (eventsLock)
                 {
                     events.Add(list);
                 }
@@ -183,14 +184,14 @@ internal static class PrefetchTests
                     new MediaPrefetchCandidate { VideoId = "BV1scroll" + i, Title = "滚动中", VisibleRatio = 0.8, Index = i },
                 ]);
                 await Task.Delay(100);
-                lock (events)
+                lock (eventsLock)
                 {
                     Assert.Equal(0, events.Count, "滚动过程中不应触发预取");
                 }
             }
 
             await Task.Delay(800);
-            lock (events)
+            lock (eventsLock)
             {
                 Assert.Equal(1, events.Count, "稳定后只应触发一次");
             }
@@ -382,7 +383,7 @@ internal sealed class PrefetchCdn : IDisposable
     private readonly HttpListener _listener = new();
     private readonly byte[] _payload;
     private readonly CancellationTokenSource _cts = new();
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly List<string> _ranges = [];
     private int _requestCount;
     private int _inFlight;

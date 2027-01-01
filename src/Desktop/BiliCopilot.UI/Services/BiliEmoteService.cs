@@ -200,13 +200,21 @@ internal static class BiliEmoteService
     /// <returns>是否新增.</returns>
     public static bool AddDynamic(string token, string url, int size)
     {
-        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(url) || Cache.ContainsKey(token))
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(url))
         {
             return false;
         }
 
-        Cache[token] = new BiliEmote(token, url, size);
-        return true;
+        lock (CacheLock)
+        {
+            if (Cache.ContainsKey(token))
+            {
+                return false;
+            }
+
+            Cache[token] = new BiliEmote(token, url, size);
+            return true;
+        }
     }
 
     /// <summary>
@@ -238,19 +246,22 @@ internal static class BiliEmoteService
                 return false;
             }
 
-            Cache.Clear();
-            for (var i = 1; i < lines.Length; i++)
+            lock (CacheLock)
             {
-                var parts = lines[i].Split('|');
-                if (parts.Length >= 2)
+                Cache.Clear();
+                for (var i = 1; i < lines.Length; i++)
                 {
-                    var size = parts.Length > 2 && int.TryParse(parts[2], out var parsed) ? parsed : 1;
-                    Cache[parts[0]] = new BiliEmote(parts[0], parts[1], size);
+                    var parts = lines[i].Split('|');
+                    if (parts.Length >= 2)
+                    {
+                        var size = parts.Length > 2 && int.TryParse(parts[2], out var parsed) ? parsed : 1;
+                        Cache[parts[0]] = new BiliEmote(parts[0], parts[1], size);
+                    }
                 }
-            }
 
-            _lastSync = time;
-            return Cache.Count > 0;
+                _lastSync = time;
+                return Cache.Count > 0;
+            }
         }
         catch (IOException)
         {
@@ -267,10 +278,13 @@ internal static class BiliEmoteService
         try
         {
             var builder = new System.Text.StringBuilder();
-            builder.Append(_lastSync.ToUnixTimeSeconds()).Append('\n');
-            foreach (var pair in Cache)
+            lock (CacheLock)
             {
-                builder.Append(pair.Value.Token).Append('|').Append(pair.Value.Url).Append('|').Append(pair.Value.Size).Append('\n');
+                builder.Append(_lastSync.ToUnixTimeSeconds()).Append('\n');
+                foreach (var pair in Cache)
+                {
+                    builder.Append(pair.Value.Token).Append('|').Append(pair.Value.Url).Append('|').Append(pair.Value.Size).Append('\n');
+                }
             }
 
             // LocalSettings 单个值 8KB 上限，表情几百条必须落文件.

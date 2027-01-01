@@ -17,7 +17,7 @@ internal sealed class FakeCdn : IDisposable
     private readonly byte[] _payload;
     private readonly CancellationTokenSource _cts = new();
     private readonly List<string> _ranges = [];
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private int _requestCount;
     private int _failRemaining;
     private int _disposed;
