@@ -25,14 +25,14 @@ internal sealed class SearchBackgroundSettingsSection : Component
     private bool _busy;
     private int _revision;
 
+    private sealed record BackgroundUiState(string Status, bool Busy, string? HoveredId);
+
     public override Element Render()
     {
         var (tick, setTick) = UseState(0);
-        var (status, setStatus) = UseState(string.Empty);
-        var (busy, setBusy) = UseState(false);
-        var (hoveredId, setHoveredId) = UseState<string?>(null);
+        var (uiState, updateUiState) = UseReducer(new BackgroundUiState(string.Empty, false, null));
         _ = tick;
-        _ = busy;
+        var status = uiState.Status;
 
         var entries = BackgroundLibrary.Load();
         var currentId = BackgroundLibrary.CurrentId;
@@ -47,23 +47,22 @@ internal sealed class SearchBackgroundSettingsSection : Component
             }
 
             _busy = true;
-            setBusy(true);
-            setStatus(busyText);
+            updateUiState(s => s with { Busy = true, Status = busyText });
             try
             {
                 var entry = await importer();
                 BackgroundLibrary.CurrentId = entry.Id;
-                setStatus($"已导入并选中：{entry.Name}");
+                updateUiState(s => s with { Status = $"已导入并选中：{entry.Name}" });
             }
             catch (Exception ex)
             {
                 Serilog.Log.Warning(ex, "导入搜索页背景失败");
-                setStatus("导入失败：" + ex.Message);
+                updateUiState(s => s with { Status = "导入失败：" + ex.Message });
             }
             finally
             {
                 _busy = false;
-                setBusy(false);
+                updateUiState(s => s with { Busy = false });
                 Bump();
             }
         }
@@ -106,21 +105,21 @@ internal sealed class SearchBackgroundSettingsSection : Component
         void Select(string id)
         {
             BackgroundLibrary.CurrentId = id;
-            setStatus(string.Empty);
+            updateUiState(s => s with { Status = string.Empty });
             Bump();
         }
 
         void Delete(string id)
         {
             BackgroundLibrary.Remove(id);
-            setStatus("已删除背景");
+            updateUiState(s => s with { Status = "已删除背景" });
             Bump();
         }
 
         var cards = new List<Element>();
         foreach (var entry in entries)
         {
-            cards.Add(BuildEntryCard(entry, entry.Id == currentId, entry.Id == hoveredId, setHoveredId, Select, Delete));
+            cards.Add(BuildEntryCard(entry, entry.Id == currentId, entry.Id == uiState.HoveredId, id => updateUiState(s => s with { HoveredId = id }), Select, Delete));
         }
 
         var previewRow = ScrollView(HStack(10, cards.ToArray()).Padding(0, 0, 0, 4))
