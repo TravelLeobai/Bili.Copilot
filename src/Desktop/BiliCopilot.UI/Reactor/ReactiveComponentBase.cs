@@ -6,6 +6,15 @@ using Microsoft.UI.Reactor.Core;
 
 namespace BiliCopilot.UI.Reactor;
 
+/// <summary>通过 Reactor Context 共享的一组界面字体（避免嵌套组件各自重复订阅字体服务）.</summary>
+internal sealed record ReactorFontSet(string Body, string Small, string Display);
+
+/// <summary>界面字体 Context；由外层卡片提供，后代用 UseContext 读取.</summary>
+internal static class ReactorFontContext
+{
+    internal static readonly Context<ReactorFontSet?> UiFonts = new(null, "Bili.UiFonts");
+}
+
 /// <summary>
 /// 提供细粒度属性与集合订阅钩子的 Reactor 组件基类，替代会整树遍历订阅的 <c>UseObservableTree</c>.
 /// </summary>
@@ -95,6 +104,7 @@ public abstract class ReactiveComponentBase : Microsoft.UI.Reactor.Core.Componen
     /// </summary>
     protected (string BodyFamily, string SmallFamily, string DisplayFamily) UseUiFonts()
     {
+        var provided = UseContext(ReactorFontContext.UiFonts);
         var (version, setVersion) = UseState(0);
         _ = version;
         UseEffect(
@@ -116,6 +126,11 @@ public abstract class ReactiveComponentBase : Microsoft.UI.Reactor.Core.Componen
                 return () => Services.UiFontService.FontChanged -= OnFontChanged;
             },
             Array.Empty<object>());
+
+        if (provided is not null)
+        {
+            return (provided.Body, provided.Small, provided.Display);
+        }
 
         return (
             Services.UiFontService.CurrentFamilyString,

@@ -34,6 +34,11 @@ internal sealed class AiBalanceCard : ReactiveComponentBase
     public override Element Render()
     {
         var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
+        var fontSet = UseMemo(
+            () => new ReactorFontSet(bodyFamily, smallFamily, displayFamily),
+            bodyFamily,
+            smallFamily,
+            displayFamily);
         var (version, setVersion) = UseState(0);
         _ = version;
         UseEffect(() =>
@@ -99,7 +104,8 @@ internal sealed class AiBalanceCard : ReactiveComponentBase
             .Padding(16, 12, 16, 12)
             .CornerRadius(6)
             .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
-            .AutomationName("AI 提供商余额与每日使用跟踪");
+            .AutomationName("AI 提供商余额与每日使用跟踪")
+            .Provide(ReactorFontContext.UiFonts, fontSet);
     }
 
     private static Element BuildBody(string smallFamily, string displayFamily, string bodyFamily)

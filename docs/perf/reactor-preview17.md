@@ -7,6 +7,7 @@
 
 - 组件：`Component` / `ReactiveComponentBase`、`Factories`（`VStack` / `HStack` / `Grid` / `Border` 等）
 - 状态：`UseState`、`UseReducer`（`SearchBackgroundSettingsSection` 的背景管理状态机）、`UseEffect`、`UseMemo`、`UseRef`
+- 上下文：`Context<T>` + `.Provide(...)` + `UseContext`（`ReactorFontContext`，`AiBalanceCard` → `AiUsageActivityCard`）
 - 订阅：`UsePropertySubscription` / `UseCollectionSubscription`（仓库自建基类）、`UseObservableProperty`、`UseCollection`
 - 列表：`UseMemoCellsByKey`（`SettingsShell` 导航与卡片）、`UseMemoCells`
 - 原生互操作：`XamlHostElement`（91 处用法，保留成熟 XAML 控件）
@@ -36,7 +37,7 @@
    能直接用 `Factories` 的文本/布局/按钮就地用；必须保留模板、VisualState、Composition 动画的成熟 XAML 控件才用桥接。
 3. **`UseObservableTree` 不要用于高频 VM**：本仓库实际调用已为 0；新增订阅优先 `UsePropertySubscription` 白名单，
    或 `UseObservableProperty`。
-4. **Context 值必须 memo**：接入时用 `UseMemo` 生成稳定值再 `.Provide`，避免每次父重渲染导致消费者跟着重绘。本仓库尚未接入 Context。
+4. **Context 值必须 memo**：`AiBalanceCard` 用 `UseMemo` 生成稳定的 `ReactorFontSet` 再 `.Provide`，避免每次父重渲染导致 `AiUsageActivityCard` 跟着重绘。本仓库已在 AI 余额卡片的嵌套组件间接入。
 5. **`UseReducer` 的状态更新函数在异步回调里是稳定引用**：`SearchBackgroundSettingsSection` 的导入流程
    通过 `updateUiState(s => s with { ... })` 合并 `Busy/Status/HoveredId`，避免三个 `UseState` 的交叉更新。
 6. **preview.17 没有公开的独立批处理/调度控制 API**（未在 `RenderContext` 导出列表中发现 `Batch`/`Schedule`；
