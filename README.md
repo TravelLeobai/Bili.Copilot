@@ -4,9 +4,9 @@
 
 个人自用的哔哩哔哩 Windows 桌面客户端。基于 **WinUI 3 + .NET 11（`net11.0-windows10.0.22621.0`）+ Microsoft.UI.Reactor + DevWinUI**，播放走 libmpv，热点路径接入了部分 Rust 原生库。
 
-当前版本 **2.3.68.68**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.68)，反馈交流见 [Telegram 群](https://t.me/+Rr2KLJ5-_eg1Mzdl)。
+当前版本 **2.3.68.69**，安装包见 [最新 Release](https://github.com/TravelLeobai/Bili.Copilot/releases/tag/v2.3.68.69)，反馈交流见 [Telegram 群](https://t.me/+Rr2KLJ5-_eg1Mzdl)。
 
-> **紧急更新（v2.3.68.68）**：本版包含动态页刷新后新版内容不显示、`shimmer` 永久停留/透出旧内容等严重体验问题的修复，同时调整了 bilihelper 备用源的默认行为与请求上限。请所有用户尽快升级到 **2.3.68.68**。
+> **v2.3.68.69**：本版集中修复起播诊断与媒体打开失败链路，标题栏改为整条可拖拽 + 交互区 Passthrough，新增 HTTP/3 实验开关与 .NET 11 实验性 runtimeconfig 全量开关，并完成 Reactor 0.1.0-preview.17 的 UseReducer / UseContext 试点与剩余锁迁移。
 
 上游是 [Bili.Copilot](https://github.com/azpanel/Bili.Copilot)（作者 **云之幻**），部分 UI 性能与失效收藏机制参考并移植自同源 GPL-3.0 分支 [BiliFluent](https://github.com/Better-Native-APPs/BiliFluent)。本仓库为自用主线分支 `master`，改动与问题由本仓库自行维护。
 
@@ -94,6 +94,29 @@
   - `StoriesViewer`（动态浮窗）、`GitHubActivityGrid`（AI 每日消费）、`ProgressButton`（设置页异步操作）、`BackToTop`（全中文化、阅读百分比）、`SegmentedToggle`（用户空间排序）、`SegmentedMeter`（评分色条）、`BubbleProgressButton`（一键三连）。
 
 ---
+
+## v2.3.68.69 主要更新（相对 v2.3.68.68，14 笔提交）
+
+- **AI 推荐与内容治理**（`c0b1d95` `dda4e14` `4c94af9`）：
+  - AI 兴趣推荐新增推荐理由与置信度展示、不感兴趣反馈入口，并采用 Apple Intelligence 风格封面边框。
+  - 修复 AI 推荐卡片边框显示与封面比例；AI 推荐改为按间隔混入正常列表，避免整屏被推荐占满。
+  - 跑马灯边框改用 Grid 原生 BorderBrush 描边，避免子 Border 在部分版本不渲染。
+- **动态、播放与起播诊断**（`e980bb5` `d4243f6` `b0936cd`）：
+  - 修复视频动态刷新后旧卡片 shimmer 残留：复用同条动态 VM 并清理旧 VM 状态。
+  - 修复 BackgroundVsrPlayer 离页释放：立即移出活跃集合并隐藏 mpv 子窗口，避免后台占用。
+  - 起播诊断覆盖 `detail-api` / `unlock-api` / `probe` / `mpv-load` 分段耗时，记录 `ytdl=no`、`msg-level=ao=v` 以及 `audio-buffer`、`ao`、`hwdec`、VSR、fps 等状态；补充媒体打开失败链路、CDN 与解锁候选、`PlayUrlOptimizer` 对齐和 Visor 修复。
+- **标题栏与输入**（`1ed5ff9`）：
+  - 使用 WinAppSDK `InputNonClientPointerSource` 设置 Passthrough 区域：整条标题栏可拖拽，返回按钮等交互区域正常响应。
+  - 弹幕表情目录改用 `GetAlternateLookup<ReadOnlySpan<char>>()` 做 Span 查表，减少热路径字符串分配。
+- **HTTP/3 与实验开关**（`4acfd80` `67f798a` `6c88d16`）：
+  - 新增实验性 HTTP/3（QUIC）支持：`Version30 + RequestVersionOrLower`，可在「设置 → 播放代理与解锁 → 播放代理」单独开关；记录协商版本与回落统计，不支持或失败自动回落 HTTP/2/1.1。
+  - 修复 HTTP/3 读取设置早于 Kernel 初始化导致的静态构造 `NullReferenceException`，画质解锁页不再出现 Render error。
+  - .NET 11 实验性 runtimeconfig 全量开启：`System.GC.DynamicAdaptationMode=1`、`System.GC.ConserveMemory=5`、`System.Runtime.TieredPGO=true`、`System.Runtime.TieredCompilation.QuickJitForLoops=true`、`EnablePreviewFeatures=true`，均支持 MSBuild 属性一键覆盖。
+- **Reactor 0.1.0-preview.17 与现代化**（`d71b3ae` `e888c42` `f446a3a` `685ff8f` `6c88d16`）：
+  - 盘点 preview.17 API 与避坑并写入 `docs/perf/reactor-preview17.md`；背景管理状态机改用 `UseReducer`，AI 余额卡片接入 `UseContext` 共享字体上下文（`UseMemo` 稳定值）。
+  - 新增 C# 14 `field` 关键字与 `extension(...)` 扩展成员编译试点探针。
+  - 移除上游遗留 AgentKernel / WinUIKernel.AI 套件，精简未使用依赖与旧 AI 面板代码。
+  - 剩余非 `Lock` 锁目标迁移为 `System.Threading.Lock`，当前仓库所有 `lock` 语句均面向 `Lock` 类型。
 
 ## v2.3.68.68 主要更新（相对 v2.3.68.67，41 笔提交）— 紧急更新
 
