@@ -2,8 +2,6 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
-using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using System.Text;
 
 namespace BiliCopilot.UI.Services.Media;
@@ -60,7 +58,7 @@ public sealed class MediaSegmentIndex : IDisposable
             _cumulativeSeconds[i] = seconds;
         }
 
-        // 字节数是整数前缀和：加法可结合，可以分块向量化；结果与逐项累加逐 bit 相同。
+        // 整数前缀和：SimdBench 实测 Vector256.ConcatUpperLower 方案因循环携进与跨 lane Shuffle 仅标量 0.52×～0.86×，回退为标量实现。
         BuildCumulativeBytes(sizes, _cumulativeBytes);
 
         TotalDurationSeconds = _cumulativeSeconds.Length == 0 ? 0 : _cumulativeSeconds[^1];
@@ -68,16 +66,10 @@ public sealed class MediaSegmentIndex : IDisposable
     }
 
     /// <summary>
-    /// 构造 <c>sizes</c> 的包含式前缀和（累计字节）。
+    /// 构造 <c>sizes</c> 的包含式前缀和（累计字节，标量实现）。
     /// <para>
-    /// AVX2 上用 <see cref="Vector256{T}"/> 一次加 4 个 <c>long</c>：先用 .NET 11 新增的
-    /// <see cref="Vector256.ConcatUpperLower{T}(Vector256{T}, Vector256{T})"/> 把向量错开半宽（2 个 lane），
-    /// 得到 <c>[a0, a1, a0+a2, a1+a3]</c>；再用 <c>Shuffle</c> 错开 1 个 lane 补齐间隔，
-    /// 得到块内前缀和。每块加上前一块的进位 <c>carry</c> 后写回，块尾最大 lane 作为下一块进位。
-    /// </para>
-    /// <para>
-    /// 与逐项 <c>sum += sizes[i]</c> 等价：<c>long</c> 加法可结合且无浮点舍入，只要不溢出（媒体分片字节数
-    /// 远小于 <see cref="long.MaxValue"/>），两种顺序结果完全相同。机器不支持 256 位加速时退回标量路径。
+    /// 此前尝试用 <c>Vector256.ConcatUpperLower</c> 分块扫描，但在 x86_64 AVX2 上受循环进位、
+    /// <c>GetElement(3)</c> 与跨 lane <c>Shuffle</c> 开销拖累，实测仅为标量速度的 0.52×～0.86×；故回退为简洁标量循环。
     /// </para>
     /// </summary>
     /// <param name="sizes">每个子段的字节数.</param>
@@ -89,31 +81,8 @@ public sealed class MediaSegmentIndex : IDisposable
             throw new ArgumentException("输出区间长度不能小于输入长度.", nameof(cumulative));
         }
 
-        var i = 0;
         long carry = 0;
-        if (Vector256.IsHardwareAccelerated && sizes.Length >= Vector256<long>.Count)
-        {
-            var width = Vector256<long>.Count;
-            var zero = Vector256<long>.Zero;
-            var keepFirst = Vector256.Create(0L, -1L, -1L, -1L);
-            for (; i <= sizes.Length - width; i += width)
-            {
-                var values = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(sizes.Slice(i, width)));
-
-                // 错开 2 个 lane：[a0, a1, a2, a3] + [0, 0, a0, a1]
-                var block = values + Vector256.ConcatUpperLower(zero, values);
-
-                // 再错开 1 个 lane：[b0, b1, b2, b3] + [0, b0, b1, b2]
-                var shifted = Vector256.Shuffle(block, Vector256.Create(0L, 0L, 1L, 2L)) & keepFirst;
-                block += shifted;
-
-                block += Vector256.Create(carry);
-                block.CopyTo(cumulative.Slice(i, width));
-                carry = block.GetElement(width - 1);
-            }
-        }
-
-        for (; i < sizes.Length; i++)
+        for (var i = 0; i < sizes.Length; i++)
         {
             carry += sizes[i];
             cumulative[i] = carry;

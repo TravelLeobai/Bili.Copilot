@@ -1,7 +1,9 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Runtime.Intrinsics;
 using Microsoft.UI.Xaml;
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
@@ -456,7 +458,6 @@ internal static class ImageColorAnalyzer
 
         // 取上下左右外圈各 2px 的不透明像素（对齐 ColorHelperEx.GetEdgeAverage 策略），
         // 同时统计：1) 四边中位色与一致度（识别纯色边框）；2) 深黑像素占比（黑边特例）.
-        const double darkPixelLuminance = 0.14;
         const int uniformColorDistSq = 20 * 20;
         var rim = Math.Clamp(Math.Min(width, height) / 16, 1, 2);
         long sumR = 0, sumG = 0, sumB = 0;
@@ -473,11 +474,19 @@ internal static class ImageColorAnalyzer
         int bottomTotal = 0, bottomDark = 0;
         int leftTotal = 0, leftDark = 0;
         int rightTotal = 0, rightDark = 0;
+        Span<bool> rowDarkMask = width <= 256 ? stackalloc bool[width] : new bool[width];
 
         for (var y = 0; y < height; y++)
         {
             var isTop = y < rim;
             var isBottom = y >= height - rim;
+            if (isTop || isBottom)
+            {
+                var rowStart = y * width * 4;
+                var rowLen = Math.Min(width * 4, Math.Max(0, bgra.Length - rowStart));
+                ComputeDarkRowMaskQ12(bgra.AsSpan(rowStart, rowLen), rowDarkMask[..width]);
+            }
+
             for (var x = 0; x < width; x++)
             {
                 var isLeft = x < rim;
@@ -496,7 +505,7 @@ internal static class ImageColorAnalyzer
                 var b = bgra[offset];
                 var g = bgra[offset + 1];
                 var r = bgra[offset + 2];
-                var isDark = ComputeLuminance(r, g, b) <= darkPixelLuminance;
+                var isDark = (isTop || isBottom) ? rowDarkMask[x] : IsDarkPixelQ12(r, g, b);
 
                 sumB += b;
                 sumG += g;
@@ -624,6 +633,54 @@ internal static class ImageColorAnalyzer
             FindMedian(histR, half),
             FindMedian(histG, half),
             FindMedian(histB, half));
+    }
+
+    // Q12 定点感知亮度系数：round(0.2126*4096)=871, round(0.7152*4096)=2929, round(0.0722*4096)=296（和为 4096）.
+    private const int LumCoefR = 871;
+    private const int LumCoefG = 2929;
+    private const int LumCoefB = 296;
+    private const int DarkLumThresholdQ12Scaled = 146_115; // 0.14 * 255 * 4096 = 146,227.2（向下对齐，与原浮点 <= 0.14 一致）
+
+    private static bool IsDarkPixelQ12(byte r, byte g, byte b)
+        => ((LumCoefR * r) + (LumCoefG * g) + (LumCoefB * b)) <= DarkLumThresholdQ12Scaled;
+
+    /// <summary>
+    /// 用 <see cref="Vector256{T}"/> 批量计算一行 BGRA 像素的 Q12 暗像素掩码（8 像素/批，无堆分配）.
+    /// </summary>
+    internal static void ComputeDarkRowMaskQ12(ReadOnlySpan<byte> rowBgra, Span<bool> isDarkOut)
+    {
+        var pixelCount = Math.Min(isDarkOut.Length, rowBgra.Length / 4);
+        var px = 0;
+        if (Vector256.IsHardwareAccelerated && pixelCount >= Vector256<int>.Count)
+        {
+            var coefR = Vector256.Create(LumCoefR);
+            var coefG = Vector256.Create(LumCoefG);
+            var coefB = Vector256.Create(LumCoefB);
+            var byteMask = Vector256.Create(0xFF);
+            var threshold = Vector256.Create(DarkLumThresholdQ12Scaled);
+            var pixels = MemoryMarshal.Cast<byte, int>(rowBgra[..(pixelCount * 4)]);
+            var width = Vector256<int>.Count;
+
+            for (; px <= pixelCount - width; px += width)
+            {
+                var bgra = Vector256.LoadUnsafe(ref MemoryMarshal.GetReference(pixels.Slice(px, width)));
+                var b = bgra & byteMask;
+                var g = (bgra >>> 8) & byteMask;
+                var r = (bgra >>> 16) & byteMask;
+                var lum = (r * coefR) + (g * coefG) + (b * coefB);
+                var mask = Vector256.LessThanOrEqual(lum, threshold).ExtractMostSignificantBits();
+                for (var k = 0; k < width; k++)
+                {
+                    isDarkOut[px + k] = (mask & (1u << k)) != 0;
+                }
+            }
+        }
+
+        for (; px < pixelCount; px++)
+        {
+            var offset = px * 4;
+            isDarkOut[px] = IsDarkPixelQ12(rowBgra[offset + 2], rowBgra[offset + 1], rowBgra[offset]);
+        }
     }
 
     private static byte FindMedian(int[] hist, int half)

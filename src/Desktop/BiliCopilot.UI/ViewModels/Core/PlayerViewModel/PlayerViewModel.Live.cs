@@ -45,7 +45,6 @@ public sealed partial class PlayerViewModel
     private CancellationTokenSource? _liveCancellationTokenSource;
     private DispatcherQueueTimer? _liveUptimeTimer;
     private DateTimeOffset _liveUptimeBase = DateTimeOffset.MinValue;
-    private readonly HashSet<string> _loggedRaw = new();
     private static readonly Lock LiveTitleLock = new();
     private static Dictionary<string, string>? _liveTitleMap;
     private static Task? _liveTitleLoadTask;
@@ -458,7 +457,7 @@ public sealed partial class PlayerViewModel
         {
             StartLiveDanmakuPump();
             _liveClient = new LiveDanmakuClient();
-            _liveClient.MessageReceived += OnLiveMessageReceived;
+            _liveClient.BatchParsed += OnLiveBatchParsed;
             _liveClient.StateChanged += OnLiveStateChanged;
             _liveClient.PopularityChanged += OnLivePopularityChanged;
             await _liveClient.ConnectAsync(LiveRoomId, GetCookieString(), GetMyUid(), logger);
@@ -470,78 +469,47 @@ public sealed partial class PlayerViewModel
         }
     }
 
-    private void OnLiveMessageReceived(object? sender, (string Command, JsonElement Data) e)
+    private void OnLiveBatchParsed(object? sender, IReadOnlyList<LiveInteractionItem> items)
     {
-        // 命令 = 冒号前那段。原来 `Split(':')[0]` 会把整条命令按冒号切完再只留第一个：
-        // 一条 `DANMU_MSG:4:0:2:2:2:0` 要白扔 7 个子串 + 1 个 string[]（每条消息都发生），
-        // 这里只定位冒号再切一刀，每条消息只剩 1 个子串.
-        var command = e.Command;
-        var separator = command.IndexOf(':', StringComparison.Ordinal);
-        var cmd = separator < 0 ? command : command[..separator];
-
-        // 表情弹幕样本：原来在这里对每条 DANMU_MSG 跑 `GetRawText()`（整棵 JSON 子树物化成
-        // 1–2KB 的 UTF-16）再做两次 Contains 找表情——密集房 50–100 条/秒就是 60–120KB/s 纯垃圾。
-        // 判定挪到 default 分支里解析器算出的 EmoteUrl 上（LiveMessageParser 已经读过
-        // emoticon_unique/url），只有真的带表情的那几条才物化一次给日志用.
-
-        if (_loggedRaw.Add(cmd))
+        for (var i = 0; i < items.Count; i++)
         {
-            var raw = e.Data.GetRawText();
-            logger.LogInformation("弹幕原始样本 {Cmd}：{Raw}", cmd, raw.Length > 700 ? raw[..700] : raw);
-        }
+            var item = items[i];
+            var command = item.Command;
+            var separator = command.IndexOf(':', StringComparison.Ordinal);
+            var cmd = separator < 0 ? command : command[..separator];
 
-        switch (cmd)
-        {
-            case "WATCHED_CHANGE":
-                // 「x 人看过」这种累计观看数，跟直播间人气不是一个口径，留着不用.
-                break;
-            case "ONLINE_RANK_COUNT":
-                // 这是榜单里的人数（高能榜/在线榜），不是直播间人气，不去覆盖 LiveOnlineText，否则数字来回跳.
-                break;
-            case "ROOM_REAL_TIME_MESSAGE_UPDATE":
-                var fans = ReadProp(e.Data, "data", "fans");
-                if (!string.IsNullOrEmpty(fans))
-                {
-                    queue.TryEnqueue(() => LiveFansText = long.TryParse(fans, out var value) ? $"{value:N0}" : fans);
-                }
-
-                break;
-            case "LIVE":
-                queue.TryEnqueue(() => LiveStatusText = "直播中");
-                break;
-            case "PREPARING":
-                queue.TryEnqueue(() => LiveStatusText = "未开播");
-                break;
-            case "ROOM_CHANGE":
-                var title = ReadProp(e.Data, "data", "title");
-                if (!string.IsNullOrEmpty(title))
-                {
-                    queue.TryEnqueue(() => LiveTitle = title);
-                }
-
-                break;
-            default:
-                var item = LiveMessageParser.Parse(e.Command, e.Data);
-                if (item is not null)
-                {
-                    // 表情弹幕样本：判定用解析器已经算好的 EmoteUrl（LiveMessageParser 读过
-                    // emoticon_unique 与 url），不再为每条 DANMU_MSG 物化整棵 JSON 子树.
-                    // 只有真带表情的少数几条才 GetRawText 一次，日志格式与原实现保持一致.
-                    // 与原 Contains 版的一处差别：这里还要求 url 非空（解析器只在这种情况下
-                    // 才置 EmoteUrl），也就是「有表情但没 url」的畸形节点不再进样本——那种节点
-                    // 本来也画不出表情图.
-                    if (item.EmoteUrl is { Length: > 0 })
+            switch (cmd)
+            {
+                case "WATCHED_CHANGE":
+                case "ONLINE_RANK_COUNT":
+                    break;
+                case "ROOM_REAL_TIME_MESSAGE_UPDATE":
+                    if (!string.IsNullOrEmpty(item.Text))
                     {
-                        var emoteRaw = e.Data.GetRawText();
-                        logger.LogInformation("表情弹幕样本：{Raw}", emoteRaw.Length > 1200 ? emoteRaw[..1200] : emoteRaw);
+                        var fans = item.Text;
+                        queue.TryEnqueue(() => LiveFansText = long.TryParse(fans, out var value) ? $"{value:N0}" : fans);
                     }
 
-                    // 高密度事件：只做非阻塞入队，由 pump 合并成批再上 UI 线程。
-                    // WS 接收回调里绝不 await/阻塞；队列满时丢最旧的普通消息（关键事件不在此列）.
-                    _liveDanmakuChannel.TryWrite(item);
-                }
+                    break;
+                case "LIVE":
+                    queue.TryEnqueue(() => LiveStatusText = "直播中");
+                    break;
+                case "PREPARING":
+                    queue.TryEnqueue(() => LiveStatusText = "未开播");
+                    break;
+                case "ROOM_CHANGE":
+                    if (!string.IsNullOrEmpty(item.Text))
+                    {
+                        var title = item.Text;
+                        queue.TryEnqueue(() => LiveTitle = title);
+                    }
 
-                break;
+                    break;
+                default:
+                    // 高密度事件：走有界 DropOldest 通道合并成批再上 UI 线程.
+                    _liveDanmakuChannel.TryWrite(item);
+                    break;
+            }
         }
     }
 
@@ -750,21 +718,6 @@ public sealed partial class PlayerViewModel
         // 55.0 万这种多余的小数点去掉，55 万 / 4.3 万.
         var wan = value / 10000d;
         return wan % 1 == 0 ? $"{(int)wan} 万" : $"{wan:0.#} 万";
-    }
-
-    private static string ReadProp(JsonElement root, string parent, string name)
-    {
-        if (!root.TryGetProperty(parent, out var node) || node.ValueKind != JsonValueKind.Object || !node.TryGetProperty(name, out var value))
-        {
-            return string.Empty;
-        }
-
-        return value.ValueKind switch
-        {
-            JsonValueKind.String => value.GetString() ?? string.Empty,
-            JsonValueKind.Number => value.GetRawText(),
-            _ => string.Empty,
-        };
     }
 
     /// <summary>
@@ -1221,7 +1174,7 @@ public sealed partial class PlayerViewModel
             _liveCancellationTokenSource?.Cancel();
             if (_liveClient is not null)
             {
-                _liveClient.MessageReceived -= OnLiveMessageReceived;
+                _liveClient.BatchParsed -= OnLiveBatchParsed;
                 _liveClient.StateChanged -= OnLiveStateChanged;
                 _liveClient.PopularityChanged -= OnLivePopularityChanged;
                 _ = _liveClient.DisposeAsync();

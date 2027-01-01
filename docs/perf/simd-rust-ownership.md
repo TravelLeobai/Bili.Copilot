@@ -70,8 +70,8 @@ Note: no `F16C` intrinsic class exists in `System.Runtime.Intrinsics.X86` on thi
 | `Mean` (`Vector256.Dot`) | 1024 | 867.33 ns | 203.10 ns | **4.27×** | Already in `NativeDanmakuCanvas.cs` |
 | `PrefixSum` (`Vector256.ConcatUpperLower`) | 64 | 59.26 ns | 68.67 ns | **0.86×** | **Regression** in `MediaSegmentIndex.cs` (loop-carried `carry` + `GetElement(3)` + cross-lane `Shuffle`) |
 | `PrefixSum` (`Vector256.ConcatUpperLower`) | 512 | 316.16 ns | 609.29 ns | **0.52×** | **Regression** (~1.9× slower than scalar) |
-| `PrefixSum` (`Vector256.ConcatUpperLower`) | 4096 | 2,776.67 ns | 5,171.85 ns | **0.54×** | **Regression** — recommend parent revert `BuildCumulativeBytes` to scalar (outside Track 4 ownership) |
-| `DarkPx` (Q12 luminance `Vector256<int>`) | 3,000 | 5,894.48 ns | 568.86 ns | **10.36×** | Candidate follow-up for `ImageColorAnalyzer.cs` (outside Track 4 ownership) |
+| `PrefixSum` (`Vector256.ConcatUpperLower`) | 4096 | 2,776.67 ns | 5,171.85 ns | **0.54×** | **Regression —已回退为标量**（`MediaSegmentIndex.BuildCumulativeBytes`） |
+| `DarkPx` (Q12 luminance `Vector256<int>`) | 3,000 | 5,894.48 ns | 568.86 ns | **10.36×** | **已接入** `ImageColorAnalyzer.ComputeDarkRowMaskQ12` |
 | `DarkPx` (Q12 luminance `Vector256<int>`) | 129,600 | 268,534.60 ns | 27,868.20 ns | **9.64×** | 480×270 thumbnail scan |
 | `HalfPack` / `HalfUnpack` (scalar FP16) | 4096 | 3,638.5 / 2,773.4 ns | N/A | — | No `F16C` class in `System.Runtime.Intrinsics.X86`; no current FP16 buffer in repo |
 

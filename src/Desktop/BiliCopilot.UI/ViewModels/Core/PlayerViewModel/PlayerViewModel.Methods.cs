@@ -1826,6 +1826,32 @@ public sealed partial class PlayerViewModel
             {
                 MarkPlaybackEnded();
             }
+
+            if (IsDanmakuControlVisible && Danmaku.IsShowDanmaku)
+            {
+                if (Player.PlaybackState == MpvPlayerState.Playing)
+                {
+                    Danmaku.Resume();
+                }
+                else
+                {
+                    Danmaku.Pause();
+                }
+            }
+
+            if (Player.PlaybackState is MpvPlayerState.Buffering or MpvPlayerState.Seeking && !string.IsNullOrEmpty(ErrorMessage))
+            {
+                ErrorMessage = default;
+                CheckBlackBackgroundVisible();
+            }
+
+            _smtc?.PlaybackStatus = Player.PlaybackState switch
+            {
+                MpvPlayerState.Playing => MediaPlaybackStatus.Playing,
+                MpvPlayerState.Paused => MediaPlaybackStatus.Paused,
+                MpvPlayerState.Buffering or MpvPlayerState.Seeking => MediaPlaybackStatus.Changing,
+                _ => MediaPlaybackStatus.Stopped,
+            };
         }
         else if (e.PropertyName == nameof(Player.Duration))
         {
@@ -1937,34 +1963,6 @@ public sealed partial class PlayerViewModel
         else if (e.PropertyName == nameof(Player.CacheSpeed))
         {
             CacheSpeedText = Player.CacheSpeed < 1 ? default : Player.CacheSpeed.Bytes().Humanize() + "/s";
-        }
-        else if (e.PropertyName == nameof(Player.PlaybackState))
-        {
-            if (IsDanmakuControlVisible && Danmaku.IsShowDanmaku)
-            {
-                if (Player.PlaybackState == MpvPlayerState.Playing)
-                {
-                    Danmaku.Resume();
-                }
-                else
-                {
-                    Danmaku.Pause();
-                }
-            }
-
-            if (Player.PlaybackState is MpvPlayerState.Buffering or MpvPlayerState.Seeking && !string.IsNullOrEmpty(ErrorMessage))
-            {
-                ErrorMessage = default;
-                CheckBlackBackgroundVisible();
-            }
-
-            _smtc?.PlaybackStatus = Player.PlaybackState switch
-            {
-                MpvPlayerState.Playing => MediaPlaybackStatus.Playing,
-                MpvPlayerState.Paused => MediaPlaybackStatus.Paused,
-                MpvPlayerState.Buffering or MpvPlayerState.Buffering => MediaPlaybackStatus.Changing,
-                _ => MediaPlaybackStatus.Stopped,
-            };
         }
     }
 
