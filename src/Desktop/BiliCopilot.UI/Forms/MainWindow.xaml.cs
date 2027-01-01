@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.ComponentModel;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Reactor;
 using BiliCopilot.UI.Toolkits;
@@ -28,6 +29,11 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
     private const int WindowMinHeight = 480;
     private readonly MainShell _shell;
     private readonly ReactorHostControl _shellHost;
+    private InputNonClientPointerSource? _nonClientInputSource;
+    private RectInt32[] _lastTitleBarPassthroughRects = [];
+    private double _lastTitleBarScale;
+    private bool _titleBarPassthroughHooked;
+    private bool _titleBarPassthroughUpdateQueued;
     private bool _isFirstActivated = true;
 
     /// <summary>
@@ -55,6 +61,7 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         RootGrid.Children.Insert(0, _shellHost);
         Services.StartupTrace.Mark("MainWindow:ctor:host-added");
         _shellHost.Mount(_shell);
+        navigationViewModel.PropertyChanged += OnNavigationPropertyChanged;
         Services.StartupTrace.Mark("MainWindow:ctor:shell-mounted");
         _shellHost.Loaded += OnShellHostLoaded;
 
@@ -156,6 +163,9 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
             SetTitleBar(titleBar);
         }
 
+        HookTitleBarPassthrough();
+        RequestTitleBarPassthroughUpdate();
+
         var keyboardSource = InputKeyboardSource.GetForIsland(_shellHost.XamlRoot?.ContentIsland);
         if (keyboardSource is not null)
         {
@@ -216,6 +226,8 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         AppWindow.Closing -= OnMainWindowClosing;
         Closed -= OnClosed;
         AppWindow.Changed -= OnWindowChanged;
+        this.Get<NavigationViewModel>().PropertyChanged -= OnNavigationPropertyChanged;
+        UnhookTitleBarPassthrough();
     }
 
     private void OnMainWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -351,6 +363,176 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         if (args.DidSizeChange || args.DidPositionChange)
         {
             SaveCurrentWindowStats();
+        }
+
+        if (args.DidSizeChange)
+        {
+            RequestTitleBarPassthroughUpdate();
+        }
+    }
+
+    private void OnNavigationPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || string.Equals(e.PropertyName, nameof(NavigationViewModel.IsOverlayOpen), StringComparison.Ordinal))
+        {
+            RequestTitleBarPassthroughUpdate();
+        }
+    }
+
+    private void HookTitleBarPassthrough()
+    {
+        if (_titleBarPassthroughHooked)
+        {
+            return;
+        }
+
+        try
+        {
+            _nonClientInputSource = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "获取 InputNonClientPointerSource 失败，标题栏交互区改用默认行为");
+            return;
+        }
+
+        if (_nonClientInputSource is null)
+        {
+            return;
+        }
+
+        _titleBarPassthroughHooked = true;
+        _shellHost.SizeChanged += OnShellHostSizeChanged;
+        if (_shellHost.XamlRoot is { } root)
+        {
+            root.Changed += OnXamlRootChanged;
+        }
+    }
+
+    private void UnhookTitleBarPassthrough()
+    {
+        if (!_titleBarPassthroughHooked)
+        {
+            return;
+        }
+
+        _shellHost.SizeChanged -= OnShellHostSizeChanged;
+        if (_shellHost.XamlRoot is { } root)
+        {
+            root.Changed -= OnXamlRootChanged;
+        }
+
+        try
+        {
+            _nonClientInputSource?.ClearAllRegionRects();
+        }
+        catch
+        {
+        }
+
+        _nonClientInputSource = null;
+        _lastTitleBarPassthroughRects = [];
+        _lastTitleBarScale = 0;
+        _titleBarPassthroughHooked = false;
+    }
+
+    private void OnShellHostSizeChanged(object sender, SizeChangedEventArgs e)
+        => RequestTitleBarPassthroughUpdate();
+
+    private void OnXamlRootChanged(Microsoft.UI.Xaml.XamlRoot sender, XamlRootChangedEventArgs args)
+        => RequestTitleBarPassthroughUpdate();
+
+    private void RequestTitleBarPassthroughUpdate()
+    {
+        if (!_titleBarPassthroughHooked || _titleBarPassthroughUpdateQueued)
+        {
+            return;
+        }
+
+        _titleBarPassthroughUpdateQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _titleBarPassthroughUpdateQueued = false;
+            UpdateTitleBarPassthroughRegions();
+        });
+    }
+
+    private void UpdateTitleBarPassthroughRegions()
+    {
+        if (!_titleBarPassthroughHooked || _nonClientInputSource is null)
+        {
+            return;
+        }
+
+        var titleBar = _shell.TitleBarElement;
+        var root = _shellHost.XamlRoot;
+        if (titleBar is null || root is null)
+        {
+            return;
+        }
+
+        var scale = root.RasterizationScale;
+        if (scale <= 0)
+        {
+            scale = 1;
+        }
+
+        var rects = new List<RectInt32>();
+        try
+        {
+            var titleOrigin = titleBar.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+            foreach (var element in _shell.TitleBarInteractiveElements)
+            {
+                if (element.Visibility != Visibility.Visible
+                    || element.ActualWidth <= 0
+                    || element.ActualHeight <= 0)
+                {
+                    continue;
+                }
+
+                var bounds = element.TransformToVisual(null).TransformBounds(
+                    new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                var x = (bounds.X - titleOrigin.X) * scale;
+                var y = (bounds.Y - titleOrigin.Y) * scale;
+                var width = bounds.Width * scale;
+                var height = bounds.Height * scale;
+                if (width < 1 || height < 1)
+                {
+                    continue;
+                }
+
+                rects.Add(new RectInt32(
+                    (int)Math.Round(x),
+                    (int)Math.Round(y),
+                    (int)Math.Round(width),
+                    (int)Math.Round(height)));
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "计算标题栏 Passthrough 区域失败");
+            return;
+        }
+
+        var nextRects = rects.ToArray();
+        if (Math.Abs(scale - _lastTitleBarScale) < 0.001 && nextRects.SequenceEqual(_lastTitleBarPassthroughRects))
+        {
+            return;
+        }
+
+        try
+        {
+            _nonClientInputSource.SetRegionRects(NonClientRegionKind.Passthrough, nextRects);
+            _lastTitleBarPassthroughRects = nextRects;
+            _lastTitleBarScale = scale;
+            Services.StartupTrace.Mark(
+                "MainWindow:titlebar-passthrough",
+                $"count={nextRects.Length} scale={scale:F2} rects={string.Join(";", nextRects.Select(r => $"{r.X},{r.Y},{r.Width},{r.Height}"))}");
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "设置标题栏 Passthrough 区域失败");
         }
     }
 

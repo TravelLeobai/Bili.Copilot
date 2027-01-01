@@ -85,10 +85,8 @@ internal static class DanmakuEmoteCatalog
     /// <summary>按占位文本查找表情 URL（优先直播/动态，其次账号表情面板缓存）.</summary>
     public static bool TryResolve(string token, out string url, out int size)
     {
-        if (DynamicEmotes.TryGetValue(token, out var dyn))
+        if (TryResolveDynamic(token, out url, out size))
         {
-            url = dyn.Url;
-            size = dyn.Size;
             return true;
         }
 
@@ -97,6 +95,22 @@ internal static class DanmakuEmoteCatalog
         {
             url = NormalizeUrl(standard.Url);
             size = Math.Max(1, standard.Size);
+            return true;
+        }
+
+        url = string.Empty;
+        size = 1;
+        return false;
+    }
+
+    private static bool TryResolveDynamic(ReadOnlySpan<char> token, out string url, out int size)
+    {
+        // 弹幕里每个 [xxx] / 整句 token 都先走 span 查表，未命中的候选不再先分配子串.
+        var lookup = DynamicEmotes.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.TryGetValue(token, out var dyn))
+        {
+            url = dyn.Url;
+            size = dyn.Size;
             return true;
         }
 
@@ -115,10 +129,10 @@ internal static class DanmakuEmoteCatalog
         }
 
         // 直播间 dm_type=1 表情弹幕通常不带方括号（如 "喝奶茶" / "sakuna5"），优先做精确整句命中.
-        if (DynamicEmotes.TryGetValue(text, out var exact))
+        if (TryResolveDynamic(text.AsSpan(), out var exactUrl, out var exactSize))
         {
-            segments.Add(new DanmakuSegment(true, text, exact.Url, exact.Size));
-            LogFirstMatch(text, exact.Url);
+            segments.Add(new DanmakuSegment(true, text, exactUrl, exactSize));
+            LogFirstMatch(text, exactUrl);
             return true;
         }
 
@@ -144,9 +158,10 @@ internal static class DanmakuEmoteCatalog
                 break;
             }
 
-            var token = s.Substring(open, close - open + 1);
-            if (TryResolve(token, out var url, out var size))
+            var tokenSpan = s.AsSpan(open, close - open + 1);
+            if (TryResolveDynamic(tokenSpan, out var url, out var size))
             {
+                var token = tokenSpan.ToString();
                 if (open > pos)
                 {
                     segments.Add(new DanmakuSegment(false, s[pos..open], string.Empty, 1));

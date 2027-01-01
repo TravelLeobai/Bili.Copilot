@@ -112,6 +112,12 @@ public sealed class MainShell : ReactiveComponentBase
 
     public FrameworkElement? TitleBarElement => _titleBarRef?.Current;
 
+    /// <summary>
+    /// 标题栏内需要排除出拖拽区的交互元素（MainWindow 会按它们计算 Passthrough 区域）.
+    /// </summary>
+    public IReadOnlyList<FrameworkElement> TitleBarInteractiveElements
+        => _viewModel.IsOverlayOpen ? new FrameworkElement[] { _backButton } : Array.Empty<FrameworkElement>();
+
     /// <inheritdoc/>
     public override Element Render()
     {
@@ -282,11 +288,11 @@ public sealed class MainShell : ReactiveComponentBase
                 .Padding(0, 0, 12, 0)
                 .HAlign(HorizontalAlignment.Right)
                 .VAlign(VerticalAlignment.Center)
-                .Grid(row: 0, column: 1)
-                // 拖拽区只挂在这块空白上：整条 titleBar 交给 SetTitleBar 的话，
-                // 左边的返回按钮会被窗口拖拽逻辑吞掉，点了没反应.
-                .Ref(titleBarRef))
-            .Height(48);
+                .Grid(row: 0, column: 1))
+            .Height(48)
+            // 整条标题栏承担拖拽区；返回按钮等交互元素由 InputNonClientPointerSource 的
+            // Passthrough 区域挖空，不再把拖拽区缩到右侧空 HStack 上.
+            .Ref(titleBarRef);
 
         return Grid(
             columns: [GridSize.Star()],
