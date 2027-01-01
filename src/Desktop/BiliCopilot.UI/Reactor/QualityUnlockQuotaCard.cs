@@ -3,7 +3,6 @@
 using BiliCopilot.UI.Services;
 using BiliCopilot.UI.ViewModels.View;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
@@ -15,36 +14,56 @@ namespace BiliCopilot.UI.Reactor;
 
 /// <summary>
 /// 画质解锁额度卡片：主服务器（MXD）与 bilihelper 两个来源分两列显示已用/剩余额度.
+/// Reactor preview.17 试点：使用 <see cref="Component.UseExternalStore{TSnapshot}"/> 替代手动
+/// <c>_version</c> + <c>UseState</c> + <c>DispatcherQueue</c> 样板代码，并使用 <see cref="Component.UseHighContrast"/> 适配高对比度模式.
 /// </summary>
 internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
 {
-    private int _version;
+    private readonly record struct QuotaSnapshot(
+        int PrimaryTotal,
+        int PrimaryUsed,
+        bool PrimaryUnlimited,
+        bool PrimaryCoinResetAvailable,
+        DateTimeOffset PrimaryUpdatedAt,
+        int BackupTotal,
+        int BackupUsed,
+        bool BackupUnlimited,
+        bool BackupAvailable,
+        DateTimeOffset BackupUpdatedAt);
+
+    private static readonly Func<Action, Action> SubscribeQuota = static onChanged =>
+    {
+        void OnQuotaChanged(object? sender, EventArgs e) => onChanged();
+        QualityUnlockService.QuotaChanged += OnQuotaChanged;
+        return () => QualityUnlockService.QuotaChanged -= OnQuotaChanged;
+    };
+
+    private static readonly Func<QuotaSnapshot> ReadQuotaSnapshot = static () => new QuotaSnapshot(
+        QualityUnlockService.QuotaTotal,
+        QualityUnlockService.QuotaUsed,
+        QualityUnlockService.QuotaUnlimited,
+        QualityUnlockService.QuotaCoinResetAvailable,
+        QualityUnlockService.QuotaUpdatedAt,
+        QualityUnlockService.BackupQuotaTotal,
+        QualityUnlockService.BackupQuotaUsed,
+        QualityUnlockService.BackupQuotaUnlimited,
+        QualityUnlockService.BackupQuotaAvailable,
+        QualityUnlockService.BackupQuotaUpdatedAt);
 
     public override Element Render()
     {
         var (bodyFamily, sourceFamily, displayFamily) = UseUiFonts();
-        var (version, setVersion) = UseState(0);
-        _ = version;
-        UseEffect(() =>
-        {
-            var dispatcher = DispatcherQueue.GetForCurrentThread();
-            void OnQuotaChanged(object? sender, EventArgs e)
+        var highContrast = UseHighContrast();
+        var quota = UseExternalStore(SubscribeQuota, ReadQuotaSnapshot);
+
+        UseEffect(
+            static () =>
             {
-                if (dispatcher is null || dispatcher.HasThreadAccess)
-                {
-                    setVersion(++_version);
-                    return;
-                }
+                _ = QualityUnlockService.RefreshQuotaAsync();
+            },
+            []);
 
-                dispatcher.TryEnqueue(() => setVersion(++_version));
-            }
-
-            QualityUnlockService.QuotaChanged += OnQuotaChanged;
-            _ = QualityUnlockService.RefreshQuotaAsync();
-            return () => QualityUnlockService.QuotaChanged -= OnQuotaChanged;
-        }, []);
-
-        return Grid(
+        var card = Grid(
                 columns: [GridSize.Auto, GridSize.Star()],
                 rows: [GridSize.Auto, GridSize.Auto],
                 new XamlHostElement(
@@ -65,12 +84,13 @@ internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
                         rows: [GridSize.Auto],
                         BuildSourceColumn(
                                 "MXD",
-                                QualityUnlockService.QuotaTotal,
-                                QualityUnlockService.QuotaUsed,
-                                QualityUnlockService.QuotaUnlimited,
-                                QualityUnlockService.QuotaUpdatedAt,
+                                quota.PrimaryTotal,
+                                quota.PrimaryUsed,
+                                quota.PrimaryUnlimited,
+                                quota.PrimaryUpdatedAt,
                                 available: true,
-                                QualityUnlockService.QuotaCoinResetAvailable,
+                                quota.PrimaryCoinResetAvailable,
+                                highContrast,
                                 sourceFamily,
                                 displayFamily,
                                 bodyFamily)
@@ -78,12 +98,13 @@ internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
                             .Grid(row: 0, column: 0),
                         BuildSourceColumn(
                                 "bilihelper.cv",
-                                QualityUnlockService.BackupQuotaTotal,
-                                QualityUnlockService.BackupQuotaUsed,
-                                QualityUnlockService.BackupQuotaUnlimited,
-                                QualityUnlockService.BackupQuotaUpdatedAt,
-                                QualityUnlockService.BackupQuotaAvailable,
+                                quota.BackupTotal,
+                                quota.BackupUsed,
+                                quota.BackupUnlimited,
+                                quota.BackupUpdatedAt,
+                                quota.BackupAvailable,
                                 coinResetAvailable: false,
+                                highContrast,
                                 sourceFamily,
                                 displayFamily,
                                 bodyFamily,
@@ -93,8 +114,17 @@ internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
                     .Margin(0, 8, 0, 0))
             .Padding(16, 12, 16, 12)
             .CornerRadius(6)
-            .Background(ResolveBrush("CardBackgroundFillColorDefaultBrush"))
+            .Background(ResolveContrastBrush(
+                highContrast,
+                "SystemColorWindowColorBrush",
+                ResolveBrush("CardBackgroundFillColorDefaultBrush")))
             .AutomationName("画质解锁额度");
+
+        return highContrast
+            ? card.WithBorder(
+                ResolveContrastBrush(true, "SystemColorWindowTextColorBrush", ResolveBrush("CardStrokeColorDefaultBrush")),
+                1)
+            : card;
     }
 
     private static Element BuildSourceColumn(
@@ -105,18 +135,23 @@ internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
         DateTimeOffset updated,
         bool available,
         bool coinResetAvailable,
+        bool highContrast,
         string sourceFamily,
         string displayFamily,
         string bodyFamily,
         bool isBackup = false)
     {
+        var secondaryOpacity = highContrast ? 1.0 : 0.72;
+        var mutedOpacity = highContrast ? 1.0 : 0.55;
+        var metaOpacity = highContrast ? 1.0 : 0.52;
+
         if (!available)
         {
             return VStack(
                 4,
-                TextBlock(source).FontSize(13).SemiBold().Opacity(0.72).FontFamily(sourceFamily),
-                TextBlock("尚未查询").FontSize(20).SemiBold().Opacity(0.7).FontFamily(displayFamily),
-                TextBlock("点击右上角刷新获取该来源额度").FontSize(12).Opacity(0.55).FontFamily(bodyFamily));
+                TextBlock(source).FontSize(13).SemiBold().Opacity(secondaryOpacity).FontFamily(sourceFamily),
+                TextBlock("尚未查询").FontSize(20).SemiBold().Opacity(highContrast ? 1.0 : 0.7).FontFamily(displayFamily),
+                TextBlock("点击右上角刷新获取该来源额度").FontSize(12).Opacity(mutedOpacity).FontFamily(bodyFamily));
         }
 
         var safeTotal = Math.Max(1, total);
@@ -133,26 +168,35 @@ internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
 
         return VStack(
             4,
-            TextBlock(source).FontSize(13).SemiBold().Opacity(0.72).FontFamily(sourceFamily),
+            TextBlock(source).FontSize(13).SemiBold().Opacity(secondaryOpacity).FontFamily(sourceFamily),
             TextBlock(title).FontSize(20).SemiBold().FontFamily(displayFamily),
-            BuildBar(percent, !unlimited, isFull),
+            BuildBar(percent, !unlimited, highContrast, isFull),
             Grid(
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Auto],
-                TextBlock(usedText).FontSize(12).Opacity(0.72).FontFamily(bodyFamily).Grid(row: 0, column: 0),
-                TextBlock(remainText).FontSize(12).Opacity(0.72).FontFamily(bodyFamily).Grid(row: 0, column: 1)),
+                TextBlock(usedText).FontSize(12).Opacity(secondaryOpacity).FontFamily(bodyFamily).Grid(row: 0, column: 0),
+                TextBlock(remainText).FontSize(12).Opacity(secondaryOpacity).FontFamily(bodyFamily).Grid(row: 0, column: 1)),
             TextBlock(updatedText + (coinResetAvailable && !unlimited ? " · 用完后投币可重置" : string.Empty))
                 .FontSize(11)
-                .Opacity(0.52)
+                .Opacity(metaOpacity)
                 .FontFamily(bodyFamily));
     }
 
-    private static Element BuildBar(double percent, bool visible, bool isFull = false)
+    private static Element BuildBar(double percent, bool visible, bool highContrast, bool isFull = false)
     {
-        var fillBrush = isFull
+        var normalFill = isFull
             ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56))
             : ResolveAccentFillBrush();
-        return Grid(
+        var fillBrush = ResolveContrastBrush(
+            highContrast,
+            isFull ? "SystemColorWindowTextColorBrush" : "SystemColorHighlightColorBrush",
+            normalFill);
+        var trackBrush = ResolveContrastBrush(
+            highContrast,
+            "SystemColorWindowColorBrush",
+            ResolveBarTrackBrush());
+
+        var bar = Grid(
                 columns:
                 [
                     GridSize.Star(Math.Max(0.001, percent)),
@@ -167,9 +211,15 @@ internal sealed class QualityUnlockQuotaCard : ReactiveComponentBase
                     .Fill(new SolidColorBrush(Microsoft.UI.Colors.Transparent))
                     .Height(16)
                     .Grid(row: 0, column: 1))
-            .Background(ResolveBarTrackBrush())
+            .Background(trackBrush)
             .CornerRadius(4)
             .IsVisible(visible);
+
+        return highContrast
+            ? bar.WithBorder(
+                ResolveContrastBrush(true, "SystemColorWindowTextColorBrush", trackBrush),
+                1)
+            : bar;
     }
 
     private static Element BuildRefreshButton()

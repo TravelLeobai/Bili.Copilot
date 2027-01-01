@@ -42,6 +42,7 @@ public sealed partial class PlayerViewModel
         // 每个视频的开始都会走到这里（InitializeCoreAsync 里调用）：把位置回调链要用的设置与
         // 缓存刷一遍。位置回调每秒跑几十次，那里只允许读字段，不能再碰 WinRT.
         RefreshTickPathCache();
+        StopMpvEventPump(cancelPending: false);
 
         if (Connector is null)
         {
@@ -1298,6 +1299,7 @@ public sealed partial class PlayerViewModel
             ShowMainWindow();
         }
 
+        StopMpvEventPump(cancelPending: true);
         await DisposeAsync();
         if (UseIntegrationOperation)
         {
@@ -1378,13 +1380,246 @@ public sealed partial class PlayerViewModel
         }
     }
 
+    private static readonly PropertyChangedEventArgs PositionChangedArgs = new(nameof(PlayerSurface.Position));
+    private static readonly PropertyChangedEventArgs CacheSpeedChangedArgs = new(nameof(PlayerSurface.CacheSpeed));
+
+    private readonly Lock _mpvPumpLock = new();
+    private MpvEventPump? _mpvEventPump;
+    private Action? _cancelMpvEventPump;
+    private long _mpvEventPumpGeneration = -1;
+    private long _mpvEventSequence;
+
+    private MpvEventPump? EnsureMpvEventPump(long generation)
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        MpvEventPump? retiredPump = null;
+        MpvEventPump? activePump;
+        CancellationTokenSource? startCts = null;
+
+        lock (_mpvPumpLock)
+        {
+            if (_disposed)
+            {
+                return null;
+            }
+
+            if (_mpvEventPump is not null && _mpvEventPumpGeneration == generation)
+            {
+                return _mpvEventPump;
+            }
+
+            retiredPump = _mpvEventPump;
+            _mpvEventPump = new MpvEventPump(
+                criticalCapacity: 256,
+                telemetryCapacity: 64,
+                singleWriter: false);
+            _mpvEventPumpGeneration = generation;
+            startCts = new CancellationTokenSource();
+            var localCts = startCts;
+            _cancelMpvEventPump = () =>
+            {
+                try
+                {
+                    localCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Drain loop already exited and disposed the CTS.
+                }
+            };
+            activePump = _mpvEventPump;
+        }
+
+        if (retiredPump is not null)
+        {
+            CompleteAndLogMpvEventPump(retiredPump);
+        }
+
+        var token = startCts.Token;
+        _ = Task.Run(() => PumpMpvEventsAsync(activePump, generation, startCts, token));
+        return activePump;
+    }
+
+    private void StopMpvEventPump(bool cancelPending)
+    {
+        MpvEventPump? retiredPump;
+        Action? cancelPump;
+
+        lock (_mpvPumpLock)
+        {
+            retiredPump = _mpvEventPump;
+            cancelPump = _cancelMpvEventPump;
+            _mpvEventPump = null;
+            _cancelMpvEventPump = null;
+            _mpvEventPumpGeneration = -1;
+        }
+
+        if (retiredPump is not null)
+        {
+            CompleteAndLogMpvEventPump(retiredPump);
+        }
+
+        if (cancelPending)
+        {
+            cancelPump?.Invoke();
+        }
+    }
+
+    private void CompleteAndLogMpvEventPump(MpvEventPump pump)
+    {
+        pump.Complete();
+        var metrics = pump.Snapshot();
+        if (metrics.Telemetry.Dropped > 0 || metrics.Critical.BackpressureWaits > 0)
+        {
+            logger.LogDebug(
+                "MPV 双通道统计：critical={CritEnq}(waits={Waits},dropped={CritDrop}) telemetry={TelEnq}(dropped={TelDrop})",
+                metrics.Critical.Enqueued,
+                metrics.Critical.BackpressureWaits,
+                metrics.Critical.Dropped,
+                metrics.Telemetry.Enqueued,
+                metrics.Telemetry.Dropped);
+        }
+    }
+
+    private async Task PumpMpvEventsAsync(
+        MpvEventPump pump,
+        long generation,
+        CancellationTokenSource cts,
+        CancellationToken token)
+    {
+        try
+        {
+            await pump.DrainAsync(
+                onCritical: evt => DispatchMpvPropertyChangedAsync(evt.Detail, generation),
+                onTelemetry: evt => DispatchMpvPropertyChangedAsync(
+                    evt.Kind switch
+                    {
+                        MpvTelemetryEventKind.Position => nameof(PlayerSurface.Position),
+                        MpvTelemetryEventKind.CacheState => nameof(PlayerSurface.CacheSpeed),
+                        _ => null,
+                    },
+                    generation),
+                token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on window close / disposal.
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "MPV 双通道事件泵异常结束（gen={Gen}）", generation);
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    private ValueTask DispatchMpvPropertyChangedAsync(string? propertyName, long generation)
+    {
+        if (string.IsNullOrEmpty(propertyName) || _disposed || generation != _mediaGeneration)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        var args = propertyName switch
+        {
+            nameof(PlayerSurface.Position) => PositionChangedArgs,
+            nameof(PlayerSurface.CacheSpeed) => CacheSpeedChangedArgs,
+            _ => new PropertyChangedEventArgs(propertyName),
+        };
+
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enqueued = queue.TryEnqueue(() =>
+        {
+            try
+            {
+                var currentPlayer = Player;
+                if (currentPlayer is null || _disposed || generation != _mediaGeneration)
+                {
+                    tcs.TrySetResult();
+                    return;
+                }
+
+                // Kick off on UI thread in strict FIFO order; release pump at first await so slow I/O
+                // (for example, VerifyChaptersAsync) cannot stall subsequent PlaybackState/Position events.
+                var task = HandlePlayerPropertyChangedAsync(currentPlayer, args);
+                tcs.TrySetResult();
+                _ = task.ContinueWith(
+                    (faulted, state) =>
+                    {
+                        if (faulted.Exception is { } agg)
+                        {
+                            var name = (string?)state ?? string.Empty;
+                            logger.LogWarning(agg.GetBaseException(), "处理播放器属性变更时出错：{Property}", name);
+                        }
+                    },
+                    propertyName,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetResult();
+                logger.LogWarning(ex, "处理播放器属性变更时出错：{Property}", propertyName);
+            }
+        });
+
+        if (!enqueued)
+        {
+            tcs.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
+
+        return new ValueTask(tcs.Task);
+    }
+
     private async void OnPlayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         // async void 里漏出去的异常没有任何人接，直接杀掉进程——而 mpv 是独立线程/HWND，
         // 它还会继续播，看起来就像"UI 崩了但视频正常". 这里兜一层，至少留下日志.
         try
         {
-            await HandlePlayerPropertyChangedAsync(sender, e);
+            var currentPlayer = Player;
+            if (currentPlayer is null || _disposed || (sender is not null && !ReferenceEquals(sender, currentPlayer)))
+            {
+                return;
+            }
+
+            var generation = _mediaGeneration;
+            var pump = EnsureMpvEventPump(generation);
+            if (pump is null)
+            {
+                return;
+            }
+
+            var seq = Interlocked.Increment(ref _mpvEventSequence);
+            var propName = e.PropertyName;
+            if (propName == nameof(currentPlayer.Position))
+            {
+                pump.TryEnqueueTelemetry(new MpvTelemetryEvent(MpvTelemetryEventKind.Position, seq, generation, currentPlayer.Position));
+                return;
+            }
+
+            if (propName == nameof(currentPlayer.CacheSpeed))
+            {
+                pump.TryEnqueueTelemetry(new MpvTelemetryEvent(MpvTelemetryEventKind.CacheState, seq, generation, currentPlayer.CacheSpeed));
+                return;
+            }
+
+            var kind = propName == nameof(currentPlayer.PlaybackState)
+                ? MpvCriticalEventKind.PlaybackStateChanged
+                : MpvCriticalEventKind.Control;
+            var criticalEvent = new MpvCriticalEvent(kind, seq, generation, propName);
+            if (!pump.TryEnqueueCriticalStrict(criticalEvent))
+            {
+                await pump.EnqueueCriticalAsync(criticalEvent);
+            }
         }
         catch (Exception ex)
         {

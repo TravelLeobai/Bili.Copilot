@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -254,36 +255,52 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
 
     private async Task ReceiveLoopAsync(ClientWebSocket socket, CancellationToken token, ILogger? logger)
     {
-        var buffer = new byte[64 * 1024];
-
-        // 消息缓冲跨包复用：原来每条消息 ToArray() 一整块，等于每收一条弹幕就多一次分配+拷贝.
-        var message = new byte[256 * 1024];
+        // 接收缓冲从 ArrayPool 租用，避免每连接固定挂 64 KiB + 256 KiB（后者直进 LOH）。
+        // 单帧消息（EndOfMessage=true 且未分片）直接零拷贝交给解析；
+        // 只有真正跨分片时才懒租拼接缓冲并在完成后归还池中。
+        var pool = ArrayPool<byte>.Shared;
+        var buffer = pool.Rent(64 * 1024);
+        byte[]? fragmented = null;
         var filled = 0;
         try
         {
             while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
             {
-                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token).ConfigureAwait(false);
+                var result = await socket.ReceiveAsync(buffer.AsMemory(), token).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     break;
                 }
 
-                if (filled + result.Count > message.Length)
+                if (filled == 0 && result.EndOfMessage)
                 {
-                    Array.Resize(ref message, Math.Max(message.Length * 2, filled + result.Count));
+                    ProcessPackets(buffer.AsMemory(0, result.Count), logger);
+                    continue;
                 }
 
-                buffer.AsSpan(0, result.Count).CopyTo(message.AsSpan(filled));
+                if (fragmented is null)
+                {
+                    fragmented = pool.Rent(Math.Max(64 * 1024, result.Count));
+                }
+                else if (filled + result.Count > fragmented.Length)
+                {
+                    var grown = pool.Rent(Math.Max(fragmented.Length * 2, filled + result.Count));
+                    fragmented.AsSpan(0, filled).CopyTo(grown);
+                    pool.Return(fragmented);
+                    fragmented = grown;
+                }
+
+                buffer.AsSpan(0, result.Count).CopyTo(fragmented.AsSpan(filled));
                 filled += result.Count;
                 if (!result.EndOfMessage)
                 {
                     continue;
                 }
 
-                // 切片视图交给解析，解析完才会再次写入 message，不会踩数据.
-                ProcessPackets(message.AsMemory(0, filled), logger);
+                ProcessPackets(fragmented.AsMemory(0, filled), logger);
                 filled = 0;
+                pool.Return(fragmented);
+                fragmented = null;
             }
         }
         catch (OperationCanceledException)
@@ -293,6 +310,15 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
         {
             logger?.LogDebug(ex, "直播弹幕接收结束");
             StateChanged?.Invoke(this, "弹幕连接断开");
+        }
+        finally
+        {
+            if (fragmented is not null)
+            {
+                pool.Return(fragmented);
+            }
+
+            pool.Return(buffer);
         }
     }
 
@@ -344,151 +370,169 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
 
     private void ParsePacketsIterative(ReadOnlyMemory<byte> data, ILogger? logger)
     {
-        var stack = new Stack<(byte[]? OwnedBuffer, ReadOnlyMemory<byte> Buffer, int Offset, int Depth)>(4);
-        stack.Push((null, data, 0, 0));
+        // 非嵌套与单子帧场景不分配 Stack；仅当解压后外层仍有剩余兄弟包时才懒创建.
+        Stack<(byte[]? OwnedBuffer, ReadOnlyMemory<byte> Buffer, int Offset, int Depth)>? stack = null;
+        byte[]? currentOwned = null;
+        var currentBuffer = data;
+        var offset = 0;
+        var depth = 0;
         var batchSink = BatchParsed is not null ? new List<LiveInteractionItem>(8) : null;
         var popularity = 0;
 
         try
         {
-            while (stack.Count > 0)
+            while (true)
             {
-                var (ownedBuffer, buffer, offset, depth) = stack.Pop();
-                try
+                var descended = false;
+                var span = currentBuffer.Span;
+                while (offset + HeaderLength <= span.Length)
                 {
-                    var returnedOwnershipToStack = false;
-                    while (offset + HeaderLength <= buffer.Length)
+                    var header = span.Slice(offset, HeaderLength);
+                    var packetLength = BinaryPrimitives.ReadInt32BigEndian(header);
+                    var headerLength = BinaryPrimitives.ReadUInt16BigEndian(header[4..]);
+                    var protoVersion = BinaryPrimitives.ReadUInt16BigEndian(header[6..]);
+                    var operation = BinaryPrimitives.ReadInt32BigEndian(header[8..]);
+                    if (packetLength < HeaderLength
+                        || headerLength < HeaderLength
+                        || headerLength > packetLength
+                        || offset + packetLength > span.Length)
                     {
-                        var packetLength = ReadInt32(buffer, offset);
-                        var headerLength = ReadUInt16(buffer, offset + 4);
-                        var protoVersion = ReadUInt16(buffer, offset + 6);
-                        var operation = ReadInt32(buffer, offset + 8);
-                        if (packetLength < HeaderLength
-                            || headerLength < HeaderLength
-                            || headerLength > packetLength
-                            || offset + packetLength > buffer.Length)
+                        break;
+                    }
+
+                    var bodyLength = packetLength - headerLength;
+                    var bodyOffset = offset + headerLength;
+                    var nextOffset = offset + packetLength;
+
+                    if (_loggedPackets++ < 5)
+                    {
+                        logger?.LogInformation("弹幕包：op={Op} proto={Proto} len={Len}", operation, protoVersion, packetLength);
+                    }
+
+                    if (operation == OperationAuthReply)
+                    {
+                        StateChanged?.Invoke(this, "弹幕认证成功");
+                        offset = nextOffset;
+                        continue;
+                    }
+
+                    if (operation == OperationHeartbeatReply)
+                    {
+                        if (bodyLength >= 4)
                         {
-                            break;
+                            popularity = BinaryPrimitives.ReadInt32BigEndian(span.Slice(bodyOffset, 4));
                         }
 
-                        var bodyLength = packetLength - headerLength;
-                        var body = buffer.Slice(offset + headerLength, bodyLength);
-                        var nextOffset = offset + packetLength;
+                        offset = nextOffset;
+                        continue;
+                    }
 
-                        if (_loggedPackets++ < 5)
+                    if (operation != OperationMessage)
+                    {
+                        offset = nextOffset;
+                        continue;
+                    }
+
+                    if (protoVersion is 2 or 3)
+                    {
+                        if (depth >= MaxNestDepth)
                         {
-                            logger?.LogInformation("弹幕包：op={Op} proto={Proto} len={Len}", operation, protoVersion, packetLength);
-                        }
-
-                        if (operation == OperationAuthReply)
-                        {
-                            StateChanged?.Invoke(this, "弹幕认证成功");
-                            offset = nextOffset;
-                            continue;
-                        }
-
-                        if (operation == OperationHeartbeatReply)
-                        {
-                            if (bodyLength >= 4)
-                            {
-                                popularity = ReadInt32(body, 0);
-                            }
-
-                            offset = nextOffset;
-                            continue;
-                        }
-
-                        if (operation != OperationMessage)
-                        {
-                            offset = nextOffset;
-                            continue;
-                        }
-
-                        if (protoVersion is 2 or 3)
-                        {
-                            if (depth >= MaxNestDepth)
-                            {
-                                offset = nextOffset;
-                                continue;
-                            }
-
-                            try
-                            {
-                                byte[]? childBuf;
-                                int childLen;
-                                var ok = protoVersion == 3
-                                    ? LiveMessageParser.TryDecompressBrotliPooled(body.Span, out childBuf, out childLen)
-                                    : LiveMessageParser.TryDecompressZlibPooled(body.Span, out childBuf, out childLen);
-
-                                if (ok && childBuf is not null && childLen > 0)
-                                {
-                                    if (nextOffset + HeaderLength <= buffer.Length)
-                                    {
-                                        stack.Push((ownedBuffer, buffer, nextOffset, depth));
-                                        returnedOwnershipToStack = true;
-                                    }
-
-                                    stack.Push((childBuf, childBuf.AsMemory(0, childLen), 0, depth + 1));
-                                    break;
-                                }
-
-                                if (childBuf is not null)
-                                {
-                                    ArrayPool<byte>.Shared.Return(childBuf);
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                logger?.LogDebug(ex, "直播弹幕解压失败");
-                            }
-
                             offset = nextOffset;
                             continue;
                         }
 
                         try
                         {
-                            using var document = JsonDocument.Parse(body);
-                            var root = document.RootElement;
-                            if (root.TryGetProperty("cmd", out var cmdNode))
+                            byte[]? childBuf;
+                            int childLen;
+                            var ok = protoVersion == 3
+                                ? LiveMessageParser.TryDecompressBrotliPooled(span.Slice(bodyOffset, bodyLength), out childBuf, out childLen)
+                                : LiveMessageParser.TryDecompressZlibPooled(span.Slice(bodyOffset, bodyLength), out childBuf, out childLen);
+
+                            if (ok && childBuf is not null && childLen > 0)
                             {
-                                var command = cmdNode.GetString() ?? string.Empty;
-                                if (_loggedPackets < 12)
+                                if (nextOffset + HeaderLength <= span.Length)
                                 {
-                                    logger?.LogInformation("弹幕消息：{Cmd}", command);
+                                    stack ??= new Stack<(byte[]?, ReadOnlyMemory<byte>, int, int)>(4);
+                                    stack.Push((currentOwned, currentBuffer, nextOffset, depth));
+                                    currentOwned = null;
                                 }
 
-                                MessageReceived?.Invoke(this, (command, root));
-                                if (batchSink is not null)
+                                if (currentOwned is not null)
                                 {
-                                    var parsed = LiveMessageParser.Parse(command, root);
-                                    if (parsed is not null)
-                                    {
-                                        batchSink.Add(parsed);
-                                    }
+                                    ArrayPool<byte>.Shared.Return(currentOwned);
                                 }
+
+                                currentOwned = childBuf;
+                                currentBuffer = childBuf.AsMemory(0, childLen);
+                                offset = 0;
+                                depth++;
+                                descended = true;
+                                break;
+                            }
+
+                            if (childBuf is not null)
+                            {
+                                ArrayPool<byte>.Shared.Return(childBuf);
                             }
                         }
                         catch (Exception ex)
                         {
-                            logger?.LogDebug(ex, "直播弹幕 JSON 解析失败");
+                            logger?.LogDebug(ex, "直播弹幕解压失败");
                         }
 
                         offset = nextOffset;
+                        continue;
                     }
 
-                    if (returnedOwnershipToStack)
+                    try
                     {
-                        ownedBuffer = null;
+                        using var document = JsonDocument.Parse(currentBuffer.Slice(bodyOffset, bodyLength));
+                        var root = document.RootElement;
+                        if (root.TryGetProperty("cmd", out var cmdNode))
+                        {
+                            var command = cmdNode.GetString() ?? string.Empty;
+                            if (_loggedPackets < 12)
+                            {
+                                logger?.LogInformation("弹幕消息：{Cmd}", command);
+                            }
+
+                            MessageReceived?.Invoke(this, (command, root));
+                            if (batchSink is not null)
+                            {
+                                var parsed = LiveMessageParser.Parse(command, root);
+                                if (parsed is not null)
+                                {
+                                    batchSink.Add(parsed);
+                                }
+                            }
+                        }
                     }
+                    catch (Exception ex)
+                    {
+                        logger?.LogDebug(ex, "直播弹幕 JSON 解析失败");
+                    }
+
+                    offset = nextOffset;
                 }
-                finally
+
+                if (descended)
                 {
-                    if (ownedBuffer is not null)
-                    {
-                        ArrayPool<byte>.Shared.Return(ownedBuffer);
-                    }
+                    continue;
                 }
+
+                if (currentOwned is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(currentOwned);
+                    currentOwned = null;
+                }
+
+                if (stack is null || stack.Count == 0)
+                {
+                    break;
+                }
+
+                (currentOwned, currentBuffer, offset, depth) = stack.Pop();
             }
 
             if (popularity > 0)
@@ -503,12 +547,20 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
         }
         finally
         {
-            while (stack.Count > 0)
+            if (currentOwned is not null)
             {
-                var (leftover, _, _, _) = stack.Pop();
-                if (leftover is not null)
+                ArrayPool<byte>.Shared.Return(currentOwned);
+            }
+
+            if (stack is not null)
+            {
+                while (stack.Count > 0)
                 {
-                    ArrayPool<byte>.Shared.Return(leftover);
+                    var (leftover, _, _, _) = stack.Pop();
+                    if (leftover is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(leftover);
+                    }
                 }
             }
         }
@@ -517,39 +569,13 @@ internal sealed class LiveDanmakuClient : IAsyncDisposable
     private static async Task SendAsync(ClientWebSocket socket, int operation, byte[] body)
     {
         var packet = new byte[HeaderLength + body.Length];
-        WriteInt32(packet, 0, packet.Length);
-        WriteUInt16(packet, 4, HeaderLength);
-        WriteUInt16(packet, 6, 1);
-        WriteInt32(packet, 8, operation);
-        WriteInt32(packet, 12, 1);
+        BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(0, 4), packet.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(4, 2), HeaderLength);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(6, 2), 1);
+        BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(8, 4), operation);
+        BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(12, 4), 1);
         Buffer.BlockCopy(body, 0, packet, HeaderLength, body.Length);
         await socket.SendAsync(new ArraySegment<byte>(packet), WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
-    }
-
-    private static int ReadInt32(ReadOnlyMemory<byte> data, int offset)
-    {
-        var span = data.Span;
-        return span[offset] << 24 | span[offset + 1] << 16 | span[offset + 2] << 8 | span[offset + 3];
-    }
-
-    private static int ReadUInt16(ReadOnlyMemory<byte> data, int offset)
-    {
-        var span = data.Span;
-        return span[offset] << 8 | span[offset + 1];
-    }
-
-    private static void WriteInt32(byte[] data, int offset, int value)
-    {
-        data[offset] = (byte)(value >> 24);
-        data[offset + 1] = (byte)(value >> 16);
-        data[offset + 2] = (byte)(value >> 8);
-        data[offset + 3] = (byte)value;
-    }
-
-    private static void WriteUInt16(byte[] data, int offset, int value)
-    {
-        data[offset] = (byte)(value >> 8);
-        data[offset + 1] = (byte)value;
     }
 }
 

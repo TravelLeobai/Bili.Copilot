@@ -2,7 +2,7 @@
 
 using System.Collections.ObjectModel;
 using System.Text.Json;
-using System.Threading.Channels;
+using BiliCopilot.UI.Services.Events;
 using BiliCopilot.UI.Services.Live;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
@@ -35,13 +35,10 @@ public sealed partial class PlayerViewModel
     /// 关键事件（LIVE / PREPARING / ROOM_CHANGE / 人气 / 连接状态 / 错误）不走这条队列，
     /// 它们直接 <c>queue.TryEnqueue</c>，既不合并也不丢.</para>
     /// </summary>
-    private readonly Channel<LiveInteractionItem> _liveDanmakuChannel = Channel.CreateBounded<LiveInteractionItem>(
-        new BoundedChannelOptions(512)
-        {
-            SingleReader = true,
-            SingleWriter = true,
-            FullMode = BoundedChannelFullMode.DropOldest,
-        });
+    private readonly LossyEventChannel<LiveInteractionItem> _liveDanmakuChannel = EventChannelPolicies.CreateLossy<LiveInteractionItem>(
+        capacity: 512,
+        singleReader: true,
+        singleWriter: true);
 
     private CancellationTokenSource? _liveDanmakuPumpCts;
     private LiveRoomDetail? _liveDetail;
@@ -541,7 +538,7 @@ public sealed partial class PlayerViewModel
 
                     // 高密度事件：只做非阻塞入队，由 pump 合并成批再上 UI 线程。
                     // WS 接收回调里绝不 await/阻塞；队列满时丢最旧的普通消息（关键事件不在此列）.
-                    _liveDanmakuChannel.Writer.TryWrite(item);
+                    _liveDanmakuChannel.TryWrite(item);
                 }
 
                 break;
@@ -575,6 +572,12 @@ public sealed partial class PlayerViewModel
         // 上一场的积压别带进下一场.
         while (_liveDanmakuChannel.Reader.TryRead(out _))
         {
+        }
+
+        var metrics = _liveDanmakuChannel.Snapshot();
+        if (metrics.Dropped > 0)
+        {
+            logger.LogDebug("直播互动队列统计：累计入队 {Enqueued}，满丢弃 {Dropped}", metrics.Enqueued, metrics.Dropped);
         }
     }
 

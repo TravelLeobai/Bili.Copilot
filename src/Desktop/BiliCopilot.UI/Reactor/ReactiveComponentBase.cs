@@ -3,6 +3,9 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI.ViewManagement;
 
 namespace BiliCopilot.UI.Reactor;
 
@@ -13,6 +16,105 @@ internal sealed record ReactorFontSet(string Body, string Small, string Display)
 internal static class ReactorFontContext
 {
     internal static readonly Context<ReactorFontSet?> UiFonts = new(null, "Bili.UiFonts");
+}
+
+/// <summary>
+/// 进程级无障碍偏好快照（减少动态效果 + 高对比度）.
+/// </summary>
+/// <param name="ReducedMotion">系统是否关闭动画或请求减少动态效果.</param>
+/// <param name="HighContrast">系统是否处于高对比度（Forced Colors）模式.</param>
+public readonly record struct AccessibilityPreferences(bool ReducedMotion, bool HighContrast);
+
+/// <summary>
+/// 共享的系统无障碍偏好外部存储：全进程仅持有 1 份 <see cref="UISettings"/> 与
+/// <see cref="AccessibilitySettings"/>，避免高基数卡片列表（如推荐流 / 动态流）为每张卡片各建一份 WinRT COM 监听.
+/// 低基数单例组件（如设置卡片）可直接调用 <c>UseReducedMotion()</c> / <c>UseHighContrast()</c>.
+/// </summary>
+internal static class SystemAccessibilityStore
+{
+    private static readonly Lock Gate = new();
+    private static bool _initialized;
+    private static UISettings? _uiSettings;
+    private static AccessibilitySettings? _a11ySettings;
+    private static AccessibilityPreferences _snapshot;
+    private static event Action? Changed;
+
+    /// <summary>稳定订阅委托，供 <c>UseExternalStore</c> 复用.</summary>
+    internal static readonly Func<Action, Action> Subscribe = static onChanged =>
+    {
+        EnsureInitialized();
+        Changed += onChanged;
+        return () => Changed -= onChanged;
+    };
+
+    /// <summary>稳定快照读取委托，供 <c>UseExternalStore</c> 复用.</summary>
+    internal static readonly Func<AccessibilityPreferences> GetSnapshot = static () =>
+    {
+        EnsureInitialized();
+        using (Gate.EnterScope())
+        {
+            return _snapshot;
+        }
+    };
+
+    private static void EnsureInitialized()
+    {
+        if (_initialized)
+        {
+            return;
+        }
+
+        using (Gate.EnterScope())
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            _initialized = true;
+            try
+            {
+                _uiSettings = new UISettings();
+                _a11ySettings = new AccessibilitySettings();
+                _snapshot = ReadCurrentUnsafe();
+                _uiSettings.ColorValuesChanged += OnSettingsChanged;
+                _uiSettings.AnimationsEnabledChanged += OnSettingsChanged;
+            }
+            catch
+            {
+                // 无 UI/WinRT 会话（如单元测试）时静默回落到默认关闭态.
+                _uiSettings = null;
+                _a11ySettings = null;
+                _snapshot = default;
+            }
+        }
+    }
+
+    private static AccessibilityPreferences ReadCurrentUnsafe()
+    {
+        var reducedMotion = _uiSettings is not null && !_uiSettings.AnimationsEnabled;
+        var highContrast = _a11ySettings is not null && _a11ySettings.HighContrast;
+        return new AccessibilityPreferences(reducedMotion, highContrast);
+    }
+
+    private static void OnSettingsChanged(UISettings sender, object args)
+    {
+        bool changed;
+        using (Gate.EnterScope())
+        {
+            var next = ReadCurrentUnsafe();
+            changed = next != _snapshot;
+            if (changed)
+            {
+                _snapshot = next;
+            }
+        }
+
+        if (changed)
+        {
+            Changed?.Invoke();
+        }
+    }
 }
 
 /// <summary>
@@ -143,6 +245,34 @@ public abstract class ReactiveComponentBase : Microsoft.UI.Reactor.Core.Componen
             Services.UiFontService.CurrentFamilyString,
             Services.UiFontService.ResolveSmallFamilyString(),
             Services.UiFontService.ResolveDisplayFamilyString());
+    }
+
+    /// <summary>
+    /// 通过 Reactor 原生 <c>UseExternalStore</c> 订阅共享的系统无障碍偏好
+    /// （减少动态效果 + 高对比度），适用于视频卡片/动态卡片等高基数列表项.
+    /// 低基数单例组件可直接调用 Reactor 内置的 <c>UseReducedMotion()</c> / <c>UseHighContrast()</c>.
+    /// </summary>
+    /// <returns>当前系统无障碍偏好快照.</returns>
+    protected AccessibilityPreferences UseAccessibilityPreferences()
+        => UseExternalStore(SystemAccessibilityStore.Subscribe, SystemAccessibilityStore.GetSnapshot);
+
+    /// <summary>
+    /// 在高对比度模式下优先返回系统强制配色画刷，否则返回常规画刷.
+    /// </summary>
+    /// <param name="highContrast">当前是否处于高对比度模式.</param>
+    /// <param name="highContrastResourceKey">WinUI 系统高对比度资源键（如 <c>SystemColorWindowTextColorBrush</c>）.</param>
+    /// <param name="normalBrush">常规主题下使用的画刷.</param>
+    /// <returns>匹配当前对比度模式的画刷.</returns>
+    protected static Brush ResolveContrastBrush(bool highContrast, string highContrastResourceKey, Brush normalBrush)
+    {
+        if (highContrast
+            && Application.Current?.Resources.TryGetValue(highContrastResourceKey, out var value) == true
+            && value is Brush hcBrush)
+        {
+            return hcBrush;
+        }
+
+        return normalBrush;
     }
 
     /// <summary>

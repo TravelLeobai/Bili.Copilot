@@ -2,6 +2,7 @@
 
 using System.Collections.Concurrent;
 using System.Net;
+using BiliCopilot.UI.Services.Events;
 using Microsoft.Graphics.Canvas;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.Imaging;
@@ -46,8 +47,17 @@ internal static class DanmakuEmoteCatalog
 
     private static readonly ConcurrentDictionary<string, (string Url, int Size)> DynamicEmotes = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DecodedEmoteImage> DecodedCache = new(StringComparer.Ordinal);
+    private const int MaxConcurrentDownloads = 4;
+    private const int DownloadQueueCapacity = 128;
+
     private static readonly ConcurrentDictionary<string, byte> InFlightDownloads = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, long> FailedCooldown = new(StringComparer.Ordinal);
+    private static readonly LossyEventChannel<string> DownloadQueue = EventChannelPolicies.CreateLossy<string>(
+        capacity: DownloadQueueCapacity,
+        singleReader: false,
+        singleWriter: false,
+        onDropped: static droppedUrl => InFlightDownloads.TryRemove(droppedUrl, out _));
+    private static int _downloadWorkersStarted;
     private static int _loggedFirstMatch;
     private static int _loggedFirstDecode;
 
@@ -215,11 +225,36 @@ internal static class DanmakuEmoteCatalog
 
         if (InFlightDownloads.TryAdd(url, 1))
         {
-            _ = Task.Run(() => DownloadAndDecodeAsync(url));
+            EnsureDownloadWorkersStarted();
+            if (!DownloadQueue.TryWrite(url))
+            {
+                InFlightDownloads.TryRemove(url, out _);
+            }
         }
 
         image = default;
         return false;
+    }
+
+    private static void EnsureDownloadWorkersStarted()
+    {
+        if (Interlocked.CompareExchange(ref _downloadWorkersStarted, 1, 0) != 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < MaxConcurrentDownloads; i++)
+        {
+            _ = Task.Run(RunDownloadWorkerAsync);
+        }
+    }
+
+    private static async Task RunDownloadWorkerAsync()
+    {
+        await foreach (var url in DownloadQueue.Reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            await DownloadAndDecodeAsync(url).ConfigureAwait(false);
+        }
     }
 
     private static async Task DownloadAndDecodeAsync(string url)

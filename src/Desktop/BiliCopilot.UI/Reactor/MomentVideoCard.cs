@@ -17,7 +17,7 @@ namespace BiliCopilot.UI.Reactor;
 /// 用 Reactor 重写的动态视频卡片.
 /// 版式由 Reactor 排；头像按钮、封面、点赞/评论面板、更多按钮仍用现成的 XAML 控件.
 /// </summary>
-public sealed class MomentVideoCard : Component
+public sealed class MomentVideoCard : ReactiveComponentBase
 {
     private readonly MomentItemViewModel _viewModel;
     private readonly bool _preserveCoverAspectRatio;
@@ -40,6 +40,8 @@ public sealed class MomentVideoCard : Component
     public override Element Render()
     {
         var vm = _viewModel;
+        var a11y = UseAccessibilityPreferences();
+        var highContrast = a11y.HighContrast;
 
         // 下面这些 XamlHostElement 的头像/封面是在工厂里按「当前条目」建的，
         // 而 Reactor 复用宿主元素时不会再调工厂。列表把卡片回收给另一条动态时，
@@ -102,12 +104,12 @@ public sealed class MomentVideoCard : Component
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     VerticalAlignment = VerticalAlignment.Stretch,
                 });
-                panel.Children.Add(CreateDurationBadge(vm));
+                panel.Children.Add(CreateDurationBadge(vm, highContrast));
                 return panel;
             },
             _ => { })
             {
-            TypeKey = "moment-video-cover-" + typeKeySuffix,
+            TypeKey = "moment-video-cover-" + typeKeySuffix + (highContrast ? "-hc" : string.Empty),
         }
             .HAlign(HorizontalAlignment.Stretch)
             .VAlign(VerticalAlignment.Stretch);
@@ -115,19 +117,36 @@ public sealed class MomentVideoCard : Component
         // 「最近打开」原来也在右上角、同样 Margin(8)，和预取角标占同一格：预取角标后加进
         // 这个 Grid，z 更靠上，于是最近打开那张卡的「最近打开」被整个盖住。
         // 预取角标是需求钉死在右上角的，所以把「最近打开」挪到左上角（时长胶囊在左下角，不冲突）。
-        Element badge = vm.IsOpenedBadgeVisible
-            ? Border(
+        Element badge;
+        if (vm.IsOpenedBadgeVisible)
+        {
+            var openedFg = ResolveContrastBrush(
+                highContrast,
+                "SystemColorHighlightTextColorBrush",
+                Brush("TextOnAccentFillColorPrimaryBrush"));
+            var openedBg = ResolveContrastBrush(
+                highContrast,
+                "SystemColorHighlightColorBrush",
+                Brush("AccentFillColorDefaultBrush"));
+            var openedBorder = Border(
                 TextBlock("最近打开")
                     .FontFamily(BiliCopilot.UI.Services.UiFontService.ResolveSmallFamilyString())
                     .FontSize(11)
-                    .Foreground(Brush("TextOnAccentFillColorPrimaryBrush")))
-                .Background(Brush("AccentFillColorDefaultBrush"))
+                    .Foreground(openedFg))
+                .Background(openedBg)
                 .CornerRadius(4)
                 .Padding(7, 3, 7, 3)
                 .Margin(8)
                 .HAlign(HorizontalAlignment.Left)
-                .VAlign(VerticalAlignment.Top)
-            : TextBlock(string.Empty);
+                .VAlign(VerticalAlignment.Top);
+            badge = highContrast
+                ? openedBorder.WithBorder(ResolveContrastBrush(true, "SystemColorWindowTextColorBrush", openedFg), 1)
+                : openedBorder;
+        }
+        else
+        {
+            badge = TextBlock(string.Empty);
+        }
 
         // 预取角标：挂在封面右上角（独占这一角，不与「最近打开」重叠）.
         Element? prefetchBadge = _prefetchBadge is null
@@ -191,10 +210,22 @@ public sealed class MomentVideoCard : Component
             ? brush
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
-    private static UIElement CreateDurationBadge(MomentItemViewModel vm)
-        => new Border
+    private static UIElement CreateDurationBadge(MomentItemViewModel vm, bool highContrast)
+    {
+        var fg = ResolveContrastBrush(
+            highContrast,
+            "SystemColorWindowTextColorBrush",
+            new SolidColorBrush(Microsoft.UI.Colors.White));
+        var bg = ResolveContrastBrush(
+            highContrast,
+            "SystemColorWindowColorBrush",
+            new SolidColorBrush(Microsoft.UI.Colors.Black) { Opacity = 0.6 });
+
+        return new Border
         {
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Black) { Opacity = 0.6 },
+            Background = bg,
+            BorderBrush = highContrast ? fg : null,
+            BorderThickness = highContrast ? new Thickness(1) : new Thickness(0),
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(4, 2, 4, 2),
             Margin = new Thickness(8),
@@ -204,9 +235,10 @@ public sealed class MomentVideoCard : Component
             {
                 Text = vm.VideoDuration ?? string.Empty,
                 FontSize = 11,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Foreground = fg,
             },
         };
+    }
 
     private static Element BuildDescriptionButton(MomentItemViewModel vm)
         => new XamlHostElement(

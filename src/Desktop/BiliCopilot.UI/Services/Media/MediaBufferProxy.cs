@@ -2212,15 +2212,29 @@ public sealed class MediaBufferProxy : IDisposable
     private static async Task<RequestHead?> ReadRequestHeadAsync(NetworkStream stream, CancellationToken ct)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(4096);
-        var accumulated = new List<byte>(1024);
+        var filled = 0;
         try
         {
-            while (accumulated.Count <= MaxHeaderBytes)
+            while (filled <= MaxHeaderBytes)
             {
+                if (filled == buffer.Length)
+                {
+                    if (filled >= MaxHeaderBytes)
+                    {
+                        return null;
+                    }
+
+                    var grown = ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length * 2, MaxHeaderBytes + 1));
+                    buffer.AsSpan(0, filled).CopyTo(grown);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = grown;
+                }
+
+                var maxRead = Math.Min(buffer.Length - filled, MaxHeaderBytes + 1 - filled);
                 int read;
                 try
                 {
-                    read = await stream.ReadAsync(buffer.AsMemory(), ct);
+                    read = await stream.ReadAsync(buffer.AsMemory(filled, maxRead), ct);
                 }
                 catch (IOException)
                 {
@@ -2232,15 +2246,12 @@ public sealed class MediaBufferProxy : IDisposable
                     return null;
                 }
 
-                for (var i = 0; i < read; i++)
-                {
-                    accumulated.Add(buffer[i]);
-                }
-
-                var end = FindHeaderEnd(accumulated);
+                filled += read;
+                var span = buffer.AsSpan(0, filled);
+                var end = FindHeaderEnd(span);
                 if (end >= 0)
                 {
-                    return ParseRequestHead(accumulated, end);
+                    return ParseRequestHead(span, end);
                 }
             }
 
@@ -2252,17 +2263,15 @@ public sealed class MediaBufferProxy : IDisposable
         }
     }
 
-    private static int FindHeaderEnd(List<byte> data)
+    private static int FindHeaderEnd(ReadOnlySpan<byte> data)
         // t156 A/B：List 索引器逐字节扫（每读一块重扫）170.3ms vs span.IndexOf(SIMD) 44.3ms（×3.84，0 分配）.
-        => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(data).IndexOf("\r\n\r\n"u8);
+        => data.IndexOf("\r\n\r\n"u8);
 
-    private static RequestHead? ParseRequestHead(List<byte> data, int headerEnd)
+    private static RequestHead? ParseRequestHead(ReadOnlySpan<byte> span, int headerEnd)
     {
         // 每来一个 HTTP 请求都会走这里（Range 代理最热的路径之一）：原来
-        // data.ToArray() 整块拷贝 → Encoding.GetString → Split("\r\n") 再 Split(' ')，
-        // 一个请求多出 1 个 byte[] + 1 个 string[] + N 个子串.
-        // 现在直接在 List 的 span 上取 ASCII 文本，逐行用 ReadOnlySpan<char> 切，只在建字典时物化键值.
-        var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(data);
+        // List<byte>(1024) 逐字节 Add 再转 span，每次请求额外分配 1,080 B；
+        // 现在直接从 ArrayPool<byte> 接收缓冲切片做 ASCII 解码与 ReadOnlySpan<char> 切分.
         var text = Encoding.ASCII.GetString(span[..Math.Min(headerEnd, span.Length)]);
         var chars = text.AsSpan();
         if (chars.IsEmpty)

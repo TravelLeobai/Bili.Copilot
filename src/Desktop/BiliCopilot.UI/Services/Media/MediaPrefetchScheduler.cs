@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using BiliCopilot.UI.Models.Constants;
+using BiliCopilot.UI.Services.Events;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Core;
 using Microsoft.Extensions.Logging;
@@ -554,19 +555,34 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
                     parallel,
                     wanted.Count == 0 ? 0 : (wanted.Count + parallel - 1) / parallel);
             }
-            for (var index = 0; index < wanted.Count; index += parallel)
+            if (wanted.Count > 0)
             {
-                if (generation != owner.Generation)
+                // Bounded critical work queue: every planned candidate is guaranteed delivery in priority order
+                // (never silently dropped), and workers pull the next item immediately instead of stalling on waves.
+                var workerCount = Math.Min(parallel, wanted.Count);
+                var queue = EventChannelPolicies.CreateCritical<MediaPrefetchCandidate>(
+                    wanted.Count,
+                    singleReader: workerCount == 1,
+                    singleWriter: true);
+                foreach (var candidate in wanted)
                 {
-                    return;
+                    if (!queue.TryWriteStrict(candidate))
+                    {
+                        break;
+                    }
                 }
 
-                token.ThrowIfCancellationRequested();
-                var batch = wanted.Skip(index).Take(parallel).ToList();
-                var results = await Task
-                    .WhenAll(batch.Select(candidate => PrefetchCandidateAsync(candidate, owner, ownerKey, service, maxSeconds, token, generation)))
-                    .ConfigureAwait(false);
-                if (results.Any(cancelled => cancelled))
+                queue.Complete();
+
+                var aborted = 0;
+                var workers = new Task[workerCount];
+                for (var w = 0; w < workerCount; w++)
+                {
+                    workers[w] = RunPrefetchWorkerAsync(queue.Reader, owner, ownerKey, service, maxSeconds, generation, token, () => Volatile.Read(ref aborted) != 0, () => Volatile.Write(ref aborted, 1));
+                }
+
+                await Task.WhenAll(workers).ConfigureAwait(false);
+                if (Volatile.Read(ref aborted) != 0)
                 {
                     return;
                 }
@@ -580,6 +596,43 @@ internal sealed partial class MediaPrefetchScheduler : IDisposable
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "预取：调度异常（不影响播放）");
+        }
+    }
+
+    private async Task RunPrefetchWorkerAsync(
+        System.Threading.Channels.ChannelReader<MediaPrefetchCandidate> reader,
+        OwnerState owner,
+        string ownerKey,
+        MediaPrefetchService service,
+        int maxSeconds,
+        long generation,
+        CancellationToken token,
+        Func<bool> isAborted,
+        Action markAborted)
+    {
+        await foreach (var candidate in reader.ReadAllAsync(token).ConfigureAwait(false))
+        {
+            if (isAborted() || !IsCurrentGeneration(owner, generation))
+            {
+                markAborted();
+                return;
+            }
+
+            token.ThrowIfCancellationRequested();
+            var cancelled = await PrefetchCandidateAsync(candidate, owner, ownerKey, service, maxSeconds, token, generation).ConfigureAwait(false);
+            if (cancelled)
+            {
+                markAborted();
+                return;
+            }
+        }
+    }
+
+    private bool IsCurrentGeneration(OwnerState owner, long generation)
+    {
+        lock (_gate)
+        {
+            return generation == owner.Generation;
         }
     }
 

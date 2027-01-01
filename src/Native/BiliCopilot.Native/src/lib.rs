@@ -27,6 +27,8 @@ pub mod jump_time;
 pub mod kernel;
 pub mod live;
 pub mod media_index;
+pub mod simd_danmaku;
+pub mod triple_buffer;
 
 /// 一段字节区间 `[start, start+len)`，与托管侧 `RangeNative` 逐字段对应。
 #[repr(C)]

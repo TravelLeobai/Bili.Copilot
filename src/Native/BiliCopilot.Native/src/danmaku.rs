@@ -19,6 +19,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::panic::catch_unwind;
 
+use crate::simd_danmaku::find_first_free_rolling_track;
+use crate::triple_buffer::{triple_buffer, TripleBufferReader, TripleBufferWriter};
 use crate::{ERR_CAPACITY, ERR_NULL, ERR_PANIC};
 
 /// 无效参数错误码。
@@ -350,13 +352,18 @@ impl DanmakuStore {
     }
 }
 
-/// 轨道占位状态：记录该轨道最后一条弹幕的退出时间与入场完毕时间。
-#[derive(Clone, Copy, Debug, Default)]
-struct RollingLaneState {
-    /// 上一条弹幕尾部完全进入屏幕（含水平间距）的最早可放置时间戳（ms）。
-    tail_entered_ms: u32,
-    /// 上一条弹幕尾部离开屏幕的时间戳（ms）。
-    exit_ms: u32,
+/// 不可撕裂的布局快照：每次 `rebuild_tracks` / `clear` 通过无等待三缓冲原子发布，
+/// 供渲染侧或诊断侧消费线程零锁读取最新布局元数据。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DanmakuLayoutSnapshot {
+    pub epoch: u64,
+    pub seek_ms: u32,
+    pub assigned_count: usize,
+    pub max_duration_ms: u32,
+    pub active_lane_height: f32,
+    pub viewport_width: f32,
+    pub viewport_height: f32,
+    pub text_opacity: f32,
 }
 
 /// 持久化原生弹幕计算引擎（不透明 FFI 句柄）。
@@ -367,12 +374,19 @@ pub struct BiliDanmakuEngine {
     blocked_colors: FastHashSet<u32>,
     max_duration_ms: u32,
     last_seek_ms: u32,
-    /// 全模式共用的轨道占用表（按「自顶向下」的轨道序号索引）。
-    /// 滚动 / 逆向滚动 / 顶部 / 底部弹幕都落在这里，同一 y 位置的轨道不会被两种模式同时占着.
-    lanes: Vec<RollingLaneState>,
+    /// 全模式共用的轨道占用表（SoA 布局，按「自顶向下」的轨道序号索引），
+    /// 直接喂给 `simd_danmaku::find_first_free_rolling_track` 做 AVX2/SSE2/NEON 批量碰撞检测。
+    lane_tail_entered_ms: Vec<u32>,
+    lane_exit_ms: Vec<u32>,
     /// 实际生效的轨道高（≥ lane_height，取所有弹幕实测高度里的最大值，
     /// 避免高字号/描边/粗体的字符串到下一行产生竖向重叠）；rebuild 与 query 共用同一值.
     active_lane_height: f32,
+    /// 单调递增布局代次，与三缓冲快照同步更新。
+    layout_epoch: u64,
+    /// 生产侧三缓冲写入端：每次 `rebuild_tracks` / `clear` 发布最新不可撕裂快照。
+    layout_writer: TripleBufferWriter<DanmakuLayoutSnapshot>,
+    /// 消费侧三缓冲读取端：可由独立消费线程通过 [`take_layout_reader`](Self::take_layout_reader) 取走。
+    layout_reader: Option<TripleBufferReader<DanmakuLayoutSnapshot>>,
 }
 
 impl Default for BiliDanmakuEngine {
@@ -383,6 +397,7 @@ impl Default for BiliDanmakuEngine {
 
 impl BiliDanmakuEngine {
     pub fn new() -> Self {
+        let (layout_writer, layout_reader) = triple_buffer(DanmakuLayoutSnapshot::default());
         Self {
             store: DanmakuStore::default(),
             config: DanmakuEngineConfig::default(),
@@ -390,8 +405,12 @@ impl BiliDanmakuEngine {
             blocked_colors: FastHashSet::default(),
             max_duration_ms: 0,
             last_seek_ms: 0,
-            lanes: Vec::new(),
+            lane_tail_entered_ms: Vec::new(),
+            lane_exit_ms: Vec::new(),
             active_lane_height: 0.0,
+            layout_epoch: 0,
+            layout_writer,
+            layout_reader: Some(layout_reader),
         }
     }
 
@@ -399,8 +418,51 @@ impl BiliDanmakuEngine {
         self.store.clear();
         self.max_duration_ms = 0;
         self.last_seek_ms = 0;
-        self.lanes.clear();
+        self.lane_tail_entered_ms.clear();
+        self.lane_exit_ms.clear();
         self.active_lane_height = 0.0;
+        self.publish_layout_snapshot(0, 0);
+    }
+
+    /// 取出唯一的三缓冲布局快照消费端，供跨线程渲染/诊断线程无锁读取最新布局状态。
+    /// 返回 `None` 表示消费端已被其他所有者取走。
+    pub fn take_layout_reader(&mut self) -> Option<TripleBufferReader<DanmakuLayoutSnapshot>> {
+        self.layout_reader.take()
+    }
+
+    /// 获取最新发布的布局快照。
+    /// 若消费端仍归引擎本地持有，则走三缓冲 `acquire_latest` 路径；若已被外部线程取走，则返回最近一次发布值。
+    pub fn latest_layout_snapshot(&mut self) -> DanmakuLayoutSnapshot {
+        if let Some(reader) = self.layout_reader.as_mut() {
+            *reader.acquire_latest()
+        } else {
+            DanmakuLayoutSnapshot {
+                epoch: self.layout_epoch,
+                seek_ms: self.last_seek_ms,
+                assigned_count: 0,
+                max_duration_ms: self.max_duration_ms,
+                active_lane_height: self.effective_lane_height(),
+                viewport_width: self.config.viewport_width.max(1.0),
+                viewport_height: self.config.viewport_height.max(1.0),
+                text_opacity: self.config.text_opacity.clamp(0.0, 1.0),
+            }
+        }
+    }
+
+    #[inline]
+    fn publish_layout_snapshot(&mut self, seek_ms: u32, assigned_count: usize) {
+        self.layout_epoch = self.layout_epoch.wrapping_add(1);
+        let snap = DanmakuLayoutSnapshot {
+            epoch: self.layout_epoch,
+            seek_ms,
+            assigned_count,
+            max_duration_ms: self.max_duration_ms,
+            active_lane_height: self.effective_lane_height(),
+            viewport_width: self.config.viewport_width.max(1.0),
+            viewport_height: self.config.viewport_height.max(1.0),
+            text_opacity: self.config.text_opacity.clamp(0.0, 1.0),
+        };
+        self.layout_writer.publish_value(snap);
     }
 
     /// 装载批量弹幕：按 `(start_ms, id, source_index)` 排序并在 20,000ms 滑动窗口内 O(n) 合并重复弹幕。
@@ -645,11 +707,13 @@ impl BiliDanmakuEngine {
         let expand_lane_count = ((total_lanes as f32 * 0.75).ceil() as usize)
             .clamp(rolling_lane_count, total_lanes);
 
-        // 全模式共用一张轨道占用表（长度 = 全屏可用轨道数）：
+        // 全模式共用一张 SoA 轨道占用表（长度 = 全屏可用轨道数）：
         // 滚动/逆向只用 [0, rolling_lane_count)，顶部用 [0, top_lane_count)，
         // 底部用末尾的 bottom_lane_count 条 —— 同一 y 的轨道因此会跨模式互相避让.
-        self.lanes.clear();
-        self.lanes.resize(total_lanes, RollingLaneState::default());
+        self.lane_tail_entered_ms.clear();
+        self.lane_tail_entered_ms.resize(total_lanes, 0);
+        self.lane_exit_ms.clear();
+        self.lane_exit_ms.resize(total_lanes, 0);
 
         let min_start = seek_ms.saturating_sub(self.max_duration_ms);
         let start_idx = self.store.start_ms.partition_point(|&s| s < min_start);
@@ -713,31 +777,29 @@ impl BiliDanmakuEngine {
                         .round() as u32;
 
                     // 滚动与逆向滚动共用同一份滚动轨道（同 y 的两条对向弹幕也会互相避让）.
-                    let mut chosen: Option<usize> = None;
-                    for lane_idx in 0..rolling_lane_count {
-                        let lane = self.lanes[lane_idx];
-                        // 条件 1：前一条尾部已完全进入画布（含间距）；
-                        // 条件 2：当前这条弹幕头到达对岸之前追不上前一条尾部。
-                        if start_ms >= lane.tail_entered_ms
-                            && start_ms.saturating_add(transit_only_ms) >= lane.exit_ms
-                        {
-                            chosen = Some(lane_idx);
-                            break;
-                        }
-                    }
+                    // 使用 SoA + SIMD（AVX2 / SSE2 / ARM64 NEON）一次扫描多条轨道的两个释放条件：
+                    // 1) start_ms >= tail_entered_ms[lane]
+                    // 2) start_ms + transit_only_ms >= exit_ms[lane]
+                    let arrive_ms = start_ms.saturating_add(transit_only_ms);
+                    let primary_limit = rolling_lane_count.min(self.lane_tail_entered_ms.len());
+                    let mut chosen = find_first_free_rolling_track(
+                        &self.lane_tail_entered_ms[..primary_limit],
+                        &self.lane_exit_ms[..primary_limit],
+                        start_ms,
+                        arrive_ms,
+                    );
 
                     // 第二轮：默认滚动区域满了，做一定程度的竖向排版——允许用到下面剩的轨道（到 75% 屏高），
-                    // 用同样的两条避让条件去挑空轨道.
-                    if chosen.is_none() && expand_lane_count > rolling_lane_count {
-                        for lane_idx in rolling_lane_count..expand_lane_count {
-                            let lane = self.lanes[lane_idx];
-                            if start_ms >= lane.tail_entered_ms
-                                && start_ms.saturating_add(transit_only_ms) >= lane.exit_ms
-                            {
-                                chosen = Some(lane_idx);
-                                break;
-                            }
-                        }
+                    // 用同样的 SIMD 避让条件去挑空轨道.
+                    let expand_limit = expand_lane_count.min(self.lane_tail_entered_ms.len());
+                    if chosen.is_none() && expand_limit > primary_limit {
+                        chosen = find_first_free_rolling_track(
+                            &self.lane_tail_entered_ms[primary_limit..expand_limit],
+                            &self.lane_exit_ms[primary_limit..expand_limit],
+                            start_ms,
+                            arrive_ms,
+                        )
+                        .map(|off| primary_limit + off);
                     }
 
                     // 第三轮：还找不到就直接不放了；但先尝试「调整存在时间」——
@@ -747,18 +809,19 @@ impl BiliDanmakuEngine {
                     if chosen.is_none() {
                         const MAX_STRETCH_PERCENT: u32 = 160;
                         const MAX_STRETCH_DURATION_MS: u32 = 16_000;
-                        for lane_idx in 0..expand_lane_count.min(self.lanes.len()) {
-                            let lane = self.lanes[lane_idx];
-                            if start_ms < lane.tail_entered_ms {
+                        for lane_idx in 0..expand_limit {
+                            let tail_entered_ms = self.lane_tail_entered_ms[lane_idx];
+                            let exit_ms = self.lane_exit_ms[lane_idx];
+                            if start_ms < tail_entered_ms {
                                 continue;
                             }
 
-                            if lane.exit_ms <= start_ms {
+                            if exit_ms <= start_ms {
                                 chosen = Some(lane_idx);
                                 break;
                             }
 
-                            let need_transit = (lane.exit_ms - start_ms) as f64 + 1.0;
+                            let need_transit = (exit_ms - start_ms) as f64 + 1.0;
                             let vw = viewport_w as f64;
                             let need_dur = ((need_transit * (vw + w as f64) / vw).ceil()) as u32;
                             if need_dur <= dur_ms.saturating_mul(MAX_STRETCH_PERCENT) / 100
@@ -771,10 +834,9 @@ impl BiliDanmakuEngine {
                     }
 
                     if let Some(lane_idx) = chosen {
-                        self.lanes[lane_idx] = RollingLaneState {
-                            tail_entered_ms: start_ms.saturating_add(tail_enter_offset_ms),
-                            exit_ms: end_ms,
-                        };
+                        self.lane_tail_entered_ms[lane_idx] =
+                            start_ms.saturating_add(tail_enter_offset_ms);
+                        self.lane_exit_ms[lane_idx] = end_ms;
                         self.store.track_index[i] = lane_idx as i32;
                         assigned_count += 1;
                         if density_cap.is_some() && density_controlled {
@@ -792,10 +854,9 @@ impl BiliDanmakuEngine {
                             self.max_duration_ms = new_dur;
                         }
 
-                        self.lanes[lane_idx] = RollingLaneState {
-                            tail_entered_ms: start_ms.saturating_add(new_tail_offset),
-                            exit_ms: new_end,
-                        };
+                        self.lane_tail_entered_ms[lane_idx] =
+                            start_ms.saturating_add(new_tail_offset);
+                        self.lane_exit_ms[lane_idx] = new_end;
                         self.store.track_index[i] = lane_idx as i32;
                         assigned_count += 1;
                         if density_cap.is_some() && density_controlled {
@@ -808,18 +869,17 @@ impl BiliDanmakuEngine {
                 MODE_TOP => {
                     // 顶部弹幕先占顶部 1/3 区域（自顶向下）；顶部区满后不再继续往下挤，
                     // 按两个独立开关的判定放到屏幕底部中心，或转为顶部滚动弹幕.
+                    let lane_len = self.lane_tail_entered_ms.len();
                     let mut chosen_top: Option<usize> = None;
-                    for lane_idx in 0..top_lane_count.min(self.lanes.len()) {
-                        if self.lanes[lane_idx].exit_ms.saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
+                    for lane_idx in 0..top_lane_count.min(lane_len) {
+                        if self.lane_exit_ms[lane_idx].saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
                             chosen_top = Some(lane_idx);
                             break;
                         }
                     }
                     if let Some(lane_idx) = chosen_top {
-                        self.lanes[lane_idx] = RollingLaneState {
-                            tail_entered_ms: end_ms,
-                            exit_ms: end_ms,
-                        };
+                        self.lane_tail_entered_ms[lane_idx] = end_ms;
+                        self.lane_exit_ms[lane_idx] = end_ms;
                         self.store.track_index[i] = lane_idx as i32;
                         assigned_count += 1;
                         continue;
@@ -831,9 +891,9 @@ impl BiliDanmakuEngine {
                         && rolling_lane_count > 0;
                     let mut bottom_choice: Option<usize> = None;
                     if has_bottom {
-                        for lane_idx in 0..bottom_lane_count.min(self.lanes.len()) {
-                            let top_idx = self.lanes.len() - 1 - lane_idx;
-                            if self.lanes[top_idx].exit_ms.saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
+                        for lane_idx in 0..bottom_lane_count.min(lane_len) {
+                            let top_idx = lane_len - 1 - lane_idx;
+                            if self.lane_exit_ms[top_idx].saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
                                 bottom_choice = Some(lane_idx);
                                 break;
                             }
@@ -859,14 +919,14 @@ impl BiliDanmakuEngine {
                         let tail_enter_offset_ms = ((new_dur as f64) * (w_with_gap as f64)
                             / ((viewport_w + w) as f64))
                             .round() as u32;
-                        for lane_idx in 0..rolling_lane_count.min(self.lanes.len()) {
-                            let lane = self.lanes[lane_idx];
-                            if start_ms >= lane.tail_entered_ms
-                                && start_ms.saturating_add(transit_only_ms) >= lane.exit_ms
-                            {
-                                rolling_choice = Some((lane_idx, new_dur, tail_enter_offset_ms));
-                                break;
-                            }
+                        let rolling_limit = rolling_lane_count.min(lane_len);
+                        if let Some(lane_idx) = find_first_free_rolling_track(
+                            &self.lane_tail_entered_ms[..rolling_limit],
+                            &self.lane_exit_ms[..rolling_limit],
+                            start_ms,
+                            start_ms.saturating_add(transit_only_ms),
+                        ) {
+                            rolling_choice = Some((lane_idx, new_dur, tail_enter_offset_ms));
                         }
                     }
 
@@ -885,11 +945,9 @@ impl BiliDanmakuEngine {
                             self.store.filter_flags[i] |= FILTER_DENSITY;
                             continue;
                         };
-                        let top_idx = self.lanes.len() - 1 - lane_idx;
-                        self.lanes[top_idx] = RollingLaneState {
-                            tail_entered_ms: end_ms,
-                            exit_ms: end_ms,
-                        };
+                        let top_idx = lane_len - 1 - lane_idx;
+                        self.lane_tail_entered_ms[top_idx] = end_ms;
+                        self.lane_exit_ms[top_idx] = end_ms;
                         self.store.track_index[i] = lane_idx as i32;
                         if i < self.store.fixed_bottom.len() {
                             self.store.fixed_bottom[i] = 1;
@@ -902,10 +960,9 @@ impl BiliDanmakuEngine {
                         if new_dur > self.max_duration_ms {
                             self.max_duration_ms = new_dur;
                         }
-                        self.lanes[lane_idx] = RollingLaneState {
-                            tail_entered_ms: start_ms.saturating_add(tail_enter_offset_ms),
-                            exit_ms: new_end,
-                        };
+                        self.lane_tail_entered_ms[lane_idx] =
+                            start_ms.saturating_add(tail_enter_offset_ms);
+                        self.lane_exit_ms[lane_idx] = new_end;
                         self.store.track_index[i] = lane_idx as i32;
                         if i < self.store.display_mode.len() {
                             self.store.display_mode[i] = MODE_ROLLING;
@@ -917,20 +974,19 @@ impl BiliDanmakuEngine {
                 }
                 MODE_BOTTOM => {
                     // 底部第 lane_idx 条（自底向上）对应自顶向下的 total_lanes-1-lane_idx 号轨道.
+                    let lane_len = self.lane_tail_entered_ms.len();
                     let mut chosen = None;
-                    for lane_idx in 0..bottom_lane_count.min(self.lanes.len()) {
-                        let top_idx = self.lanes.len() - 1 - lane_idx;
-                        if self.lanes[top_idx].exit_ms.saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
+                    for lane_idx in 0..bottom_lane_count.min(lane_len) {
+                        let top_idx = lane_len - 1 - lane_idx;
+                        if self.lane_exit_ms[top_idx].saturating_add(FIXED_LANE_GAP_MS) <= start_ms {
                             chosen = Some(lane_idx);
                             break;
                         }
                     }
                     if let Some(lane_idx) = chosen {
-                        let top_idx = self.lanes.len() - 1 - lane_idx;
-                        self.lanes[top_idx] = RollingLaneState {
-                            tail_entered_ms: end_ms,
-                            exit_ms: end_ms,
-                        };
+                        let top_idx = lane_len - 1 - lane_idx;
+                        self.lane_tail_entered_ms[top_idx] = end_ms;
+                        self.lane_exit_ms[top_idx] = end_ms;
                         self.store.track_index[i] = lane_idx as i32;
                         assigned_count += 1;
                     } else {
@@ -945,6 +1001,7 @@ impl BiliDanmakuEngine {
             }
         }
 
+        self.publish_layout_snapshot(seek_ms, assigned_count);
         assigned_count
     }
 
@@ -2734,5 +2791,65 @@ mod tests {
     #[test]
     fn danmaku_abi_version_is_2() {
         assert_eq!(bili_danmaku_abi_version(), 2);
+    }
+
+    #[test]
+    fn layout_snapshot_triple_buffer_streams_cross_thread_without_tearing() {
+        let mut engine = BiliDanmakuEngine::new();
+        let mut cfg = DanmakuEngineConfig::default();
+        cfg.viewport_width = 1920.0;
+        cfg.viewport_height = 1080.0;
+        cfg.lane_height = 32.0;
+        cfg.rolling_area_ratio = 0.75;
+        cfg.text_opacity = 0.8;
+        engine.set_config(cfg, &[], &[]);
+
+        let items: Vec<DanmakuNativeInput> = (0..32u32)
+            .map(|i| DanmakuNativeInput {
+                id: (i + 1) as u64,
+                text_hash: i as u64 + 100,
+                source_index: i,
+                start_ms: (i % 8) * 150,
+                duration_ms: 4000,
+                color: 0xFFFFFF,
+                font_size: 25.0,
+                measured_width: 120.0,
+                measured_height: 30.0,
+                mode: MODE_ROLLING,
+                flags: INPUT_FLAG_ALLOW_DENSITY,
+                _pad: [0; 2],
+            })
+            .collect();
+        engine.load_batch(&items, false);
+
+        let mut reader = engine.take_layout_reader().expect("single consumer reader");
+        assert!(engine.take_layout_reader().is_none(), "reader can only be taken once");
+
+        let consumer = std::thread::spawn(move || {
+            let mut last_epoch = 0u64;
+            let mut observed = 0usize;
+            for _ in 0..10_000 {
+                if reader.try_acquire_latest() {
+                    let snap = *reader.current();
+                    assert!(snap.epoch > last_epoch, "epoch must strictly increase");
+                    assert_eq!(snap.viewport_width, 1920.0);
+                    assert_eq!(snap.viewport_height, 1080.0);
+                    assert_eq!(snap.text_opacity, 0.8);
+                    last_epoch = snap.epoch;
+                    observed += 1;
+                }
+                std::thread::yield_now();
+            }
+            (last_epoch, observed)
+        });
+
+        for seek_step in 0..200u32 {
+            let assigned = engine.rebuild_tracks(seek_step * 10);
+            assert!(assigned > 0 || seek_step * 10 >= 5000);
+        }
+
+        let (last_epoch, observed) = consumer.join().expect("consumer panicked");
+        assert!(observed > 0, "consumer should observe triple-buffered snapshots");
+        assert!(last_epoch > 0);
     }
 }
