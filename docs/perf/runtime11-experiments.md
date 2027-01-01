@@ -44,7 +44,7 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug -m:1 -nodeReu
 
 - **主仓 `src/`（903 文件）**：**274** 处 `lock(...)` 语句全部为 `System.Threading.Lock`（**0** 个旧 `object` 锁、**0** `Monitor.*`、**0** `ReaderWriterLock*`、**0** `SpinLock`；其余 6 处 `SemaphoreSlim(1, 1)` 均跨 `await` 不可替换）；补齐了 `BiliEmoteService` 此前未加 `CacheLock` 的 3 处读写路径（`AddDynamic` / `TryLoadFromCache` / `SaveToCache`）。
 - **测试 `tests/`（43 文件）**：已将 `MediaCache.Tests` 中仅剩的 3 个 `object _gate` 与 1 处 `lock (events)`（`List<T>`）全部迁为 `System.Threading.Lock`。
-- **子模块 `externals/bili-kernel/`（389 文件）**：`BiliAuthenticator._wbiGate` 已是 `System.Threading.Lock`；仅剩 `LiveHeartbeatPolicy._gate`（1 处）仍为 `object`（保持子模块干净，未擅自改写）。
+- **子模块 `externals/bili-kernel/`（389 文件）**：`BiliAuthenticator._wbiGate` 与 `LiveHeartbeatPolicy._gate` 均已为 `System.Threading.Lock`（至此全仓含测试与子模块共 **1,335** 个 `.cs` 文件已 **0** 个旧 `object` 锁残留）。
 
 ## 待补测量
 
