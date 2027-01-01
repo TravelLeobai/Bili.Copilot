@@ -61,18 +61,18 @@
     <Features>$(Features);runtime-async=on</Features>
     <!--
       .NET 11 实验性开关（可一键关闭/覆盖）：
-      - GC DATAS / ConserveMemory：默认关闭；开启示例：
-        -p:BiliGcDynamicAdaptation=true -p:BiliGcConserveMemory=5
+      - GC DATAS / ConserveMemory：默认全量开启（DATAS=1 / ConserveMemory=5）；关闭示例：
+        -p:BiliGcDynamicAdaptation=false -p:BiliGcConserveMemory=0
       - TieredPGO / QuickJitForLoops：默认 true（与 .NET 11 默认一致），显式写入 runtimeconfig 便于对照；
         关闭示例：-p:BiliTieredPgo=false。
-      - EnablePreviewFeatures：默认关闭；开启示例：-p:BiliEnablePreviewFeatures=true。
+      - EnablePreviewFeatures：默认开启；关闭示例：-p:BiliEnablePreviewFeatures=false。
       DynamicPGO 由 TieredPGO 承载，没有独立 DynamicPGO runtimeconfig 键。
     -->
-    <BiliGcDynamicAdaptation Condition="'$(BiliGcDynamicAdaptation)' == ''">false</BiliGcDynamicAdaptation>
-    <BiliGcConserveMemory Condition="'$(BiliGcConserveMemory)' == ''">0</BiliGcConserveMemory>
+    <BiliGcDynamicAdaptation Condition="'$(BiliGcDynamicAdaptation)' == ''">true</BiliGcDynamicAdaptation>
+    <BiliGcConserveMemory Condition="'$(BiliGcConserveMemory)' == ''">5</BiliGcConserveMemory>
     <BiliTieredPgo Condition="'$(BiliTieredPgo)' == ''">true</BiliTieredPgo>
     <BiliQuickJitForLoops Condition="'$(BiliQuickJitForLoops)' == ''">true</BiliQuickJitForLoops>
-    <BiliEnablePreviewFeatures Condition="'$(BiliEnablePreviewFeatures)' == ''">false</BiliEnablePreviewFeatures>
+    <BiliEnablePreviewFeatures Condition="'$(BiliEnablePreviewFeatures)' == ''">true</BiliEnablePreviewFeatures>
     <EnablePreviewFeatures Condition="'$(BiliEnablePreviewFeatures)' == 'true'">true</EnablePreviewFeatures>
   </PropertyGroup>
   <ItemGroup>

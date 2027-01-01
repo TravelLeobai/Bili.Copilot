@@ -2,11 +2,11 @@
 
 ## 构建开关（`BiliCopilot.UI.csproj`）
 
-- `BiliGcDynamicAdaptation`（默认 `false`）：开启时写入 `System.GC.DynamicAdaptationMode=1`。
-- `BiliGcConserveMemory`（默认 `0`，即关闭）：非 0 时写入 `System.GC.ConserveMemory`。
+- `BiliGcDynamicAdaptation`（默认 `true`）：写入 `System.GC.DynamicAdaptationMode=1`。
+- `BiliGcConserveMemory`（默认 `5`）：写入 `System.GC.ConserveMemory=5`。
 - `BiliTieredPgo`（默认 `true`）：写入 `System.Runtime.TieredPGO`。
 - `BiliQuickJitForLoops`（默认 `true`）：写入 `System.Runtime.TieredCompilation.QuickJitForLoops`。
-- `BiliEnablePreviewFeatures`（默认 `false`）：开启时设置 `<EnablePreviewFeatures>true</EnablePreviewFeatures>`。
+- `BiliEnablePreviewFeatures`（默认 `true`）：设置 `<EnablePreviewFeatures>true</EnablePreviewFeatures>`。
 
 一键关闭示例：`-p:BiliGcDynamicAdaptation=false -p:BiliGcConserveMemory=0 -p:BiliTieredPgo=false -p:BiliEnablePreviewFeatures=false`。
 
@@ -26,7 +26,7 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug -m:1 -nodeReu
 "System.Runtime.TieredCompilation.QuickJitForLoops": true
 ```
 
-`System.GC.DynamicAdaptationMode` / `System.GC.ConserveMemory` 因默认关闭未写入；仅打开对应开关后写入。
+当前默认全量写入 `System.GC.DynamicAdaptationMode=1`、`System.GC.ConserveMemory=5`、`System.Runtime.TieredPGO=true`、`System.Runtime.TieredCompilation.QuickJitForLoops=true`，并设置 `EnablePreviewFeatures=true`。
 `PublishReadyToRun=true` 仍在 csproj 中；本地增量构建为避开 `crossgen2` 长耗时临时传了 `-p:PublishReadyToRun=false`。
 
 ## C# 14 语法试点
