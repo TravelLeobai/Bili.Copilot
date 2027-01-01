@@ -1520,6 +1520,12 @@
     </Page>
   </ItemGroup>
     
+  <ItemGroup Condition="Exists('..\..\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll')">
+    <None Include="..\..\Native\BiliCopilot.Native\target\release\bilicopilot_native.dll" Link="bilicopilot_native.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
   <!-- Publish Properties -->
   <PropertyGroup>
     <PublishReadyToRun>true</PublishReadyToRun>
