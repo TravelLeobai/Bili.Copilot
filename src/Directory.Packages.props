@@ -44,7 +44,7 @@
     <PackageVersion Include="Serilog.Extensions.Logging" Version="9.0.3-dev-02320" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
     <PackageVersion Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
-    <PackageVersion Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
+    <PackageVersion Include="Microsoft.WindowsAppSDK" Version="2.7.1-experimental" />
     <PackageVersion Include="System.Management" Version="10.0.0" />
     <PackageVersion Include="System.Runtime.InteropServices.WindowsRuntime" Version="4.3.0" />
     <!-- 登录凭据落盘：DPAPI（ProtectedData / CurrentUser） -->

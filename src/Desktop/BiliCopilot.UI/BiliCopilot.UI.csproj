@@ -48,6 +48,14 @@
          [RelayCommand] 与 [GeneratedBindableCustomProperty] 同类型互斥）需要手动声明命令属性，本轮不做，
          保留抑制并在严格模式下可见。 -->
     <NoWarn Condition="'$(BiliStrictAnalysis)' != 'true'">$(NoWarn);CS1591;CS1587;IDE0005;MVVMTK0046</NoWarn>
+    <!--
+      WinAppSDK 2.7.1-experimental：XAML 编译器生成的 XamlTypeInfo.g.cs 会登记 WinUI 新增的
+      [Experimental] 类型（ItemContainerUserInvokeMode / ItemContainerUserSelectMode /
+      ItemContainerMultiSelectMode / XamlControlsChartsXamlMetaDataProvider 等），CS8305 在
+      TreatWarningsAsErrors 下直接拦构建。这不是 NoWarn——告警照常逐条打印，只是不再当错误；
+      自有代码用实验 API（Window.PlacementId 等）时仍应在调用点 #pragma 局部抑制、写明理由.
+    -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS8305</WarningsNotAsErrors>
     <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
     <AllowUnsafe>True</AllowUnsafe>
     <!--
@@ -1519,7 +1527,7 @@
 
   <!-- Publish Properties -->
   <PropertyGroup>
-    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
     <!--
       PublishAot 刻意不再常开（.NET 11 审计结论，详见 docs/NET11_P0_FIXES.md）：
 

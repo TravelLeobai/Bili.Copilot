@@ -9,7 +9,10 @@
         已是 10.0.19041.0 的 Windows.Desktop 原样保留（它来自 csproj TargetPlatformMinVersion，
         压回 17763 等于声称支持实际跑不动的老系统）。要字面钉 17763 用
         -PinTargetDeviceFamilyMinVersion。
-      - Microsoft.WindowsAppRuntime.2 PackageDependency MinVersion：钉到 2.7.0.0。
+      - Microsoft.WindowsAppRuntime.2-experimental0 (2.7.1-experimental，MinVersion=2.7.1.0)
+        或 Microsoft.WindowsAppRuntime.2 (稳定版，MinVersion=2.7.0.0) PackageDependency：
+        按实际生成清单中的依赖名兼容校验（本机运行 2.7.1-experimental 需先安装对应的
+        Microsoft.WindowsAppRuntime.2-experimental0.msix）。
       历史教训：全局 -creplace 版本号会把上面这些 MinVersion 一起改掉，装机报 0x80073CFC。
       本脚本编辑前后对所有 Version/MinVersion/MaxVersionTested 属性做快照比对，
       除白名单（Identity.Version + 上面两处 MinVersion）外任何变化都直接失败；
@@ -149,12 +152,21 @@ foreach ($tdf in $deps.Elements($nsA + 'TargetDeviceFamily')) {
     }
     else { $tdfPreserved.Add([pscustomobject]@{ name = $tdfName; minVersion = $old }) }
 }
-$dep = $deps.Elements($nsA + 'PackageDependency') | Where-Object { $_.Attribute('Name').Value -eq 'Microsoft.WindowsAppRuntime.2' } | Select-Object -First 1
-if (-not $dep) { throw '清单缺少 Microsoft.WindowsAppRuntime.2 PackageDependency' }
+# 兼容稳定版（Microsoft.WindowsAppRuntime.2 / 2.7.0.0）与实验版（Microsoft.WindowsAppRuntime.2-experimental0 / 2.7.1.0）。
+# 本机运行 2.7.1-experimental 产物前需先安装 NuGet 包内 tools\MSIX\win10-x64\Microsoft.WindowsAppRuntime.2-experimental0.msix。
+$dep = $deps.Elements($nsA + 'PackageDependency') | Where-Object { $_.Attribute('Name').Value -eq 'Microsoft.WindowsAppRuntime.2-experimental0' } | Select-Object -First 1
+$expectedDepName = 'Microsoft.WindowsAppRuntime.2-experimental0'
+$expectedDepMin = '2.7.1.0'
+if (-not $dep) {
+    $dep = $deps.Elements($nsA + 'PackageDependency') | Where-Object { $_.Attribute('Name').Value -eq 'Microsoft.WindowsAppRuntime.2' } | Select-Object -First 1
+    $expectedDepName = 'Microsoft.WindowsAppRuntime.2'
+    $expectedDepMin = '2.7.0.0'
+}
+if (-not $dep) { throw '清单缺少 Microsoft.WindowsAppRuntime.2-experimental0 或 Microsoft.WindowsAppRuntime.2 PackageDependency' }
 $oldDep = $dep.Attribute('MinVersion').Value
-if ($oldDep -ne '2.7.0.0') {
-    $dep.Attribute('MinVersion').Value = '2.7.0.0'
-    $changes.Add([pscustomobject]@{ field = 'PackageDependency[WindowsAppRuntime.2].MinVersion'; old = $oldDep; new = '2.7.0.0' })
+if ($oldDep -ne $expectedDepMin) {
+    $dep.Attribute('MinVersion').Value = $expectedDepMin
+    $changes.Add([pscustomobject]@{ field = "PackageDependency[$expectedDepName].MinVersion"; old = $oldDep; new = $expectedDepMin })
 }
 
 # 白名单守卫：除上述字段外，任何版本属性变化都视为事故。
@@ -179,8 +191,8 @@ foreach ($tdf in $deps.Elements($nsA + 'TargetDeviceFamily')) {
     $v = [version]$tdf.Attribute('MinVersion').Value
     if ($v -lt $tdfFloor) { throw "TDF $($tdf.Attribute('Name').Value) MinVersion=$v 低于地板 $tdfFloor" }
 }
-if ($deps.Elements($nsA + 'PackageDependency') | Where-Object { $_.Attribute('Name').Value -eq 'Microsoft.WindowsAppRuntime.2' -and $_.Attribute('MinVersion').Value -ne '2.7.0.0' }) {
-    throw 'WindowsAppRuntime.2 MinVersion 未落在 2.7.0.0'
+if ($deps.Elements($nsA + 'PackageDependency') | Where-Object { $_.Attribute('Name').Value -eq $expectedDepName -and $_.Attribute('MinVersion').Value -ne $expectedDepMin }) {
+    throw "$expectedDepName MinVersion 未落在 $expectedDepMin"
 }
 $doc.Save($manifestPath)
 
@@ -296,8 +308,8 @@ try {
     $pIdentity = $packed.Root.Element($nsA + 'Identity')
     if ($pIdentity.Attribute('Version').Value -ne $finalVersion) { throw '包内 Identity.Version 与预期不符' }
     $pDep = $packed.Root.Element($nsA + 'Dependencies').Elements($nsA + 'PackageDependency') |
-        Where-Object { $_.Attribute('Name').Value -eq 'Microsoft.WindowsAppRuntime.2' } | Select-Object -First 1
-    if ($pDep.Attribute('MinVersion').Value -ne '2.7.0.0') { throw '包内 WindowsAppRuntime.2 MinVersion 不是 2.7.0.0' }
+        Where-Object { $_.Attribute('Name').Value -eq $expectedDepName } | Select-Object -First 1
+    if (-not $pDep -or $pDep.Attribute('MinVersion').Value -ne $expectedDepMin) { throw "包内 $expectedDepName MinVersion 不是 $expectedDepMin" }
     foreach ($tdf in $packed.Root.Element($nsA + 'Dependencies').Elements($nsA + 'TargetDeviceFamily')) {
         $name = $tdf.Attribute('Name').Value
         $min = [version]$tdf.Attribute('MinVersion').Value
@@ -401,7 +413,8 @@ $report = [ordered]@{
             }
         }
     )
-    windowsAppRuntimeMinVersion = '2.7.0.0'
+    windowsAppRuntimePackageName = $expectedDepName
+    windowsAppRuntimeMinVersion = $expectedDepMin
     layoutHardlinks = $linkCount
     installedPackage = $installedInfo
     certificate = [ordered]@{
