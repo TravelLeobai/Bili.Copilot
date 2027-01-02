@@ -139,6 +139,17 @@ public partial class App : Application
                 Services.StartupTrace.Mark("OnLaunched:dependencies-ready");
                 Services.WinAppSdkOptionalChanges.LogSummary();
 
+                // PRI 内嵌资源零拷贝读取自检：真实读取 Files/App.xbf（EmbeddedData），
+                // 与 ValueAsBytes 回退路径比对长度 + FNV-1a 哈希，结果写 StartupTrace.
+                _ = Toolkits.ZeroCopyResourceReader.RunSelfTest();
+
+                // VideoScaler（VSR）独立实验探针：默认关闭，仅 BILICOPILOT_ENABLE_VIDEO_SCALER=1 时
+                // 在后台探测设备并创建实例；不触碰 libmpv + VSR/RIFE 主播放链路.
+                if (Services.WinAppSdkVideoScalerService.IsEnabled)
+                {
+                    _ = Services.WinAppSdkVideoScalerService.RunStartupProbeIfEnabledAsync();
+                }
+
                 // 界面字体：拉丁/中文分别取用户设置（默认 Segoe UI Variable + 系统 YaHei UI）.
                 Services.UiFontService.ApplyFromSettings();
                 ProbeEnhancementSettings();
