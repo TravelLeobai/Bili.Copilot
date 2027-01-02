@@ -17,6 +17,7 @@ public sealed partial class VideoSearchSectionDetailViewModel
 {
     private readonly ISearchService _service;
     private readonly ILogger<VideoSearchSectionDetailViewModel> _logger;
+    private readonly Dictionary<string, int> _sourcePageById = new(StringComparer.OrdinalIgnoreCase);
 
     private bool _canRequest;
     private int? _currentPage;

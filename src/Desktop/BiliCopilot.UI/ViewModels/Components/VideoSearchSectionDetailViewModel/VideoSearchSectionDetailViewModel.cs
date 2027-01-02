@@ -74,6 +74,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
 
         CancelInterestRerank();
         _sourceOrder.Clear();
+        _sourcePageById.Clear();
         var queue = this.Get<DispatcherQueue>();
         if (queue.HasThreadAccess)
         {
@@ -110,7 +111,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
 
             if (!_isPreventLoadMore)
             {
-                var added = AppendFilteredVideos(videos!);
+                var added = AppendFilteredVideos(videos!, 1);
                 ListUpdated?.Invoke(this, EventArgs.Empty);
                 ScheduleAiFilterIfNeeded(added, token);
                 ScheduleInterestRerank(token);
@@ -120,7 +121,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         });
     }
 
-    private List<VideoInformation> AppendFilteredVideos(IReadOnlyList<VideoInformation> videos)
+    private List<VideoInformation> AppendFilteredVideos(IReadOnlyList<VideoInformation> videos, int page)
     {
         var added = new List<VideoInformation>();
         var filterLocal = AiVideoFilterService.IsEnabled;
@@ -138,6 +139,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 continue;
             }
 
+            _sourcePageById[id] = page;
             Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search,
                 notInterestedAction: OnNotInterestedVideo, interestedAction: OnInterestedVideo));
             added.Add(item);
@@ -222,12 +224,14 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         var cts = new CancellationTokenSource();
         _interestCts = cts;
         _interestRerankPending = false;
-        _ = RerankSearchResultsAsync(keyword, snapshot, token, cts, cts.Token);
+        var pageById = new Dictionary<string, int>(_sourcePageById, StringComparer.OrdinalIgnoreCase);
+        _ = RerankSearchResultsAsync(keyword, snapshot, pageById, token, cts, cts.Token);
     }
 
     private async Task RerankSearchResultsAsync(
         string keyword,
         IReadOnlyList<VideoInformation> snapshot,
+        IReadOnlyDictionary<string, int> pageById,
         int token,
         CancellationTokenSource cts,
         CancellationToken cancellationToken)
@@ -240,7 +244,8 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 keyword,
                 snapshot,
                 _logger,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                pageById).ConfigureAwait(false);
             var ordered = eval.OrderedVideos;
             var blockedIds = eval.BlockedIds;
             var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -481,7 +486,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
 
             _currentPage = nextOffset;
             _canRequest = _currentPage != null && _currentPage != rustPage && videos.Count > 0;
-            var added = AppendFilteredVideos(videos);
+            var added = AppendFilteredVideos(videos, rustPage);
             ListUpdated?.Invoke(this, EventArgs.Empty);
             ScheduleAiFilterIfNeeded(added, token);
             ScheduleInterestRerank(token);

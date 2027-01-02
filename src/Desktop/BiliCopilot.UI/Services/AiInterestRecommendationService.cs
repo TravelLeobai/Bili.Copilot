@@ -1416,7 +1416,8 @@ internal static class AiInterestRecommendationService
         string? keyword,
         IReadOnlyList<VideoInformation> videos,
         ILogger? logger = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, int>? pageById = null)
     {
         var normalizedKeyword = (keyword ?? string.Empty).Trim();
         var allowFilter = IsSearchFilterEnabled;
@@ -1588,24 +1589,51 @@ internal static class AiInterestRecommendationService
             weightedScores[id] = new ScoreResult(effectiveScore, d.Confidence, d.Reason);
         }
 
-        var promotedCount = Math.Clamp((int)Math.Ceiling(kept.Count / 4d), 1, 3);
-        var promotedIds = allowRecommend
-            ? kept
-                .Where(v =>
+        var promotedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (allowRecommend)
+        {
+            if (pageById is { Count: > 0 })
+            {
+                // 每一页单独取推荐名额：原来只取全部结果的前 3 名，
+                // 滚动加载的新页即使有高分候选也永远分不到名额，卡片不会出现跑马灯边框.
+                foreach (var pageGroup in kept.GroupBy(v =>
+                    pageById.TryGetValue(v.Identifier.Id ?? string.Empty, out var page) ? page : 1))
                 {
-                    var id = v.Identifier.Id ?? string.Empty;
-                    return decisions.TryGetValue(id, out var d)
-                        && weightedScores.TryGetValue(id, out var ws)
-                        && d.Relevance >= SearchRecommendMinRelevance
-                        && ws.Score >= SearchRecommendMinScore
-                        && d.Confidence >= SearchRecommendMinConfidence;
-                })
-                .OrderByDescending(v => weightedScores[v.Identifier.Id ?? string.Empty].Score)
-                .ThenByDescending(v => decisions[v.Identifier.Id ?? string.Empty].Relevance)
-                .Take(promotedCount)
-                .Select(static v => v.Identifier.Id ?? string.Empty)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var pageVideos = pageGroup.ToList();
+                    var pagePromotedCount = Math.Clamp((int)Math.Ceiling(pageVideos.Count / 4d), 1, 3);
+                    foreach (var video in pageVideos
+                        .Where(IsRecommendable)
+                        .OrderByDescending(v => weightedScores[v.Identifier.Id ?? string.Empty].Score)
+                        .ThenByDescending(v => decisions[v.Identifier.Id ?? string.Empty].Relevance)
+                        .Take(pagePromotedCount))
+                    {
+                        promotedIds.Add(video.Identifier.Id ?? string.Empty);
+                    }
+                }
+            }
+            else
+            {
+                var promotedCount = Math.Clamp((int)Math.Ceiling(kept.Count / 4d), 1, 3);
+                foreach (var video in kept
+                    .Where(IsRecommendable)
+                    .OrderByDescending(v => weightedScores[v.Identifier.Id ?? string.Empty].Score)
+                    .ThenByDescending(v => decisions[v.Identifier.Id ?? string.Empty].Relevance)
+                    .Take(promotedCount))
+                {
+                    promotedIds.Add(video.Identifier.Id ?? string.Empty);
+                }
+            }
+        }
+
+        bool IsRecommendable(VideoInformation video)
+        {
+            var id = video.Identifier.Id ?? string.Empty;
+            return decisions.TryGetValue(id, out var d)
+                && weightedScores.TryGetValue(id, out var ws)
+                && d.Relevance >= SearchRecommendMinRelevance
+                && ws.Score >= SearchRecommendMinScore
+                && d.Confidence >= SearchRecommendMinConfidence;
+        }
 
         // 展示信息随这次搜索返回，不能让另一窗口、旧关键词或已取消的响应改变当前卡片。
         var presentations = new Dictionary<string, AiRecommendationPresentation>(StringComparer.OrdinalIgnoreCase);
