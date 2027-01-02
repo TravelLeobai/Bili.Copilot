@@ -29,11 +29,13 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private int _lastProgress;
     private DanmakuFrostMaster? _danmakuMaster;
     private NativeDanmakuEngine? _nativeEngine;
+    private DanmakuFrameProducer? _frameProducer;
     private NativeDanmakuEngine.DanmakuLayoutReader? _nativeLayoutReader;
     private NativeDanmakuEngine.DanmakuFrameReader? _nativeFrameReader;
     private DanmakuLayoutSnapshot _lastLayoutSnapshot;
     private DanmakuFrameMeta _lastFrameMeta;
     private ulong _lastLoggedLayoutEpoch;
+    private ulong _minAcceptedLayoutEpoch;
 
     /// <summary>Gets 渲染线程经由 Rust 三缓冲无锁读取到的最新不可撕裂布局快照.</summary>
     internal DanmakuLayoutSnapshot LastLayoutSnapshot => _lastLayoutSnapshot;
@@ -165,9 +167,25 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 计时埋点：弹幕面板首次加载（渲染器/图层创建）耗时.
         // 先挂观察者再建渲染器：建画布时就要按当前显示器定步长，不能等下一次窗口事件.
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        _nativeEngine ??= NativeDanmakuEngine.Create();
-        _nativeLayoutReader ??= _nativeEngine?.TakeLayoutReader();
-        _nativeFrameReader ??= _nativeEngine?.TakeFrameReader();
+        if (_nativeEngine is null && _frameProducer is null)
+        {
+            var created = NativeDanmakuEngine.Create();
+            if (DanmakuFrameProducer.TryCreate(created, out var producer, out var frameReader, out var layoutReader))
+            {
+                // 跨线程三缓冲流水线接管引擎唯一所有权（生产线程独占 &mut BiliDanmakuEngine）.
+                _frameProducer = producer;
+                _nativeFrameReader = frameReader;
+                _nativeLayoutReader = layoutReader;
+                _nativeEngine = null;
+                Serilog.Log.Information("DANMAKU | 跨线程 240FPS 三缓冲生产流水线已启用");
+            }
+            else
+            {
+                // 旧版 DLL 回退路径：保留同步引擎持有权.
+                _nativeEngine = created;
+                _nativeLayoutReader ??= _nativeEngine.TakeLayoutReader();
+            }
+        }
         AttachHostObservers();
         ReloadRenderer();
         ResetDanmakuStyle();
@@ -266,6 +284,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             _gameLoopViewModel = null;
             _nativeCanvas?.Dispose();
             _nativeCanvas = null;
+            _frameProducer?.Dispose();
+            _frameProducer = null;
             _nativeFrameReader?.Dispose();
             _nativeFrameReader = null;
             _nativeLayoutReader?.Dispose();
@@ -557,7 +577,15 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             _nativeCanvas?.Clear();
             _nativeItems.Clear();
             _nativeDuplicateCounts = null;
-            _nativeEngine?.Clear();
+            if (_frameProducer is { IsActive: true } producer)
+            {
+                producer.EnqueueClear();
+            }
+            else
+            {
+                _nativeEngine?.Clear();
+            }
+
             _lastNativeProgressMs = 0;
             _lastNativeVisibleCount = 0;
         }
@@ -656,7 +684,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         var hasDrawable = _danmakuCanvas is not null
             || (_nativeCanvas is not null
                 && _nativeItems.Count > 0
-                && _nativeEngine is { IsNativeActive: true, ItemCount: > 0 });
+                && ((_frameProducer is { IsActive: true, ItemCount: > 0 })
+                    || (_nativeEngine is { IsNativeActive: true, ItemCount: > 0 })));
 
         // 「没内容可画」（隐藏 / 空批次）才卸载画布；「视频暂停」不再卸载 ——
         // 时钟停住、时间不推进，画布照上一帧的指令重画，最后一帧留在屏幕上（不掉成空屏、恢复不闪）.
@@ -1015,10 +1044,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void SyncNativeEngineConfig()
     {
-        if (ViewModel is null || _nativeEngine is not { IsNativeActive: true } engine)
+        if (ViewModel is null || (_frameProducer is not { IsActive: true } && _nativeEngine is not { IsNativeActive: true }))
         {
             return;
         }
+
+        var engine = _nativeEngine;
 
         var width = RootGrid.ActualWidth > 1 ? (float)RootGrid.ActualWidth : 1920f;
         var height = RootGrid.ActualHeight > 1 ? (float)RootGrid.ActualHeight : 1080f;
@@ -1056,21 +1087,31 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             // 每次 SetConfig 都会 apply_filters_and_durations（O(n)）+ RebuildTracks（O(n)）——
             // 1.2 万条就是白算三遍。配置没变就不再下发.
             if (_hasNativeConfig
-                && ReferenceEquals(_configEngine, engine)
-                && SameConfig(_lastNativeConfig, config))
+                && SameConfig(_lastNativeConfig, config)
+                && ((_frameProducer is not null && _configEngine is null)
+                    || (_frameProducer is null && ReferenceEquals(_configEngine, engine))))
             {
                 return;
             }
 
-            engine.SetConfig(config);
-            if (engine.ItemCount > 0)
+            if (_frameProducer is { IsActive: true } producer)
             {
-                _ = engine.RebuildTracks(_lastNativeProgressMs);
+                producer.EnqueueSetConfig(config, _lastNativeProgressMs);
+                _configEngine = null;
+            }
+            else if (engine is not null)
+            {
+                engine.SetConfig(config);
+                if (engine.ItemCount > 0)
+                {
+                    _ = engine.RebuildTracks(_lastNativeProgressMs);
+                }
+
+                _configEngine = engine;
             }
 
             _lastNativeConfig = config;
             _hasNativeConfig = true;
-            _configEngine = engine;
         }
     }
 
@@ -1096,12 +1137,14 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void SyncNativeEngineBatch(IReadOnlyList<DanmakuItem> items, uint seekMs)
     {
-        if (_nativeEngine is not { IsNativeActive: true } engine || items.Count == 0)
+        if ((_frameProducer is not { IsActive: true } && _nativeEngine is not { IsNativeActive: true }) || items.Count == 0)
         {
             // 空批次/清屏后不留下空转的 Reactor 画布（plain submit=0 的常见路径）.
             SyncCanvasRunning();
             return;
         }
+
+        var engine = _nativeEngine;
 
         SyncNativeEngineConfig();
 
@@ -1367,16 +1410,32 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 _nativeCurrentMergeCounts = loadMergeTimestamps is not null ? new uint[loadCount] : null;
                 PushNativeItemsToCanvas();
 
-                _ = engine.LoadBatch(loadInputSpan, mergeDuplicates: false);
-                if (advIndices.Count > 0)
+                if (_frameProducer is { IsActive: true } producer)
                 {
-                    _ = engine.SetAdvancedParams(
-                        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(advIndices),
-                        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(advParams));
+                    var advIdxCopy = advIndices.Count > 0 ? advIndices.ToArray() : null;
+                    var advParamCopy = advParams.Count > 0 ? advParams.ToArray() : null;
+                    _lastNativeVisibleCount = 0;
+                    _lastNativeProgressMs = seekMs;
+                    _minAcceptedLayoutEpoch = producer.EnqueueLoadBatchAndWait(
+                        loadInputSpan.ToArray(),
+                        loadInputSpan.Length,
+                        advIdxCopy,
+                        advParamCopy,
+                        seekMs);
                 }
+                else if (engine is not null)
+                {
+                    _ = engine.LoadBatch(loadInputSpan, mergeDuplicates: false);
+                    if (advIndices.Count > 0)
+                    {
+                        _ = engine.SetAdvancedParams(
+                            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(advIndices),
+                            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(advParams));
+                    }
 
-                _lastNativeProgressMs = seekMs;
-                _ = engine.RebuildTracks(seekMs);
+                    _lastNativeProgressMs = seekMs;
+                    _ = engine.RebuildTracks(seekMs);
+                }
             }
         }
         finally
@@ -1671,6 +1730,39 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
     private void UpdateNativeDanmakuWindow(uint posMs)
     {
+        // 真跨线程 240FPS 流水线路径：渲染线程绝不碰 _nativeEngine / _nativeGate，
+        // 只向独立生产线程投递合并时间戳，并无锁轮询三缓冲消费端.
+        if (_frameProducer is { IsActive: true } producer && _nativeFrameReader is { } frameReader)
+        {
+            if (producer.ItemCount == 0)
+            {
+                _lastNativeVisibleCount = 0;
+                return;
+            }
+
+            var crossStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            _lastNativeProgressMs = posMs;
+            producer.RequestFrame(posMs);
+
+            var acq = frameReader.TryAcquire(out var frameMeta, _nativeVisibleBuffer);
+            while (acq == NativeDanmakuEngine.QueryErrorCapacity && _nativeVisibleBuffer.Length < MaxNativeVisibleBuffer)
+            {
+                _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(Math.Max((int)frameMeta.VisibleCount, _nativeVisibleBuffer.Length * 2), MaxNativeVisibleBuffer)];
+                acq = frameReader.CopyCurrent(out frameMeta, _nativeVisibleBuffer);
+            }
+
+            if (acq == 1 && frameMeta.LayoutEpoch >= _minAcceptedLayoutEpoch)
+            {
+                _lastFrameMeta = frameMeta;
+                (_nativeFrameBuffer, _nativeVisibleBuffer) = (_nativeVisibleBuffer, _nativeFrameBuffer);
+                _lastNativeVisibleCount = (int)frameMeta.VisibleCount;
+            }
+
+            PollLayoutSnapshot();
+            _nativeCanvas?.RecordUpdate(System.Diagnostics.Stopwatch.GetElapsedTime(crossStartedAt).TotalMilliseconds);
+            return;
+        }
+
         if (_nativeEngine is not { IsNativeActive: true } engine || engine.ItemCount == 0)
         {
             _lastNativeVisibleCount = 0;
@@ -1685,56 +1777,25 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         _lastNativeProgressMs = posMs;
-        long code;
-        int visibleCount;
-        if (_nativeFrameReader is { } frameReader && engine.PublishRenderFrame(posMs) >= 0)
+        var code = engine.QueryVisible(posMs, _nativeVisibleBuffer, out var visibleCount);
+        while (code == NativeDanmakuEngine.QueryErrorCapacity && _nativeVisibleBuffer.Length < MaxNativeVisibleBuffer)
         {
-            code = frameReader.TryAcquire(out var frameMeta, _nativeVisibleBuffer);
-            while (code == NativeDanmakuEngine.QueryErrorCapacity && _nativeVisibleBuffer.Length < MaxNativeVisibleBuffer)
-            {
-                _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(Math.Max((int)frameMeta.VisibleCount, _nativeVisibleBuffer.Length * 2), MaxNativeVisibleBuffer)];
-                code = frameReader.CopyCurrent(out frameMeta, _nativeVisibleBuffer);
-            }
-
-            if (code == 1)
-            {
-                _lastFrameMeta = frameMeta;
-                visibleCount = (int)frameMeta.VisibleCount;
-                code = 0;
-            }
-            else if (code == 0)
-            {
-                // 暂无新帧：保持上一有效帧不动.
-                visibleCount = _lastNativeVisibleCount;
-                code = 1;
-            }
-            else
-            {
-                visibleCount = 0;
-            }
-        }
-        else
-        {
-            // 旧版 DLL 无渲染帧三缓冲导出：回退原有 QueryVisible 路径.
+            _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(_nativeVisibleBuffer.Length * 2, MaxNativeVisibleBuffer)];
             code = engine.QueryVisible(posMs, _nativeVisibleBuffer, out visibleCount);
-            while (code == NativeDanmakuEngine.QueryErrorCapacity && _nativeVisibleBuffer.Length < MaxNativeVisibleBuffer)
-            {
-                _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(_nativeVisibleBuffer.Length * 2, MaxNativeVisibleBuffer)];
-                code = engine.QueryVisible(posMs, _nativeVisibleBuffer, out visibleCount);
-            }
         }
 
         if (code == 0)
         {
-            // 查询成功：把刚写好的查询缓冲转正为展示缓冲，旧展示缓冲留作下一帧的查询草稿（只换引用，不复制、不分配）.
-            // 失败时半覆盖只落在草稿上，动不到已转正的上一有效帧.
             (_nativeFrameBuffer, _nativeVisibleBuffer) = (_nativeVisibleBuffer, _nativeFrameBuffer);
             _lastNativeVisibleCount = visibleCount;
         }
 
-        // 其它失败（引擎未就绪/异常/到顶仍容量不足）：QueryVisible 可能已把查询草稿写了一半，
-        // 但展示缓冲与计数都还停留在上一有效帧，直接保留，不用空帧覆盖上一有效帧.
+        PollLayoutSnapshot();
+        _nativeCanvas?.RecordUpdate(System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+    }
 
+    private void PollLayoutSnapshot()
+    {
         if (_nativeLayoutReader is { } layoutReader && layoutReader.TryRead(out var layoutSnapshot))
         {
             _lastLayoutSnapshot = layoutSnapshot;
@@ -1752,8 +1813,6 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                     layoutSnapshot.ViewportHeight);
             }
         }
-
-        _nativeCanvas?.RecordUpdate(System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
     }
 
     /// <summary>
