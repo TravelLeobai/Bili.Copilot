@@ -434,6 +434,9 @@ public enum SettingNames
 
     /// <summary>播放音质偏好.</summary>
     PlaybackAudioPreference,
+
+    /// <summary>是否启用 WinAppSDK 2.7.1-experimental VideoScaler 实验探测（默认关闭，不替换 libmpv 主链路）.</summary>
+    EnableExperimentalVideoScaler,
 }
 
 

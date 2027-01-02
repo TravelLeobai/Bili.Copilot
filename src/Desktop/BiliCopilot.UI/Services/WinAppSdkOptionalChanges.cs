@@ -122,7 +122,24 @@ public static class WinAppSdkOptionalChanges
 
             StartupTrace.Mark(
                 "xaml-optional-changes:summary",
-                $"masterDisable={DisabledByEnvironment} | " + string.Join(" | ", Snapshot.Select(s => $"{s.Name}={s.Enabled}(requested={s.Requested},id={s.Id})")));
+                $"masterDisable={DisabledByEnvironment} isLocked={ReadIsLocked()} | " + string.Join(" | ", Snapshot.Select(s => $"{s.Name}={s.Enabled}(requested={s.Requested},id={s.Id})")));
+        }
+    }
+
+    /// <summary>
+    /// 当前 <see cref="XamlOptionalChanges"/> 是否已锁定（XAML 初始化后自动锁定）.
+    /// </summary>
+    public static bool IsLocked => ReadIsLocked();
+
+    private static bool ReadIsLocked()
+    {
+        try
+        {
+            return XamlOptionalChanges.IsLocked();
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -134,8 +151,9 @@ public static class WinAppSdkOptionalChanges
         try
         {
             Serilog.Log.Information(
-                "WinAppSDK XAML 可选变更：总开关禁用={Disabled}，已启用={Enabled}",
+                "WinAppSDK XAML 可选变更：总开关禁用={Disabled}，已锁定={Locked}，已启用={Enabled}",
                 DisabledByEnvironment,
+                ReadIsLocked(),
                 string.Join(",", Snapshot.Where(s => s.Enabled).Select(s => s.Name)));
             foreach (var state in Snapshot)
             {
@@ -181,6 +199,12 @@ public static class WinAppSdkOptionalChanges
                 // EnableChange 返回 false 表示此 SDK 版本不认识该枚举值（变更不存在），不是异常.
                 enableResult = XamlOptionalChanges.EnableChange(id);
                 detail = $"EnableChange={enableResult}";
+            }
+            else
+            {
+                // 被总开关/单项开关禁用时显式调用 DisableChange，避免某项将来变为默认开启时仍生效.
+                var disableResult = XamlOptionalChanges.DisableChange(id);
+                detail = $"skipped-by-env DisableChange={disableResult}";
             }
 
             // IsChangeEnabled 任何时刻都可调用、不会抛；把默认/实际状态照实记下来.

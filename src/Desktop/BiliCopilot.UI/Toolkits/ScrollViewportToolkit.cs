@@ -103,15 +103,30 @@ public static class ScrollViewportToolkit
             }
         }
 
-        // AppRepeater/ItemsRepeater 的滚动器在视觉树里，逐个兜底.
-        Walk(element, element);
+        // AppRepeater/ItemsRepeater 的滚动器在视觉树里，限深限节点数兜底，避免大列表全树扫描拖慢 UI 线程.
+        var visited = 0;
+        Walk(element, element, depth: 0, ref visited);
     }
 
-    private static void Walk(DependencyObject node, FrameworkElement root)
+    private const int MaxWalkDepth = 8;
+    private const int MaxVisitedNodes = 256;
+
+    private static void Walk(DependencyObject node, FrameworkElement root, int depth, ref int visited)
     {
+        if (depth >= MaxWalkDepth || visited >= MaxVisitedNodes)
+        {
+            return;
+        }
+
         var count = VisualTreeHelper.GetChildrenCount(node);
         for (var i = 0; i < count; i++)
         {
+            if (visited >= MaxVisitedNodes)
+            {
+                return;
+            }
+
+            visited++;
             var child = VisualTreeHelper.GetChild(node, i);
             try
             {
@@ -133,7 +148,7 @@ public static class ScrollViewportToolkit
                 Services.StartupTrace.Fail($"scroll-viewport:{root.GetType().Name}", ex);
             }
 
-            Walk(child, root);
+            Walk(child, root, depth + 1, ref visited);
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <local:PlayerControlBase
     x:Class="BiliCopilot.UI.Controls.Core.OverlayTransportControls"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -423,7 +423,7 @@
                                     <ScrollView
                                         Grid.Row="1"
                                         MaxHeight="400"
-                                        CanContentRenderOutsideBounds="True"
+                                        CanContentRenderOutsideBounds="False"
                                         Padding="16,0"
                                         HorizontalScrollMode="Disabled"
                                         VerticalScrollBarVisibility="Auto">

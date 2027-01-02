@@ -505,6 +505,12 @@ public sealed partial class SettingsPageViewModel
     public partial bool NvidiaRtxHdrEnabled { get; set; }
 
     [ObservableProperty]
+    public partial bool EnableExperimentalVideoScaler { get; set; }
+
+    [ObservableProperty]
+    public partial string VideoScalerStatusText { get; set; } = string.Empty;
+
+    [ObservableProperty]
     public partial string? CustomLibMpvPath { get; set; }
 
     [ObservableProperty]

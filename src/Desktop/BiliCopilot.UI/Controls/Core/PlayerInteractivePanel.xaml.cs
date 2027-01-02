@@ -194,9 +194,12 @@ public sealed partial class PlayerInteractivePanel : PlayerControlBase
                     var flyout = FlyoutBase.GetAttachedFlyout(this);
                     if (flyout is not null)
                     {
+                        var pos = e.GetCurrentPoint(this).Position;
+                        _lastMenuAnchor = this;
+                        _lastMenuPosition = pos;
                         flyout.ShowAt(this, new FlyoutShowOptions
                         {
-                            Position = e.GetCurrentPoint(this).Position,
+                            Position = pos,
                             // 鼠标右键：菜单左上角贴着指针右下展开；窗口边缘由 Flyout 的边界约束自动翻转/夹回.
                             Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
                         });

@@ -84,12 +84,14 @@ public static class ZeroCopyResourceReader
             var reference = buffer.CreateReference();
             var data = IntPtr.Zero;
             uint capacity = 0;
+            IMemoryBufferByteAccess? byteAccess = null;
             try
             {
                 unsafe
                 {
                     // C#/WinRT：ComImport 接口通过 As<T>() 可以拿到（直接用 (T)reference 会 InvalidCastException）.
-                    reference.As<IMemoryBufferByteAccess>().GetBuffer(out byte* dataPtr, out capacity);
+                    byteAccess = reference.As<IMemoryBufferByteAccess>();
+                    byteAccess.GetBuffer(out byte* dataPtr, out capacity);
                     data = (IntPtr)dataPtr;
                 }
             }
@@ -99,6 +101,13 @@ public static class ZeroCopyResourceReader
                 buffer.Dispose();
                 Services.StartupTrace.Mark("zerocopy-resource:no-raw-view", $"name={resourceName} {ex.GetType().Name}:{ex.Message}");
                 return null;
+            }
+            finally
+            {
+                if (byteAccess is not null && Marshal.IsComObject(byteAccess))
+                {
+                    _ = Marshal.ReleaseComObject(byteAccess);
+                }
             }
 
             if (data == IntPtr.Zero || capacity == 0 || capacity > int.MaxValue)
@@ -119,7 +128,8 @@ public static class ZeroCopyResourceReader
     }
 
     /// <summary>
-    /// 读取资源的完整字节：优先零拷贝 lease 后只做一次最终拷贝；失败时回退到 ValueAsBytes.
+    /// 读取资源的完整字节（返回副本数组，非全链路零拷贝；真零拷贝请用 <see cref="TryOpen"/> + <see cref="ZeroCopyResourceLease.Span"/>）.
+    /// 优先通过零拷贝 lease 读取并只做一次 <c>ToArray()</c>；失败时回退到 <c>ValueAsBytes</c>.
     /// </summary>
     /// <param name="resourceName">资源名.</param>
     /// <param name="bytes">资源字节.</param>
@@ -184,10 +194,16 @@ public static class ZeroCopyResourceReader
             var viewHash = Hash(lease.Span);
             var legacyHash = Hash(legacy);
             var match = legacy is not null && lease.Length == legacy.Length && viewHash == legacyHash;
+
+            // 负面/回退路径自检：确保不存在的资源不会抛异常且安全返回 null / false.
+            var missingLeaseNull = TryOpen("Files/__non_existent_probe__.bin") is null;
+            var missingReadFalse = !TryReadAllBytes("Files/__non_existent_probe__.bin", out _);
+            var negativeOk = missingLeaseNull && missingReadFalse;
+
             Services.StartupTrace.Mark(
                 "zerocopy-resource:selftest",
-                $"name={resourceName} len={lease.Length} hash=0x{viewHash:X8} valueAsBytesLen={legacy?.Length ?? -1} match={match}");
-            return match;
+                $"name={resourceName} len={lease.Length} hash=0x{viewHash:X8} valueAsBytesLen={legacy?.Length ?? -1} match={match} negativeOk={negativeOk}");
+            return match && negativeOk;
         }
         catch (Exception ex)
         {

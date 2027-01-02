@@ -41,7 +41,10 @@ public sealed partial class GalleryWindow : WindowBase, ITipWindow
         MainFrame.Navigate(typeof(GalleryPage), (image, list));
         this.Get<AppViewModel>().Windows.Add(this);
 
-        MoveAndResize();
+        if (!_placementPersistenceActive)
+        {
+            MoveAndResize();
+        }
     }
 
     /// <inheritdoc/>

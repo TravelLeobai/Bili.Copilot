@@ -1,4 +1,4 @@
-# Bili.Copilot 构建后启动验证（Smoke Test）
+﻿# Bili.Copilot 构建后启动验证（Smoke Test）
 #
 # 目的：不再拿 "dotnet build 成功" 当完成标准。这个脚本真的去启动 WinUI 桌面程序，
 # 用应用自己写的 startup-ok.txt 判断是否走到"窗口首次激活"，然后关闭、再启动一次，
@@ -184,7 +184,7 @@ if (-not $NoBuild) {
     $buildLog = Join-Path $resultDir "build.log"
     Push-Location (Join-Path $repo "src")
     try {
-        & D:\dotnet\dotnet.exe build "Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj" -c Debug -p:Platform=x64 "-p:SolutionDir=$repo\src\" 2>&1 |
+        & D:\dotnet\dotnet.exe build "Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj" -c Debug "-p:SolutionDir=$repo\src\" 2>&1 |
             Tee-Object -FilePath $buildLog
         $buildExit = $LASTEXITCODE
     }

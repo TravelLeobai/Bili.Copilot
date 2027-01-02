@@ -386,6 +386,13 @@ internal static class SettingsCards
                 .IsVisible(vm.IsMpvCustomOptionVisible),
             Toggle(FluentIcons.Common.Symbol.TopSpeed, "记住着色器与超分设置", "关闭后每次启动播放器都从「不启用着色器 / 不启用超分」开始", vm.RememberPlaybackEnhancements, v => vm.RememberPlaybackEnhancements = v),
             Toggle(FluentIcons.Common.Symbol.Video, "NVIDIA RTX Video HDR", "通过 d3d11vpp=nvidia-true-hdr=yes 将 SDR 视频实时转换为 HDR（需 RTX 显卡与系统开启 HDR）", vm.NvidiaRtxHdrEnabled, v => vm.NvidiaRtxHdrEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Sparkle, "实验性 VideoScaler（WinAppSDK 2.7.1）", "默认关闭。开启后按需探测 NPU/GPU/CPU 上的原生视频超分实验 API，不替换 libmpv/VSR 主播放链路", vm.EnableExperimentalVideoScaler, v => vm.EnableExperimentalVideoScaler = v),
+            Card(
+                FluentIcons.Common.Symbol.Gauge,
+                "VideoScaler 探针状态",
+                string.IsNullOrWhiteSpace(vm.VideoScalerStatusText) ? "点击「立即探测」检测本机 AIComputeDevice 与 CreateAsync 耗时" : vm.VideoScalerStatusText,
+                DevWinUIProgressButton.Create("btn-probe-video-scaler", "立即探测", "探测中…", vm.ProbeVideoScalerCommand))
+                .IsVisible(vm.EnableExperimentalVideoScaler),
             Choice(FluentIcons.Common.Symbol.Video, "适用于 D3D11 的视频输出显卡", "--d3d11-adapter", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.D3D11AdapterName)), i => vm.D3D11AdapterName = gpuDevices[i]),
             Choice(FluentIcons.Common.Symbol.Video, "适用于 Vulkan 的视频输出显卡", "--vulkan-device", gpuDevices, Math.Max(0, Array.IndexOf(gpuDevices, vm.VulkanDeviceName)), i => vm.VulkanDeviceName = gpuDevices[i]),
             Choice(FluentIcons.Common.Symbol.TopSpeed, "内置配置切换", "--profile", profiles, BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.ToComboBoxIndex(vm.MpvBuiltInProfile), i => vm.MpvBuiltInProfile = BiliCopilot.UI.Services.Mpv.MpvRenderProfilePolicy.FromComboBoxIndex(i)),

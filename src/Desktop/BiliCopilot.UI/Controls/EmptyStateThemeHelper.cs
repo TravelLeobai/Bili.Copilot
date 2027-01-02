@@ -209,11 +209,12 @@ public sealed class EmptyStateThemeHelper
             var iconPath = BackgroundLibrary.PickCurrentThemeTailIcon(null);
             var hasThemeIcon = !string.IsNullOrEmpty(iconPath) && File.Exists(iconPath);
 
+            var parent = emojiBlock.Parent ?? VisualTreeHelper.GetParent(emojiBlock);
             Serilog.Log.Information(
                 "EmptyStateThemeHelper: id={CurrentId} icon={Icon} emojiFound=true emojiParent={Parent} emojiSize={Size}",
                 currentId,
                 hasThemeIcon ? Path.GetFileName(iconPath) : "(none)",
-                emojiBlock.Parent?.GetType().Name ?? "(none)",
+                parent?.GetType().Name ?? "(none)",
                 emojiBlock.FontSize);
 
             if (emojiBlock is not null)
@@ -221,7 +222,7 @@ public sealed class EmptyStateThemeHelper
                 if (hasThemeIcon)
                 {
                     var bitmap = new BitmapImage(new Uri(iconPath!));
-                    if (emojiBlock.Parent is Panel panel)
+                    if (parent is Panel panel)
                     {
                         var existing = panel.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
                         emojiBlock.Visibility = Visibility.Collapsed;
@@ -244,7 +245,7 @@ public sealed class EmptyStateThemeHelper
                             });
                         }
                     }
-                    else if (emojiBlock.Parent is Border border)
+                    else if (parent is Border border)
                     {
                         border.Child = new Image
                         {
@@ -257,13 +258,105 @@ public sealed class EmptyStateThemeHelper
                             VerticalAlignment = VerticalAlignment.Center,
                         };
                     }
+                    else if (parent is ContentPresenter presenter)
+                    {
+                        presenter.Content = new Image
+                        {
+                            Width = 64,
+                            Height = 64,
+                            Stretch = Stretch.Uniform,
+                            Tag = "ThemeTailIcon",
+                            Source = bitmap,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        };
+                    }
+                    else if (parent is FontIcon fontIcon
+                        && VisualTreeHelper.GetParent(fontIcon) is Panel iconHost)
+                    {
+                        // WinAppSDK 2.7.1 开启 IconNoGridOptimization 后，FontIcon 内部不再包装多余 Grid，
+                        // emojiBlock 的直接视觉父级就是 FontIcon 本身；把主题图插到 FontIcon 所在容器的同一位置并隐藏 FontIcon.
+                        fontIcon.Visibility = Visibility.Collapsed;
+                        emojiBlock.Visibility = Visibility.Collapsed;
+                        var existing = iconHost.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
+                        if (existing is not null)
+                        {
+                            existing.Source = bitmap;
+                            existing.Visibility = Visibility.Visible;
+                        }
+                        else
+                        {
+                            var img = new Image
+                            {
+                                Width = 64,
+                                Height = 64,
+                                Stretch = Stretch.Uniform,
+                                Tag = "ThemeTailIcon",
+                                Source = bitmap,
+                                HorizontalAlignment = HorizontalAlignment.Center,
+                                VerticalAlignment = VerticalAlignment.Center,
+                            };
+                            Microsoft.UI.Xaml.Controls.Grid.SetRow(img, Microsoft.UI.Xaml.Controls.Grid.GetRow(fontIcon));
+                            Microsoft.UI.Xaml.Controls.Grid.SetColumn(img, Microsoft.UI.Xaml.Controls.Grid.GetColumn(fontIcon));
+                            var index = iconHost.Children.IndexOf(fontIcon);
+                            iconHost.Children.Insert(Math.Max(0, index), img);
+                        }
+                    }
+                    else
+                    {
+                        // 兜底：当 EmptyHolder 模板结构变更导致直接父级既非 Panel/Border 也非 FontIcon 时，
+                        // 向上查找最近的 Panel 放入主题图并记录父级类型便于排查.
+                        Serilog.Log.Warning("EmptyStateThemeHelper: 未识别的父容器类型 {ParentType}，尝试向上查找 Panel/Border", parent?.GetType().FullName ?? "(null)");
+                        DependencyObject? cursor = parent;
+                        while (cursor is not null)
+                        {
+                            if (cursor is Panel ancestorPanel)
+                            {
+                                emojiBlock.Visibility = Visibility.Collapsed;
+                                var existing = ancestorPanel.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
+                                if (existing is not null)
+                                {
+                                    existing.Source = bitmap;
+                                    existing.Visibility = Visibility.Visible;
+                                }
+                                else
+                                {
+                                    ancestorPanel.Children.Insert(0, new Image
+                                    {
+                                        Width = 64,
+                                        Height = 64,
+                                        Stretch = Stretch.Uniform,
+                                        Tag = "ThemeTailIcon",
+                                        Source = bitmap,
+                                        HorizontalAlignment = HorizontalAlignment.Center,
+                                    });
+                                }
+
+                                break;
+                            }
+
+                            cursor = VisualTreeHelper.GetParent(cursor);
+                        }
+                    }
                 }
                 else
                 {
                     // 未选择主题时统一显示 👀，避免各页面出现不同 emoji（如 🤪）。
                     emojiBlock.Text = DefaultEmoji;
                     emojiBlock.Visibility = Visibility.Visible;
-                    if (emojiBlock.Parent is Panel panel)
+                    if (parent is FontIcon fontIcon)
+                    {
+                        fontIcon.Visibility = Visibility.Visible;
+                        if (VisualTreeHelper.GetParent(fontIcon) is Panel iconHost)
+                        {
+                            var existing = iconHost.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
+                            if (existing is not null)
+                            {
+                                existing.Visibility = Visibility.Collapsed;
+                            }
+                        }
+                    }
+                    else if (parent is Panel panel)
                     {
                         var existing = panel.Children.OfType<Image>().FirstOrDefault(img => img.Tag as string == "ThemeTailIcon");
                         if (existing is not null)

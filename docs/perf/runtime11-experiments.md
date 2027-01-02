@@ -165,10 +165,20 @@ VideoScalerStatus { Success = 0, InvalidInputFormat = 1, InvalidOutputFormat = 2
 - 已知限制：`VideoScaler` 系列类型全部标记 `[Experimental]`，实验版本 API 可能再变；`ExecutionDevice=Default` 允许运行时回退，显式设备不会回退；当前只验证初始化与设备命中，未在真实视频帧上验证缩放质量/延迟。
 - 回退：不设 `BILICOPILOT_ENABLE_VIDEO_SCALER` 即完全不执行；即使误开，失败也只写日志，不影响播放。
 
-### 验证记录
+### 验证记录（2027-01-02 实机复测更新）
 
-- 单工程增量构建（每次改动后）：
-  `dotnet build src\Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug -m:1 -nodeReuse:false --no-restore`
-  → 0 error，43 warning（既有 Reactor 告警 + 2.7.1 生成的 XamlTypeInfo CS8305）。
-- 可独立执行的单元测试：`BiliCopilot.CommentPoll.Tests` 85/85、`BiliCopilot.Diagnostics.Tests` 23/23、`BiliCopilot.BizGpu.Tests` 53/53 通过；`BiliCopilot.MpvCacheOptions.Tests` 编译失败（`RecordingMpvPropertyBridge` 未实现 `IMpvPropertyBridge.TryGetString`，与本次改动无关的既有问题）。
-- 未做整包 MSIX 安装运行与真机视觉/播放回归（本轮只做构建、静态 API 实查与自检日志接入）。
+- **构建路径修正**：`tools/run-app.ps1` 与 `tools/smoke-test.ps1` 已移除全局 `-p:Platform=x64`（避免传给 AnyCPU kernel 子模块触发 `APPX1101`）；`src/Directory.Build.props` 已补充 `SolutionDir` 未定义时的 `$(MSBuildThisFileDirectory)` 兜底。
+- **单工程构建 & 注册**：`Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj`（`-c Debug -p:SolutionDir="<repo>\src\" -m:1 -nodeReuse:false --no-restore`）**0 error**；已注册 `Richasy.BiliCopilot.Dev_1.1.1.22_x64__g7ew4fxhv1f46`（依赖 `Microsoft.WindowsAppRuntime.2-experimental0 2.7.1.0`）。
+- **真机启动日志（`pid=55040`，`App version: 1.1.1.22`）**：
+  - `XamlOptionalChanges`：启动前 `masterDisable=False isLocked=False`，4 项全部 `EnableChange=True` / `enabled=True`；XAML 初始化后 Serilog 确认 `已锁定=true`；禁用分支已补显式 `DisableChange(id)` 调用。实测开启 `IconNoGridOptimization` 后 `FontIcon` 内部不再包装多余 `Grid`（`emojiBlock` 的直接视觉父级变为 `FontIcon`），已同步修复 `EmptyStateThemeHelper.cs` 显式处理 `FontIcon` 分支。
+  - `ZeroCopyResourceReader`：`Files/App.xbf` `len=8059 hash=0x45E01692 valueAsBytesLen=8059 match=True negativeOk=True`（已补 `Marshal.ReleaseComObject` 释放 COM 包装与缺失资源负面自检）。
+  - `Window.PlacementId`：`MainWindow` 与 `GalleryWindow` 已移除构造阶段双重 `MoveAndResize()`（仅在 `_placementPersistenceActive == false` 时执行，主窗口仍保留 `UpdateMaxPageWidth`）；实测 `MainWindow:placement-id-restored | pos=493,350 size=1866x1051 presenter=Overlapped`。
+  - `ScrollViewportToolkit`：`Walk` 已增加 `MaxWalkDepth=8` 与 `MaxVisitedNodes=256` 上限；已清理 4 个 XAML 文件的 UTF-8 BOM。
+  - **`VideoScaler` 真机探测**（`BILICOPILOT_ENABLE_VIDEO_SCALER=1`）：`ready=Ready copilotPlusPc=false`，`NPU` 返回 `COMException(0x8A1FF064)` 后自动降级到 `GPU` 并成功创建（**`created=True device=GPU initMs=3250.7 nv12Matrix=Bt709 nv12Range=Limited error=none`**）；已新增「解码与渲染 → 实验性 VideoScaler（WinAppSDK 2.7.1）」默认关闭开关与「立即探测」按钮，并在主窗口关闭时调用 `ResetScalerInstance()`。
+  - **播放器右键菜单**：已使用 `DevWinUI.MenuFlyoutAttach`（`SecondaryMenuPlacement.Top`、`AutoCloseByClickOnSecondaryMenuItems=true`）重构为真实 `MenuFlyout` + `MenuFlyoutItem` / `MenuFlyoutSubItem`，保留 Layered `ThemedIcon`、亚克力背景、`ElasticPill` 与全部功能。
+- **单元测试**：`BiliCopilot.CommentPoll.Tests` **85/85**、`BiliCopilot.Diagnostics.Tests` **23/23**、`BiliCopilot.BizGpu.Tests` **53/53** 通过；`BiliCopilot.MpvCacheOptions.Tests` 编译失败（既有 `RecordingMpvPropertyBridge` 缺少 `IMpvPropertyBridge.TryGetString` 实现）。
+- **仍待人工回归**：
+  - `tools/make-msix.ps1` 的 experimental0 整包打包验证；
+  - `PlacementId` 跨重启/副屏/最大化与 `BILICOPILOT_DISABLE_WINDOW_PLACEMENT_ID=1` 对照；
+  - `ScrollView.CanContentRenderOutsideBounds` 阴影/发光边框边缘视觉核对，以及新 `SecondaryMenu` 右键菜单各项点击/子菜单/滑块交互核对；
+  - `VideoScaler` 真实 NV12 `Scale` 推理（当前仍为独立探测，不接主播放链路）。

@@ -33,6 +33,193 @@
                     <SolidColorBrush x:Key="PlayerContextMenuAcrylicBrush" Color="{ThemeResource SystemColorWindowColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <Style TargetType="MenuFlyoutSeparator">
+                <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="4,3,4,3" />
+                <Setter Property="MinHeight" Value="1" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuFlyoutSeparator">
+                            <Border
+                                Height="1"
+                                Margin="{TemplateBinding Margin}"
+                                Background="{TemplateBinding Background}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}" TargetType="MenuFlyoutPresenter">
+                <Setter Property="Background" Value="{ThemeResource PlayerContextMenuAcrylicBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="4" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="MinWidth" Value="240" />
+                <Setter Property="MaxWidth" Value="420" />
+                <Setter Property="MaxHeight" Value="640" />
+            </Style>
+            <Style
+                x:Key="PlayerContextMenuPresenterStyle"
+                BasedOn="{StaticResource MenuFlyoutWithSecondaryMenuPresenterStyle}"
+                TargetType="MenuFlyoutPresenter">
+                <Setter Property="Background" Value="{ThemeResource PlayerContextMenuAcrylicBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="MinWidth" Value="280" />
+                <Setter Property="MaxWidth" Value="420" />
+                <Setter Property="MaxHeight" Value="640" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuFlyoutPresenter">
+                            <Border
+                                Padding="4"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}">
+                                <ScrollViewer
+                                    HorizontalScrollBarVisibility="Disabled"
+                                    VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="RootStack">
+                                        <ItemsRepeater x:Name="SecondaryItemsHost" Margin="0,0,0,2">
+                                            <ItemsRepeater.Layout>
+                                                <StackLayout Orientation="Horizontal" Spacing="2" />
+                                            </ItemsRepeater.Layout>
+                                        </ItemsRepeater>
+                                        <MenuFlyoutSeparator Margin="4,2,4,2" Padding="0" />
+                                        <ItemsPresenter x:Name="MainItemsPresenter" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style
+                x:Key="PlayerContextMenuFlyoutItemStyle"
+                TargetType="MenuFlyoutItem">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Padding" Value="6,0,10,0" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuFlyoutItem">
+                            <Grid
+                                x:Name="LayoutRoot"
+                                MinHeight="{TemplateBinding MinHeight}"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutItemBackgroundPointerOver}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutItemBackgroundPressed}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    Content="{TemplateBinding Tag}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style
+                x:Key="PlayerContextMenuSubItemStyle"
+                TargetType="MenuFlyoutSubItem">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Padding" Value="6,0,10,0" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuFlyoutSubItem">
+                            <Grid
+                                x:Name="LayoutRoot"
+                                MinHeight="{TemplateBinding MinHeight}"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutItemBackgroundPointerOver}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutItemBackgroundPressed}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="SubMenuOpened">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Background" Value="{ThemeResource MenuFlyoutItemBackgroundPointerOver}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="LayoutRoot.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    Content="{TemplateBinding Tag}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style
+                x:Key="PlayerContextMenuInfoItemStyle"
+                TargetType="MenuFlyoutItem">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Padding" Value="6,2,10,2" />
+                <Setter Property="MinHeight" Value="26" />
+                <Setter Property="IsEnabled" Value="False" />
+                <Setter Property="IsHitTestVisible" Value="False" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuFlyoutItem">
+                            <Grid
+                                MinHeight="{TemplateBinding MinHeight}"
+                                Padding="{TemplateBinding Padding}"
+                                Background="Transparent">
+                                <ContentPresenter
+                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    Content="{TemplateBinding Tag}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style
                 x:Key="PlayerContextMenuFlyoutStyle"
                 BasedOn="{StaticResource DefaultFlyoutPresenterStyle}"
@@ -45,19 +232,6 @@
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="MaxWidth" Value="420" />
                 <Setter Property="MaxHeight" Value="640" />
-            </Style>
-            <Style
-                x:Key="PlayerContextMenuRowStyle"
-                BasedOn="{StaticResource DefaultButtonStyle}"
-                TargetType="Button">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Padding" Value="6,0,10,0" />
-                <Setter Property="MinHeight" Value="32" />
-                <Setter Property="HorizontalAlignment" Value="Stretch" />
-                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
             </Style>
             <Style
                 x:Key="PlayerContextMenuQuickActionStyle"
@@ -76,20 +250,10 @@
     </local:PlayerControlBase.Resources>
 
     <FlyoutBase.AttachedFlyout>
-        <Flyout
+        <MenuFlyout
             x:Name="ContextMenuFlyout"
             Closed="OnFlyoutClosed"
-            FlyoutPresenterStyle="{StaticResource PlayerContextMenuFlyoutStyle}"
-            Opened="OnFlyoutOpened">
-            <ScrollViewer
-                HorizontalScrollBarVisibility="Disabled"
-                VerticalScrollBarVisibility="Auto">
-                <StackPanel
-                    x:Name="ContextMenuPanel"
-                    MinWidth="280"
-                    Spacing="0" />
-            </ScrollViewer>
-        </Flyout>
+            Opened="OnFlyoutOpened" />
     </FlyoutBase.AttachedFlyout>
 <Grid>
         <Rectangle

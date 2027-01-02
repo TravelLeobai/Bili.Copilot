@@ -46,7 +46,7 @@ public sealed partial class PlayerInteractivePanel
             });
     }
 
-    private void BuildAdSkipBehaviorMenu(StackPanel panel, Action close)
+    private void BuildAdSkipBehaviorMenu(IList<MenuFlyoutItemBase> panel)
     {
         var enabled = SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true);
         var manual = SettingsToolkit.ReadLocalSetting(SettingNames.SponsorBlockManualMode, false);
@@ -55,17 +55,17 @@ public sealed partial class PlayerInteractivePanel
         {
             SettingsToolkit.WriteLocalSetting(SettingNames.EnableSponsorBlock, true);
             SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockManualMode, false);
-        }, close);
+        });
         AddRadioRow(panel, "只提示，不自动跳", enabled && manual, () =>
         {
             SettingsToolkit.WriteLocalSetting(SettingNames.EnableSponsorBlock, true);
             SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockManualMode, true);
-        }, close);
+        });
         AddRadioRow(panel, "关闭空降助手", !enabled, () =>
         {
             SettingsToolkit.WriteLocalSetting(SettingNames.EnableSponsorBlock, false);
             SettingsToolkit.WriteLocalSetting(SettingNames.SponsorBlockManualMode, false);
-        }, close);
+        });
         AddSeparator(panel);
         AddInfoRow(panel, enabled
             ? (manual ? "识别到广告会提示，不自动跳" : "识别到广告自动跳过")
@@ -95,7 +95,7 @@ public sealed partial class PlayerInteractivePanel
         AddSubmenuRow(
             aiEnabled ? "AI 跳过（已开启）" : "AI 跳过（已关闭）",
             PlayerMenuIcons.Sparkle,
-            (panel, closeMenu) =>
+            panel =>
             {
                 AddToggleRow(panel, "AI 识别广告", aiEnabled, () =>
                 {
@@ -103,18 +103,17 @@ public sealed partial class PlayerInteractivePanel
                     ViewModel?.RecordSessionLog(
                         ViewModels.Core.PlayerViewModel.SessionCategoryAi,
                         !aiEnabled ? "已在右键菜单开启 AI 识别广告" : "已在右键菜单关闭 AI 识别广告");
-                }, closeMenu);
+                });
                 AddToggleRow(panel, "没有字幕时分析音频", audioEnabled, () =>
                 {
                     SettingsToolkit.WriteLocalSetting(SettingNames.AudioAdEnabled, !audioEnabled);
                     ViewModel?.RecordSessionLog(
                         ViewModels.Core.PlayerViewModel.SessionCategoryAi,
                         !audioEnabled ? "已开启无字幕时分析音频" : "已关闭无字幕时分析音频");
-                }, closeMenu, enabled: aiEnabled);
+                }, enabled: aiEnabled);
                 AddSeparator(panel);
                 AddInfoRow(panel, info);
             },
-            () => ContextMenuFlyout.Hide(),
             active: aiEnabled,
             rightText: aiEnabled ? "已开启" : "已关闭");
     }

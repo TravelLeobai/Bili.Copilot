@@ -1,4 +1,4 @@
-# 编译 + 注册 + 启动（默认不清应用数据）。
+﻿# 编译 + 注册 + 启动（默认不清应用数据）。
 #
 # 背景：这个项目用 dev 模式注册（Add-AppxPackage -Register）直接跑 bin 目录。
 #   * 同版本重注册会被拒（0x80073CFB）；
@@ -65,7 +65,7 @@ if (-not $NoBuild) {
     Write-Host "== 构建 ==" -ForegroundColor Cyan
     Push-Location (Join-Path $repo "src")
     try {
-        & D:\dotnet\dotnet.exe build "Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj" -c Debug -p:Platform=x64 "-p:SolutionDir=$repo\src\"
+        & D:\dotnet\dotnet.exe build "Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj" -c Debug "-p:SolutionDir=$repo\src\"
         if ($LASTEXITCODE -ne 0) { throw "构建失败（exit $LASTEXITCODE）" }
     }
     finally {

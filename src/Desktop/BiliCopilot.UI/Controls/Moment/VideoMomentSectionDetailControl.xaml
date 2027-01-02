@@ -53,7 +53,7 @@
             VerticalScrollMode="Disabled">
             <ItemsView
                 x:Name="UperView"
-                toolkit:ScrollViewportToolkit.CanContentRenderOutsideBounds="True"
+                toolkit:ScrollViewportToolkit.CanContentRenderOutsideBounds="False"
                 ItemsSource="{x:Bind ViewModel.Upers, Mode=OneWay}"
                 SelectionMode="Single">
                 <ItemsView.ItemTemplate>
@@ -236,7 +236,7 @@
                     x:Name="WatchedView"
                     Grid.Row="1"
                     Padding="12,0,12,12"
-                    CanContentRenderOutsideBounds="True"
+                    CanContentRenderOutsideBounds="False"
                     Style="{StaticResource PageScrollViewStyle}"
                     ViewChanged="OnWatchedViewChanged">
                     <repeater:AppRepeater x:Name="WatchedRepeater" ItemsSource="{x:Bind ViewModel.WatchedItems, Mode=OneWay}">

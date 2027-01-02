@@ -173,6 +173,9 @@ public sealed partial class SettingsPageViewModel : ViewModelBase
         AudioExclusiveEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AudioExclusiveEnabled, false);
         AudioPassthroughFormats = SettingsToolkit.ReadLocalSetting(SettingNames.AudioPassthroughFormats, string.Empty);
         NvidiaRtxHdrEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.NvidiaRtxHdrEnabled, false);
+        EnableExperimentalVideoScaler = SettingsToolkit.ReadLocalSetting(SettingNames.EnableExperimentalVideoScaler, false);
+        VideoScalerStatusText = Services.WinAppSdkVideoScalerService.LastSnapshot?.ToSummary()
+            ?? (EnableExperimentalVideoScaler ? "已开启，点击「立即探测」查看设备命中情况" : "默认关闭；开启后仅执行独立探测，不影响 libmpv/VSR 主链路");
         CacheOnDisk = SettingsToolkit.ReadLocalSetting(SettingNames.CacheOnDisk, false);
         var cacheDir = SettingsToolkit.ReadLocalSetting(SettingNames.CacheDir, string.Empty);
         HasCustomCacheDir = !string.IsNullOrEmpty(cacheDir);
@@ -1234,6 +1237,38 @@ public sealed partial class SettingsPageViewModel : ViewModelBase
 
     partial void OnNvidiaRtxHdrEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.NvidiaRtxHdrEnabled, value);
+
+    partial void OnEnableExperimentalVideoScalerChanged(bool value)
+    {
+        SettingsToolkit.WriteLocalSetting(SettingNames.EnableExperimentalVideoScaler, value);
+        if (value)
+        {
+            VideoScalerStatusText = "已开启，点击「立即探测」查看设备命中情况";
+            _ = ProbeVideoScalerAsync();
+        }
+        else
+        {
+            Services.WinAppSdkVideoScalerService.ResetScalerInstance();
+            VideoScalerStatusText = "已关闭并释放探测实例（不影响 libmpv/VSR 主链路）";
+        }
+    }
+
+    [RelayCommand]
+    private async Task ProbeVideoScalerAsync()
+    {
+        VideoScalerStatusText = "正在探测可用计算设备（NPU / GPU / CPU）…";
+        try
+        {
+            var snapshot = await Services.WinAppSdkVideoScalerService.ProbeAsync(force: true);
+            VideoScalerStatusText = snapshot.Created
+                ? $"可用 · 设备={snapshot.Device} · 耗时={snapshot.InitMilliseconds:F1}ms · Copilot+PC={snapshot.CopilotPlusPc}"
+                : $"不可用/降级 · ready={snapshot.ReadyState} · {(string.IsNullOrEmpty(snapshot.Error) ? snapshot.Attempts : snapshot.Error)}";
+        }
+        catch (Exception ex)
+        {
+            VideoScalerStatusText = $"探测异常：{ex.GetType().Name}: {ex.Message}";
+        }
+    }
 
     partial void OnMaxBackCacheSizeChanged(double value)
     {

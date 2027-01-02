@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <local:VideoRecommendSectionBase
     x:Class="BiliCopilot.UI.Controls.Player.VideoRecommendSection"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -15,7 +15,7 @@
         <ScrollView
             x:Name="VideoScrollView"
             Padding="16,0"
-            CanContentRenderOutsideBounds="True"
+            CanContentRenderOutsideBounds="False"
             Style="{StaticResource PageScrollViewStyle}">
             <Grid Margin="0,16">
                 <repeater:AppRepeater x:Name="VideoRepeater" ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}">

@@ -74,11 +74,14 @@ public static class WinAppSdkVideoScalerService
     private static readonly SemaphoreSlim ProbeGate = new(1, 1);
     private static VideoScaler? _scaler;
     private static VideoScalerProbeSnapshot? _lastSnapshot;
+    private static string _lastConfigKey = string.Empty;
 
     /// <summary>
-    /// 是否允许启动后自动探测（仍需用户显式开启环境变量）.
+    /// 是否允许启动后自动探测（设置项「实验性 VideoScaler 探测」或环境变量 <c>BILICOPILOT_ENABLE_VIDEO_SCALER=1</c>，默认关闭）.
     /// </summary>
-    public static bool IsEnabled => IsTruthy(EnableEnv);
+    public static bool IsEnabled
+        => IsTruthy(EnableEnv)
+            || Toolkits.SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.EnableExperimentalVideoScaler, false);
 
     /// <summary>
     /// 最近一次探测结果；未探测过为 null.
@@ -153,9 +156,14 @@ public static class WinAppSdkVideoScalerService
 
         try
         {
+            var scenario = ParseScenario().Item1;
+            var quality = ParseQuality().Item1;
+            var (matrix, matrixName) = ParseMatrix();
+            var (range, rangeName) = ParseRange();
+            var configKey = $"{scenario}|{quality}|{matrixName}|{rangeName}|{Environment.GetEnvironmentVariable(DeviceEnv) ?? string.Empty}";
             lock (StateLock)
             {
-                if (!force && _scaler is not null && _lastSnapshot is not null)
+                if (!force && _scaler is not null && _lastSnapshot is not null && string.Equals(_lastConfigKey, configKey, StringComparison.Ordinal))
                 {
                     var cached = _lastSnapshot;
                     Services.StartupTrace.Mark("video-scaler:probe", $"result=cached device={cached.Device} initMs={cached.InitMilliseconds:F1}");
@@ -163,15 +171,12 @@ public static class WinAppSdkVideoScalerService
                 }
             }
 
-            if (force)
+            if (force || !string.Equals(_lastConfigKey, configKey, StringComparison.Ordinal))
             {
                 ResetScalerInstance();
             }
 
-            var scenario = ParseScenario().Item1;
-            var quality = ParseQuality().Item1;
-            var (matrix, matrixName) = ParseMatrix();
-            var (range, rangeName) = ParseRange();
+            _lastConfigKey = configKey;
             var copilotPlus = ProbeCopilotPlusCapability();
             var cachedRecord = ReadCache();
             var deviceOrder = BuildDeviceOrder(cachedRecord?.Device);

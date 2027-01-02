@@ -15,11 +15,16 @@ using Microsoft.UI.Xaml.Media;
 namespace BiliCopilot.UI.Controls.Core;
 
 /// <summary>
-/// 与视频播放页交互面板相关的部分类：自定义右键菜单（不用 MenuFlyout，才能放
-/// DevWinUI 的 ThemedIcon 和左侧 ElasticPill 状态条）.
+/// 与视频播放页交互面板相关的部分类：基于 DevWinUI <see cref="MenuFlyoutAttach"/>（SecondaryMenu）
+/// 重构的播放器右键菜单，保留 Layered <see cref="ThemedIcon"/>、顶部快捷栏、右侧状态文本与 <see cref="ElasticPill"/> 状态条.
 /// </summary>
 public sealed partial class PlayerInteractivePanel
 {
+    private readonly MenuFlyoutSecondaryItems _secondaryMenu = new();
+    private bool _secondaryMenuAttached;
+    private FrameworkElement? _lastMenuAnchor;
+    private Point? _lastMenuPosition;
+
     private void OnFlyoutOpened(object sender, object e)
     {
         if (ViewModel is null)
@@ -28,6 +33,7 @@ public sealed partial class PlayerInteractivePanel
         }
 
         ViewModel.IsPopupVisible = true;
+        EnsureSecondaryMenuAttached();
         BuildContextMenu();
     }
 
@@ -48,6 +54,8 @@ public sealed partial class PlayerInteractivePanel
         }
 
         var point = btn.TransformToVisual(this).TransformPoint(new Point(0, 0));
+        _lastMenuAnchor = this;
+        _lastMenuPosition = point;
         try
         {
             FlyoutBase.GetAttachedFlyout(this)?.ShowAt(this, new FlyoutShowOptions
@@ -76,6 +84,8 @@ public sealed partial class PlayerInteractivePanel
             return;
         }
 
+        _lastMenuAnchor = anchor;
+        _lastMenuPosition = null;
         try
         {
             FlyoutBase.GetAttachedFlyout(this)?.ShowAt(anchor);
@@ -84,6 +94,46 @@ public sealed partial class PlayerInteractivePanel
         {
             Serilog.Log.Warning(ex, "播放器设置菜单弹出失败（已忽略）");
         }
+    }
+
+    private void EnsureSecondaryMenuAttached()
+    {
+        if (_secondaryMenuAttached)
+        {
+            return;
+        }
+
+        _secondaryMenuAttached = true;
+        PopulateSecondaryMenu();
+        MenuFlyoutAttach.SetSecondaryMenuPlacement(ContextMenuFlyout, MenuFlyoutSecondaryMenuPlacement.Top);
+        MenuFlyoutAttach.SetAutoCloseByClickOnSecondaryMenuItems(ContextMenuFlyout, true);
+        MenuFlyoutAttach.SetSecondaryMenu(ContextMenuFlyout, _secondaryMenu);
+
+        // MenuFlyoutAttach.OnSecondaryMenuChanged 会覆盖 MenuFlyoutPresenterStyle 为内置样式；
+        // 这里立即切回基于 MenuFlyoutWithSecondaryMenuPresenterStyle 派生的亚克力样式（保留相同模板部件）.
+        ContextMenuFlyout.MenuFlyoutPresenterStyle = (Style)Resources["PlayerContextMenuPresenterStyle"];
+    }
+
+    private void PopulateSecondaryMenu()
+    {
+        _secondaryMenu.Items.Clear();
+
+        AddQuickAction(
+            text: "重载",
+            iconData: PlayerMenuIcons.Reload,
+            action: ReloadFromMenu);
+        AddQuickAction(
+            text: ResourceToolkit.GetLocalizedString(StringNames.Screenshot),
+            iconData: PlayerMenuIcons.Screenshot,
+            action: () => ViewModel?.TakeScreenshotCommand.Execute(default));
+        AddQuickAction(
+            text: ResourceToolkit.GetLocalizedString(StringNames.SendDanmaku),
+            iconData: PlayerMenuIcons.Send,
+            action: () => ViewModel?.SendDanmakuCommand.Execute(default));
+        AddQuickAction(
+            text: "属性",
+            iconData: PlayerMenuIcons.Info,
+            action: () => ViewModel?.ToggleStatisticsCommand.Execute(default));
     }
 
     private async void ReloadFromMenu()
@@ -111,19 +161,15 @@ public sealed partial class PlayerInteractivePanel
             return;
         }
 
-        ContextMenuPanel.Children.Clear();
-        Action close = () => ContextMenuFlyout.Hide();
+        ContextMenuFlyout.Items.Clear();
 
-        // 顶部单列一栏：只放一次点击就能完成的常用动作，参照 Windows 11 右键菜单顶部工具栏.
-        AddQuickActionBar(vm, close);
-
-        AddSubmenuRow("字幕设置", PlayerMenuIcons.Subtitles, BuildSubtitleSettingsFlyout, close);
-        AddSubmenuRow("弹幕设置", PlayerMenuIcons.Chat, BuildDanmakuSettingsFlyout, close);
+        // 顶部快捷操作栏由 DevWinUI SecondaryMenu 渲染，且模板自带分隔线，这里直接追加主菜单项.
+        AddInteractiveFlyoutRow("字幕设置", PlayerMenuIcons.Subtitles, BuildSubtitleSettingsFlyout);
+        AddInteractiveFlyoutRow("弹幕设置", PlayerMenuIcons.Chat, BuildDanmakuSettingsFlyout);
         AddSubmenuRow(
             "空降行为",
             PlayerMenuIcons.FastForward,
-            (panel, closeMenu) => BuildAdSkipBehaviorMenu(panel, closeMenu),
-            close,
+            BuildAdSkipBehaviorMenu,
             active: SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true),
             rightText: GetAdSkipBehaviorText());
 
@@ -133,8 +179,7 @@ public sealed partial class PlayerInteractivePanel
         AddSubmenuRow(
             "CDN 优选",
             PlayerMenuIcons.Globe,
-            (panel, closeMenu) => BuildCdnMenu(panel, closeMenu),
-            close,
+            BuildCdnMenu,
             active: cdnEnabled,
             rightText: cdnEnabled ? "已开启" : "已关闭");
 
@@ -144,7 +189,7 @@ public sealed partial class PlayerInteractivePanel
 
         AddSeparator();
 
-        AddActionRow(GetPanscanText(vm.UsingPanscan), PlayerMenuIcons.Crop, () => vm.TogglePanscanCommand.Execute(default), close);
+        AddActionRow(GetPanscanText(vm.UsingPanscan), PlayerMenuIcons.Crop, () => vm.TogglePanscanCommand.Execute(default));
 
         AddSeparator();
 
@@ -153,51 +198,10 @@ public sealed partial class PlayerInteractivePanel
         BuildNvidiaSubmenu();
     }
 
-    private void AddQuickActionBar(BiliCopilot.UI.ViewModels.Core.PlayerViewModel vm, Action close)
-    {
-        var bar = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            Margin = new Thickness(0, 2, 0, 2),
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
-
-        AddQuickAction(
-            bar,
-            text: "重载",
-            iconData: PlayerMenuIcons.Reload,
-            action: ReloadFromMenu,
-            close);
-        AddQuickAction(
-            bar,
-            text: ResourceToolkit.GetLocalizedString(StringNames.Screenshot),
-            iconData: PlayerMenuIcons.Screenshot,
-            action: () => vm.TakeScreenshotCommand.Execute(default),
-            close);
-        AddQuickAction(
-            bar,
-            text: ResourceToolkit.GetLocalizedString(StringNames.SendDanmaku),
-            iconData: PlayerMenuIcons.Send,
-            action: () => vm.SendDanmakuCommand.Execute(default),
-            close);
-        AddQuickAction(
-            bar,
-            text: "属性",
-            iconData: PlayerMenuIcons.Info,
-            action: () => vm.ToggleStatisticsCommand.Execute(default),
-            close);
-
-        ContextMenuPanel.Children.Add(bar);
-        AddSeparator();
-    }
-
     private void AddQuickAction(
-        Panel host,
         string text,
         PlayerMenuIcon iconData,
         Action action,
-        Action close,
         bool enabled = true)
     {
         var stack = new StackPanel
@@ -239,53 +243,53 @@ public sealed partial class PlayerInteractivePanel
             {
                 Serilog.Log.Warning(ex, "播放器右键菜单顶部动作失败：{Text}", text);
             }
-
-            close();
         };
-        host.Children.Add(button);
+        _secondaryMenu.Items.Add(button);
     }
 
-    // ---- 菜单行构建 ---------------------------------------------------------
+    // ---- 菜单行构建（MenuFlyoutItem / MenuFlyoutSubItem + SecondaryMenu） ----
 
-    private void AddEnumRadioRow<T>(StackPanel panel, string text, T value, T current, Action<T> apply, Action close)
+    private void AddEnumRadioRow<T>(IList<MenuFlyoutItemBase> items, string text, T value, T current, Action<T> apply)
         where T : struct, Enum
-        => AddRadioRow(panel, text, EqualityComparer<T>.Default.Equals(current, value), () => apply(value), close);
+        => AddRadioRow(items, text, EqualityComparer<T>.Default.Equals(current, value), () => apply(value));
 
-    private void AddRadioRow(StackPanel panel, string text, bool active, Action apply, Action close)
-        => AddActionRow(panel, text, null, () =>
-        {
-            apply();
-        }, close, active: active, closeAfter: true);
+    private void AddRadioRow(IList<MenuFlyoutItemBase> items, string text, bool active, Action apply)
+        => AddActionRow(items, text, null, apply, active: active);
 
-    private void AddToggleRow(StackPanel panel, string text, bool active, Action apply, Action close, bool enabled = true)
-        => AddActionRow(panel, text, null, apply, close, active: active, enabled: enabled, closeAfter: true);
+    private void AddToggleRow(IList<MenuFlyoutItemBase> items, string text, bool active, Action apply, bool enabled = true)
+        => AddActionRow(items, text, null, apply, active: active, enabled: enabled);
 
     private void AddActionRow(
         string text,
         PlayerMenuIcon? iconData,
         Action? action,
-        Action close,
         bool active = false,
         bool enabled = true,
-        bool closeAfter = true,
         string? rightText = null)
-        => AddActionRow(ContextMenuPanel, text, iconData, action, close, active, enabled, closeAfter, rightText);
+        => AddActionRow(ContextMenuFlyout.Items, text, iconData, action, active, enabled, rightText);
 
     private void AddActionRow(
-        StackPanel panel,
+        IList<MenuFlyoutItemBase> items,
         string text,
         PlayerMenuIcon? iconData,
         Action? action,
-        Action close,
         bool active = false,
         bool enabled = true,
-        bool closeAfter = true,
         string? rightText = null)
     {
-        var button = CreateRow(text, iconData, active, enabled, hasChevron: false, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
+        var showPill = !ReferenceEquals(items, ContextMenuFlyout.Items);
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            IsEnabled = enabled,
+            Style = (Style)Resources["PlayerContextMenuFlyoutItemStyle"],
+            Tag = CreateRowContent(text, iconData, active, hasChevron: false, rightText, showPill),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, text);
+
         if (action is not null)
         {
-            button.Click += (_, _) =>
+            item.Click += (_, _) =>
             {
                 try
                 {
@@ -295,108 +299,111 @@ public sealed partial class PlayerInteractivePanel
                 {
                     Serilog.Log.Warning(ex, "播放器右键菜单动作失败：{Text}", text);
                 }
-
-                if (closeAfter)
-                {
-                    close();
-                }
             };
         }
 
-        panel.Children.Add(button);
+        items.Add(item);
     }
 
-    private void AddSubmenuRow(
+    private void AddInteractiveFlyoutRow(
         string text,
-        PlayerMenuIcon? iconData,
-        Action<StackPanel, Action> build,
-        Action closeParent,
-        bool active = false,
-        string? rightText = null)
-        => AddSubmenuRow(ContextMenuPanel, text, iconData, build, closeParent, active, rightText);
-
-    private void AddSubmenuRow(
-        StackPanel panel,
-        string text,
-        PlayerMenuIcon? iconData,
-        Action<StackPanel, Action> build,
-        Action closeParent,
-        bool active = false,
-        string? rightText = null)
-    {
-        var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
-        Flyout? flyout = null;
-        var subPanel = new StackPanel { MinWidth = 240, Spacing = 0 };
-        void CloseAll()
-        {
-            flyout?.Hide();
-            closeParent();
-        }
-
-        build(subPanel, CloseAll);
-        flyout = CreateContentFlyout(new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = subPanel,
-        });
-        button.Flyout = flyout;
-        panel.Children.Add(button);
-    }
-
-    private void AddSubmenuRow(
-        string text,
-        PlayerMenuIcon? iconData,
+        PlayerMenuIcon iconData,
         Func<Flyout> createFlyout,
-        Action closeParent,
         bool active = false,
         string? rightText = null)
-        => AddSubmenuRow(ContextMenuPanel, text, iconData, createFlyout, closeParent, active, rightText);
+    {
+        // 字幕/弹幕设置面板包含滑块与开关：点选后收起右键菜单并在同位置弹出独立 Flyout，方便连续调节.
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            Style = (Style)Resources["PlayerContextMenuFlyoutItemStyle"],
+            Tag = CreateRowContent(text, iconData, active, hasChevron: true, rightText, showPill: false),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, text);
+        item.Click += (_, _) =>
+        {
+            var anchor = _lastMenuAnchor ?? this;
+            var pos = _lastMenuPosition;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    var flyout = createFlyout();
+                    if (pos.HasValue)
+                    {
+                        flyout.ShowAt(anchor, new FlyoutShowOptions
+                        {
+                            Position = pos.Value,
+                            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+                        });
+                    }
+                    else
+                    {
+                        flyout.ShowAt(anchor);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "播放器右键菜单交互面板打开失败：{Text}", text);
+                }
+            });
+        };
+        ContextMenuFlyout.Items.Add(item);
+    }
 
     private void AddSubmenuRow(
-        StackPanel panel,
         string text,
         PlayerMenuIcon? iconData,
-        Func<Flyout> createFlyout,
-        Action closeParent,
+        Action<IList<MenuFlyoutItemBase>> build,
+        bool active = false,
+        string? rightText = null)
+        => AddSubmenuRow(ContextMenuFlyout.Items, text, iconData, build, active, rightText);
+
+    private void AddSubmenuRow(
+        IList<MenuFlyoutItemBase> items,
+        string text,
+        PlayerMenuIcon? iconData,
+        Action<IList<MenuFlyoutItemBase>> build,
         bool active = false,
         string? rightText = null)
     {
-        // 字幕/弹幕设置等交互式控件面板需要保持父菜单开启，方便连续调节滑块与开关.
-        var button = CreateRow(text, iconData, active, enabled: true, hasChevron: true, rightText, showPill: !ReferenceEquals(panel, ContextMenuPanel));
-        button.Flyout = createFlyout();
-        panel.Children.Add(button);
-        _ = closeParent;
-    }
-
-    private void AddInfoRow(string text, PlayerMenuIcon? iconData = null)
-    {
-        var row = CreateInfoRow(text, iconData);
-        ContextMenuPanel.Children.Add(row);
-    }
-
-    private static void AddInfoRow(StackPanel panel, string text, PlayerMenuIcon? iconData = null)
-        => panel.Children.Add(CreateInfoRow(text, iconData));
-
-    private static void AddSeparator(StackPanel panel)
-    {
-        panel.Children.Add(new Border
+        var showPill = !ReferenceEquals(items, ContextMenuFlyout.Items);
+        var subItem = new MenuFlyoutSubItem
         {
-            Height = 1,
-            Margin = new Thickness(0, 4, 0, 4),
-            Background = ResolveBrush("DividerStrokeColorDefaultBrush"),
-        });
+            Text = text,
+            Style = (Style)Resources["PlayerContextMenuSubItemStyle"],
+            Tag = CreateRowContent(text, iconData, active, hasChevron: true, rightText, showPill),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(subItem, text);
+        build(subItem.Items);
+        items.Add(subItem);
     }
 
-    private void AddSeparator() => AddSeparator(ContextMenuPanel);
+    private void AddInfoRow(IList<MenuFlyoutItemBase> items, string text, PlayerMenuIcon? iconData = null)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            Style = (Style)Resources["PlayerContextMenuInfoItemStyle"],
+            Tag = CreateInfoRow(text, iconData),
+        };
+        items.Add(item);
+    }
 
-    private Button CreateRow(string text, PlayerMenuIcon? iconData, bool active, bool enabled, bool hasChevron, string? rightText, bool showPill)
+    private static void AddSeparator(IList<MenuFlyoutItemBase> items)
+        => items.Add(new MenuFlyoutSeparator());
+
+    private void AddSeparator() => AddSeparator(ContextMenuFlyout.Items);
+
+    private static Grid CreateRowContent(string text, PlayerMenuIcon? iconData, bool active, bool hasChevron, string? rightText, bool showPill)
     {
         var hasIcon = iconData is not null;
         var grid = new Grid
         {
             ColumnSpacing = hasIcon ? 8 : (showPill ? 6 : 0),
             VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = showPill ? 220 : 250,
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(showPill ? 4 : 0) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hasIcon ? 20 : 0) });
@@ -449,17 +456,7 @@ public sealed partial class PlayerInteractivePanel
             grid.Children.Add(chevron);
         }
 
-        var button = new Button
-        {
-            Content = grid,
-            Style = (Style)Resources["PlayerContextMenuRowStyle"],
-            IsEnabled = enabled,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Center,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, text);
-        return button;
+        return grid;
     }
 
     private static Grid CreateInfoRow(string text, PlayerMenuIcon? iconData)
@@ -468,7 +465,7 @@ public sealed partial class PlayerInteractivePanel
         var grid = new Grid
         {
             MinHeight = 26,
-            Padding = new Thickness(6, 2, 10, 2),
+            Margin = new Thickness(10, 0, 0, 0),
             ColumnSpacing = hasIcon ? 8 : 0,
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hasIcon ? 18 : 0) });
@@ -497,6 +494,7 @@ public sealed partial class PlayerInteractivePanel
 
     private static FrameworkElement CreateThemedIcon(PlayerMenuIcon spec, bool active, double size = 16)
     {
+        _ = active;
         ThemedIcon icon;
         if (!string.IsNullOrEmpty(spec.StyleKey)
             && Application.Current?.Resources is { } resources

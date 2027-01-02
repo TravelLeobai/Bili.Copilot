@@ -78,11 +78,15 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         SelectedItem();
         Services.StartupTrace.Mark("MainWindow:ctor:selected-item:exit");
 
-        if (_placementPersistenceActive)
+        if (!_placementPersistenceActive)
         {
-            // 首次运行/从旧版升级（尚无 WinUI placement 记录）时的兜底位置；若 WinUI 有保存的
-            // placement，会在随后的首次 Activate 覆盖这里，两套恢复逻辑不会互相覆盖.
+            // 手动回退路径：PlacementId 关闭/未打包时才在构造阶段恢复位置与最大化状态，
+            // 避免与 WinUI 在首次 Activate 时恢复的 placement 双重覆盖.
             MoveAndResize();
+        }
+        else
+        {
+            UpdateMaxPageWidth(DisplayArea.GetFromPoint(GetSavedWindowPosition(), DisplayAreaFallback.Primary) ?? DisplayArea.Primary);
         }
 
         Activated += OnActivated;
@@ -294,6 +298,7 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
 
         appVM.Windows.Remove(this);
         await this.Get<SettingsPageViewModel>().CheckSaveServicesAsync();
+        Services.WinAppSdkVideoScalerService.ResetScalerInstance();
         UnregisterEventHandlers();
         SaveCurrentWindowStats();
         App.Current?.Exit();
@@ -306,15 +311,9 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         _ = args;
     }
 
-    private RectInt32 GetRenderRect(DisplayArea area)
+    private void UpdateMaxPageWidth(DisplayArea area)
     {
-        var workArea = area.WorkArea;
         var scaleFactor = HwndExtensions.GetDpiForWindow(this.GetWindowHandle()) / 96d;
-        var previousWidth = SettingsToolkit.ReadLocalSetting(SettingNames.MainWindowWidth, 1280d);
-        var previousHeight = SettingsToolkit.ReadLocalSetting(SettingNames.MainWindowHeight, 760d);
-        var width = Convert.ToInt32(previousWidth * scaleFactor);
-        var height = Convert.ToInt32(previousHeight * scaleFactor);
-
         // 如果宽高比为 16 : 9，则计算出窗口实际宽度。
         double maxPageWidth;
         if (area.OuterBounds.Width * 9 == area.OuterBounds.Height * 16)
@@ -330,6 +329,18 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         }
 
         App.Current.Resources["MaxPageWidth"] = maxPageWidth;
+    }
+
+    private RectInt32 GetRenderRect(DisplayArea area)
+    {
+        var workArea = area.WorkArea;
+        var scaleFactor = HwndExtensions.GetDpiForWindow(this.GetWindowHandle()) / 96d;
+        var previousWidth = SettingsToolkit.ReadLocalSetting(SettingNames.MainWindowWidth, 1280d);
+        var previousHeight = SettingsToolkit.ReadLocalSetting(SettingNames.MainWindowHeight, 760d);
+        var width = Convert.ToInt32(previousWidth * scaleFactor);
+        var height = Convert.ToInt32(previousHeight * scaleFactor);
+
+        UpdateMaxPageWidth(area);
 
         // Ensure the window is not larger than the work area.
         if (height > workArea.Height - 20)
