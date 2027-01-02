@@ -577,6 +577,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             _nativeCanvas?.Clear();
             _nativeItems.Clear();
             _nativeDuplicateCounts = null;
+            _nativeMergeTimestamps = null;
+            _nativeCurrentMergeCounts = null;
             if (_frameProducer is { IsActive: true } producer)
             {
                 producer.EnqueueClear();
@@ -1402,13 +1404,19 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             // 测量（MeasureDanmakuBatch）留在锁外.
             lock (_nativeGate)
             {
+                // 在替换批次前抓拍当前仍在屏幕内的合并计数（按条目身份），避免重喂批次/改样式/加实时弹幕时掉回 1.
+                var preservedOnScreen = SnapshotPreservedMergeCountsLocked();
+                var seedPosMs = _lastNativeProgressMs > seekMs && (_lastNativeProgressMs - seekMs) <= 2000
+                    ? _lastNativeProgressMs
+                    : seekMs;
+
                 // 画布条目和引擎批次在同一个锁里一起换：否则旧批次的 source_index 会先对上旧列表
                 // （SetItems 早于 LoadBatch），中间那几帧会画成别人的字.
                 _nativeItems = loadItems as List<DanmakuItem> ?? [.. loadItems];
                 _nativeDuplicateCounts = finalCounts;
                 _nativeMergeTimestamps = loadMergeTimestamps;
                 _nativeCurrentMergeCounts = loadMergeTimestamps is not null ? new uint[loadCount] : null;
-                PushNativeItemsToCanvas();
+                PushNativeItemsToCanvas(seedPosMs, preservedOnScreen);
 
                 if (_frameProducer is { IsActive: true } producer)
                 {
@@ -1447,11 +1455,55 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         SyncCanvasRunning();
     }
 
+    private Dictionary<string, (uint LiveCount, float DisplayCount)>? SnapshotPreservedMergeCountsLocked()
+    {
+        if (_nativeCanvas is null || _nativeItems.Count == 0)
+        {
+            return null;
+        }
+
+        var visibleCounts = _nativeCanvas.SnapshotVisibleMergeCounts();
+        if (visibleCounts.Count == 0)
+        {
+            return null;
+        }
+
+        var preserved = new Dictionary<string, (uint LiveCount, float DisplayCount)>(visibleCounts.Count, StringComparer.Ordinal);
+        foreach (var (index, state) in visibleCounts)
+        {
+            if ((uint)index >= (uint)_nativeItems.Count)
+            {
+                continue;
+            }
+
+            var key = MakeMergeItemKey(_nativeItems[index]);
+            if (preserved.TryGetValue(key, out var existing))
+            {
+                preserved[key] = (
+                    Math.Max(existing.LiveCount, state.LiveCount),
+                    Math.Max(existing.DisplayCount, state.DisplayCount));
+            }
+            else
+            {
+                preserved[key] = state;
+            }
+        }
+
+        return preserved.Count > 0 ? preserved : null;
+    }
+
+    private static string MakeMergeItemKey(DanmakuItem item)
+        => !string.IsNullOrEmpty(item.Id)
+            ? $"id:{item.Id}"
+            : $"t:{(byte)item.Mode}:{item.StartMs}:{item.Text}";
+
     /// <summary>
     /// 把当前批次的「可绘制内容」推给只画不算的 Win2D 画布（t117）.
     /// 下标 = Rust 批次的 <c>source_index</c>，与 <see cref="SyncNativeEngineBatch"/> 用的是同一份列表.
     /// </summary>
-    private void PushNativeItemsToCanvas()
+    private void PushNativeItemsToCanvas(
+        uint seedPosMs,
+        Dictionary<string, (uint LiveCount, float DisplayCount)>? preservedOnScreen = null)
     {
         if (_nativeCanvas is null)
         {
@@ -1460,8 +1512,11 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         var items = _nativeItems;
         var counts = _nativeDuplicateCounts;
+        var timestamps = _nativeMergeTimestamps;
+        var currentCounts = _nativeCurrentMergeCounts;
         var showBadge = ViewModel?.DanmakuMergeBadge == true;
         var drawItems = new NativeDanmakuDrawItem[items.Count];
+        NativeDanmakuCanvas.MergeCountSeed[]? seeds = null;
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
@@ -1481,19 +1536,47 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
                 item.KeepDefinedFontSize,
                 totalCount,
                 showBadge);
-        }
 
-        _nativeCanvas.SetItems(drawItems);
-        if (_nativeMergeTimestamps is null && counts is not null)
-        {
-            for (var i = 0; i < counts.Length; i++)
+            if (totalCount <= 1u)
             {
-                if (counts[i] > 1)
+                continue;
+            }
+
+            uint targetCount = totalCount;
+            if (timestamps is not null && (uint)i < (uint)timestamps.Length && timestamps[i] is { Length: > 1 } ts)
+            {
+                targetCount = CountArrived(ts, seedPosMs);
+                if (currentCounts is not null && (uint)i < (uint)currentCounts.Length)
                 {
-                    _nativeCanvas.UpdateItemMergeCount(i, counts[i]);
+                    currentCounts[i] = targetCount;
                 }
             }
+
+            var liveCount = targetCount;
+            float displayCount = targetCount;
+            var protectOnScreen = false;
+            var pendingLower = 0u;
+            if (preservedOnScreen is not null
+                && preservedOnScreen.TryGetValue(MakeMergeItemKey(item), out var prev))
+            {
+                var clampedPrevLive = Math.Min(prev.LiveCount, totalCount);
+                if (clampedPrevLive > targetCount)
+                {
+                    liveCount = clampedPrevLive;
+                    displayCount = Math.Clamp(prev.DisplayCount, targetCount, totalCount);
+                    protectOnScreen = true;
+                    pendingLower = targetCount;
+                }
+            }
+
+            if (liveCount > 1u || protectOnScreen)
+            {
+                seeds ??= new NativeDanmakuCanvas.MergeCountSeed[items.Count];
+                seeds[i] = new NativeDanmakuCanvas.MergeCountSeed(liveCount, displayCount, protectOnScreen, pendingLower);
+            }
         }
+
+        _nativeCanvas.SetItems(drawItems, seeds);
     }
 
     private void UpdateLiveMergeCounts(uint posMs)

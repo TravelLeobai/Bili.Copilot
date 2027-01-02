@@ -80,6 +80,7 @@ public sealed partial class PlayerInteractivePanel
         var acrylicBrush = Resources.TryGetValue("PlayerContextMenuAcrylicBrush", out var ab) && ab is Brush b ? b : null;
         var borderBrush = ResolveBrush("SurfaceStrokeColorFlyoutBrush");
         var separatorStyle = Resources.TryGetValue("PlayerContextMenuSeparatorStyle", out var ss) && ss is Style s ? s : null;
+        var mainPresenterStyle = Resources.TryGetValue("PlayerContextMenuPresenterStyle", out var ms) && ms is Style m ? m : null;
 
         foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot))
         {
@@ -96,7 +97,9 @@ public sealed partial class PlayerInteractivePanel
             presenter.BorderBrush = borderBrush;
             presenter.BorderThickness = new Thickness(1);
             presenter.CornerRadius = new CornerRadius(8);
-            presenter.Padding = new Thickness(0, 4, 0, 4);
+            presenter.Padding = mainPresenterStyle is not null && ReferenceEquals(presenter.Style, mainPresenterStyle)
+                ? new Thickness(0)
+                : new Thickness(0, 4, 0, 4);
 
             if (separatorStyle is not null)
             {
@@ -121,7 +124,7 @@ public sealed partial class PlayerInteractivePanel
                 if (!ReferenceEquals(sep.Style, separatorStyle))
                 {
                     sep.Style = separatorStyle;
-                    sep.Margin = new Thickness(0, 3, 0, 3);
+                    sep.Margin = new Thickness(0, 2, 0, 4);
                     sep.Padding = new Thickness(0);
                     sep.MinHeight = 1;
                 }
@@ -284,7 +287,7 @@ public sealed partial class PlayerInteractivePanel
 
         ContextMenuFlyout.Items.Clear();
 
-        // 顶部快捷操作栏由 DevWinUI SecondaryMenu 渲染，且模板自带分隔线，这里直接追加主菜单项.
+        // 顶部快捷操作栏由 DevWinUI SecondaryMenu 渲染，且模板自带分隔线，这里按功能分组减少零碎横线.
         AddInteractiveFlyoutRow("字幕设置", PlayerMenuIcons.Subtitles, BuildSubtitleSettingsFlyout);
         AddInteractiveFlyoutRow("弹幕设置", PlayerMenuIcons.Chat, BuildDanmakuSettingsFlyout);
         AddSubmenuRow(
@@ -293,6 +296,7 @@ public sealed partial class PlayerInteractivePanel
             BuildAdSkipBehaviorMenu,
             active: SettingsToolkit.ReadLocalSetting(SettingNames.EnableSponsorBlock, true),
             rightText: GetAdSkipBehaviorText());
+        BuildAiSkipSubmenu();
 
         AddSeparator();
 
@@ -303,13 +307,6 @@ public sealed partial class PlayerInteractivePanel
             BuildCdnMenu,
             active: cdnEnabled,
             rightText: cdnEnabled ? "已开启" : "已关闭");
-
-        AddSeparator();
-
-        BuildAiSkipSubmenu();
-
-        AddSeparator();
-
         AddActionRow(GetPanscanText(vm.UsingPanscan), PlayerMenuIcons.Crop, () => vm.TogglePanscanCommand.Execute(default));
 
         AddSeparator();
@@ -463,7 +460,7 @@ public sealed partial class PlayerInteractivePanel
     }
 
     private static void AddSeparator(IList<MenuFlyoutItemBase> items)
-        => items.Add(new MenuFlyoutSeparator { Padding = new Thickness(0), Margin = new Thickness(0, 3, 0, 3), MinHeight = 1 });
+        => items.Add(new MenuFlyoutSeparator { Padding = new Thickness(0), Margin = new Thickness(0, 4, 0, 4), MinHeight = 1 });
 
     private void AddSeparator() => AddSeparator(ContextMenuFlyout.Items);
 
@@ -472,13 +469,13 @@ public sealed partial class PlayerInteractivePanel
         var hasIcon = iconData is not null;
         var grid = new Grid
         {
-            ColumnSpacing = hasIcon ? 8 : (showPill ? 6 : 0),
+            ColumnSpacing = hasIcon ? 12 : (showPill ? 6 : 0),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            MinWidth = showPill ? 220 : 250,
+            MinWidth = showPill ? 220 : 256,
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(showPill ? 4 : 0) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hasIcon ? 20 : 0) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hasIcon ? 18 : 0) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -502,30 +499,41 @@ public sealed partial class PlayerInteractivePanel
             FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+            FontWeight = showPill && active ? FontWeights.SemiBold : FontWeights.Normal,
         };
         Grid.SetColumn(label, 2);
         grid.Children.Add(label);
 
-        if (!string.IsNullOrEmpty(rightText))
+        var hasRightText = !string.IsNullOrEmpty(rightText);
+        if (hasRightText || hasChevron)
         {
-            var right = new TextBlock
+            var trailing = new StackPanel
             {
-                Text = rightText,
-                FontSize = 12,
-                Foreground = ResolveBrush("TextFillColorSecondaryBrush"),
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0),
             };
-            Grid.SetColumn(right, 3);
-            grid.Children.Add(right);
-        }
-        else if (hasChevron)
-        {
-            var chevron = CreateThemedIcon(PlayerMenuIcons.Chevron, active: false, size: 12);
-            chevron.Opacity = 0.6;
-            Grid.SetColumn(chevron, 3);
-            grid.Children.Add(chevron);
+            if (hasRightText)
+            {
+                trailing.Children.Add(new TextBlock
+                {
+                    Text = rightText,
+                    FontSize = 12,
+                    Foreground = ResolveBrush("TextFillColorSecondaryBrush"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+
+            if (hasChevron)
+            {
+                var chevron = CreateThemedIcon(PlayerMenuIcons.Chevron, active: false, size: 12);
+                chevron.Opacity = 0.6;
+                trailing.Children.Add(chevron);
+            }
+
+            Grid.SetColumn(trailing, 3);
+            grid.Children.Add(trailing);
         }
 
         return grid;
@@ -536,8 +544,7 @@ public sealed partial class PlayerInteractivePanel
         var hasIcon = iconData is not null;
         var grid = new Grid
         {
-            MinHeight = 26,
-            Margin = new Thickness(10, 0, 0, 0),
+            MinHeight = 24,
             ColumnSpacing = hasIcon ? 8 : 0,
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(hasIcon ? 18 : 0) });

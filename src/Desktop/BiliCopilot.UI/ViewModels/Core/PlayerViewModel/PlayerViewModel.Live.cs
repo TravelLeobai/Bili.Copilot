@@ -103,6 +103,8 @@ public sealed partial class PlayerViewModel
     [ObservableProperty]
     public partial UserProfile? LiveUser { get; set; }
 
+    private int _lastLiveOnlineCount;
+
     /// <summary>
     /// 在线人气.
     /// </summary>
@@ -371,6 +373,7 @@ public sealed partial class PlayerViewModel
             logger.LogInformation("直播：用房间详情补全主播信息 {Name}", detail.AnchorName);
         }
 
+        _lastLiveOnlineCount = detail.Online;
         LiveOnlineText = FormatCount(detail.Online);
         if (detail.FansCount > 0)
         {
@@ -627,7 +630,22 @@ public sealed partial class PlayerViewModel
         => queue.TryEnqueue(() => LiveStatusText = state);
 
     private void OnLivePopularityChanged(object? sender, int popularity)
-        => queue.TryEnqueue(() => LiveOnlineText = FormatCount(popularity));
+    {
+        if (popularity <= 0)
+        {
+            return;
+        }
+
+        // B 站直播 WebSocket op=3 心跳回包现已废弃人气值，多数房间会固定返回占位值 1；
+        // 已有有效在线人数（>1）时忽略占位值 1，避免几十秒后把在线人数覆盖成 1.
+        if (popularity == 1 && _lastLiveOnlineCount > 1)
+        {
+            return;
+        }
+
+        _lastLiveOnlineCount = popularity;
+        queue.TryEnqueue(() => LiveOnlineText = FormatCount(popularity));
+    }
 
     private void AppendLiveInteraction(LiveInteractionItem item)
     {

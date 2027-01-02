@@ -39,15 +39,15 @@
                 TargetType="MenuFlyoutSeparator">
                 <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="Margin" Value="0,3,0,3" />
+                <Setter Property="Margin" Value="0,4,0,4" />
                 <Setter Property="MinHeight" Value="1" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutSeparator">
                             <Border
                                 Height="1"
-                                Margin="{TemplateBinding Margin}"
-                                Background="{TemplateBinding Background}" />
+                                Background="{TemplateBinding Background}"
+                                Opacity="0.7" />
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -57,7 +57,7 @@
                 x:Key="PlayerContextMenuAppBarSeparatorStyle"
                 TargetType="AppBarSeparator">
                 <Setter Property="Width" Value="1" />
-                <Setter Property="Margin" Value="0,8,0,8" />
+                <Setter Property="Margin" Value="0,6,0,6" />
                 <Setter Property="Foreground" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -77,10 +77,11 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="Padding" Value="2,6,2,6" />
+                <Setter Property="Margin" Value="2,2,2,2" />
+                <Setter Property="Padding" Value="2,8,2,8" />
                 <Setter Property="Width" Value="68" />
                 <Setter Property="MinWidth" Value="68" />
-                <Setter Property="MinHeight" Value="52" />
+                <Setter Property="MinHeight" Value="54" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="Template">
@@ -151,16 +152,17 @@
                 <Setter Property="Background" Value="{ThemeResource PlayerContextMenuAcrylicBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="0" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="IsDefaultShadowEnabled" Value="True" />
-                <Setter Property="MinWidth" Value="284" />
+                <Setter Property="MinWidth" Value="296" />
                 <Setter Property="MaxWidth" Value="420" />
                 <Setter Property="MaxHeight" Value="640" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuFlyoutPresenter">
                             <Border
-                                Padding="0,4,0,4"
+                                Padding="0,0,0,4"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
@@ -171,13 +173,16 @@
                                     <StackPanel x:Name="RootStack">
                                         <ItemsRepeater
                                             x:Name="SecondaryItemsHost"
-                                            Margin="4,0,4,2"
+                                            Margin="2,2,2,0"
                                             HorizontalAlignment="Center">
                                             <ItemsRepeater.Layout>
                                                 <StackLayout Orientation="Horizontal" Spacing="0" />
                                             </ItemsRepeater.Layout>
                                         </ItemsRepeater>
-                                        <MenuFlyoutSeparator Margin="0,2,0,2" Padding="0" />
+                                        <MenuFlyoutSeparator
+                                            Margin="0,2,0,4"
+                                            Padding="0"
+                                            Style="{StaticResource PlayerContextMenuSeparatorStyle}" />
                                         <ItemsPresenter x:Name="MainItemsPresenter" />
                                     </StackPanel>
                                 </ScrollViewer>
@@ -191,7 +196,7 @@
                 TargetType="MenuFlyoutItem">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Margin" Value="4,1,4,1" />
-                <Setter Property="Padding" Value="10,0,10,0" />
+                <Setter Property="Padding" Value="12,0,12,0" />
                 <Setter Property="MinHeight" Value="32" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -201,7 +206,6 @@
                             <Grid
                                 x:Name="LayoutRoot"
                                 MinHeight="{TemplateBinding MinHeight}"
-                                Margin="{TemplateBinding Margin}"
                                 Padding="{TemplateBinding Padding}"
                                 Background="{TemplateBinding Background}"
                                 CornerRadius="4">
@@ -239,7 +243,7 @@
                 TargetType="MenuFlyoutSubItem">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Margin" Value="4,1,4,1" />
-                <Setter Property="Padding" Value="10,0,10,0" />
+                <Setter Property="Padding" Value="12,0,12,0" />
                 <Setter Property="MinHeight" Value="32" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -249,7 +253,6 @@
                             <Grid
                                 x:Name="LayoutRoot"
                                 MinHeight="{TemplateBinding MinHeight}"
-                                Margin="{TemplateBinding Margin}"
                                 Padding="{TemplateBinding Padding}"
                                 Background="{TemplateBinding Background}"
                                 CornerRadius="4">
@@ -292,7 +295,7 @@
                 TargetType="MenuFlyoutItem">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="Margin" Value="4,0,4,0" />
-                <Setter Property="Padding" Value="10,2,10,2" />
+                <Setter Property="Padding" Value="12,2,12,2" />
                 <Setter Property="MinHeight" Value="26" />
                 <Setter Property="IsEnabled" Value="False" />
                 <Setter Property="IsHitTestVisible" Value="False" />
@@ -303,7 +306,6 @@
                         <ControlTemplate TargetType="MenuFlyoutItem">
                             <Grid
                                 MinHeight="{TemplateBinding MinHeight}"
-                                Margin="{TemplateBinding Margin}"
                                 Padding="{TemplateBinding Padding}"
                                 Background="Transparent">
                                 <ContentPresenter

@@ -158,6 +158,12 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     /// <summary>按 source_index 记录当前播放时刻的合并计数（1..MergeTotalCount）.</summary>
     private uint[] _liveMergeCounts = [];
 
+    /// <summary>
+    /// 按 source_index 暂存「在屏期间收到的更低合并计数」（0 = 无暂存）.
+    /// 弹幕仍在屏幕内时禁止降低计数、字重与字号；等刷出屏幕后再应用该目标值.
+    /// </summary>
+    private uint[] _pendingMergeCounts = [];
+
     /// <summary>按 source_index 的连续显示计数：重复数增加时从旧值平滑过渡到新值，供 wght/opsz/字号逐帧插值.</summary>
     private float[] _mergeDisplayCounts = [];
     private float[] _mergeAnimFrom = [];
@@ -377,8 +383,60 @@ internal sealed class NativeDanmakuCanvas : IDisposable
     public Action<CanvasAnimatedUpdateEventArgs>? ReactorUpdateHandler { get; set; }
 
     /// <summary>批次内容：按 <c>source_index</c> 排好的可绘制条目（换批次/换集时调）.</summary>
+    /// <summary>
+    /// 合并计数的初始种子（在 <see cref="SetItems(IReadOnlyList{NativeDanmakuDrawItem})"/> 的同一把锁内写入，避免切批次时闪回 1）.
+    /// </summary>
+    internal readonly record struct MergeCountSeed(
+        uint LiveCount,
+        float DisplayCount,
+        bool ProtectOnScreen,
+        uint PendingLowerCount);
+
+    /// <summary>抓取当前仍在屏幕内的条目合并计数快照（用于在重新合批时保持在屏弹幕不掉回 1）.</summary>
+    internal Dictionary<int, (uint LiveCount, float DisplayCount)> SnapshotVisibleMergeCounts()
+    {
+        lock (_gate)
+        {
+            var result = new Dictionary<int, (uint LiveCount, float DisplayCount)>();
+            if (_disposed)
+            {
+                return result;
+            }
+
+            var now = Stopwatch.GetTimestamp();
+            var count = Math.Min(_visibleNow.Length, _liveMergeCounts.Length);
+            for (var i = 0; i < count; i++)
+            {
+                if (!_visibleNow[i])
+                {
+                    continue;
+                }
+
+                var live = Math.Max(1u, _liveMergeCounts[i]);
+                if (live <= 1u)
+                {
+                    continue;
+                }
+
+                var display = (uint)i < (uint)_mergeDisplayCounts.Length
+                    ? Math.Max(1f, GetMergeDisplayCountLocked(i, now))
+                    : live;
+                result[i] = (live, display);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>替换当前批次的绘制条目（不携带合并计数种子）.</summary>
     /// <param name="items">绘制条目（长度 = Rust 批次条目数）.</param>
     public void SetItems(IReadOnlyList<NativeDanmakuDrawItem> items)
+        => SetItems(items, initialMergeSeeds: null);
+
+    /// <summary>
+    /// 原子替换绘制条目并可选写入初始合并计数种子（与 <c>SetItems</c> 同锁，防止切批次时在屏弹幕闪回 1）.
+    /// </summary>
+    internal void SetItems(IReadOnlyList<NativeDanmakuDrawItem> items, MergeCountSeed[]? initialMergeSeeds)
     {
         lock (_gate)
         {
@@ -391,6 +449,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             _spriteByItem = new SpriteEntry?[_items.Length];
             _skippedByItem = new bool[_items.Length];
             _liveMergeCounts = new uint[_items.Length];
+            _pendingMergeCounts = new uint[_items.Length];
             _mergeDisplayCounts = new float[_items.Length];
             _mergeAnimFrom = new float[_items.Length];
             _mergeAnimTo = new float[_items.Length];
@@ -405,6 +464,31 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             Array.Fill(_mergeAnimTo, 1f);
             Array.Fill(_lockedCenterY, float.NaN);
             _lockedIndices.Clear();
+
+            if (initialMergeSeeds is not null)
+            {
+                var seedCount = Math.Min(initialMergeSeeds.Length, _items.Length);
+                for (var i = 0; i < seedCount; i++)
+                {
+                    var seed = initialMergeSeeds[i];
+                    var live = Math.Max(1u, seed.LiveCount);
+                    var display = seed.DisplayCount > 0f ? Math.Max(1f, seed.DisplayCount) : live;
+                    _liveMergeCounts[i] = live;
+                    _mergeDisplayCounts[i] = display;
+                    _mergeAnimFrom[i] = display;
+                    _mergeAnimTo[i] = display;
+                    _mergeAnimStart[i] = 0;
+                    if (seed.ProtectOnScreen)
+                    {
+                        _visibleNow[i] = true;
+                        _lockedIndices.Add(i);
+                        if (seed.PendingLowerCount > 0 && seed.PendingLowerCount < live)
+                        {
+                            _pendingMergeCounts[i] = Math.Max(1u, seed.PendingLowerCount);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -418,32 +502,90 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 return;
             }
 
+            var target = Math.Max(1u, count);
             var previous = _liveMergeCounts[itemIndex];
-            if (previous == count)
+            if (previous == target)
             {
+                if ((uint)itemIndex < (uint)_pendingMergeCounts.Length)
+                {
+                    _pendingMergeCounts[itemIndex] = 0;
+                }
+
                 return;
             }
 
-            _liveMergeCounts[itemIndex] = count;
+            if (target < previous)
+            {
+                // 弹幕还在屏幕上时不允许骤降计数、字重与字号；暂存到刷出屏幕后再应用.
+                if ((uint)itemIndex < (uint)_visibleNow.Length && _visibleNow[itemIndex])
+                {
+                    if ((uint)itemIndex < (uint)_pendingMergeCounts.Length)
+                    {
+                        _pendingMergeCounts[itemIndex] = target;
+                    }
+
+                    return;
+                }
+
+                if ((uint)itemIndex < (uint)_pendingMergeCounts.Length)
+                {
+                    _pendingMergeCounts[itemIndex] = 0;
+                }
+
+                ApplyImmediateMergeCountLocked(itemIndex, target);
+                return;
+            }
+
+            if ((uint)itemIndex < (uint)_pendingMergeCounts.Length)
+            {
+                _pendingMergeCounts[itemIndex] = 0;
+            }
+
+            _liveMergeCounts[itemIndex] = target;
             if ((uint)itemIndex < (uint)_skippedByItem.Length)
             {
                 _skippedByItem[itemIndex] = false;
             }
 
             var now = Stopwatch.GetTimestamp();
-            if (count <= previous || (uint)itemIndex >= (uint)_mergeAnimStart.Length)
+            if ((uint)itemIndex >= (uint)_mergeAnimStart.Length)
             {
-                // 回退（seek/清屏）或初始批量设置：直接落到目标，不播增长动画.
-                _mergeDisplayCounts[itemIndex] = count;
-                _mergeAnimFrom[itemIndex] = count;
-                _mergeAnimTo[itemIndex] = count;
-                _mergeAnimStart[itemIndex] = 0;
                 return;
             }
 
             // 新重复弹幕到达：从当前显示值（可能正处在上一段动画中）平滑过渡到新计数.
             var current = GetMergeDisplayCountLocked(itemIndex, now);
-            StartMergeAnimationLocked(itemIndex, current, count, now);
+            StartMergeAnimationLocked(itemIndex, current, target, now);
+        }
+    }
+
+    private void ApplyImmediateMergeCountLocked(int itemIndex, uint count)
+    {
+        var target = Math.Max(1u, count);
+        _liveMergeCounts[itemIndex] = target;
+        if ((uint)itemIndex < (uint)_skippedByItem.Length)
+        {
+            _skippedByItem[itemIndex] = false;
+        }
+
+        if ((uint)itemIndex < (uint)_mergeDisplayCounts.Length)
+        {
+            _mergeDisplayCounts[itemIndex] = target;
+        }
+
+        if ((uint)itemIndex < (uint)_mergeAnimFrom.Length)
+        {
+            _mergeAnimFrom[itemIndex] = target;
+        }
+
+        if ((uint)itemIndex < (uint)_mergeAnimTo.Length)
+        {
+            _mergeAnimTo[itemIndex] = target;
+        }
+
+        if ((uint)itemIndex < (uint)_mergeAnimStart.Length)
+        {
+            _mergeAnimStart[itemIndex] = 0;
         }
     }
 
@@ -678,6 +820,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
             ReleaseSpritesLocked();
             _items = [];
             _liveMergeCounts = [];
+            _pendingMergeCounts = [];
             _mergeDisplayCounts = [];
             _mergeAnimFrom = [];
             _mergeAnimTo = [];
@@ -1349,7 +1492,8 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                 drawn++;
             }
 
-            // 清理本帧已离开屏幕的条目锁，以便之后 seek 回来时重新取当前轨道.
+            // 清理本帧已离开屏幕的条目锁，以便之后 seek 回来时重新取当前轨道；
+            // 同时应用在屏期间暂存的更低合并计数，确保只有刷出屏幕后才会降低数值、减小字重与字号.
             for (var li = _lockedIndices.Count - 1; li >= 0; li--)
             {
                 var idx = _lockedIndices[li];
@@ -1358,6 +1502,13 @@ internal sealed class NativeDanmakuCanvas : IDisposable
                     if ((uint)idx < (uint)_lockedCenterY.Length)
                     {
                         _lockedCenterY[idx] = float.NaN;
+                    }
+
+                    if ((uint)idx < (uint)_pendingMergeCounts.Length && _pendingMergeCounts[idx] > 0)
+                    {
+                        var pending = _pendingMergeCounts[idx];
+                        _pendingMergeCounts[idx] = 0;
+                        ApplyImmediateMergeCountLocked(idx, pending);
                     }
 
                     var last = _lockedIndices.Count - 1;
@@ -1471,7 +1622,7 @@ internal sealed class NativeDanmakuCanvas : IDisposable
         }
 
         var outline = DanmakuTextMeasurer.ResolveOutline(style, item.HasOutline);
-        var showBadge = item.ShowMergeBadge && item.MergeTotalCount > 1;
+        var showBadge = item.ShowMergeBadge && liveCount > 1;
         var badgeText = showBadge ? $" \u00D7{liveCount}" : string.Empty;
         var drawText = showBadge
             ? $"{item.Text} \u00D7{liveCount}"

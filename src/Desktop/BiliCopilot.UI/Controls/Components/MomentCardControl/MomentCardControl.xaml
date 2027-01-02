@@ -12,32 +12,29 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="local:MomentCardControl">
-                    <Grid Opacity="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.OpenedCardOpacity}">
+                    <Grid x:Name="RootLayout">
                         <base:CardControl x:Name="RootCard">
                             <Grid>
-                                <local:VideoMomentPresenter
-                                    PrefetchBadgeIcon="{TemplateBinding PrefetchBadgeIcon}"
-                                    PrefetchBadgeIsBusy="{TemplateBinding PrefetchBadgeIsBusy}"
-                                    PrefetchBadgeText="{TemplateBinding PrefetchBadgeText}"
-                                    PrefetchBadgeVisibility="{TemplateBinding PrefetchBadgeVisibility}"
-                                    PreserveCoverAspectRatio="{TemplateBinding PreserveCoverAspectRatio}"
-                                    ViewModel="{TemplateBinding ViewModel}" />
+                                <local:VideoMomentPresenter x:Name="Presenter" />
                                 <local:CardShimmerOverlay
-                                    IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsRefreshing}"
+                                    x:Name="ShimmerOverlay"
+                                    IsActive="False"
                                     Variant="VideoMomentCard" />
                             </Grid>
                         </base:CardControl>
                         <Border
-                            IsHitTestVisible="False"
+                            x:Name="OpenedAccentBorder"
                             BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
                             BorderThickness="2"
                             CornerRadius="{StaticResource ControlCornerRadius}"
-                            Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsOpenedBorderVisible}" />
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed" />
                         <local:AnimatedRainbowBorder
-                            IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsOpenedRainbowBorderVisible}"
+                            x:Name="OpenedRainbowBorder"
                             BorderThickness="2"
                             CornerRadius="{StaticResource ControlCornerRadius}"
-                            Visibility="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsOpenedRainbowBorderVisible}" />
+                            IsActive="False"
+                            Visibility="Collapsed" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
@@ -50,9 +47,10 @@
                 <ControlTemplate TargetType="local:MomentCardControl">
                     <base:CardControl x:Name="RootCard">
                         <Grid>
-                            <local:PersonalVideoMomentPresenter ViewModel="{TemplateBinding ViewModel}" />
+                            <local:PersonalVideoMomentPresenter x:Name="Presenter" />
                             <local:CardShimmerOverlay
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsRefreshing}"
+                                x:Name="ShimmerOverlay"
+                                IsActive="False"
                                 Variant="VideoMomentCard" />
                         </Grid>
                     </base:CardControl>
@@ -67,9 +65,10 @@
                 <ControlTemplate TargetType="local:MomentCardControl">
                     <base:CardControl x:Name="RootCard">
                         <Grid>
-                            <local:FullMomentPresenter ViewModel="{TemplateBinding ViewModel}" />
+                            <local:FullMomentPresenter x:Name="Presenter" />
                             <local:CardShimmerOverlay
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsRefreshing}"
+                                x:Name="ShimmerOverlay"
+                                IsActive="False"
                                 Variant="MomentCard" />
                         </Grid>
                     </base:CardControl>
@@ -82,7 +81,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="local:MomentCardControl">
-                    <local:ForwardMomentPresenter ViewModel="{TemplateBinding ViewModel}" />
+                    <local:ForwardMomentPresenter x:Name="Presenter" />
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -94,9 +93,10 @@
                 <ControlTemplate TargetType="local:MomentCardControl">
                     <base:CardControl x:Name="RootCard">
                         <Grid>
-                            <local:PersonalFullMomentPresenter ViewModel="{TemplateBinding ViewModel}" />
+                            <local:PersonalFullMomentPresenter x:Name="Presenter" />
                             <local:CardShimmerOverlay
-                                IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsRefreshing}"
+                                x:Name="ShimmerOverlay"
+                                IsActive="False"
                                 Variant="MomentCard" />
                         </Grid>
                     </base:CardControl>

@@ -93,7 +93,7 @@ public sealed partial class PlayerInteractivePanel
                 : "AI 识别已关闭";
 
         AddSubmenuRow(
-            aiEnabled ? "AI 跳过（已开启）" : "AI 跳过（已关闭）",
+            "AI 跳过",
             PlayerMenuIcons.Sparkle,
             panel =>
             {

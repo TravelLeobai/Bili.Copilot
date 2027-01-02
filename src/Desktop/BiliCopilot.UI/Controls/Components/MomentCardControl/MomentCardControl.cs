@@ -1,5 +1,6 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.ComponentModel;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
@@ -22,33 +23,40 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
     /// 是否按标准视频比例显示封面.
     /// </summary>
     public static readonly DependencyProperty PreserveCoverAspectRatioProperty = DependencyProperty.Register(
-        nameof(PreserveCoverAspectRatio), typeof(bool), typeof(MomentCardControl), new PropertyMetadata(false));
+        nameof(PreserveCoverAspectRatio), typeof(bool), typeof(MomentCardControl), new PropertyMetadata(false, OnVideoPresenterPropertyChanged));
 
     /// <summary>
     /// 预取角标的文字（空字符串时角标不显示）.
     /// </summary>
     public static readonly DependencyProperty PrefetchBadgeTextProperty = DependencyProperty.Register(
-        nameof(PrefetchBadgeText), typeof(string), typeof(MomentCardControl), new PropertyMetadata(string.Empty));
+        nameof(PrefetchBadgeText), typeof(string), typeof(MomentCardControl), new PropertyMetadata(string.Empty, OnVideoPresenterPropertyChanged));
 
     /// <summary>
     /// 预取角标是否显示.
     /// </summary>
     public static readonly DependencyProperty PrefetchBadgeVisibilityProperty = DependencyProperty.Register(
-        nameof(PrefetchBadgeVisibility), typeof(Visibility), typeof(MomentCardControl), new PropertyMetadata(Visibility.Collapsed));
+        nameof(PrefetchBadgeVisibility), typeof(Visibility), typeof(MomentCardControl), new PropertyMetadata(Visibility.Collapsed, OnVideoPresenterPropertyChanged));
 
     /// <summary>
     /// 预取是否还在进行（决定转圈是否转）.
     /// </summary>
     public static readonly DependencyProperty PrefetchBadgeIsBusyProperty = DependencyProperty.Register(
-        nameof(PrefetchBadgeIsBusy), typeof(bool), typeof(MomentCardControl), new PropertyMetadata(false));
+        nameof(PrefetchBadgeIsBusy), typeof(bool), typeof(MomentCardControl), new PropertyMetadata(false, OnVideoPresenterPropertyChanged));
 
     /// <summary>
     /// 预取角标末尾的图标：check / cross / 空字符串.
     /// </summary>
     public static readonly DependencyProperty PrefetchBadgeIconProperty = DependencyProperty.Register(
-        nameof(PrefetchBadgeIcon), typeof(string), typeof(MomentCardControl), new PropertyMetadata(string.Empty));
+        nameof(PrefetchBadgeIcon), typeof(string), typeof(MomentCardControl), new PropertyMetadata(string.Empty, OnVideoPresenterPropertyChanged));
 
-    private CardControl _rootCard;
+    private Grid? _rootLayout;
+    private CardControl? _rootCard;
+    private MomentCardPresenter? _presenter;
+    private CardShimmerOverlay? _shimmerOverlay;
+    private Border? _openedAccentBorder;
+    private AnimatedRainbowBorder? _openedRainbowBorder;
+    private MomentItemViewModel? _subscribedViewModel;
+    private bool _isLoaded;
 
     /// <summary>
     /// 是否保持 16:9 封面比例，并由内容决定卡片高度.
@@ -103,33 +111,158 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
     /// <inheritdoc/>
     protected override void OnApplyTemplate()
     {
+        _rootLayout = GetTemplateChild("RootLayout") as Grid;
         _rootCard = GetTemplateChild("RootCard") as CardControl;
-        if (ViewModel is not null)
-        {
-            if (_rootCard is not null)
-            {
-                _rootCard.Command = ViewModel.ActivateCommand;
-            }
-        }
+        _presenter = GetTemplateChild("Presenter") as MomentCardPresenter;
+        _shimmerOverlay = GetTemplateChild("ShimmerOverlay") as CardShimmerOverlay;
+        _openedAccentBorder = GetTemplateChild("OpenedAccentBorder") as Border;
+        _openedRainbowBorder = GetTemplateChild("OpenedRainbowBorder") as AnimatedRainbowBorder;
+        SyncTemplateState();
     }
 
     /// <inheritdoc/>
     protected override void OnControlLoaded()
-        => ContextRequested += OnContextRequested;
+    {
+        _isLoaded = true;
+        ContextRequested += OnContextRequested;
+        SubscribeViewModel();
+        SyncTemplateState();
+    }
 
     /// <inheritdoc/>
     protected override void OnControlUnloaded()
-        => ContextRequested -= OnContextRequested;
+    {
+        _isLoaded = false;
+        ContextRequested -= OnContextRequested;
+        UnsubscribeViewModel();
+    }
 
     /// <inheritdoc/>
     protected override void OnViewModelChanged(MomentItemViewModel? oldValue, MomentItemViewModel? newValue)
     {
-        if (_rootCard is not null)
+        UnsubscribeViewModel();
+        _subscribedViewModel = newValue;
+        if (_isLoaded)
         {
-            _rootCard.Command = newValue?.ActivateCommand;
+            SubscribeViewModel();
         }
 
+        SyncTemplateState();
         RelocateCommands();
+    }
+
+    private static void OnVideoPresenterPropertyChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+        => ((MomentCardControl)sender).SyncVideoPresenterProperties();
+
+    private void SubscribeViewModel()
+    {
+        if (_subscribedViewModel is null)
+        {
+            return;
+        }
+
+        _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _subscribedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void UnsubscribeViewModel()
+    {
+        if (_subscribedViewModel is not null)
+        {
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(MomentItemViewModel.IsRefreshing)
+                or nameof(MomentItemViewModel.IsLastOpened)
+                or nameof(MomentItemViewModel.OpenedMarkStyle)
+                or nameof(MomentItemViewModel.IsOpenedBorderVisible)
+                or nameof(MomentItemViewModel.IsOpenedRainbowBorderVisible)
+                or nameof(MomentItemViewModel.OpenedCardOpacity))
+        {
+            SyncVisualState();
+        }
+    }
+
+    private void SyncTemplateState()
+    {
+        var vm = ViewModel;
+        if (_rootCard is not null)
+        {
+            _rootCard.Command = vm?.ActivateCommand;
+        }
+
+        SyncVideoPresenterProperties();
+
+        if (_presenter is not null && !ReferenceEquals(_presenter.ViewModel, vm))
+        {
+            _presenter.ViewModel = vm;
+        }
+
+        SyncVisualState();
+    }
+
+    private void SyncVideoPresenterProperties()
+    {
+        if (_presenter is not VideoMomentPresenter videoPresenter)
+        {
+            return;
+        }
+
+        if (videoPresenter.PreserveCoverAspectRatio != PreserveCoverAspectRatio)
+        {
+            videoPresenter.PreserveCoverAspectRatio = PreserveCoverAspectRatio;
+        }
+
+        if (!string.Equals(videoPresenter.PrefetchBadgeText, PrefetchBadgeText, StringComparison.Ordinal))
+        {
+            videoPresenter.PrefetchBadgeText = PrefetchBadgeText;
+        }
+
+        if (videoPresenter.PrefetchBadgeVisibility != PrefetchBadgeVisibility)
+        {
+            videoPresenter.PrefetchBadgeVisibility = PrefetchBadgeVisibility;
+        }
+
+        if (videoPresenter.PrefetchBadgeIsBusy != PrefetchBadgeIsBusy)
+        {
+            videoPresenter.PrefetchBadgeIsBusy = PrefetchBadgeIsBusy;
+        }
+
+        if (!string.Equals(videoPresenter.PrefetchBadgeIcon, PrefetchBadgeIcon, StringComparison.Ordinal))
+        {
+            videoPresenter.PrefetchBadgeIcon = PrefetchBadgeIcon;
+        }
+    }
+
+    private void SyncVisualState()
+    {
+        var vm = ViewModel;
+        if (_rootLayout is not null)
+        {
+            _rootLayout.Opacity = vm?.OpenedCardOpacity ?? 1d;
+        }
+
+        if (_shimmerOverlay is not null)
+        {
+            _shimmerOverlay.IsActive = vm?.IsRefreshing == true;
+        }
+
+        var showAccent = vm?.IsOpenedBorderVisible == true;
+        if (_openedAccentBorder is not null)
+        {
+            _openedAccentBorder.Visibility = showAccent ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        var showRainbow = vm?.IsOpenedRainbowBorderVisible == true;
+        if (_openedRainbowBorder is not null)
+        {
+            _openedRainbowBorder.IsActive = showRainbow;
+            _openedRainbowBorder.Visibility = showRainbow ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private static MenuFlyoutItem CreatePrivatePlayItem()
@@ -194,12 +327,17 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
 
     private void OnContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
         if (ContextFlyout is null)
         {
             CreateContextFlyout();
             RelocateCommands();
             args.TryGetPosition(this, out var point);
-            ContextFlyout.ShowAt(this, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
+            ContextFlyout?.ShowAt(this, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
         }
         else
         {
@@ -210,6 +348,11 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
 
     private void CreateContextFlyout()
     {
+        if (ViewModel is null)
+        {
+            return;
+        }
+
         var menuFlyout = new MenuFlyout() { ShouldConstrainToRootBounds = false };
         if (ViewModel.Style == MomentCardStyle.Video)
         {
@@ -237,7 +380,7 @@ public sealed partial class MomentCardControl : LayoutControlBase<MomentItemView
 
         foreach (var item in flyout.Items.OfType<MenuFlyoutItem>())
         {
-            switch (item.Tag.ToString())
+            switch (item.Tag?.ToString())
             {
                 case nameof(ViewModel.PlayInPrivateCommand):
                     item.Command = ViewModel.PlayInPrivateCommand;

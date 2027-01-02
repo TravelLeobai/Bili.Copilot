@@ -389,7 +389,7 @@ public sealed partial class LiveDanmakuOverlay : UserControl
                         _liveCounts[existingSlot] = found.Count;
                     }
 
-                    canvas.SetItems(_drawItems.ToArray());
+                    canvas.SetItems(_drawItems.ToArray(), BuildMergeSeedsLocked(canvas, animateSlot: existingSlot));
                     canvas.UpdateItemMergeCount(existingSlot, found.Count);
                     return;
                 }
@@ -452,9 +452,39 @@ public sealed partial class LiveDanmakuOverlay : UserControl
             });
             _recentTextToSlot[text] = slotIndex;
 
-            canvas.SetItems(_drawItems.ToArray());
-            canvas.UpdateItemMergeCount(slotIndex, 1);
+            canvas.SetItems(_drawItems.ToArray(), BuildMergeSeedsLocked(canvas));
         }
+    }
+
+    private NativeDanmakuCanvas.MergeCountSeed[]? BuildMergeSeedsLocked(NativeDanmakuCanvas canvas, int animateSlot = -1)
+    {
+        if (_drawItems.Count == 0)
+        {
+            return null;
+        }
+
+        var visible = canvas.SnapshotVisibleMergeCounts();
+        NativeDanmakuCanvas.MergeCountSeed[]? seeds = null;
+        for (var i = 0; i < _drawItems.Count; i++)
+        {
+            var count = i < _liveCounts.Count ? Math.Max(1u, _liveCounts[i]) : 1u;
+            var isVisible = visible.TryGetValue(i, out var vis);
+            if (i == animateSlot)
+            {
+                var prev = Math.Max(1u, count - 1u);
+                var display = isVisible ? Math.Clamp(vis.DisplayCount, 1f, prev) : prev;
+                seeds ??= new NativeDanmakuCanvas.MergeCountSeed[_drawItems.Count];
+                seeds[i] = new NativeDanmakuCanvas.MergeCountSeed(prev, display, ProtectOnScreen: isVisible, PendingLowerCount: 0);
+            }
+            else if (count > 1u)
+            {
+                var display = isVisible ? Math.Max(count, vis.DisplayCount) : count;
+                seeds ??= new NativeDanmakuCanvas.MergeCountSeed[_drawItems.Count];
+                seeds[i] = new NativeDanmakuCanvas.MergeCountSeed(count, display, ProtectOnScreen: isVisible, PendingLowerCount: 0);
+            }
+        }
+
+        return seeds;
     }
 
     private int PickLaneLocked(double nowSec, int laneCount)
