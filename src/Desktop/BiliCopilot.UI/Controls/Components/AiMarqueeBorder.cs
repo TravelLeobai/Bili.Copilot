@@ -83,8 +83,11 @@ public sealed partial class AiMarqueeBorder : Grid
         _strokeBrush = CreateBrush(_strokeStops);
         _glowBrush = CreateBrush(_glowStops);
 
-        // 用显式 Border 子元素绘制描边，而不是依赖 Grid 自身的 BorderBrush：
-        // 在 Reactor 的 XamlHostElement 与 XAML 模板两条宿主路径下都能稳定可见。
+        // 继续保留 Grid 自带的 BorderBrush 描边；下面的子 Border 是对 XamlHostElement /
+        // 模板复用路径的兜底，两条路径都绘制同一条渐变描边，不会漏掉边框.
+        BorderBrush = _strokeBrush;
+        BorderThickness = StrokeThickness;
+        CornerRadius = Radius;
         _glowBorder = new Border
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -165,12 +168,17 @@ public sealed partial class AiMarqueeBorder : Grid
         => ((AiMarqueeBorder)d).UpdateTimerState();
 
     private static void OnStrokeThicknessChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-        => ((AiMarqueeBorder)d)._strokeBorder.BorderThickness = (Thickness)e.NewValue;
+    {
+        var border = (AiMarqueeBorder)d;
+        border.BorderThickness = (Thickness)e.NewValue;
+        border._strokeBorder.BorderThickness = (Thickness)e.NewValue;
+    }
 
     private static void OnRadiusChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var border = (AiMarqueeBorder)d;
         var radius = (CornerRadius)e.NewValue;
+        border.CornerRadius = radius;
         border._strokeBorder.CornerRadius = radius;
         border._glowBorder.CornerRadius = radius;
     }

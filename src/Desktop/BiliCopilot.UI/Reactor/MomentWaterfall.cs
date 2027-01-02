@@ -331,6 +331,9 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                 card.ViewModel = items[i];
             }
         }
+
+        // 集合删卡后 StackPanel 高度会变，主动失效测量，避免父 Grid 仍按旧列高留出空列.
+        panel.InvalidateMeasure();
     }
 
     private static Style? ResolveCardStyle()

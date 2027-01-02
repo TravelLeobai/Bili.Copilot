@@ -144,60 +144,66 @@ public sealed partial class PopularPageViewModel
                 }
             }
 
-            if (version != _interestRerankVersion || !ReferenceEquals(SelectedSection, section))
+            if (!ReferenceEquals(SelectedSection, section))
             {
                 return;
             }
 
             this.Get<DispatcherQueue>().TryEnqueue(() =>
             {
-                if (version != _interestRerankVersion || !ReferenceEquals(SelectedSection, section))
+                if (!ReferenceEquals(SelectedSection, section))
                 {
                     return;
                 }
 
-                var current = Videos.ToList();
-                var reordered = current
-                    .Where(p => !Services.AiInterestRecommendationService.IsNotInterested(p.Data?.Identifier.Id))
-                    .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
-                    .ToList();
-                // 按目标顺序搬动现有卡片，不要 Clear/Add：Clear/Add 会让 ItemsRepeater
-                // 把复用容器按槽位重新绑定，AI 跑马灯这类挂在卡片上的覆盖层会留在原槽位，
-                // 看起来就是「边框不跟着 AI 推荐的视频走」。Move 保留每个容器与 VM 的对应关系.
-                if (!reordered.SequenceEqual(current))
+                // 只有最后一次重排才调整顺序；旧的重排结果仍要把 presentation 刷到当前卡片上。
+                // 否则用户一边下滑加载新一批，version 每次都被递增，前面已完成的 AI 推荐标签
+                // 全部被丢弃，跑马灯就要等最后一次重排完成才会出现（表现为一直不显示）.
+                if (version == _interestRerankVersion)
                 {
-                    var keep = new HashSet<VideoItemViewModel>(reordered);
-                    for (var i = Videos.Count - 1; i >= 0; i--)
+                    var current = Videos.ToList();
+                    var reordered = current
+                        .Where(p => !Services.AiInterestRecommendationService.IsNotInterested(p.Data?.Identifier.Id))
+                        .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
+                        .ToList();
+                    // 按目标顺序搬动现有卡片，不要 Clear/Add：Clear/Add 会让 ItemsRepeater
+                    // 把复用容器按槽位重新绑定，AI 跑马灯这类挂在卡片上的覆盖层会留在原槽位，
+                    // 看起来就是「边框不跟着 AI 推荐的视频走」。Move 保留每个容器与 VM 的对应关系.
+                    if (!reordered.SequenceEqual(current))
                     {
-                        if (!keep.Contains(Videos[i]))
+                        var keep = new HashSet<VideoItemViewModel>(reordered);
+                        for (var i = Videos.Count - 1; i >= 0; i--)
                         {
-                            Videos.RemoveAt(i);
+                            if (!keep.Contains(Videos[i]))
+                            {
+                                Videos.RemoveAt(i);
+                            }
                         }
-                    }
 
-                    for (var targetIndex = 0; targetIndex < reordered.Count; targetIndex++)
-                    {
-                        var desired = reordered[targetIndex];
-                        var currentIndex = Videos.IndexOf(desired);
-                        if (currentIndex < 0)
+                        for (var targetIndex = 0; targetIndex < reordered.Count; targetIndex++)
                         {
-                            Videos.Insert(targetIndex, desired);
-                        }
-                        else if (currentIndex != targetIndex)
-                        {
-                            Videos.Move(currentIndex, targetIndex);
+                            var desired = reordered[targetIndex];
+                            var currentIndex = Videos.IndexOf(desired);
+                            if (currentIndex < 0)
+                            {
+                                Videos.Insert(targetIndex, desired);
+                            }
+                            else if (currentIndex != targetIndex)
+                            {
+                                Videos.Move(currentIndex, targetIndex);
+                            }
                         }
                     }
                 }
 
-                // 顺序稳定后再刷新 AI 状态：此时卡片容器已经跟到目标位置，
-                // 跑马灯只会出现在真正被 AI 推荐的视频上.
-                foreach (var item in reordered)
+                // 无论这次排序是否已被更新的请求取代，都按当前 presentation 刷新现有卡片；
+                // 顺序只在最新一轮调整，但 AI 推荐边框/理由不该被后续翻页请求拖住.
+                foreach (var item in Videos)
                 {
                     item.RefreshAiRecommendation("popular");
                 }
 
-                _logger.LogInformation("流行视频已按兴趣日志重排（{Count} 条）", Videos.Count);
+                _logger.LogInformation("流行视频 AI 推荐状态已刷新（{Count} 条）", Videos.Count);
             });
         }
         catch (Exception ex)
