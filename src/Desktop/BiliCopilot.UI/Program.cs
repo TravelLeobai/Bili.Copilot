@@ -61,6 +61,11 @@ public static class Program
         // t210：env 门控的 FirstChanceException 诊断（BILICOPILOT_DIAG_FCE=1 才订阅；未设时零影响）.
         FirstChanceExceptionDiagnostics.InstallIfEnabled();
 
+        // WinAppSDK 2.7.1-experimental：XamlOptionalChanges 是进程级状态，XAML 初始化时自动锁定，
+        // 因此必须在 Application.Start 之前、主线程上调用一次。后台 COM 宿主与重定向分支已提前 return，
+        // 不会在没起 XAML 的进程里碰 XAML 状态.
+        Services.WinAppSdkOptionalChanges.Apply();
+
         Microsoft.UI.Xaml.Application.Start(static p =>
         {
             var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());

@@ -45,45 +45,13 @@ public partial class App : Application
         };
         UnhandledException += (_, e) => LogFatal("Application.UnhandledException", e.Exception);
 
-        // 实验开关：把 ContextFlyout 的初始化推迟到第一次真正打开时。
-        // WinUI 认的是 AppContext 开关，名字就是 DeferContextFlyoutInit。
-        // 打包应用从 shell 启动时拿不到父进程环境变量，所以除了环境变量
-        // 还认一个标记文件，方便同一份二进制做开/关对比.
-        DeferContextFlyoutEnabled = string.Equals(
-            Environment.GetEnvironmentVariable("BILI_DEFER_CONTEXT_FLYOUT"),
-            "1",
-            StringComparison.Ordinal);
-        if (!DeferContextFlyoutEnabled)
-        {
-            // App 构造阶段 ApplicationData.Current 可能还没就绪（会抛异常），
-            // 所以直接用包族名拼路径，不依赖 WinRT 应用数据 API.
-            foreach (var candidate in GetDeferFlagCandidates())
-            {
-                try
-                {
-                    if (System.IO.File.Exists(candidate))
-                    {
-                        DeferContextFlyoutEnabled = true;
-                        break;
-                    }
-                }
-                catch
-                {
-                    // 单个候选路径读不了就跳过.
-                }
-            }
-        }
-
-        AppContext.SetSwitch("DeferContextFlyoutInit", DeferContextFlyoutEnabled);
-
-        // 实验开关：控件默认样式的查找/应用优化（WinUI 内置开关，名字就是 DefaultStyleOptimizations）.
-        // 和 DeferContextFlyoutInit 一样必须在 InitializeComponent 之前设置才生效.
-        // 实验开关：DefaultStyleOptimizations 在本机 WinAppSDK 2.6.5 上会在启动恢复页面时崩（combase E_POINTER），先关掉.
-        AppContext.SetSwitch("DefaultStyleOptimizations", false);
+        // 实验开关统一由 Services.WinAppSdkOptionalChanges 在 Program.Main 的
+        // Application.Start 之前用 XamlOptionalChanges API 配好（2.7.1-experimental 实查：
+        // DeferContextFlyoutInit / DefaultStyleOptimizations 等 4 项）。
+        // 这里只把结果同步给埋点属性，不再用 AppContext 开关重复控制.
+        DeferContextFlyoutEnabled = Services.WinAppSdkOptionalChanges.DeferContextFlyoutInitEnabled;
 
         InitializeComponent();
-        Serilog.Log.Information("实验：DeferContextFlyoutInit={Enabled}", DeferContextFlyoutEnabled);
-        Serilog.Log.Information("实验：DefaultStyleOptimizations=True");
         _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
         UnhandledException += OnUnhandledException;
         _notificationManager = AppNotificationManager.Default;
@@ -95,29 +63,6 @@ public partial class App : Application
     /// 是否启用了 DeferContextFlyoutInit（埋点用来区分分组）.
     /// </summary>
     public static bool DeferContextFlyoutEnabled { get; private set; }
-
-    /// <summary>
-    /// 实验标记文件的候选路径：打包 LocalState 和运行目录都试一遍.
-    /// App 构造阶段 ApplicationData.Current 可能还没就绪，所以这里不走 WinRT 应用数据 API.
-    /// </summary>
-    private static string[] GetDeferFlagCandidates()
-    {
-        var list = new List<string>();
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        try
-        {
-            var family = Windows.ApplicationModel.Package.Current.Id.FamilyName;
-            list.Add(System.IO.Path.Combine(localAppData, "Packages", family, "LocalState", "defer-context-flyout.flag"));
-        }
-        catch
-        {
-            // 没包身份就算了.
-        }
-
-        list.Add(System.IO.Path.Combine(localAppData, "Packages", "Richasy.BiliCopilot.Dev_g7ew4fxhv1f46", "LocalState", "defer-context-flyout.flag"));
-        list.Add(System.IO.Path.Combine(AppContext.BaseDirectory, "defer-context-flyout.flag"));
-        return [.. list];
-    }
 
     /// <summary>
     /// 应用动态页面的视频排布预设.
@@ -192,6 +137,7 @@ public partial class App : Application
                 Services.StartupTrace.Mark("OnLaunched:image-diag-ready");
                 GlobalDependencies.Initialize();
                 Services.StartupTrace.Mark("OnLaunched:dependencies-ready");
+                Services.WinAppSdkOptionalChanges.LogSummary();
 
                 // 界面字体：拉丁/中文分别取用户设置（默认 Segoe UI Variable + 系统 YaHei UI）.
                 Services.UiFontService.ApplyFromSettings();
