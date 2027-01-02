@@ -229,10 +229,12 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                     return;
                 }
 
-                Apply([], [], useShimmer);
+                Apply([], [], useShimmer, null);
                 return;
             }
 
+            var subscriptionService = this.Get<SeasonSubscriptionService>();
+            var repairedCount = 0;
             using var gate = new SemaphoreSlim(4);
             var tasks = seasons.Select(async season =>
             {
@@ -240,17 +242,42 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 try
                 {
                     var (videos, _, _) = await _service.GetUgcSeasonVideosAsync(season, 0).ConfigureAwait(false);
-                    var seasonTitle = string.IsNullOrWhiteSpace(season.Title) ? "未命名合集" : season.Title;
-                    return videos?
+                    var ordered = videos?
                         .Where(p => p?.Identifier is not null && !string.IsNullOrWhiteSpace(p.Identifier.Id))
                         .OrderByDescending(p => p.PublishTime ?? DateTimeOffset.MinValue)
                         .Take(MaxVideosPerSeason)
-                        .Select(p => (Video: p, CollectionTitle: seasonTitle, SeasonId: season.Id))
                         .ToList() ?? [];
+
+                    var seasonTitle = string.IsNullOrWhiteSpace(season.Title) ? "未命名合集" : season.Title;
+                    var seasonCover = season.Cover?.Uri;
+                    var needRepair = SeasonSubscriptionService.IsInvalidSeasonTitle(season.Title)
+                        || SeasonSubscriptionService.IsPlaceholderCover(seasonCover);
+                    if (needRepair && ordered.Count > 0)
+                    {
+                        var repaired = await subscriptionService.TryRepairSeasonDisplayAsync(
+                            season.Id,
+                            ordered[0].Identifier.Id,
+                            ordered[0].Identifier.Cover?.Uri).ConfigureAwait(false);
+                        if (repaired is { } fixedMeta)
+                        {
+                            seasonTitle = fixedMeta.Title;
+                            seasonCover = fixedMeta.Cover ?? seasonCover;
+                            Interlocked.Increment(ref repairedCount);
+                        }
+                        else if (SeasonSubscriptionService.IsPlaceholderCover(seasonCover))
+                        {
+                            seasonCover = ordered[0].Identifier.Cover?.Uri ?? seasonCover;
+                        }
+                    }
+
+                    var repairedEntryList = ordered
+                        .Select(p => (Video: p, CollectionTitle: seasonTitle, SeasonId: season.Id))
+                        .ToList();
+                    return (Entries: repairedEntryList, SeasonId: season.Id, Title: seasonTitle, Cover: seasonCover);
                 }
                 catch
                 {
-                    return [];
+                    return (Entries: [], SeasonId: season.Id, Title: season.Title ?? "未命名合集", Cover: season.Cover?.Uri);
                 }
                 finally
                 {
@@ -259,9 +286,20 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             });
 
             var batches = await Task.WhenAll(tasks).ConfigureAwait(false);
+            var repairedMetaMap = new Dictionary<string, (string Title, Uri? Cover)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var batch in batches)
+            {
+                repairedMetaMap[batch.SeasonId] = (batch.Title, batch.Cover);
+            }
+
+            if (repairedCount > 0)
+            {
+                _logger.LogInformation("订阅合集：已通过视频详情修复 {Count}/{Total} 个「已失效」占位合集元数据", repairedCount, seasons.Count);
+            }
+
             var all = new List<(VideoInformation Video, string CollectionTitle, string SeasonId)>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in batches.SelectMany(static p => p)
+            foreach (var entry in batches.SelectMany(static p => p.Entries)
                          .OrderByDescending(p => p.Video.PublishTime ?? DateTimeOffset.MinValue))
             {
                 var id = entry.Video.Identifier.Id;
@@ -293,7 +331,7 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 await RefreshShimmerHelper.EnsureMinDurationAsync(sw).ConfigureAwait(false);
             }
 
-            Apply(seasons, all, useShimmer);
+            Apply(seasons, all, useShimmer, repairedMetaMap);
         }
         catch (Exception ex)
         {
@@ -305,7 +343,7 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             }
             else
             {
-                Apply([], [], false);
+                Apply([], [], false, null);
             }
         }
     }
@@ -329,7 +367,8 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
     private void Apply(
         IReadOnlyList<VideoFavoriteFolder> seasons,
         IReadOnlyList<(VideoInformation Video, string CollectionTitle, string SeasonId)> videos,
-        bool wasRefreshing)
+        bool wasRefreshing,
+        IReadOnlyDictionary<string, (string Title, Uri? Cover)>? repairedMetaMap)
     {
         _logger.LogInformation("订阅合集更新：{SeasonCount} 个合集，{VideoCount} 条视频（shimmer={Shimmer}）", seasons.Count, videos.Count, wasRefreshing);
         this.Get<DispatcherQueue>().TryEnqueue(() =>
@@ -369,10 +408,22 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
                 }
 
                 var avatarUri = season.User?.Avatar?.Uri ?? fallbackUser?.Avatar?.Uri;
+                var displayTitle = season.Title ?? "未命名合集";
+                var displayCover = season.Cover?.Uri;
+                if (repairedMetaMap is not null && repairedMetaMap.TryGetValue(season.Id, out var fixedMeta))
+                {
+                    if (!string.IsNullOrWhiteSpace(fixedMeta.Title))
+                    {
+                        displayTitle = fixedMeta.Title;
+                    }
+
+                    displayCover = fixedMeta.Cover ?? displayCover;
+                }
+
                 desiredCollections.Add(new SubscribedSeasonCollectionViewModel(
                     season.Id,
-                    season.Title ?? "未命名合集",
-                    season.Cover?.Uri,
+                    displayTitle,
+                    displayCover,
                     authorName,
                     avatarUri,
                     user: season.User)
@@ -418,7 +469,9 @@ public sealed partial class SubscribedSeasonMomentSectionDetailViewModel : ViewM
             {
                 var existing = Collections[i];
                 if (string.Equals(existing.SeasonId, desired[i].SeasonId, StringComparison.OrdinalIgnoreCase)
-                    && existing.IsAll == desired[i].IsAll)
+                    && existing.IsAll == desired[i].IsAll
+                    && string.Equals(existing.Title, desired[i].Title, StringComparison.Ordinal)
+                    && Equals(existing.CoverUri, desired[i].CoverUri))
                 {
                     existing.IsSelected = desired[i].IsSelected;
                     existing.IsRefreshing = false;

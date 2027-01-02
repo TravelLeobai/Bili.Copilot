@@ -96,7 +96,7 @@ public sealed partial class PlayerInteractivePanel
             presenter.BorderBrush = borderBrush;
             presenter.BorderThickness = new Thickness(1);
             presenter.CornerRadius = new CornerRadius(8);
-            presenter.Padding = new Thickness(4);
+            presenter.Padding = new Thickness(0, 4, 0, 4);
 
             if (separatorStyle is not null)
             {
@@ -121,7 +121,7 @@ public sealed partial class PlayerInteractivePanel
                 if (!ReferenceEquals(sep.Style, separatorStyle))
                 {
                     sep.Style = separatorStyle;
-                    sep.Margin = new Thickness(4, 2, 4, 2);
+                    sep.Margin = new Thickness(0, 3, 0, 3);
                     sep.Padding = new Thickness(0);
                     sep.MinHeight = 1;
                 }
@@ -463,7 +463,7 @@ public sealed partial class PlayerInteractivePanel
     }
 
     private static void AddSeparator(IList<MenuFlyoutItemBase> items)
-        => items.Add(new MenuFlyoutSeparator { Padding = new Thickness(0), Margin = new Thickness(4, 2, 4, 2), MinHeight = 1 });
+        => items.Add(new MenuFlyoutSeparator { Padding = new Thickness(0), Margin = new Thickness(0, 3, 0, 3), MinHeight = 1 });
 
     private void AddSeparator() => AddSeparator(ContextMenuFlyout.Items);
 

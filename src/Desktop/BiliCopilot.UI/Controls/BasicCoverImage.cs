@@ -163,20 +163,53 @@ public sealed partial class BasicCoverImage : ImageExBase
     {
         var width = canvasBitmap.Size.Width;
         var height = canvasBitmap.Size.Height;
-        var aspectRatio = width / height;
-        var actualHeight = DecodeWidth / aspectRatio;
-        if (Math.Abs(DecodeHeight - actualHeight) > 1)
+        if (width <= 0 || height <= 0 || DecodeWidth <= 0)
         {
-            DecodeHeight = Math.Round(actualHeight);
+            return;
+        }
+
+        var device = CanvasDevice.GetSharedDevice();
+        // 超长动态长图（如 1280x16429）会超过 D3D11/Win2D MaximumBitmapSizeInPixels (16384)，
+        // 按比例收敛目标纹理边长到 8192 以内，既不丢清晰度又彻底避免抛异常留白.
+        var maxDim = Math.Min(8192d, device.MaximumBitmapSizeInPixels);
+        var aspectRatio = width / height;
+        var targetWidth = (double)DecodeWidth;
+        var targetHeight = targetWidth / aspectRatio;
+        if (targetWidth > maxDim)
+        {
+            var scale = maxDim / targetWidth;
+            targetWidth = maxDim;
+            targetHeight *= scale;
+        }
+
+        if (targetHeight > maxDim)
+        {
+            var scale = maxDim / targetHeight;
+            targetHeight = maxDim;
+            targetWidth *= scale;
+        }
+
+        targetWidth = Math.Max(1d, Math.Round(targetWidth));
+        targetHeight = Math.Max(1d, Math.Round(targetHeight));
+
+        if (Math.Abs(DecodeHeight - targetHeight) > 1)
+        {
+            DecodeHeight = targetHeight;
+        }
+
+        if (CanvasImageSource is null
+            || Math.Abs(CanvasImageSource.Size.Width - targetWidth) > 1
+            || Math.Abs(CanvasImageSource.Size.Height - targetHeight) > 1)
+        {
             CanvasImageSource = new Microsoft.Graphics.Canvas.UI.Xaml.CanvasImageSource(
-                resourceCreator: CanvasDevice.GetSharedDevice(),
-                width: (float)DecodeWidth,
-                height: (float)DecodeHeight,
+                resourceCreator: device,
+                width: (float)targetWidth,
+                height: (float)targetHeight,
                 dpi: 96,
                 CanvasAlphaMode.Premultiplied);
         }
 
-        var destRect = new Rect(0, 0, DecodeWidth, DecodeHeight);
+        var destRect = new Rect(0, 0, targetWidth, targetHeight);
         var sourceRect = new Rect(0, 0, width, height);
         DrawBlurImage(canvasBitmap, destRect, sourceRect);
     }

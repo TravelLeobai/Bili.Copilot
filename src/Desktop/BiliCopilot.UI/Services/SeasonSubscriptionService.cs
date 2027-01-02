@@ -19,6 +19,7 @@ public sealed class SeasonSubscriptionService
 {
     private const string LiveReferer = "https://www.bilibili.com/";
     private static readonly HttpClient Client = SharedHttp.Default;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Title, Uri? Cover)> SeasonDisplayCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IBiliCookiesResolver _cookies;
 
@@ -80,14 +81,66 @@ public sealed class SeasonSubscriptionService
     }
 
     /// <summary>
-    /// 合集摘要（标题、总播放、最后一集发布时间）.
+    /// 合集摘要（标题、总播放、最后一集发布时间、封面）.
     /// </summary>
     /// <param name="Id">合集 id.</param>
     /// <param name="Title">合集标题.</param>
     /// <param name="ViewCount">合集总播放.</param>
     /// <param name="EpisodeCount">合集内视频数.</param>
     /// <param name="LastPublishUnix">最后一集的发布时间（unix 秒），取不到为 0.</param>
-    public sealed record SeasonBrief(string Id, string Title, long ViewCount, int EpisodeCount, long LastPublishUnix);
+    /// <param name="Cover">合集封面 URL（取不到为 null）.</param>
+    public sealed record SeasonBrief(string Id, string Title, long ViewCount, int EpisodeCount, long LastPublishUnix, string? Cover = null);
+
+    /// <summary>判断合集标题是否为 B 站 collected/list 异常返回的失效占位文案.</summary>
+    public static bool IsInvalidSeasonTitle(string? title)
+        => string.IsNullOrWhiteSpace(title) || title.Contains("已失效", StringComparison.Ordinal);
+
+    /// <summary>判断合集封面是否为 B 站失效占位图.</summary>
+    public static bool IsPlaceholderCover(Uri? cover)
+        => cover is null || cover.OriginalString.Contains("viedeo_material_default.png", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 当 B 站 <c>collected/list</c> 返回「该合集已失效」占位信息、但合集内视频仍可正常拉取时，
+    /// 通过首条视频的 <c>x/web-interface/view</c> 还原真实合集标题与封面（带内存缓存）.
+    /// </summary>
+    public async Task<(string Title, Uri? Cover)?> TryRepairSeasonDisplayAsync(
+        string seasonId,
+        string? sampleVideoId,
+        Uri? fallbackVideoCover)
+    {
+        if (!string.IsNullOrWhiteSpace(seasonId) && SeasonDisplayCache.TryGetValue(seasonId, out var cached))
+        {
+            return cached;
+        }
+
+        if (!string.IsNullOrWhiteSpace(sampleVideoId))
+        {
+            var brief = await GetSeasonInfoAsync(sampleVideoId).ConfigureAwait(false);
+            if (brief is not null && !IsInvalidSeasonTitle(brief.Title))
+            {
+                Uri? coverUri = null;
+                if (!string.IsNullOrWhiteSpace(brief.Cover))
+                {
+                    var normalized = brief.Cover.StartsWith("//", StringComparison.Ordinal) ? "https:" + brief.Cover : brief.Cover;
+                    if (Uri.TryCreate(normalized, UriKind.Absolute, out var parsed) && !IsPlaceholderCover(parsed))
+                    {
+                        coverUri = parsed;
+                    }
+                }
+
+                coverUri ??= IsPlaceholderCover(fallbackVideoCover) ? null : fallbackVideoCover;
+                var entry = (brief.Title, coverUri);
+                if (!string.IsNullOrWhiteSpace(seasonId))
+                {
+                    SeasonDisplayCache[seasonId] = entry;
+                }
+
+                return entry;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// 从视频详情里取合集摘要（标题/播放/更新时间），不是合集返回 null.
@@ -118,6 +171,7 @@ public sealed class SeasonSubscriptionService
 
             var id = season.TryGetProperty("id", out var idValue) ? idValue.GetInt64().ToString(CultureInfo.InvariantCulture) : string.Empty;
             var title = season.TryGetProperty("title", out var titleValue) ? titleValue.GetString() ?? string.Empty : string.Empty;
+            var cover = season.TryGetProperty("cover", out var coverValue) ? coverValue.GetString() : null;
             long views = 0;
             if (season.TryGetProperty("stat", out var stat) && stat.TryGetProperty("view", out var viewValue) && viewValue.ValueKind == JsonValueKind.Number)
             {
@@ -148,7 +202,7 @@ public sealed class SeasonSubscriptionService
                 }
             }
 
-            return new SeasonBrief(id, title, views, episodeCount, lastPublish);
+            return new SeasonBrief(id, title, views, episodeCount, lastPublish, cover);
         }
         catch (Exception ex)
         {
