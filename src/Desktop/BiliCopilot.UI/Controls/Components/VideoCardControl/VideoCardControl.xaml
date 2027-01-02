@@ -43,6 +43,7 @@
                                     DecodeWidth="600"
                                     Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
                             <local:AiMarqueeBorder
+                                x:Name="AiMarquee"
                                 Grid.Row="0"
                                 IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended}"
                                 StrokeThickness="2"
@@ -428,6 +429,7 @@
                             </Grid.RowDefinitions>
                             <Border x:Name="SearchCoverHost" />
                             <local:AiMarqueeBorder
+                                x:Name="AiMarquee"
                                 Grid.Row="0"
                                 IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended}"
                                 StrokeThickness="2"
@@ -1049,6 +1051,7 @@
                                 DecodeWidth="200"
                                 Source="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.Cover}" />
                             <local:AiMarqueeBorder
+                                x:Name="AiMarquee"
                                 Grid.Column="0"
                                 Margin="6"
                                 IsActive="{Binding RelativeSource={RelativeSource Mode=TemplatedParent}, Path=ViewModel.IsAiRecommended}"

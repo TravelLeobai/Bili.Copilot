@@ -93,59 +93,63 @@ public sealed class VideoCardBody : ReactiveComponentBase
                 }
             })
             .HAlign(HorizontalAlignment.Stretch)
-            .VAlign(VerticalAlignment.Stretch);
+            .VAlign(VerticalAlignment.Stretch)
+            .WithKey("cover-image");
 
-        if (!_viewModel.IsAiRecommended)
-        {
-            return coverHost;
-        }
+        // 固定保留封面 + 覆盖层两层的结构，不用 IsAiRecommended 去增删子元素.
+        // 之前 false 时只返回封面、true 时换成 Grid(封面, 边框)，Reactor 在热门的异步 rerank
+        // 或卡片池复用时偶尔会切换失败，表现为部分 AI 推荐卡片一直不出边框.
+        var isAi = _viewModel.IsAiRecommended;
+        var shouldAnimate = isAi && !a11y.ReducedMotion;
+        Element overlay;
 
         // 高对比度模式下停用彩虹流光动画，改用清晰的系统强调色静态边框（不挡点击）.
         if (a11y.HighContrast)
         {
-            var hcBorder = Border(TextBlock(string.Empty))
+            overlay = Border(TextBlock(string.Empty))
                 .WithBorder(
                     ResolveContrastBrush(true, "SystemColorHighlightColorBrush", Brush("AccentFillColorDefaultBrush")),
                     2)
                 .CornerRadius(radius)
                 .IsHitTestVisible(false)
                 .HAlign(HorizontalAlignment.Stretch)
-                .VAlign(VerticalAlignment.Stretch);
-
-            return Grid(
-                new[] { GridSize.Star() },
-                new[] { GridSize.Star() },
-                coverHost,
-                hcBorder);
+                .VAlign(VerticalAlignment.Stretch)
+                .IsVisible(isAi)
+                .WithKey("ai-recommend-border");
         }
-
-        // AI 兴趣推荐：参考 Apple Intelligence 的流光渐变边框，只盖在封面区域，不挡点击.
-        // 遵循 OS 减少动态效果偏好：ReducedMotion 开启时停止 33ms 计时器，保留静态渐变描边.
-        var shouldAnimate = _viewModel.IsAiRecommended && !a11y.ReducedMotion;
-        var marquee = new XamlHostElement(
-            () => new AiMarqueeBorder
-            {
-                IsActive = shouldAnimate,
-                StrokeThickness = new Thickness(2),
-                Radius = radius,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch,
-            },
-            element =>
-            {
-                if (element is AiMarqueeBorder border)
+        else
+        {
+            // AI 兴趣推荐：参考 Apple Intelligence 的流光渐变边框，只盖在封面区域，不挡点击.
+            // 遵循 OS 减少动态效果偏好：ReducedMotion 开启时停止 33ms 计时器，保留静态渐变描边.
+            overlay = new XamlHostElement(
+                () => new AiMarqueeBorder
                 {
-                    border.IsActive = shouldAnimate;
-                }
-            })
-            .HAlign(HorizontalAlignment.Stretch)
-            .VAlign(VerticalAlignment.Stretch);
+                    IsActive = shouldAnimate,
+                    StrokeThickness = new Thickness(2),
+                    Radius = radius,
+                    Visibility = isAi ? Visibility.Visible : Visibility.Collapsed,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                },
+                element =>
+                {
+                    if (element is AiMarqueeBorder border)
+                    {
+                        border.IsActive = shouldAnimate;
+                        border.Visibility = isAi ? Visibility.Visible : Visibility.Collapsed;
+                    }
+                })
+                .HAlign(HorizontalAlignment.Stretch)
+                .VAlign(VerticalAlignment.Stretch)
+                .IsVisible(isAi)
+                .WithKey("ai-recommend-border");
+        }
 
         return Grid(
             new[] { GridSize.Star() },
             new[] { GridSize.Star() },
             coverHost,
-            marquee);
+            overlay);
     }
 
     private Element DurationBadge(VerticalAlignment vertical, HorizontalAlignment horizontal, bool highContrast)

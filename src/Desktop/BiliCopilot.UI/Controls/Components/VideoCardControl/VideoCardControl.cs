@@ -4,6 +4,7 @@ using System.ComponentModel;
 using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Richasy.WinUIKernel.Share.Base;
@@ -18,6 +19,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
 {
     private Border? _searchCoverHost;
     private Uri? _searchCoverUri;
+    private AiMarqueeBorder? _aiMarqueeBorder;
     private ButtonBase _rootCard;
     private Button _userButton;
     private VideoCardStyle? _flyoutStyle;
@@ -39,6 +41,8 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         _searchCoverHost = GetTemplateChild("SearchCoverHost") as Border;
         _searchCoverUri = null;
         UpdateSearchCover(ViewModel);
+        _aiMarqueeBorder = GetTemplateChild("AiMarquee") as AiMarqueeBorder;
+        UpdateAiMarquee();
         _rootCard = GetTemplateChild("RootCard") as ButtonBase;
         _userButton = GetTemplateChild("UserButton") as Button;
         if (ViewModel is not null)
@@ -63,6 +67,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         SubscribeViewModel();
         UpdateSearchCover(ViewModel);
         UpdateNotInterestedVisibility();
+        UpdateAiMarquee();
     }
 
     /// <inheritdoc/>
@@ -90,6 +95,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         }
 
         UpdateNotInterestedVisibility();
+        UpdateAiMarquee();
         UpdateSearchCover(newValue);
 
         if (_rootCard is not null)
@@ -307,6 +313,23 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         {
             UpdateNotInterestedVisibility();
         }
+
+        if (string.IsNullOrEmpty(e.PropertyName) || string.Equals(e.PropertyName, nameof(VideoItemViewModel.IsAiRecommended), StringComparison.Ordinal))
+        {
+            UpdateAiMarquee();
+        }
+    }
+
+    private void UpdateAiMarquee()
+    {
+        if (_aiMarqueeBorder is null)
+        {
+            return;
+        }
+
+        var isAi = ViewModel?.IsAiRecommended == true;
+        _aiMarqueeBorder.Visibility = isAi ? Visibility.Visible : Visibility.Collapsed;
+        _aiMarqueeBorder.IsActive = isAi;
     }
 
     private void UpdateNotInterestedVisibility()
