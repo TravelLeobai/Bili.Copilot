@@ -36,7 +36,8 @@ internal static class AiExitAnalysisService
         string ClickReason,
         string ExitReason,
         string ContentTraits,
-        double Confidence);
+        double Confidence,
+        string SubtitleExcerpt = "");
 
     internal static IReadOnlyList<ExitAnalysisEntry> GetRecent(int maxCount = 10)
     {
@@ -81,6 +82,11 @@ internal static class AiExitAnalysisService
             if (entry.ContentTraits.Length > 0)
             {
                 builder.Append("；内容特征：").Append(entry.ContentTraits);
+            }
+
+            if (entry.SubtitleExcerpt.Length > 0)
+            {
+                builder.Append("；字幕节选：").Append(Compact(entry.SubtitleExcerpt, 240));
             }
 
             builder.AppendLine();
@@ -222,7 +228,8 @@ internal static class AiExitAnalysisService
                 clickReason,
                 exitReason,
                 traits,
-                confidence);
+                confidence,
+                Compact(subtitle, 400));
 
             EnsureLoaded();
             lock (StateLock)
@@ -316,7 +323,8 @@ internal static class AiExitAnalysisService
                         ReadString(item, "click"),
                         ReadString(item, "exitReason"),
                         ReadString(item, "traits"),
-                        ReadDouble(item, "confidence"));
+                        ReadDouble(item, "confidence"),
+                        ReadString(item, "subtitle"));
                     if (!Entries.Any(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)))
                     {
                         Entries.Add(entry);
@@ -359,6 +367,7 @@ internal static class AiExitAnalysisService
                     writer.WriteString("exitReason", entry.ExitReason);
                     writer.WriteString("traits", entry.ContentTraits);
                     writer.WriteNumber("confidence", entry.Confidence);
+                    writer.WriteString("subtitle", entry.SubtitleExcerpt);
                     writer.WriteEndObject();
                 }
 
