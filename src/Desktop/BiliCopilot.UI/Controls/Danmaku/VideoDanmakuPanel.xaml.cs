@@ -29,6 +29,12 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private int _lastProgress;
     private DanmakuFrostMaster? _danmakuMaster;
     private NativeDanmakuEngine? _nativeEngine;
+    private NativeDanmakuEngine.DanmakuLayoutReader? _nativeLayoutReader;
+    private DanmakuLayoutSnapshot _lastLayoutSnapshot;
+    private ulong _lastLoggedLayoutEpoch;
+
+    /// <summary>Gets 渲染线程经由 Rust 三缓冲无锁读取到的最新不可撕裂布局快照.</summary>
+    internal DanmakuLayoutSnapshot LastLayoutSnapshot => _lastLayoutSnapshot;
 
     /// <summary>上次成功下发给 Rust 的配置（重复下发去重；引擎换了要重下）.</summary>
     private DanmakuEngineConfig _lastNativeConfig;
@@ -155,6 +161,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         // 先挂观察者再建渲染器：建画布时就要按当前显示器定步长，不能等下一次窗口事件.
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         _nativeEngine ??= NativeDanmakuEngine.Create();
+        _nativeLayoutReader ??= _nativeEngine?.TakeLayoutReader();
         AttachHostObservers();
         ReloadRenderer();
         ResetDanmakuStyle();
@@ -253,6 +260,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             _gameLoopViewModel = null;
             _nativeCanvas?.Dispose();
             _nativeCanvas = null;
+            _nativeLayoutReader?.Dispose();
+            _nativeLayoutReader = null;
             _nativeEngine?.Dispose();
             _nativeEngine = null;
         }
@@ -1687,6 +1696,24 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
 
         // 其它失败（引擎未就绪/异常/到顶仍容量不足）：QueryVisible 可能已把查询草稿写了一半，
         // 但展示缓冲与计数都还停留在上一有效帧，直接保留，不用空帧覆盖上一有效帧.
+
+        if (_nativeLayoutReader is { } layoutReader && layoutReader.TryRead(out var layoutSnapshot))
+        {
+            _lastLayoutSnapshot = layoutSnapshot;
+            if (_lastLoggedLayoutEpoch == 0 && layoutSnapshot.Epoch > 0)
+            {
+                _lastLoggedLayoutEpoch = layoutSnapshot.Epoch;
+                Serilog.Log.Information(
+                    "DANMAKU | layout-snapshot epoch={Epoch} seekMs={SeekMs} assigned={Assigned} maxDur={MaxDur} laneH={LaneH:F1} vp={W:F0}x{H:F0}",
+                    layoutSnapshot.Epoch,
+                    layoutSnapshot.SeekMs,
+                    layoutSnapshot.AssignedCount,
+                    layoutSnapshot.MaxDurationMs,
+                    layoutSnapshot.ActiveLaneHeight,
+                    layoutSnapshot.ViewportWidth,
+                    layoutSnapshot.ViewportHeight);
+            }
+        }
 
         _nativeCanvas?.RecordUpdate(System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
     }

@@ -58,6 +58,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     internal static bool Available => IsAvailable;
 
     private static int _jumpTimeNativeUsable = 1;
+    private static int _layoutReaderNativeUsable = 1;
 
     /// <summary>
     /// 原生解析「跳转时间」弹幕文本（t151：把 <c>DanmakuJumpDetector</c> 的三条正则下沉到 Rust）.
@@ -102,6 +103,104 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 从原生引擎取走唯一的三缓冲布局快照消费端（底层通过 <c>Arc</c> 与引擎生命周期解耦，释放顺序无关）。
+    /// 旧版 DLL 未导出该符号、句柄无效或已被取走时返回 <see langword="null"/>。
+    /// </summary>
+    internal DanmakuLayoutReader? TakeLayoutReader()
+    {
+        if (Volatile.Read(ref _layoutReaderNativeUsable) == 0 || !IsNativeActive)
+        {
+            return null;
+        }
+
+        try
+        {
+            var raw = NativeTakeLayoutReader(_handle);
+            return raw == IntPtr.Zero ? null : new DanmakuLayoutReader(raw);
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or BadImageFormatException)
+        {
+            // 旧 DLL 没有该增量导出：进程内关闭不再尝试，保持向后兼容.
+            Volatile.Write(ref _layoutReaderNativeUsable, 0);
+            return null;
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 三缓冲布局快照的独立单消费者句柄（与 <see cref="NativeDanmakuEngine"/> 生命周期解耦，可跨线程安全轮询与释放）。
+    /// </summary>
+    internal sealed class DanmakuLayoutReader : IDisposable
+    {
+        private readonly LayoutReaderHandle _readerHandle;
+
+        internal DanmakuLayoutReader(nint handle)
+        {
+            _readerHandle = new LayoutReaderHandle(handle);
+        }
+
+        /// <summary>
+        /// 无锁尝试读取最新不可撕裂布局快照；仅在有新快照发布时返回 <see langword="true"/>。
+        /// </summary>
+        /// <param name="snapshot">输出布局快照。</param>
+        /// <returns>是否读取到新发布的快照。</returns>
+        internal unsafe bool TryRead(out DanmakuLayoutSnapshot snapshot)
+        {
+            snapshot = default;
+            if (_readerHandle.IsInvalid || _readerHandle.IsClosed)
+            {
+                return false;
+            }
+
+            try
+            {
+                fixed (DanmakuLayoutSnapshot* ptr = &snapshot)
+                {
+                    return NativeLayoutReaderTryRead(_readerHandle, ptr) == 1;
+                }
+            }
+            catch (Exception ex) when (IsNativeLoadException(ex))
+            {
+                return false;
+            }
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            _readerHandle.Dispose();
+            GC.SuppressFinalize(this);
+        }
+    }
+
+    private sealed class LayoutReaderHandle : SafeHandle
+    {
+        public LayoutReaderHandle(nint handle)
+            : base(IntPtr.Zero, ownsHandle: true)
+        {
+            SetHandle(handle);
+        }
+
+        public override bool IsInvalid => handle == IntPtr.Zero;
+
+        protected override bool ReleaseHandle()
+        {
+            try
+            {
+                NativeLayoutReaderDestroy(handle);
+            }
+            catch (Exception ex) when (IsNativeLoadException(ex))
+            {
+            }
+
+            return true;
+        }
     }
 
     /// <summary>
@@ -816,6 +915,17 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
         DanmakuBatchResult* output,
         nuint outputCap);
 
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_take_layout_reader")]
+    private static partial nint NativeTakeLayoutReader(EngineHandle engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_layout_reader_try_read")]
+    private static unsafe partial int NativeLayoutReaderTryRead(
+        LayoutReaderHandle reader,
+        DanmakuLayoutSnapshot* outSnapshot);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_layout_reader_destroy")]
+    private static partial void NativeLayoutReaderDestroy(nint reader);
+
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_merge_similar_sorted")]
     private static unsafe partial long NativeMergeSimilarSorted(
         DanmakuNativeInput* items,
@@ -967,6 +1077,23 @@ internal struct DanmakuRenderCommand
     public byte Visible;
     private byte _pad0;
     private byte _pad1;
+}
+
+/// <summary>
+/// 不可撕裂的弹幕布局快照（三缓冲消费端读取结果），与 Rust 侧 <c>DanmakuLayoutSnapshotC</c> 对齐（40 字节）。
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct DanmakuLayoutSnapshot
+{
+    public ulong Epoch;
+    public uint SeekMs;
+    public uint AssignedCount;
+    public uint MaxDurationMs;
+    public float ActiveLaneHeight;
+    public float ViewportWidth;
+    public float ViewportHeight;
+    public float TextOpacity;
+    private uint _pad;
 }
 
 /// <summary>

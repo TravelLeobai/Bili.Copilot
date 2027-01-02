@@ -315,6 +315,50 @@ if (failed > 0)
     return 1;
 }
 
+RunTest("三缓冲布局快照 FFI：单消费者唯一取走 / 逐字段无撕裂 / 先释放引擎再读与释放读者安全", () =>
+{
+    var engine = NativeDanmakuEngine.Create();
+    AssertTrue(engine is { IsNativeActive: true }, "NativeDanmakuEngine.Create 失败");
+
+    using var reader = engine!.TakeLayoutReader();
+    AssertTrue(reader is not null, "TakeLayoutReader 应返回有效消费端");
+    AssertTrue(engine.TakeLayoutReader() is null, "二次 TakeLayoutReader 必须返回 null（单消费者所有权）");
+
+    AssertTrue(!reader.TryRead(out _), "未发布前 TryRead 应返回 false");
+
+    var cfg = new DanmakuEngineConfig
+    {
+        ViewportWidth = 1280f,
+        ViewportHeight = 720f,
+        TextOpacity = 0.75f,
+    };
+    engine.SetConfig(cfg, [], []);
+    AssertTrue(engine.RebuildTracks(1234) == 0, "空引擎 RebuildTracks 应返回 0");
+
+    AssertTrue(reader.TryRead(out var snap1), "RebuildTracks 后 TryRead 应读到新快照");
+    AssertTrue(snap1.Epoch > 0, $"Epoch 应大于 0，实际 {snap1.Epoch}");
+    AssertTrue(snap1.SeekMs == 1234, $"SeekMs 应为 1234，实际 {snap1.SeekMs}");
+    AssertTrue(Math.Abs(snap1.ViewportWidth - 1280f) < 0.01f, $"ViewportWidth 应为 1280，实际 {snap1.ViewportWidth}");
+    AssertTrue(Math.Abs(snap1.ViewportHeight - 720f) < 0.01f, $"ViewportHeight 应为 720，实际 {snap1.ViewportHeight}");
+    AssertTrue(Math.Abs(snap1.TextOpacity - 0.75f) < 0.001f, $"TextOpacity 应为 0.75，实际 {snap1.TextOpacity}");
+    AssertTrue(!reader.TryRead(out _), "无新发布时第二次 TryRead 应返回 false");
+
+    // 再次发布后先销毁引擎，验证底层 Arc 解耦生命周期（零 UAF）
+    AssertTrue(engine.RebuildTracks(5678) == 0, "第二次 RebuildTracks 应返回 0");
+    engine.Dispose();
+
+    AssertTrue(reader.TryRead(out var snap2), "引擎先释放后 reader 仍应安全读到最新快照");
+    AssertTrue(snap2.Epoch > snap1.Epoch, $"snap2.Epoch ({snap2.Epoch}) 应大于 snap1.Epoch ({snap1.Epoch})");
+    AssertTrue(snap2.SeekMs == 5678, $"snap2.SeekMs 应为 5678，实际 {snap2.SeekMs}");
+    AssertTrue(!reader.TryRead(out _), "读完后 TryRead 应再次返回 false");
+});
+
+if (failed > 0)
+{
+    Console.Error.WriteLine($"FAIL: {failed} 个新增测试失败");
+    return 1;
+}
+
 // ==================== 端到端性能与分配基准 ====================
 Console.WriteLine("== 端到端性能与托管分配基准（Original C# vs Optimized C# Fallback vs Rust FFI）==");
 RunParseSortBenchmark(5_000);

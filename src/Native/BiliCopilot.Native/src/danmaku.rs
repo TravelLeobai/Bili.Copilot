@@ -671,6 +671,7 @@ impl BiliDanmakuEngine {
         self.last_seek_ms = seek_ms;
         let n = self.store.len();
         if n == 0 {
+            self.publish_layout_snapshot(seek_ms, 0);
             return 0;
         }
 
@@ -1851,6 +1852,98 @@ pub unsafe extern "C" fn bili_danmaku_engine_get_items(
     })
 }
 
+/// 与 C# `DanmakuLayoutSnapshot` 逐字段对齐的 POD 快照（40 字节，`#[repr(C)]`）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DanmakuLayoutSnapshotC {
+    pub epoch: u64,
+    pub seek_ms: u32,
+    pub assigned_count: u32,
+    pub max_duration_ms: u32,
+    pub active_lane_height: f32,
+    pub viewport_width: f32,
+    pub viewport_height: f32,
+    pub text_opacity: f32,
+    pub _pad: u32,
+}
+
+/// 跨 FFI 独立持有三缓冲消费端所有权的不透明句柄（底层经 `Arc` 与引擎解耦，释放顺序无关）。
+pub struct BiliDanmakuLayoutReader {
+    inner: TripleBufferReader<DanmakuLayoutSnapshot>,
+}
+
+/// 从引擎取走唯一的布局快照三缓冲消费端。
+/// 若 `engine` 为空或消费端已被取走，返回空指针。
+///
+/// # Safety
+/// `engine` 为空或必须指向由 `bili_danmaku_engine_create` 创建且尚未销毁的有效实例。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_take_layout_reader(
+    engine: *mut BiliDanmakuEngine,
+) -> *mut BiliDanmakuLayoutReader {
+    if engine.is_null() {
+        return std::ptr::null_mut();
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let eng = &mut *engine;
+        match eng.take_layout_reader() {
+            Some(inner) => Box::into_raw(Box::new(BiliDanmakuLayoutReader { inner })),
+            None => std::ptr::null_mut(),
+        }
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+/// 无锁读取最新不可撕裂的布局快照。
+/// 返回 `1` 表示读取到新发布快照并已写入 `out_snapshot`；返回 `0` 表示暂无新快照；
+/// 参数为空时返回 `ERR_NULL`。
+///
+/// # Safety
+/// `reader` 与 `out_snapshot` 非空且分别指向有效实例与可写 `DanmakuLayoutSnapshotC` 内存。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_layout_reader_try_read(
+    reader: *mut BiliDanmakuLayoutReader,
+    out_snapshot: *mut DanmakuLayoutSnapshotC,
+) -> i32 {
+    if reader.is_null() || out_snapshot.is_null() {
+        return ERR_NULL as i32;
+    }
+    guard(|| {
+        let reader_ref = &mut *reader;
+        if !reader_ref.inner.try_acquire_latest() {
+            return 0;
+        }
+        let snap = *reader_ref.inner.current();
+        *out_snapshot = DanmakuLayoutSnapshotC {
+            epoch: snap.epoch,
+            seek_ms: snap.seek_ms,
+            assigned_count: snap.assigned_count.min(u32::MAX as usize) as u32,
+            max_duration_ms: snap.max_duration_ms,
+            active_lane_height: snap.active_lane_height,
+            viewport_width: snap.viewport_width,
+            viewport_height: snap.viewport_height,
+            text_opacity: snap.text_opacity,
+            _pad: 0,
+        };
+        1
+    }) as i32
+}
+
+/// 销毁由 `bili_danmaku_engine_take_layout_reader` 返回的消费端句柄（空指针安全）。
+///
+/// # Safety
+/// `reader` 必须为空指针，或由 `bili_danmaku_engine_take_layout_reader` 返回且尚未销毁。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_layout_reader_destroy(
+    reader: *mut BiliDanmakuLayoutReader,
+) {
+    if !reader.is_null() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(Box::from_raw(reader));
+        }));
+    }
+}
+
 /// 无状态批量排序 + 20,000ms 滑动窗口去重合并。
 ///
 /// # Safety
@@ -2851,5 +2944,54 @@ mod tests {
         let (last_epoch, observed) = consumer.join().expect("consumer panicked");
         assert!(observed > 0, "consumer should observe triple-buffered snapshots");
         assert!(last_epoch > 0);
+    }
+
+    #[test]
+    fn layout_reader_ffi_survives_engine_destroy_before_reader_destroy() {
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+
+        let reader = unsafe { bili_danmaku_engine_take_layout_reader(engine) };
+        assert!(!reader.is_null());
+        // Single-consumer ownership: second take must return null.
+        assert!(unsafe { bili_danmaku_engine_take_layout_reader(engine) }.is_null());
+
+        let mut snap = DanmakuLayoutSnapshotC::default();
+        assert_eq!(unsafe { bili_danmaku_layout_reader_try_read(reader, &mut snap) }, 0);
+
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1280.0,
+            viewport_height: 720.0,
+            text_opacity: 0.75,
+            ..DanmakuEngineConfig::default()
+        };
+        assert_eq!(
+            unsafe { bili_danmaku_engine_set_config(engine, &cfg, std::ptr::null(), 0, std::ptr::null(), 0) },
+            0
+        );
+        let assigned = unsafe { bili_danmaku_engine_rebuild_tracks(engine, 1234) };
+        assert_eq!(assigned, 0);
+
+        assert_eq!(unsafe { bili_danmaku_layout_reader_try_read(reader, &mut snap) }, 1);
+        assert!(snap.epoch > 0);
+        assert_eq!(snap.seek_ms, 1234);
+        assert_eq!(snap.viewport_width, 1280.0);
+        assert_eq!(snap.viewport_height, 720.0);
+        assert_eq!(snap.text_opacity, 0.75);
+        // No new publish yet -> returns 0.
+        assert_eq!(unsafe { bili_danmaku_layout_reader_try_read(reader, &mut snap) }, 0);
+
+        // Publish another snapshot, then destroy engine FIRST to prove Arc decouples lifetime.
+        assert_eq!(unsafe { bili_danmaku_engine_rebuild_tracks(engine, 5678) }, 0);
+        let prev_epoch = snap.epoch;
+        unsafe { bili_danmaku_engine_destroy(engine) };
+
+        assert_eq!(unsafe { bili_danmaku_layout_reader_try_read(reader, &mut snap) }, 1);
+        assert!(snap.epoch > prev_epoch);
+        assert_eq!(snap.seek_ms, 5678);
+        assert_eq!(unsafe { bili_danmaku_layout_reader_try_read(reader, &mut snap) }, 0);
+
+        unsafe { bili_danmaku_layout_reader_destroy(reader) };
+        unsafe { bili_danmaku_layout_reader_destroy(std::ptr::null_mut()) };
     }
 }
