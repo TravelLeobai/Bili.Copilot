@@ -927,7 +927,8 @@ internal static class AiInterestRecommendationService
         }
 
         var upSummary = includeHistory ? AiUpAffinityService.BuildPromptSummary() : string.Empty;
-        if (snapshot.Count == 0 && feedbackSnapshot.Count == 0 && upSummary.Length == 0)
+        var exitSummary = AiExitAnalysisService.BuildPromptSummary(6);
+        if (snapshot.Count == 0 && feedbackSnapshot.Count == 0 && upSummary.Length == 0 && exitSummary.Length == 0)
         {
             return (string.Empty, string.Empty);
         }
@@ -968,6 +969,13 @@ internal static class AiInterestRecommendationService
 
                 builder.AppendLine();
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(exitSummary))
+        {
+            builder.AppendLine("【用户中途退出分析（什么吸引点击、什么导致中途退出；用于判断同类内容的推荐倾向）】");
+            builder.AppendLine(exitSummary);
+            builder.AppendLine();
         }
 
         var profile = builder.ToString().Trim();

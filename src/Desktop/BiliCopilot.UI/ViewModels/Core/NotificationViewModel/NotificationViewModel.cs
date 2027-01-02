@@ -26,6 +26,8 @@ public sealed partial class NotificationViewModel : ViewModelBase
     [RelayCommand]
     private async Task TryStartAsync()
     {
+        // 每日 AI 画像与视频动态通知是两个独立功能：即使关了动态提醒，也要启动画像定时检查.
+        BiliCopilot.UI.Services.AiDailyProfileScheduler.Start();
         var isNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsNotificationEnabled, true);
         var isVideoNotifyEnabled = SettingsToolkit.ReadLocalSetting(Models.Constants.SettingNames.IsVideoMomentNotificationEnabled, true);
 

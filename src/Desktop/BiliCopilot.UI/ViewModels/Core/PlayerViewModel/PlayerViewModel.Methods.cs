@@ -1381,7 +1381,17 @@ public sealed partial class PlayerViewModel
             var contentWatchedDelta = Math.Max(0d, contentWatched - _upAffinityRecordedContentSeconds);
             _upAffinityRecordedContentSeconds += contentWatchedDelta;
             BiliCopilot.UI.Services.AiUpAffinityService.RecordWatch(video, watchedDelta, duration, _watchOpenedAt, contentWatchedDelta);
-            BiliCopilot.UI.Services.AiWatchFeedbackService.Evaluate(video, watched, duration, reason, contentWatched);
+            var watchedStart = _watchTracker.WatchedStartSeconds ?? 0d;
+            var watchedEnd = _watchTracker.WatchedEndSeconds ?? Math.Min(duration, watchedStart + contentWatched);
+            var exitPosition = Player?.Position > 0 ? Player.Position : watchedEnd;
+            BiliCopilot.UI.Services.AiWatchFeedbackService.Evaluate(
+                video,
+                watched,
+                duration,
+                reason,
+                contentWatched,
+                watchedStart,
+                exitPosition);
         }
         catch (Exception ex)
         {

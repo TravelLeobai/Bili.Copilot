@@ -32,6 +32,15 @@ public enum SettingNames
 
     /// <summary>实际观看至少多少秒才参与完成度反馈（0~300，默认 20）.</summary>
     AiWatchFeedbackMinSeconds,
+
+    /// <summary>是否每天定时依据新信号生成一次 AI 用户画像.</summary>
+    AiDailyProfileEnabled,
+
+    /// <summary>每日 AI 用户画像生成时间（HH:mm，24 小时制）.</summary>
+    AiDailyProfileTime,
+
+    /// <summary>每日画像生成后是否发送系统通知.</summary>
+    AiDailyProfileNotify,
     AiSearchFilterEnabled,
     AiSearchRecommendEnabled,
     AiScoringSubtitlesEnabled,

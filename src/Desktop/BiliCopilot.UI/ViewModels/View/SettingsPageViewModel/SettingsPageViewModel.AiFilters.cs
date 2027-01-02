@@ -71,6 +71,15 @@ public sealed partial class SettingsPageViewModel
     public partial int AiWatchFeedbackMinSeconds { get; set; } = 20;
 
     [ObservableProperty]
+    public partial bool AiDailyProfileEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial string AiDailyProfileTime { get; set; } = "23:00";
+
+    [ObservableProperty]
+    public partial bool AiDailyProfileNotify { get; set; } = true;
+
+    [ObservableProperty]
     public partial string AiVideoFilterDescription { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -123,6 +132,10 @@ public sealed partial class SettingsPageViewModel
         AiWatchFeedbackHighRatio = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiWatchFeedbackHighRatio, 0.8d), 0.5d, 1d);
         AiWatchFeedbackLowRatio = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiWatchFeedbackLowRatio, 0.2d), 0.05d, 0.5d);
         AiWatchFeedbackMinSeconds = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiWatchFeedbackMinSeconds, 20), 0, 300);
+        AiDailyProfileEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiDailyProfileEnabled, true);
+        var dailyTime = SettingsToolkit.ReadLocalSetting(SettingNames.AiDailyProfileTime, "23:00");
+        AiDailyProfileTime = string.IsNullOrWhiteSpace(dailyTime) ? "23:00" : dailyTime.Trim();
+        AiDailyProfileNotify = SettingsToolkit.ReadLocalSetting(SettingNames.AiDailyProfileNotify, true);
         AiVideoFilterDescription = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterDescription, string.Empty);
         AiVideoFilterTitleBlacklist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleBlacklist, string.Empty);
         AiVideoFilterTitleWhitelist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleWhitelist, string.Empty);
@@ -229,6 +242,15 @@ public sealed partial class SettingsPageViewModel
         var clamped = Math.Clamp(value, 0, 300);
         SettingsToolkit.WriteLocalSetting(SettingNames.AiWatchFeedbackMinSeconds, clamped);
     }
+
+    partial void OnAiDailyProfileEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiDailyProfileEnabled, value);
+
+    partial void OnAiDailyProfileTimeChanged(string value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiDailyProfileTime, (value ?? string.Empty).Trim());
+
+    partial void OnAiDailyProfileNotifyChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiDailyProfileNotify, value);
 
     partial void OnAiVideoFilterDescriptionChanged(string value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterDescription, value ?? string.Empty);

@@ -1274,7 +1274,7 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.Key, "阿里云密钥", "DashScope API Key", PasswordBox(vm.DashScopeKey, t => vm.DashScopeKey = t ?? string.Empty).MinWidth(280).AutomationName("阿里云密钥")),
             Card(FluentIcons.Common.Symbol.Chat, "转写模型", "DashScope 转写模型名", TextBox(vm.DashScopeModel, t => vm.DashScopeModel = t ?? string.Empty).MinWidth(220).AutomationName("转写模型")),
             Toggle(FluentIcons.Common.Symbol.Heart, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
-            Toggle(FluentIcons.Common.Symbol.Timer, "按实际观看时长调整 AI 兴趣", "统计打开视频的实际观看秒数并与总时长比较：达到高完成度阈值时把视频信息回传 AI 强化同类推荐；低于低完成度阈值时作为负反馈供 AI 过滤同类（仍受 AI 判定置信度阈值限制）", vm.AiWatchFeedbackEnabled, v => vm.AiWatchFeedbackEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Timer, "按实际观看时长调整 AI 兴趣", "统计打开视频的实际观看秒数并与总时长比较：达到高完成度阈值时把视频信息回传 AI 强化同类推荐；低于低完成度阈值时作为负反馈供 AI 过滤同类（仍受 AI 判定置信度阈值限制）；卡在两者之间时分析实际观看区间字幕（含 AI 字幕）判断点击与退出原因", vm.AiWatchFeedbackEnabled, v => vm.AiWatchFeedbackEnabled = v),
             Card(FluentIcons.Common.Symbol.Timer, "高完成度阈值", "实际观看 / 总时长达到该比例（0.50~1.00）时回传正面反馈，默认 0.80",
                 NumberBox(vm.AiWatchFeedbackHighRatio, v => vm.AiWatchFeedbackHighRatio = v)
                     .Set(nb => { nb.Minimum = 0.5; nb.Maximum = 1.0; nb.SmallChange = 0.05; nb.LargeChange = 0.1; })
@@ -1301,7 +1301,13 @@ internal static class SettingsCards
                     Button("清空兴趣反馈", () => vm.ClearAiInterestFeedbackCommand.Execute(null)))),
             Card(FluentIcons.Common.Symbol.PersonNote, "AI 用户画像",
                 vm.AiUserProfileSummaryText,
-                Button("查看画像", () => vm.ShowAiUserProfileCommand.Execute(null))));
+                Button("查看画像", () => vm.ShowAiUserProfileCommand.Execute(null))),
+            Toggle(FluentIcons.Common.Symbol.Calendar, "每日自动生成 AI 用户画像", "每天到达设定时间后依据新的兴趣、反馈、UP 亲和度与中途退出分析信号生成一次画像；当天没有新信号时保留原画像", vm.AiDailyProfileEnabled, v => vm.AiDailyProfileEnabled = v),
+            Card(FluentIcons.Common.Symbol.Clock, "每日画像生成时间", "24 小时制 HH:mm，例如 08:30 或 23:00；应用运行中到点自动生成，启动时补跑当天已过时间的任务",
+                TextBox(vm.AiDailyProfileTime, t => vm.AiDailyProfileTime = t ?? string.Empty, placeholderText: "23:00")
+                    .MinWidth(120)
+                    .AutomationName("每日画像生成时间")),
+            Toggle(FluentIcons.Common.Symbol.Alert, "画像生成后发送系统通知", "每日定时画像任务完成后发送一条系统通知（无新信号时提示画像保持不变）", vm.AiDailyProfileNotify, v => vm.AiDailyProfileNotify = v));
 
     public static Element AiCommentFilterPage(SettingsPageViewModel vm)
         => CardStack(

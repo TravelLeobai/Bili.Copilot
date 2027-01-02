@@ -153,6 +153,148 @@ internal static class SubtitleSampler
     }
 
     /// <summary>
+    /// 抓取指定观看区间对应的带时间轴字幕：优先上传字幕，没有时使用 B 站 AI 字幕.
+    /// 返回“开头/点击进入后”和“退出前”两段，供中途退出原因分析使用.
+    /// </summary>
+    public static async Task<string?> CollectSegmentAsync(
+        string bvid,
+        double startSeconds,
+        double exitSeconds,
+        ILogger? logger = null,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var cookie = GlobalDependencies.Kernel.GetRequiredService<IBiliCookiesResolver>().GetCookieString() ?? string.Empty;
+            var (raw, isAi) = await FetchRawTrackAsync(bvid, cookie, logger, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                logger?.LogDebug("中途退出分析：{Bvid} 没有可用字幕（上传/AI 字幕都没有），跳过", bvid);
+                return null;
+            }
+
+            using var document = JsonDocument.Parse(raw);
+            if (!document.RootElement.TryGetProperty("body", out var body) || body.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var lines = new List<(double From, double To, string Text)>();
+            foreach (var item in body.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object
+                    || !item.TryGetProperty("content", out var contentNode)
+                    || contentNode.GetString() is not { Length: > 0 } text)
+                {
+                    continue;
+                }
+
+                var from = item.TryGetProperty("from", out var fromNode) && fromNode.TryGetDouble(out var fromValue) ? fromValue : -1d;
+                var to = item.TryGetProperty("to", out var toNode) && toNode.TryGetDouble(out var toValue) ? toValue : -1d;
+                lines.Add((from, to, text.Trim()));
+            }
+
+            if (lines.Count == 0)
+            {
+                return null;
+            }
+
+            var sourceLabel = isAi ? "B站 AI 字幕" : "上传字幕";
+            if (lines.All(static line => line.From < 0d))
+            {
+                var flat = FlattenBody(raw);
+                return string.IsNullOrWhiteSpace(flat) ? null : $"字幕来源：{sourceLabel}\n{flat}";
+            }
+
+            var start = Math.Max(0d, Math.Min(startSeconds, exitSeconds));
+            var exit = Math.Max(start, Math.Max(startSeconds, exitSeconds));
+            if (exit <= 0d)
+            {
+                exit = lines[^1].To > 0d ? lines[^1].To : lines[^1].From;
+            }
+
+            // 开头最多看 75 秒（什么让用户点进来），退出前最多看 90 秒（什么让用户退出）.
+            var clickEnd = Math.Min(exit, start + 75d);
+            var exitStart = Math.Max(start, exit - 90d);
+            var clickText = CollectTimedRange(lines, start, clickEnd, 600);
+            var exitText = CollectTimedRange(lines, exitStart, exit + 5d, 700);
+
+            var builder = new StringBuilder();
+            builder.Append("字幕来源：").Append(sourceLabel);
+            if (clickText.Length > 0)
+            {
+                builder.Append("\n【开头/点击进入后】").Append(clickText);
+            }
+
+            if (exitText.Length > 0)
+            {
+                builder.Append("\n【退出前】").Append(exitText);
+            }
+
+            if (clickText.Length == 0 && exitText.Length == 0)
+            {
+                var flat = FlattenBody(raw);
+                if (!string.IsNullOrWhiteSpace(flat))
+                {
+                    builder.Append('\n').Append(flat);
+                }
+            }
+
+            return builder.Length > 0 ? builder.ToString() : null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogDebug(ex, "中途退出字幕采样失败：{Bvid}", bvid);
+            return null;
+        }
+    }
+
+    private static string CollectTimedRange(
+        IReadOnlyList<(double From, double To, string Text)> lines,
+        double from,
+        double to,
+        int maxChars)
+    {
+        var builder = new StringBuilder();
+        foreach (var line in lines)
+        {
+            if (line.To >= 0d && line.To < from)
+            {
+                continue;
+            }
+
+            if (line.From > to + 2d)
+            {
+                break;
+            }
+
+            if (line.From >= 0d && (line.From > to + 2d || (line.To >= 0d && line.To < from)))
+            {
+                continue;
+            }
+
+            if (builder.Length + line.Text.Length + 1 > maxChars)
+            {
+                var remain = maxChars - builder.Length;
+                if (remain > 0)
+                {
+                    builder.Append(line.Text.AsSpan(0, Math.Min(remain, line.Text.Length))).Append(' ');
+                }
+
+                break;
+            }
+
+            builder.Append(line.Text).Append(' ');
+        }
+
+        return builder.ToString().Trim();
+    }
+
+    /// <summary>
     /// 抓一个视频的字幕节选：上传字幕优先，其次 AI 字幕，都没有返回 null.
     /// </summary>
     /// <param name="bvid">视频 bvid.</param>
@@ -162,25 +304,51 @@ internal static class SubtitleSampler
     /// <returns>字幕正文节选；没有字幕返回 null.</returns>
     private static async Task<string?> FetchAsync(string bvid, string cookie, ILogger? logger, CancellationToken ct = default)
     {
+        var (raw, isAi) = await FetchRawTrackAsync(bvid, cookie, logger, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var body = FlattenBody(raw);
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            logger?.LogDebug(
+                "兴趣分析：{Bvid} 用{Kind}字幕，取 {Length} 字",
+                bvid,
+                isAi ? "AI " : "上传",
+                body.Length);
+            return body;
+        }
+
+        return null;
+    }
+
+    private static async Task<(string? Json, bool IsAi)> FetchRawTrackAsync(
+        string bvid,
+        string cookie,
+        ILogger? logger,
+        CancellationToken ct)
+    {
         var query = bvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase)
             ? $"bvid={Uri.EscapeDataString(bvid)}"
             : long.TryParse(bvid, out var aid) && aid > 0 ? $"aid={aid}" : null;
         if (query is null)
         {
-            return null;
+            return (null, false);
         }
 
         var cid = await ResolveCidAsync(query, cookie, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(cid))
         {
-            return null;
+            return (null, false);
         }
 
         var url = $"https://api.bilibili.com/x/player/v2?{query}&cid={cid}";
         var json = await GetAsync(url, cookie, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(json))
         {
-            return null;
+            return (null, false);
         }
 
         var candidates = new List<(string Url, bool IsAi, double Weight)>();
@@ -191,7 +359,7 @@ internal static class SubtitleSampler
                 || !subtitle.TryGetProperty("subtitles", out var subtitles)
                 || subtitles.ValueKind != JsonValueKind.Array)
             {
-                return null;
+                return (null, false);
             }
 
             foreach (var item in subtitles.EnumerateArray())
@@ -218,16 +386,16 @@ internal static class SubtitleSampler
         if (candidates.Count == 0)
         {
             logger?.LogDebug("兴趣分析：{Bvid} 没有字幕（上传和 AI 都没有），跳过", bvid);
-            return null;
+            return (null, false);
         }
 
         // 上传字幕优先；都只有 AI 字幕时也能用，那本来就是 B 站给生成的那份.
         foreach (var candidate in candidates.OrderBy(p => p.IsAi).ThenByDescending(p => p.Weight))
         {
-            string? body;
+            string? raw;
             try
             {
-                body = await FetchBodyAsync(candidate.Url, ct).ConfigureAwait(false);
+                raw = await FetchRawBodyAsync(candidate.Url, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException)
             {
@@ -235,18 +403,13 @@ internal static class SubtitleSampler
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(body))
+            if (!string.IsNullOrWhiteSpace(raw))
             {
-                logger?.LogDebug(
-                    "兴趣分析：{Bvid} 用{Kind}字幕，取 {Length} 字",
-                    bvid,
-                    candidate.IsAi ? "AI " : "上传",
-                    body.Length);
-                return body;
+                return (raw, candidate.IsAi);
             }
         }
 
-        return null;
+        return (null, false);
     }
 
     /// <summary>
@@ -296,12 +459,9 @@ internal static class SubtitleSampler
     }
 
     /// <summary>
-    /// 下载字幕 JSON 并压成一段纯文本（丢掉时间轴）.
+    /// 下载字幕原始 JSON.
     /// </summary>
-    /// <param name="url">字幕地址.</param>
-    /// <param name="ct">取消.</param>
-    /// <returns>正文节选；失败返回 null.</returns>
-    private static async Task<string?> FetchBodyAsync(string url, CancellationToken ct)
+    private static async Task<string?> FetchRawBodyAsync(string url, CancellationToken ct)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
             || !(uri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase)
@@ -312,11 +472,14 @@ internal static class SubtitleSampler
         }
 
         var json = await GetAsync(url, string.Empty, ct).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(json))
-        {
-            return null;
-        }
+        return string.IsNullOrEmpty(json) ? null : json;
+    }
 
+    /// <summary>
+    /// 把字幕 JSON 压成一段纯文本（丢掉时间轴）.
+    /// </summary>
+    private static string? FlattenBody(string json)
+    {
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("body", out var body) || body.ValueKind != JsonValueKind.Array)
         {

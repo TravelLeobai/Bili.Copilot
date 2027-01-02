@@ -24,6 +24,16 @@ public sealed class PlaybackWatchTracker
     public double WatchedContentSeconds => _watchedContentSeconds;
 
     /// <summary>
+    /// 本次实际开始观看的媒体时间位置（秒）.
+    /// </summary>
+    public double? WatchedStartSeconds { get; private set; }
+
+    /// <summary>
+    /// 本次最后一个实际播放到的媒体时间位置（秒）.
+    /// </summary>
+    public double? WatchedEndSeconds { get; private set; }
+
+    /// <summary>
     /// 记录一次播放状态，返回是否已实际观看超过一分钟.
     /// </summary>
     public bool Observe(double position, TimeSpan timestamp, bool isPlaying, double rate)
@@ -36,6 +46,8 @@ public sealed class PlaybackWatchTracker
             var wallPlayed = Math.Min(elapsed, delta / rate);
             _watchedSeconds += wallPlayed;
             _watchedContentSeconds += Math.Min(delta, elapsed * rate);
+            WatchedStartSeconds ??= Math.Max(0d, _position ?? position);
+            WatchedEndSeconds = Math.Max(0d, position);
         }
 
         _position = position;

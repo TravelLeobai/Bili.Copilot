@@ -59,6 +59,16 @@ internal static class AiUserProfileService
         }
     }
 
+    /// <summary>
+    /// 当前全部画像信号（兴趣日志、反馈、UP 亲和度、中途退出分析等）的指纹；
+    /// 与上次生成画像的 SourceFingerprint 比较即可判断有没有新信号.
+    /// </summary>
+    internal static string GetCurrentSignalFingerprint()
+    {
+        _ = BuildAllEvidence(out var fingerprint);
+        return fingerprint;
+    }
+
     public static void RecordCorrection(string source, string summary, double confidence = 0d)
     {
         var cleanSummary = (summary ?? string.Empty).ReplaceLineEndings(" ").Trim();
@@ -126,7 +136,7 @@ internal static class AiUserProfileService
         }
 
         var systemPrompt =
-            "你是 B 站用户的兴趣画像分析器。请综合以下全部本地信号（兴趣分析日志、显式感兴趣/不感兴趣反馈、观看完成度反馈、常看 UP 主综合亲和度、用户过滤规则），提炼出客观、克制、可验证的用户画像判断。\n"
+            "你是 B 站用户的兴趣画像分析器。请综合以下全部本地信号（兴趣分析日志、显式感兴趣/不感兴趣反馈、观看完成度反馈、中途退出视频的点击/退出原因分析、常看 UP 主综合亲和度、用户过滤规则），提炼出客观、克制、可验证的用户画像判断。\n"
             + "要求：\n"
             + "1. 每条判断必须给出 0 到 1 的 confidence（置信度），依据越充分、跨来源越一致，置信度越高；单条弱信号不得虚高。\n"
             + "2. evidence 用简短中文写明支持该判断的具体来源与事实（例如观看小时数、视频数、速点次数、反馈条数、兴趣日志要点）。\n"
@@ -309,6 +319,14 @@ internal static class AiUserProfileService
         {
             sb.AppendLine("【常看 UP 主综合亲和度】");
             sb.AppendLine(upSummary);
+            sb.AppendLine();
+        }
+
+        var exitSummary = AiExitAnalysisService.BuildPromptSummary(12);
+        if (!string.IsNullOrWhiteSpace(exitSummary))
+        {
+            sb.AppendLine("【中途退出视频分析】");
+            sb.AppendLine(exitSummary);
             sb.AppendLine();
         }
 

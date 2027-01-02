@@ -46,12 +46,16 @@ internal static class AiWatchFeedbackService
     /// <param name="durationSeconds">视频总时长（秒）.</param>
     /// <param name="reason">触发时机.</param>
     /// <param name="contentWatchedSeconds">按视频时间轴累计的内容秒数（用于倍速下的完成度比例；小于 0 时退回 watchedSeconds）.</param>
+    /// <param name="watchedStartSeconds">本次实际开始观看的媒体时间位置（秒；小于 0 时按 0 处理）.</param>
+    /// <param name="exitPositionSeconds">退出时的媒体时间位置（秒；小于 0 时按观看区间推算）.</param>
     public static void Evaluate(
         VideoInformation? video,
         double watchedSeconds,
         double durationSeconds,
         string reason,
-        double contentWatchedSeconds = -1)
+        double contentWatchedSeconds = -1,
+        double watchedStartSeconds = -1,
+        double exitPositionSeconds = -1)
     {
         if (!IsEnabled || video?.Identifier is null || string.IsNullOrWhiteSpace(video.Identifier.Id)
             || watchedSeconds <= 0 || durationSeconds <= 0)
@@ -69,33 +73,44 @@ internal static class AiWatchFeedbackService
         var ratio = Math.Clamp(effectiveContentSeconds / durationSeconds, 0d, 1d);
         var high = HighRatio;
         var low = LowRatio;
-        bool interested;
+        string kind;
+        bool? interested = null;
         if (ratio >= high)
         {
+            kind = "positive";
             interested = true;
         }
         else if (ratio <= low)
         {
+            kind = "negative";
             interested = false;
         }
         else
         {
-            return;
+            // 卡在低/高完成度之间：用户点进来但中途跳出，分析实际观看区间字幕，
+            // 归纳“什么吸引点击、什么导致退出”，作为后续推荐画像的新信号.
+            if (string.Equals(reason, "end", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            kind = "mid";
         }
 
         var id = video.Identifier.Id;
+        var dedupeKey = $"{kind}:{id}";
         var now = DateTime.UtcNow.Ticks;
         lock (StateLock)
         {
             // 同一条视频短时间重复触发（结束页 + 关闭窗口、换清晰度重载）只回传一次.
-            if (Recent.TryGetValue(id, out var last)
+            if (Recent.TryGetValue(dedupeKey, out var last)
                 && now - last.Ticks < TimeSpan.FromMinutes(15).Ticks
                 && Math.Abs(last.Ratio - ratio) < 0.25d)
             {
                 return;
             }
 
-            Recent[id] = (now, ratio);
+            Recent[dedupeKey] = (now, ratio);
             if (Recent.Count > 300)
             {
                 foreach (var stale in Recent.OrderBy(static p => p.Value.Ticks).Take(80).Select(static p => p.Key).ToList())
@@ -105,10 +120,37 @@ internal static class AiWatchFeedbackService
             }
         }
 
+        if (kind == "mid")
+        {
+            var start = watchedStartSeconds >= 0 ? Math.Clamp(watchedStartSeconds, 0d, durationSeconds) : 0d;
+            var exit = exitPositionSeconds >= 0
+                ? Math.Clamp(exitPositionSeconds, 0d, durationSeconds)
+                : Math.Min(durationSeconds, start + effectiveContentSeconds);
+            if (exit <= start + 1d)
+            {
+                exit = Math.Min(durationSeconds, start + effectiveContentSeconds);
+            }
+
+            Serilog.Log.Information(
+                "观看完成度反馈：中途退出 id={Id} title={Title} wall={Wall:F0}s content={Content:F0}s duration={Duration:F0}s ratio={Ratio:P0} start={Start:F0}s exit={Exit:F0}s trigger={Reason}",
+                id,
+                video.Identifier.Title,
+                watchedSeconds,
+                effectiveContentSeconds,
+                durationSeconds,
+                ratio,
+                start,
+                exit,
+                reason);
+
+            _ = AiExitAnalysisService.AnalyzeAsync(video, watchedSeconds, durationSeconds, start, exit, effectiveContentSeconds);
+            return;
+        }
+
         var reportedWatched = Math.Min(effectiveContentSeconds, durationSeconds);
         Serilog.Log.Information(
             "观看完成度反馈：{Kind} id={Id} title={Title} wall={Wall:F0}s content={Content:F0}s duration={Duration:F0}s ratio={Ratio:P0} trigger={Reason}",
-            interested ? "正面" : "负面",
+            interested == true ? "正面" : "负面",
             id,
             video.Identifier.Title,
             watchedSeconds,
@@ -117,6 +159,6 @@ internal static class AiWatchFeedbackService
             ratio,
             reason);
 
-        _ = AiInterestRecommendationService.SubmitWatchFeedbackAsync(video, reportedWatched, durationSeconds, interested);
+        _ = AiInterestRecommendationService.SubmitWatchFeedbackAsync(video, reportedWatched, durationSeconds, interested == true);
     }
 }
