@@ -1,9 +1,9 @@
 # 接手文档：AI 推荐边框 / 动态瀑布流 / AI 观看完成度反馈
 
-更新时间：2027-01-02 15:36（Asia/Shanghai）
+更新时间：2027-01-02 16:50（Asia/Shanghai）
 仓库：`E:\Documents\deepseek-harness\default-workspace\bili-copilot-v2`
 分支：`master`
-当前 HEAD：`5988208`（已 push）
+当前 HEAD：`965f5b6`（已 push）
 工作区状态：干净
 当前安装/运行版本：`1.1.1.35`（源码清单也是 `1.1.1.35`）
 进程：`BiliCopilot.UI` 运行中（PID 会变，写本文时是 `44560`）
@@ -60,8 +60,16 @@
      - 低完成度过滤有置信度限制；
      - 提供用户开关与可调设置项。
 
-9. **当前要求**
+9. **要求补交接文档（第一次）**
    - 原话：“做一个接手文档，告诉别的agent你做了什么尝试，还有什么问题，把我之前和你说的一切内容一切要求也写进文档供agent分析”
+
+10. **稳定每个 AI 推荐视频的封面边框**
+    - 原话：“并不是每个ai推荐视频都能稳定在封面渲染跑马灯边框，你尝试修复一下”
+    - 要求：不是只修某一个页面或某一张卡片，要让每个 AI 推荐视频都能稳定在封面显示跑马灯边框，包括异步 rerank 后出现的卡片和列表滚动复用的卡片。
+
+11. **再次要求更新交接文档**
+    - 原话：“做一个接手文档，告诉别的agent你做了什么尝试，还有什么问题，把我之前和你说的一切内容一切要求也写进文档供agent分析”
+    - 即本文档；需要包含第 10 条的最新尝试、当前验证和遗留问题。
 
 ### 既有工作约定（之前对话中反复强调，继续遵守）
 
@@ -88,7 +96,9 @@
 | `7d9036d` | 14:47 | 第一轮修 AI 推荐边框、动态 AI 过滤空列、瀑布流 hook 顺序、CsWinRT 编译错误 |
 | `96f7996` | 15:06 | 保留 `Grid.BorderBrush`，修复热门页 rerank 结果被丢弃导致边框不出现，增强瀑布流列同步 |
 | `4535608` | 15:20 | 重做综合动态瀑布流：单 XAML Grid 宿主统一同步三列，改按估算高度均衡分列 |
-| `5988208` | 15:33 | 新增观看完成度反馈与设置项（本次最新） |
+| `5988208` | 15:33 | 新增观看完成度反馈与设置项 |
+| `c982a7a` | 16:07 | 第一次补充 `HANDOVER-AI推荐-动态瀑布流-观看反馈-2027-01-02.md` 接手文档 |
+| `965f5b6` | 16:47 | 稳定 AI 推荐封面跑马灯边框：Reactor 固定保留覆盖层、XAML 模板代码后置同步状态（最新） |
 
 > `8766f27` 是用户所说“31 分钟前的提交”所指的那次边界提交；其之前的 `11786b8` 版本的 `AiMarqueeBorder.cs` 只使用 `Grid.BorderBrush` + 一个 glow Border。
 
@@ -134,6 +144,21 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug `
    - 回退测试中发现只靠 `Grid.BorderBrush` 的路径在 Reactor/XamlHostElement 与模板复用组合下不能稳定显示边框；
    - 最终**没有停在回退版本**，恢复了 `96f7996` 的 `Grid.BorderBrush` + 显式 Border 兜底版本；
    - 当前工作区代码即这个版本。
+6. `965f5b6`：用户反馈“并不是每个 AI 推荐视频都能稳定在封面渲染跑马灯边框”后的二次修复。
+   - **Reactor 路径（`VideoCardBody.Cover()`）**：
+     - 之前 `IsAiRecommended == false` 时只返回封面 `XamlHostElement`；
+     - `IsAiRecommended == true` 时再改成 `Grid(封面, AiMarqueeBorder)`；
+     - 问题在于异步 rerank 把 `IsAiRecommended` 从 false 改成 true，或者列表滚动/容器复用时，Reactor 要替换整棵子树的根；部分卡片因此没有稳定切出边框。
+     - 改为无论是否 AI 推荐，始终返回固定的 `Grid(cover-image, ai-recommend-border)` 两层层级；两层都带 key，只更新覆盖层的 `Visibility` 和 `IsActive`，同时用工厂/apply 回调和 Reactor `.IsVisible(isAi)` 两条路径同步。高对比度模式也用同一个外层结构，只换覆盖层的实现。
+   - **XAML 模板路径**：
+     - `HotVideoCardStyle`、`SearchVideoCardStyle`、`PlayerRecommendVideoCardStyle` 中的 `AiMarqueeBorder` 之前只靠 `IsAiRecommended` 绑定驱动；
+     - 现在三个模板都命名为 `AiMarquee`，`VideoCardControl` 在 `OnApplyTemplate`、`OnControlLoaded`、`OnViewModelChanged` 以及 `OnViewModelPropertyChanged(IsAiRecommended)` 中直接更新 `Visibility` / `IsActive`，不再只依赖绑定刷新。
+   - **验证情况**：
+     - 构建 `0 error`；
+     - 打开热门页，等待 AI rerank 完成，日志显示 `兴趣推荐排序完成：scene=popular candidates=21 scored=21 promoted=3`；
+     - 截图中推荐视频区 3 个被 AI promotion 的卡片封面都出现了跑马灯边框；
+     - 注意截图时间早于 rerank 完成时，卡片边框还没出来；等待 `流行视频 AI 推荐状态已刷新（N 条）` 之后再截图确认。
+     - **本轮只实际截图验证了热门页「推荐视频」区**；热门页「热门」区、搜索页、播放页相关推荐使用不同的 XAML 模板，代码已统一接入 `UpdateAiMarquee()`，但还需要接手 agent 做视觉复测。
 
 #### 真正找到的根因
 
@@ -149,6 +174,7 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug `
   - 只有最新版本才调整顺序；
   - 日志改为 `流行视频 AI 推荐状态已刷新`。
 - 实测：等待 AI 排序完成后，热门页 AI 推荐卡片封面出现彩色渐变边框（截图验证）；`AiMarqueeBorder` 的 `Loaded` 日志也曾确认 `visible=Visible size=276x176`。
+- 但只修 rerank 时序还不够：**Reactor 条件切换 `Cover()` 子树 + XAML 模板仅靠绑定更新**，会在部分卡片/复用场景丢边框；`965f5b6` 的固定覆盖层和代码后置同步是第二层修复。
 
 #### 需要后续注意的点
 
@@ -157,6 +183,8 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug `
   - 若要强制动画需要产品决策，不要让高基数列表无条件绕过减少动态效果偏好。
 - UIA 搜不到 `AI 推荐`/`推荐理由`：React 卡片的 ToolTip 文本没有进 UIA 树；UIA 搜索热门页只能找到 `精选推荐`、`推荐视频`、`刷新` 等。不要用“UIA 没搜到 AI 推荐”判断边框没显示，应以 runtime 日志 + 截图为准。
 - 不要再次回退到 `11786b8` 的单 `Grid.BorderBrush` 版本而不保留显式 Border 兜底；那一步已经验证不可靠。
+- 不要再用“有 AI 推荐时才把封面子树换成 Grid”的写法；Reactor 路径必须保留固定的 `Grid(cover-image, ai-recommend-border)` 两层结构，`.WithKey` 不要删。
+- XAML 模板的 `x:Name="AiMarquee"` 和 `VideoCardControl.UpdateAiMarquee()` 是兜底同步，不要以为 XAML 绑定已经够用就删掉；本轮只实测推荐区，热门区/搜索页/播放页推荐必须在真实 rerank 后复测。
 
 ### 3.3 AI 屏蔽动态后整列空白 / 动态瀑布流
 
@@ -349,6 +377,16 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug `
    - 已实测回退到 `11786b8` 的旧 `AiMarqueeBorder` 后，仅 Grid.BorderBrush 不能稳定显示；
    - 当前代码保留 Grid.BorderBrush 作为主描边，同时用 `_strokeBorder` 兜底。用户要求“继续用 Grid.BorderBrush”已满足，但若后续有人清理 `_strokeBorder` 会复发。
 
+6. **AI 推荐边框在其他卡片模板和滚动复用下的验证不完整**
+   - `965f5b6` 只在热门页「推荐视频」区看到 3 个 promoted 卡片全部出现边框；
+   - 还需要验证：
+     - 热门页「热门」区（`HotVideoCardStyle`）；
+     - 搜索页（`SearchVideoCardStyle`）；
+     - 播放页相关推荐/结束页（`PlayerRecommendVideoCardStyle`）；
+     - 上下滚动触发容器复用后，原来推荐卡的边框不会残留到非推荐卡、非推荐卡变成推荐后也能立即出边框；
+     - 取消/重新排序及 AI 推荐状态从 true 变 false 时，边框正确消失。
+   - 如果某模板仍失败，优先查 `VideoCardControl.GetTemplateChild("AiMarquee")` 是否拿到控件、`OnViewModelPropertyChanged` 是否被订阅，而不是再改 `AiMarqueeBorder` 的绘制。
+
 ### P2
 
 - `AiInterestRecommendationService` 里 `AiInterestAnalyzer` 的“历史样本”路径（`InterestSample`）没有单独加入观看完成度字段；当前观看完成度只通过 watch feedback 进入 AI profile/filter feedback。用户若要求历史分析也逐条带观看比例，需要再扩展 `InterestSample`/历史查询。
@@ -367,6 +405,7 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug `
 |---|---|
 | AI 推荐边框控件 | `src/Desktop/BiliCopilot.UI/Controls/Components/AiMarqueeBorder.cs` |
 | 视频卡 Reactor/边框挂载 | `src/Desktop/BiliCopilot.UI/Reactor/VideoCardBody.cs` |
+| 视频卡模板与 XAML 边框同步 | `src/Desktop/BiliCopilot.UI/Controls/Components/VideoCardControl/VideoCardControl.xaml`、`VideoCardControl.cs` |
 | 热门页 rerank / AI 推荐刷新 | `src/Desktop/BiliCopilot.UI/ViewModels/View/PopularPageViewModel/PopularPageViewModel.Requests.cs` |
 | 动态瀑布流 | `src/Desktop/BiliCopilot.UI/Reactor/MomentWaterfall.cs` |
 | 综合动态 VM / 过滤 | `src/Desktop/BiliCopilot.UI/ViewModels/Items/MomentUperSectionViewModel/MomentUperSectionViewModel.cs` |
@@ -400,8 +439,10 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug `
 
 3. **验证 AI 推荐边框与动画**
    - 热门页等待 AI rerank 完成，确认 `流行视频 AI 推荐状态已刷新` 和卡片边框；
+   - 分别验证热门页「推荐视频」「热门」、搜索页、播放页相关推荐的边框；
+   - 滚动列表触发容器复用后确认边框不残留、不丢失，推荐状态 false 时边框消失；
    - 检查 `ReducedMotion` 来源，决定是否需要修 `SystemAccessibilityStore`；
-   - 保持 `Grid.BorderBrush` + `_strokeBorder` 兜底。
+   - 保持 `Grid.BorderBrush` + `_strokeBorder` 兜底，保留 `VideoCardBody` 固定两层结构和 XAML 模板 `AiMarquee` 代码同步。
 
 4. **继续观察闪退**
    - 记录新 dump 与事件日志；若复现，比较是否在 `MomentWaterfall` / Reactor / XamlOptionalChanges；
@@ -415,4 +456,4 @@ dotnet build Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj -c Debug `
 
 ## 7. 一句话交接
 
-当前 `master` 已包含：热门页 AI 推荐边框时序修复与双保险绘制、综合动态瀑布流单宿主重排+高度均衡、AI 过滤空列/hook 顺序修复、闪退日志与 dump 初步定位，以及最新的按实际观看完成度回传 AI 正负反馈和设置项。**最需要接手 agent 做的是对观看完成度反馈做真实播放验证，并在真实 AI 过滤命中场景复测动态三列；闪退和 ReducedMotion 动画还需要继续观察。**
+当前 `master`（`965f5b6`）已包含：热门页 AI 推荐边框时序修复与双保险绘制、Reactor 固定两层封面覆盖层 + XAML 模板代码后置状态同步（解决“部分 AI 推荐卡片不稳定出边框”）、综合动态瀑布流单宿主重排+高度均衡、AI 过滤空列/hook 顺序修复、闪退日志与 dump 初步定位，以及按实际观看完成度回传 AI 正负反馈和设置项。**最需要接手 agent 做的是：验证热门/搜索/播放页各卡片模板及滚动复用下的边框稳定性；对观看完成度反馈做真实播放验证；在真实 AI 过滤命中场景复测动态三列；闪退和 ReducedMotion 动画继续观察。**
