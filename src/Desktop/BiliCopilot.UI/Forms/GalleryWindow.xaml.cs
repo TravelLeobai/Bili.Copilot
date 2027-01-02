@@ -18,6 +18,7 @@ namespace BiliCopilot.UI.Forms;
 public sealed partial class GalleryWindow : WindowBase, ITipWindow
 {
     private bool _isActivated;
+    private readonly bool _placementPersistenceActive;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GalleryWindow"/> class.
@@ -25,6 +26,10 @@ public sealed partial class GalleryWindow : WindowBase, ITipWindow
     public GalleryWindow(BiliImage image, List<BiliImage> list = default)
     {
         InitializeComponent();
+
+        // 2.7.1-experimental：首次 Activate 之前设置 PlacementId，WinUI 负责保存/恢复；
+        // 下面的 MoveAndResize 只作首次运行/未打包时的兜底，保存过的 placement 会在 Activate 时覆盖它.
+        _placementPersistenceActive = Services.WindowPlacementPersistence.TryApply(this, Services.WindowPlacementPersistence.GalleryWindowId);
         MainFrame.Tag = this;
         Activated += OnActivated;
         Closed += OnClosed;
@@ -102,10 +107,15 @@ public sealed partial class GalleryWindow : WindowBase, ITipWindow
 
         if (!_isActivated)
         {
-            var isMaximized = SettingsToolkit.ReadLocalSetting(SettingNames.IsGalleryWindowMaximized, false);
-            if (isMaximized)
+            if (!_placementPersistenceActive)
             {
-                (AppWindow.Presenter as OverlappedPresenter).Maximize();
+                // 手动回退路径：PlacementId 关闭/未打包时沿用本地设置里的最大化状态.
+                // PlacementId 生效时状态已由 WinUI 在本次 Activate 恢复，这里不要再 Maximize 覆盖.
+                var isMaximized = SettingsToolkit.ReadLocalSetting(SettingNames.IsGalleryWindowMaximized, false);
+                if (isMaximized)
+                {
+                    (AppWindow.Presenter as OverlappedPresenter).Maximize();
+                }
             }
 
             var localTheme = SettingsToolkit.ReadLocalSetting(SettingNames.AppTheme, ElementTheme.Default);

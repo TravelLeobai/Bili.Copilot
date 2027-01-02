@@ -35,6 +35,7 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
     private bool _titleBarPassthroughHooked;
     private bool _titleBarPassthroughUpdateQueued;
     private bool _isFirstActivated = true;
+    private readonly bool _placementPersistenceActive;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MainWindow"/> class.
@@ -43,6 +44,10 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
     {
         Services.StartupTrace.Mark("MainWindow:ctor:begin");
         InitializeComponent();
+
+        // WinAppSDK 2.7.1-experimental：PlacementId 必须在首次 Activate 之前设置；
+        // WinUI 在关闭时存位置/尺寸/状态、首次 Activate 时恢复（需包身份）.
+        _placementPersistenceActive = Services.WindowPlacementPersistence.TryApply(this, Services.WindowPlacementPersistence.MainWindowId);
         ExtendsContentIntoTitleBar = true;
         Title = ResourceToolkit.GetLocalizedString(StringNames.AppName);
         this.SetIcon("Assets/logo.ico");
@@ -72,6 +77,14 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
         Services.StartupTrace.Mark("MainWindow:ctor:selected-item:begin");
         SelectedItem();
         Services.StartupTrace.Mark("MainWindow:ctor:selected-item:exit");
+
+        if (_placementPersistenceActive)
+        {
+            // 首次运行/从旧版升级（尚无 WinUI placement 记录）时的兜底位置；若 WinUI 有保存的
+            // placement，会在随后的首次 Activate 覆盖这里，两套恢复逻辑不会互相覆盖.
+            MoveAndResize();
+        }
+
         Activated += OnActivated;
         AppWindow.Closing += OnMainWindowClosing;
         Closed += OnClosed;
@@ -207,7 +220,19 @@ public sealed partial class MainWindow : WindowBase, ITipWindow
 
         // 亚克力在内容还没铺开时设上去会被后面的图层盖掉，首帧激活后再设一次.
         ApplyBackdropSetting(SettingsToolkit.ReadLocalSetting(SettingNames.EnableAcrylicBackdrop, true));
-        MoveAndResize();
+        if (_placementPersistenceActive)
+        {
+            // 构造阶段已按旧设置摆好兜底位置；带 PlacementId 时 WinUI 在本次 Activate 已经应用了
+            // 上次关闭保存的 placement（含位置/尺寸/最大化状态），这里再 MoveAndResize/Maximize 会把恢复结果盖掉.
+            Services.StartupTrace.Mark(
+                "MainWindow:placement-id-restored",
+                $"pos={AppWindow.Position.X},{AppWindow.Position.Y} size={AppWindow.Size.Width}x{AppWindow.Size.Height} presenter={AppWindow.Presenter.Kind}");
+        }
+        else
+        {
+            MoveAndResize();
+        }
+
         LogAppVersion(this.Get<ILogger<App>>(), this.Get<IAppToolkit>().GetPackageVersion());
         var localTheme = SettingsToolkit.ReadLocalSetting(SettingNames.AppTheme, ElementTheme.Default);
         this.Get<AppViewModel>().ChangeThemeCommand.Execute(localTheme);

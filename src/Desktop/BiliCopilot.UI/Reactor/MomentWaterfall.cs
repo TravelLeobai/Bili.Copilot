@@ -158,6 +158,8 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                 if (element is ScrollView scroll)
                 {
                     _scrollView = scroll;
+                    // 动态卡片的 AiMarqueeBorder / AnimatedRainbowBorder 发光描边不被视口边缘硬切.
+                    scroll.CanContentRenderOutsideBounds = true;
                     if (_backToTop is not null)
                     {
                         _backToTop.Target = scroll;

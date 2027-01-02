@@ -14,6 +14,7 @@
     xmlns:local="using:BiliCopilot.UI.Controls.Moment"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:repeater="using:Richasy.WinUIKernel.Share.Base.Repeater"
+    xmlns:toolkit="using:BiliCopilot.UI.Toolkits"
     mc:Ignorable="d">
 
     <Grid x:Name="LayoutRoot" SizeChanged="OnSectionSizeChanged">
@@ -52,6 +53,7 @@
             VerticalScrollMode="Disabled">
             <ItemsView
                 x:Name="UperView"
+                toolkit:ScrollViewportToolkit.CanContentRenderOutsideBounds="True"
                 ItemsSource="{x:Bind ViewModel.Upers, Mode=OneWay}"
                 SelectionMode="Single">
                 <ItemsView.ItemTemplate>
@@ -234,6 +236,7 @@
                     x:Name="WatchedView"
                     Grid.Row="1"
                     Padding="12,0,12,12"
+                    CanContentRenderOutsideBounds="True"
                     Style="{StaticResource PageScrollViewStyle}"
                     ViewChanged="OnWatchedViewChanged">
                     <repeater:AppRepeater x:Name="WatchedRepeater" ItemsSource="{x:Bind ViewModel.WatchedItems, Mode=OneWay}">
