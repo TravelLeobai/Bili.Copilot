@@ -241,6 +241,7 @@ public sealed partial class PlayerViewModel
         }
 
         IsPlaybackEnded = true;
+        FlushAiWatchFeedback("end");
         _ = LoadEndRecommendationsAsync();
         RaiseEndScreenProperties();
     }

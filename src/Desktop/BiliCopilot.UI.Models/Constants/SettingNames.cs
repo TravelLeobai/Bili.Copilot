@@ -20,6 +20,18 @@ public enum SettingNames
     AiAdEnabled,
     AiInterestEnabled,
     AiInterestMaxLength,
+
+    /// <summary>是否按实际观看时长/总时长比值自动回传 AI 兴趣反馈.</summary>
+    AiWatchFeedbackEnabled,
+
+    /// <summary>观看完成度达到该比例时按正面反馈回传 AI（0.5~1.0，默认 0.8）.</summary>
+    AiWatchFeedbackHighRatio,
+
+    /// <summary>观看完成度低于该比例时按负面反馈回传 AI（0.05~0.5，默认 0.2）.</summary>
+    AiWatchFeedbackLowRatio,
+
+    /// <summary>实际观看至少多少秒才参与完成度反馈（0~300，默认 20）.</summary>
+    AiWatchFeedbackMinSeconds,
     AiSearchFilterEnabled,
     AiSearchRecommendEnabled,
     AiScoringSubtitlesEnabled,

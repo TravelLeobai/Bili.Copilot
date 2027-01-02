@@ -1315,13 +1315,16 @@ public sealed partial class PlayerViewModel
         // 会继续以 ~60Hz 抛 Position/PlaybackState。2026-11-24 21:31:31 那次实测：超时后旧 surface
         // 继续推事件，116 秒里这里空引用了 6,438 次，把日志整个冲掉。
         var player = Player;
-        if (player is null || _watchRecorded || IsConnecting || _snapshot is null || _snapshot.IsPrivate)
+        if (player is null || IsConnecting || _snapshot is null || _snapshot.IsPrivate)
         {
             return;
         }
 
-        if (!_watchTracker.Observe(player.Position, System.Diagnostics.Stopwatch.GetElapsedTime(0),
-            player.PlaybackState == MpvPlayerState.Playing, player.PlaybackRate))
+        // 即使已经超过一分钟并记录了「已看过」，仍要继续累计实际观看秒数，
+        // 供 AI 按完成度（实际观看 / 总时长）判断推荐倾向.
+        var overOneMinute = _watchTracker.Observe(player.Position, System.Diagnostics.Stopwatch.GetElapsedTime(0),
+            player.PlaybackState == MpvPlayerState.Playing, player.PlaybackRate);
+        if (!overOneMinute || _watchRecorded)
         {
             return;
         }
@@ -1339,6 +1342,36 @@ public sealed partial class PlayerViewModel
         {
             _watchRecorded = true;
             queue.TryEnqueue(() => MomentWatchHistoryToolkit.MarkWatched(key));
+        }
+    }
+
+    /// <summary>
+    /// 把当前视频的实际观看时长 / 总时长交给 AI 兴趣反馈服务（高完成度强化推荐，低完成度供过滤参考）.
+    /// 只在切换视频、播放结束或关闭播放器时调用一次，重复调用由服务层去重.
+    /// </summary>
+    private void FlushAiWatchFeedback(string reason)
+    {
+        try
+        {
+            var snapshot = _snapshot;
+            var video = snapshot?.Video;
+            if (snapshot is null || snapshot.IsPrivate || snapshot.Type != BiliMediaType.Video || video?.Identifier is null)
+            {
+                return;
+            }
+
+            var watched = _watchTracker.WatchedSeconds;
+            var duration = Player?.Duration > 0 ? Player.Duration : video.Duration ?? 0;
+            if (watched <= 0 || duration <= 0)
+            {
+                return;
+            }
+
+            BiliCopilot.UI.Services.AiWatchFeedbackService.Evaluate(video, watched, duration, reason);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "提交观看时长反馈失败");
         }
     }
 

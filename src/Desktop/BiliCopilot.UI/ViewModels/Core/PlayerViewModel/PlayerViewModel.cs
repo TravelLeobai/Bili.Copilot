@@ -122,6 +122,7 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
             return;
         }
 
+        FlushAiWatchFeedback("dispose");
         _disposed = true;
         StopMpvEventPump(cancelPending: true);
         if (_holdingBackgroundVsrSuspend)
@@ -679,6 +680,13 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
 
     private async Task InitializeCoreAsync(MediaSnapshot snapshot, bool reusePlayer, CancellationToken cancellationToken = default, int loadToken = 0, int mediaGeneration = 0)
     {
+        // 换到另一条媒体前，先把上一条的实际观看完成度交给 AI 反馈服务；同媒体重载不重复提交.
+        if (_snapshot is not null
+            && !string.Equals(GetSnapshotMediaId(_snapshot), GetSnapshotMediaId(snapshot), StringComparison.OrdinalIgnoreCase))
+        {
+            FlushAiWatchFeedback("switch");
+        }
+
         // 同媒体超时后不再永久 fast-fail：上一次超时的实例已被隔离，重试会新建代次 + 独立 client.
         IsLive = snapshot.Type == BiliMediaType.Live;
         _snapshot = snapshot;

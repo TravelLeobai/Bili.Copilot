@@ -1274,6 +1274,22 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.Key, "阿里云密钥", "DashScope API Key", PasswordBox(vm.DashScopeKey, t => vm.DashScopeKey = t ?? string.Empty).MinWidth(280).AutomationName("阿里云密钥")),
             Card(FluentIcons.Common.Symbol.Chat, "转写模型", "DashScope 转写模型名", TextBox(vm.DashScopeModel, t => vm.DashScopeModel = t ?? string.Empty).MinWidth(220).AutomationName("转写模型")),
             Toggle(FluentIcons.Common.Symbol.Heart, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Timer, "按实际观看时长调整 AI 兴趣", "统计打开视频的实际观看秒数并与总时长比较：达到高完成度阈值时把视频信息回传 AI 强化同类推荐；低于低完成度阈值时作为负反馈供 AI 过滤同类（仍受 AI 判定置信度阈值限制）", vm.AiWatchFeedbackEnabled, v => vm.AiWatchFeedbackEnabled = v),
+            Card(FluentIcons.Common.Symbol.Timer, "高完成度阈值", "实际观看 / 总时长达到该比例（0.50~1.00）时回传正面反馈，默认 0.80",
+                NumberBox(vm.AiWatchFeedbackHighRatio, v => vm.AiWatchFeedbackHighRatio = v)
+                    .Set(nb => { nb.Minimum = 0.5; nb.Maximum = 1.0; nb.SmallChange = 0.05; nb.LargeChange = 0.1; })
+                    .MinWidth(120)
+                    .AutomationName("观看完成度高阈值")),
+            Card(FluentIcons.Common.Symbol.Timer, "低完成度阈值", "实际观看 / 总时长低于该比例（0.05~0.50）时回传负面反馈，默认 0.20",
+                NumberBox(vm.AiWatchFeedbackLowRatio, v => vm.AiWatchFeedbackLowRatio = v)
+                    .Set(nb => { nb.Minimum = 0.05; nb.Maximum = 0.5; nb.SmallChange = 0.05; nb.LargeChange = 0.1; })
+                    .MinWidth(120)
+                    .AutomationName("观看完成度低阈值")),
+            Card(FluentIcons.Common.Symbol.Timer, "最少实际观看秒数", "实际观看不足该秒数时不参与完成度反馈，避免刚打开就退出被误判（0~300，默认 20）",
+                NumberBox(vm.AiWatchFeedbackMinSeconds, v => vm.AiWatchFeedbackMinSeconds = (int)Math.Round(v))
+                    .Set(nb => { nb.Minimum = 0; nb.Maximum = 300; nb.SmallChange = 5; nb.LargeChange = 20; })
+                    .MinWidth(120)
+                    .AutomationName("最少实际观看秒数")),
             Toggle(FluentIcons.Common.Symbol.Filter, "搜索结果页 AI 关键词过滤", "依据搜索关键词屏蔽匹配度低的视频，并记入 AI 功能日志（含屏蔽原因与置信度）", vm.AiSearchFilterEnabled, v => vm.AiSearchFilterEnabled = v),
             Toggle(FluentIcons.Common.Symbol.Sparkle, "搜索结果页 AI 关键词推荐", "按关键词匹配度（75%）和兴趣（25%）评分，用流光边框标记推荐。按播放量、时间或弹幕数排序时保留原顺序。", vm.AiSearchRecommendEnabled, v => vm.AiSearchRecommendEnabled = v),
             Toggle(FluentIcons.Common.Symbol.TextDescription, "AI 评分参考字幕", "向已配置的 AI 发送部分视频和近期反馈的字幕节选，优先使用投稿字幕，其次使用 B 站 AI 字幕。关闭后仍根据标题、标签和简介分析视频类型。", vm.AiScoringSubtitlesEnabled, v => vm.AiScoringSubtitlesEnabled = v),

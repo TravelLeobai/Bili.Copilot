@@ -13,6 +13,11 @@ public sealed class PlaybackWatchTracker
     private double _watchedSeconds;
 
     /// <summary>
+    /// 当前媒体累计实际观看秒数（忽略暂停、缓冲、跳转带来的进度变化）.
+    /// </summary>
+    public double WatchedSeconds => _watchedSeconds;
+
+    /// <summary>
     /// 记录一次播放状态，返回是否已实际观看超过一分钟.
     /// </summary>
     public bool Observe(double position, TimeSpan timestamp, bool isPlaying, double rate)

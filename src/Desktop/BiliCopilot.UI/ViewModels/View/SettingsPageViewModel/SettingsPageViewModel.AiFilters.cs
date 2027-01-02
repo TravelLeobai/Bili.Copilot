@@ -59,6 +59,18 @@ public sealed partial class SettingsPageViewModel
     public partial bool AiScoringSubtitlesEnabled { get; set; } = true;
 
     [ObservableProperty]
+    public partial bool AiWatchFeedbackEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial double AiWatchFeedbackHighRatio { get; set; } = 0.8d;
+
+    [ObservableProperty]
+    public partial double AiWatchFeedbackLowRatio { get; set; } = 0.2d;
+
+    [ObservableProperty]
+    public partial int AiWatchFeedbackMinSeconds { get; set; } = 20;
+
+    [ObservableProperty]
     public partial string AiVideoFilterDescription { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -104,6 +116,10 @@ public sealed partial class SettingsPageViewModel
         AiSearchFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiSearchFilterEnabled, true);
         AiSearchRecommendEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiSearchRecommendEnabled, true);
         AiScoringSubtitlesEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiScoringSubtitlesEnabled, true);
+        AiWatchFeedbackEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiWatchFeedbackEnabled, true);
+        AiWatchFeedbackHighRatio = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiWatchFeedbackHighRatio, 0.8d), 0.5d, 1d);
+        AiWatchFeedbackLowRatio = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiWatchFeedbackLowRatio, 0.2d), 0.05d, 0.5d);
+        AiWatchFeedbackMinSeconds = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiWatchFeedbackMinSeconds, 20), 0, 300);
         AiVideoFilterDescription = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterDescription, string.Empty);
         AiVideoFilterTitleBlacklist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleBlacklist, string.Empty);
         AiVideoFilterTitleWhitelist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleWhitelist, string.Empty);
@@ -165,6 +181,31 @@ public sealed partial class SettingsPageViewModel
 
     partial void OnAiScoringSubtitlesEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiScoringSubtitlesEnabled, value);
+
+    partial void OnAiWatchFeedbackEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiWatchFeedbackEnabled, value);
+
+    partial void OnAiWatchFeedbackHighRatioChanged(double value)
+    {
+        var clamped = Math.Clamp(double.IsFinite(value) ? value : 0.8d, 0.5d, 1d);
+        SettingsToolkit.WriteLocalSetting(SettingNames.AiWatchFeedbackHighRatio, clamped);
+        if (AiWatchFeedbackLowRatio >= clamped - 0.05d)
+        {
+            AiWatchFeedbackLowRatio = Math.Max(0.05d, clamped - 0.05d);
+        }
+    }
+
+    partial void OnAiWatchFeedbackLowRatioChanged(double value)
+    {
+        var clamped = Math.Clamp(double.IsFinite(value) ? value : 0.2d, 0.05d, 0.5d);
+        SettingsToolkit.WriteLocalSetting(SettingNames.AiWatchFeedbackLowRatio, clamped);
+    }
+
+    partial void OnAiWatchFeedbackMinSecondsChanged(int value)
+    {
+        var clamped = Math.Clamp(value, 0, 300);
+        SettingsToolkit.WriteLocalSetting(SettingNames.AiWatchFeedbackMinSeconds, clamped);
+    }
 
     partial void OnAiVideoFilterDescriptionChanged(string value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterDescription, value ?? string.Empty);
