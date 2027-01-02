@@ -12,7 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <AdditionalFiles Include="$(SolutionDir)Desktop\BiliCopilot.UI\Resources\zh-Hans-CN\Resources.resw" />
+    <!-- 用工程相对路径，不用 $(SolutionDir)：单工程增量构建（dotnet build src\Desktop\BiliCopilot.UI\BiliCopilot.UI.csproj）
+         时 SolutionDir 未定义，AdditionalFiles 会指向不存在的路径，StringNames 生成器随之产出空枚举，
+         下游 UI 工程编译报 CS0246 StringNames。 -->
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)..\BiliCopilot.UI\Resources\zh-Hans-CN\Resources.resw" />
   </ItemGroup>
 
   <ItemGroup>
