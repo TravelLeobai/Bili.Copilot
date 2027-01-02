@@ -1290,8 +1290,8 @@ internal static class SettingsCards
                     .Set(nb => { nb.Minimum = 0; nb.Maximum = 300; nb.SmallChange = 5; nb.LargeChange = 20; })
                     .MinWidth(120)
                     .AutomationName("最少实际观看秒数")),
-            Toggle(FluentIcons.Common.Symbol.Filter, "搜索结果页 AI 关键词过滤", "依据搜索关键词屏蔽匹配度低的视频，并记入 AI 功能日志（含屏蔽原因与置信度）", vm.AiSearchFilterEnabled, v => vm.AiSearchFilterEnabled = v),
-            Toggle(FluentIcons.Common.Symbol.Sparkle, "搜索结果页 AI 关键词推荐", "按关键词匹配度（75%）和兴趣（25%）评分，用流光边框标记推荐。按播放量、时间或弹幕数排序时保留原顺序。", vm.AiSearchRecommendEnabled, v => vm.AiSearchRecommendEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Filter, "搜索结果页 AI 关键词过滤", "依据搜索关键词屏蔽匹配度低的视频；关键词相关度阈值已提高，无关/蹭词内容会更积极屏蔽，并记入 AI 功能日志（含屏蔽原因与置信度）", vm.AiSearchFilterEnabled, v => vm.AiSearchFilterEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Sparkle, "搜索结果页 AI 关键词推荐", "按关键词匹配度（85%）和兴趣（15%）评分，用流光边框标记推荐。按播放量、时间或弹幕数排序时保留原顺序。", vm.AiSearchRecommendEnabled, v => vm.AiSearchRecommendEnabled = v),
             Toggle(FluentIcons.Common.Symbol.TextDescription, "AI 评分参考字幕", "向已配置的 AI 发送部分视频和近期反馈的字幕节选，优先使用投稿字幕，其次使用 B 站 AI 字幕。关闭后仍根据标题、标签和简介分析视频类型。", vm.AiScoringSubtitlesEnabled, v => vm.AiScoringSubtitlesEnabled = v),
             Card(FluentIcons.Common.Symbol.TextDescription, "兴趣分析正文长度上限", "写进提示词并按该上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")),
             Card(FluentIcons.Common.Symbol.ThumbLike, "兴趣反馈",

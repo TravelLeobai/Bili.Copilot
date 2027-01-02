@@ -243,7 +243,7 @@ internal static class AiUpAffinityService
     }
 
     /// <summary>
-    /// 获取搜索结果页兴趣辅分的小幅权重加成（0~0.08），仅作用于 25% 兴趣辅项，绝不越过关键词主权重.
+    /// 获取搜索结果页兴趣辅分的小幅权重加成（0~0.08），仅作用于 15% 兴趣辅项，绝不越过关键词主权重.
     /// </summary>
     public static double GetSearchInterestBoost(string? upId, string? upName)
     {
