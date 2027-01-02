@@ -33,6 +33,10 @@ public sealed partial class VideoSearchSectionDetailViewModel
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _interestCts;
 
+    // 翻页会连续触发 AI 评估：不让新一页直接取消在飞的请求（否则每页都取消、永远拿不到推荐），
+    // 而是在当前评估结束后再补跑一次覆盖最新 Items.
+    private bool _interestRerankPending;
+
     [ObservableProperty]
     public partial bool IsEmpty { get; set; }
 

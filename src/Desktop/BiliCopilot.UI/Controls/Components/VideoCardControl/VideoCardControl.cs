@@ -5,6 +5,7 @@ using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Items;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Richasy.WinUIKernel.Share.Base;
@@ -45,6 +46,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         UpdateAiMarquee();
         _rootCard = GetTemplateChild("RootCard") as ButtonBase;
         _userButton = GetTemplateChild("UserButton") as Button;
+        UpdateAiRecommendationAutomation();
         if (ViewModel is not null)
         {
             if (_rootCard is not null)
@@ -68,6 +70,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         UpdateSearchCover(ViewModel);
         UpdateNotInterestedVisibility();
         UpdateAiMarquee();
+        UpdateAiRecommendationAutomation();
     }
 
     /// <inheritdoc/>
@@ -96,6 +99,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
 
         UpdateNotInterestedVisibility();
         UpdateAiMarquee();
+        UpdateAiRecommendationAutomation();
         UpdateSearchCover(newValue);
 
         if (_rootCard is not null)
@@ -315,10 +319,24 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
             UpdateNotInterestedVisibility();
         }
 
-        if (string.IsNullOrEmpty(e.PropertyName) || string.Equals(e.PropertyName, nameof(VideoItemViewModel.IsAiRecommended), StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || string.Equals(e.PropertyName, nameof(VideoItemViewModel.IsAiRecommended), StringComparison.Ordinal)
+            || string.Equals(e.PropertyName, nameof(VideoItemViewModel.AiRecommendationText), StringComparison.Ordinal))
         {
             UpdateAiMarquee();
+            UpdateAiRecommendationAutomation();
         }
+    }
+
+    private void UpdateAiRecommendationAutomation()
+    {
+        if (_rootCard is null)
+        {
+            return;
+        }
+
+        // 将 AI 推荐理由暴露到 UIA 的 ItemStatus，便于自动化/读屏确认某张卡确实被 AI 推荐.
+        AutomationProperties.SetItemStatus(_rootCard, ViewModel?.AiRecommendationText ?? string.Empty);
     }
 
     private void UpdateAiMarquee()

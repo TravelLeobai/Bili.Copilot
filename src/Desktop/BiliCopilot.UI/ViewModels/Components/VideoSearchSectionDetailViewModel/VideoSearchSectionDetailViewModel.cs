@@ -167,6 +167,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
 
     private void CancelInterestRerank()
     {
+        _interestRerankPending = false;
         var previous = Interlocked.Exchange(ref _interestCts, null);
         if (previous is null)
         {
@@ -191,11 +192,19 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
     /// </summary>
     private void ScheduleInterestRerank(int token)
     {
-        CancelInterestRerank();
         if ((!AiInterestRecommendationService.IsSearchFilterEnabled
                 && !AiInterestRecommendationService.IsSearchRecommendEnabled)
             || Items.Count == 0)
         {
+            return;
+        }
+
+        // 已经有一次评估在飞：不能像以前那样直接取消（用户连续下拉时每页都会取消上一次，
+        // 结果 AI 评估永远跑不完，搜索页一条跑马灯推荐都不会出现）。标记待补跑，
+        // 让当前评估先完成并应用已得结果；结束后再用最新 Items 补跑一次.
+        if (_interestCts is not null)
+        {
+            _interestRerankPending = true;
             return;
         }
 
@@ -212,13 +221,15 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
 
         var cts = new CancellationTokenSource();
         _interestCts = cts;
-        _ = RerankSearchResultsAsync(keyword, snapshot, token, cts.Token);
+        _interestRerankPending = false;
+        _ = RerankSearchResultsAsync(keyword, snapshot, token, cts, cts.Token);
     }
 
     private async Task RerankSearchResultsAsync(
         string keyword,
         IReadOnlyList<VideoInformation> snapshot,
         int token,
+        CancellationTokenSource cts,
         CancellationToken cancellationToken)
     {
         try
@@ -321,6 +332,25 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "搜索结果 AI 关键词评估失败");
+        }
+        finally
+        {
+            var current = Interlocked.CompareExchange(ref _interestCts, null, cts);
+            if (ReferenceEquals(current, cts))
+            {
+                cts.Dispose();
+                if (_interestRerankPending && token == _loadToken)
+                {
+                    this.Get<DispatcherQueue>().TryEnqueue(() =>
+                    {
+                        if (_interestRerankPending && token == _loadToken)
+                        {
+                            _interestRerankPending = false;
+                            ScheduleInterestRerank(token);
+                        }
+                    });
+                }
+            }
         }
     }
 
