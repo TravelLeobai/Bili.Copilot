@@ -1,9 +1,12 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Richasy.BiliKernel.Bili.Authorization;
 
 namespace BiliCopilot.UI.Services;
 
@@ -24,12 +27,71 @@ internal static class SubtitleSampler
     private const int SnippetLength = 320;
 
     private static readonly HttpClient Client = CreateClient();
+    private static readonly SemaphoreSlim Slots = new(3);
+    private static readonly ConcurrentDictionary<string, (DateTimeOffset Expires, string? Text)> Cache = new();
+
+    // 搜索和推荐共用一个并发上限。缓存仅驻留内存，切换搜索词时中止旧请求。
+    internal static async Task<IReadOnlyDictionary<string, string>> CollectScoringAsync(
+        IEnumerable<string> videoIds, ILogger? logger, CancellationToken cancellationToken)
+    {
+        var result = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var cookie = GlobalDependencies.Kernel.GetRequiredService<IBiliCookiesResolver>().GetCookieString() ?? string.Empty;
+            var options = new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = timeout.Token };
+            await Parallel.ForEachAsync(videoIds.Distinct().Take(8), options, async (id, ct) =>
+            {
+                try
+                {
+                    if (!Cache.TryGetValue(id, out var entry) || entry.Expires <= DateTimeOffset.UtcNow)
+                    {
+                        await Slots.WaitAsync(ct).ConfigureAwait(false);
+                        try
+                        {
+                            var text = await FetchAsync(id, cookie, logger, ct).ConfigureAwait(false);
+                            entry = (DateTimeOffset.UtcNow.AddMinutes(text is null ? 2 : 15), text);
+                            if (Cache.Count >= 256)
+                            {
+                                Cache.Clear();
+                            }
+
+                            Cache[id] = entry;
+                        }
+                        finally
+                        {
+                            Slots.Release();
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(entry.Text))
+                    {
+                        result[id] = entry.Text;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger?.LogDebug(ex, "评分字幕采样失败：{Id}", id);
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger?.LogDebug(ex, "评分字幕采样提前结束，保留已获取的节选");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
 
     private static HttpClient CreateClient()
     {
         var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
+            UseCookies = false,
+            AllowAutoRedirect = false,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
         };
         var client = new HttpClient(Http3Experiment.WrapHandler(handler))
@@ -96,22 +158,26 @@ internal static class SubtitleSampler
     /// <param name="bvid">视频 bvid.</param>
     /// <param name="cookie">登录态.</param>
     /// <param name="logger">日志.</param>
+    /// <param name="ct">取消.</param>
     /// <returns>字幕正文节选；没有字幕返回 null.</returns>
-    private static async Task<string?> FetchAsync(string bvid, string cookie, ILogger? logger)
+    private static async Task<string?> FetchAsync(string bvid, string cookie, ILogger? logger, CancellationToken ct = default)
     {
-        if (!bvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase))
+        var query = bvid.StartsWith("BV", StringComparison.OrdinalIgnoreCase)
+            ? $"bvid={Uri.EscapeDataString(bvid)}"
+            : long.TryParse(bvid, out var aid) && aid > 0 ? $"aid={aid}" : null;
+        if (query is null)
         {
             return null;
         }
 
-        var cid = await ResolveCidAsync(bvid, cookie).ConfigureAwait(false);
+        var cid = await ResolveCidAsync(query, cookie, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(cid))
         {
             return null;
         }
 
-        var url = $"https://api.bilibili.com/x/player/v2?bvid={bvid}&cid={cid}";
-        var json = await GetAsync(url, cookie).ConfigureAwait(false);
+        var url = $"https://api.bilibili.com/x/player/v2?{query}&cid={cid}";
+        var json = await GetAsync(url, cookie, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(json))
         {
             return null;
@@ -141,7 +207,9 @@ internal static class SubtitleSampler
                     subUrl = "https:" + subUrl;
                 }
 
-                var isAi = subUrl.Contains("ai_subtitle", StringComparison.OrdinalIgnoreCase);
+                var isAi = subUrl.Contains("ai_subtitle", StringComparison.OrdinalIgnoreCase)
+                    || (item.TryGetProperty("lan", out var lan) && lan.GetString()?.StartsWith("ai-", StringComparison.OrdinalIgnoreCase) == true)
+                    || (item.TryGetProperty("ai_status", out var status) && status.ValueKind == JsonValueKind.Number && status.GetInt32() > 0);
                 var weight = item.TryGetProperty("weight", out var weightNode) && weightNode.TryGetDouble(out var w) ? w : 0;
                 candidates.Add((subUrl, isAi, weight));
             }
@@ -156,7 +224,17 @@ internal static class SubtitleSampler
         // 上传字幕优先；都只有 AI 字幕时也能用，那本来就是 B 站给生成的那份.
         foreach (var candidate in candidates.OrderBy(p => p.IsAi).ThenByDescending(p => p.Weight))
         {
-            var body = await FetchBodyAsync(candidate.Url, cookie).ConfigureAwait(false);
+            string? body;
+            try
+            {
+                body = await FetchBodyAsync(candidate.Url, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException)
+            {
+                logger?.LogDebug(ex, "字幕轨道不可用，尝试下一条");
+                continue;
+            }
+
             if (!string.IsNullOrWhiteSpace(body))
             {
                 logger?.LogDebug(
@@ -174,12 +252,13 @@ internal static class SubtitleSampler
     /// <summary>
     /// 把 bvid 换成 cid（player/v2 要 cid）.
     /// </summary>
-    /// <param name="bvid">视频 bvid.</param>
+    /// <param name="query">aid 或 bvid.</param>
     /// <param name="cookie">登录态.</param>
+    /// <param name="ct">取消.</param>
     /// <returns>cid；拿不到返回 null.</returns>
-    private static async Task<string?> ResolveCidAsync(string bvid, string cookie)
+    private static async Task<string?> ResolveCidAsync(string query, string cookie, CancellationToken ct)
     {
-        var json = await GetAsync($"https://api.bilibili.com/x/web-interface/view?bvid={bvid}", cookie).ConfigureAwait(false);
+        var json = await GetAsync($"https://api.bilibili.com/x/web-interface/view?{query}", cookie, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(json))
         {
             return null;
@@ -220,11 +299,19 @@ internal static class SubtitleSampler
     /// 下载字幕 JSON 并压成一段纯文本（丢掉时间轴）.
     /// </summary>
     /// <param name="url">字幕地址.</param>
-    /// <param name="cookie">登录态.</param>
+    /// <param name="ct">取消.</param>
     /// <returns>正文节选；失败返回 null.</returns>
-    private static async Task<string?> FetchBodyAsync(string url, string cookie)
+    private static async Task<string?> FetchBodyAsync(string url, CancellationToken ct)
     {
-        var json = await GetAsync(url, cookie).ConfigureAwait(false);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
+            || !(uri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith(".bilibili.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith(".bilivideo.com", StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var json = await GetAsync(url, string.Empty, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(json))
         {
             return null;
@@ -236,32 +323,28 @@ internal static class SubtitleSampler
             return null;
         }
 
+        // 分散采样，避免片头问候或广告占满上下文。
+        var count = body.GetArrayLength();
         var builder = new StringBuilder();
-        foreach (var item in body.EnumerateArray())
+        int[] starts = count < 24 ? [0] : [0, count / 2, count * 4 / 5];
+        for (var i = 0; i < starts.Length; i++)
         {
-            var text = item.TryGetProperty("content", out var textNode) ? textNode.GetString() : null;
-            if (string.IsNullOrWhiteSpace(text))
+            var end = i + 1 < starts.Length ? starts[i + 1] : count;
+            var limit = (i + 1) * SnippetLength / starts.Length;
+            for (var j = starts[i]; j < end && builder.Length < limit; j++)
             {
-                continue;
-            }
-
-            builder.Append(text).Append(' ');
-            if (builder.Length >= SnippetLength)
-            {
-                break;
+                if (body[j].TryGetProperty("content", out var node) && node.GetString() is { Length: > 0 } text)
+                {
+                    var take = Math.Min(text.Length, limit - builder.Length);
+                    builder.Append(text.AsSpan(0, char.IsHighSurrogate(text[take - 1]) ? take - 1 : take)).Append(' ');
+                }
             }
         }
 
-        if (builder.Length == 0)
-        {
-            return null;
-        }
-
-        var snippet = builder.ToString().Trim();
-        return snippet.Length > SnippetLength ? snippet[..SnippetLength] : snippet;
+        return builder.Length > 0 ? builder.ToString().Trim() : null;
     }
 
-    private static async Task<string?> GetAsync(string url, string cookie)
+    private static async Task<string?> GetAsync(string url, string cookie, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
@@ -271,9 +354,9 @@ internal static class SubtitleSampler
             request.Headers.TryAddWithoutValidation("Cookie", cookie);
         }
 
-        using var response = await Client.SendAsync(request).ConfigureAwait(false);
+        using var response = await Client.SendAsync(request, ct).ConfigureAwait(false);
         return response.IsSuccessStatusCode
-            ? await response.Content.ReadAsStringAsync().ConfigureAwait(false)
+            ? await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false)
             : null;
     }
 }

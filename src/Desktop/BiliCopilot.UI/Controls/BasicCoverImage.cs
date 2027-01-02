@@ -40,6 +40,9 @@ public sealed partial class BasicCoverImage : ImageExBase
     /// <summary>上一次由本类生成的缩略图地址；再次进来时若与当前相同就直接返回，避免自我循环.</summary>
     private string? _lastNormalizedSource;
 
+    /// <summary>上一次绑定的原图基地址（去掉缩略参数），变化时立即清空旧位图防止回收卡片封面错乱.</summary>
+    private string? _lastBaseSource;
+
     /// <summary>最近一次失败的地址.</summary>
     private string? _lastFailedSource;
 
@@ -126,6 +129,17 @@ public sealed partial class BasicCoverImage : ImageExBase
             // 「thumbnail == current 就直接 return」会先命中，导致闸门根本轮不到被查。
             // 所以必须在最前面查一次：冷却中的地址一律清回 null，保持占位、不发请求。
             var incoming = (Source as Uri)?.OriginalString ?? Source?.ToString();
+            var incomingBase = StripThumbnailSuffix(incoming);
+            if (!string.Equals(incomingBase, _lastBaseSource, StringComparison.Ordinal))
+            {
+                _lastBaseSource = incomingBase;
+                _lastNormalizedSource = null;
+                if (CanvasImageSource is not null)
+                {
+                    CanvasImageSource = null;
+                }
+            }
+
             if (ImageFailureGuard.IsBlocked(incoming))
             {
                 _isNormalizingSource = true;

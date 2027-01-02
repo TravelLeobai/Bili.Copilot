@@ -47,6 +47,18 @@ public sealed partial class SettingsPageViewModel
     public partial bool AiVideoFilterApplyToPlayerRecommend { get; set; } = true;
 
     [ObservableProperty]
+    public partial bool AiVideoFilterApplyToComprehensiveMoment { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool AiSearchFilterEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool AiSearchRecommendEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool AiScoringSubtitlesEnabled { get; set; } = true;
+
+    [ObservableProperty]
     public partial string AiVideoFilterDescription { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -88,6 +100,10 @@ public sealed partial class SettingsPageViewModel
         AiVideoFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterEnabled, false);
         AiVideoFilterAutoMonitor = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterAutoMonitor, false);
         AiVideoFilterApplyToPlayerRecommend = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterApplyToPlayerRecommend, true);
+        AiVideoFilterApplyToComprehensiveMoment = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterApplyToComprehensiveMoment, true);
+        AiSearchFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiSearchFilterEnabled, true);
+        AiSearchRecommendEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiSearchRecommendEnabled, true);
+        AiScoringSubtitlesEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiScoringSubtitlesEnabled, true);
         AiVideoFilterDescription = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterDescription, string.Empty);
         AiVideoFilterTitleBlacklist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleBlacklist, string.Empty);
         AiVideoFilterTitleWhitelist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterTitleWhitelist, string.Empty);
@@ -95,12 +111,15 @@ public sealed partial class SettingsPageViewModel
         AiVideoFilterUpWhitelist = SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterUpWhitelist, string.Empty);
         AiVideoFilterConfidenceThreshold = Math.Clamp(SettingsToolkit.ReadLocalSetting(SettingNames.AiVideoFilterConfidenceThreshold, 0.8d), 0.5d, 0.99d);
         AiVideoFilterStatusText = $"当前本地缓存 {AiVideoFilterService.CacheCount} 条视频判定";
-        AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条被屏蔽内容，可点击查看表格与网页链接";
+        AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条 AI 屏蔽与视频推荐日志，可点击查看表格与网页链接";
         RefreshAiInterestFeedbackSummary();
     }
 
     private void RefreshAiInterestFeedbackSummary()
-        => AiInterestFeedbackSummaryText = $"已记录 {AiInterestRecommendationService.FeedbackCount} 条「不感兴趣」修正";
+    {
+        var (positive, negative) = AiInterestRecommendationService.FeedbackCounts;
+        AiInterestFeedbackSummaryText = $"感兴趣 {positive} 条 · 不感兴趣 {negative} 条。右键反馈后，右键反馈会将标题、作者、标签、简介、时长和可选字幕节选发给已配置的 AI，分析内容类型，调整推荐和自动屏蔽倾向。";
+    }
 
     partial void OnAiCommentFilterEnabledChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiCommentFilterEnabled, value);
@@ -134,6 +153,18 @@ public sealed partial class SettingsPageViewModel
 
     partial void OnAiVideoFilterApplyToPlayerRecommendChanged(bool value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterApplyToPlayerRecommend, value);
+
+    partial void OnAiVideoFilterApplyToComprehensiveMomentChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterApplyToComprehensiveMoment, value);
+
+    partial void OnAiSearchFilterEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiSearchFilterEnabled, value);
+
+    partial void OnAiSearchRecommendEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiSearchRecommendEnabled, value);
+
+    partial void OnAiScoringSubtitlesEnabledChanged(bool value)
+        => SettingsToolkit.WriteLocalSetting(SettingNames.AiScoringSubtitlesEnabled, value);
 
     partial void OnAiVideoFilterDescriptionChanged(string value)
         => SettingsToolkit.WriteLocalSetting(SettingNames.AiVideoFilterDescription, value ?? string.Empty);
@@ -181,7 +212,7 @@ public sealed partial class SettingsPageViewModel
     private void ClearAiInterestFeedback()
     {
         AiInterestRecommendationService.ClearFeedback();
-        AiInterestFeedbackSummaryText = "已清空「不感兴趣」修正记录";
+        RefreshAiInterestFeedbackSummary();
     }
 
     [RelayCommand]
@@ -202,6 +233,6 @@ public sealed partial class SettingsPageViewModel
 
         var dialog = Controls.Dialogs.AiBlockedItemsDialogFactory.Create(xamlRoot);
         await dialog.ShowAsync();
-        AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条被屏蔽内容，可点击查看表格与网页链接";
+        AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条 AI 屏蔽与视频推荐日志，可点击查看表格与网页链接";
     }
 }

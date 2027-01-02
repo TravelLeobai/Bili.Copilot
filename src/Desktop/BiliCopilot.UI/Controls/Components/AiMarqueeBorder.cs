@@ -1,6 +1,10 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
+using System.Numerics;
+using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -59,11 +63,13 @@ public sealed partial class AiMarqueeBorder : Grid
         Color.FromArgb(255, 124, 215, 255),  // cyan
     ];
 
-    private readonly LinearGradientBrush _glowBrush;
     private readonly LinearGradientBrush _strokeBrush;
-    private readonly List<GradientStop> _glowStops;
     private readonly List<GradientStop> _strokeStops;
-    private readonly Border _glowBorder;
+    private readonly List<CompositionObject> _glowResources = [];
+    private CompositionLinearGradientBrush? _gradient;
+    private CompositionRoundedRectangleGeometry? _outline;
+    private CompositionVisualSurface? _surface;
+    private SpriteVisual? _glow;
     private DispatcherQueueTimer? _timer;
     private double _phase;
 
@@ -77,9 +83,7 @@ public sealed partial class AiMarqueeBorder : Grid
         VerticalAlignment = VerticalAlignment.Stretch;
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
-        _glowStops = CreateStops();
         _strokeStops = CreateStops();
-        _glowBrush = CreateBrush(_glowStops);
         _strokeBrush = CreateBrush(_strokeStops);
 
         // Grid 自身支持 BorderBrush / BorderThickness / CornerRadius，直接用面板边框，
@@ -88,21 +92,7 @@ public sealed partial class AiMarqueeBorder : Grid
         BorderThickness = StrokeThickness;
         CornerRadius = Radius;
 
-        _glowBorder = new Border
-        {
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderBrush = _glowBrush,
-            BorderThickness = new Thickness(6d),
-            Opacity = 0.45d,
-            CornerRadius = Radius,
-            IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-        };
-
-        Children.Add(_glowBorder);
-        Children.Add(new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsHitTestVisible = false });
-
+        SizeChanged += (_, _) => ResizeGlow();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         UpdateColors();
@@ -169,18 +159,120 @@ public sealed partial class AiMarqueeBorder : Grid
         var border = (AiMarqueeBorder)d;
         var radius = (CornerRadius)e.NewValue;
         border.CornerRadius = radius;
-        border._glowBorder.CornerRadius = radius;
+        border.ResizeGlow();
+    }
+
+    private T Keep<T>(T resource)
+        where T : CompositionObject
+    {
+        _glowResources.Add(resource);
+        return resource;
+    }
+
+    private void CreateGlow()
+    {
+        try
+        {
+            var compositor = ElementCompositionPreview.GetElementVisual(this).Compositor;
+            // 只模糊静态轮廓的透明度。流光作为独立色层，不采样封面，也不模糊外描边。
+            _outline = Keep(compositor.CreateRoundedRectangleGeometry());
+            var shape = Keep(compositor.CreateSpriteShape(_outline));
+            shape.StrokeBrush = Keep(compositor.CreateColorBrush(Microsoft.UI.Colors.White));
+            shape.StrokeThickness = 14f;
+            var source = Keep(compositor.CreateShapeVisual());
+            source.Shapes.Add(shape);
+            _surface = Keep(compositor.CreateVisualSurface());
+            _surface.SourceVisual = source;
+            using var blur = new GaussianBlurEffect
+            {
+                BlurAmount = 5f,
+                Source = new CompositionEffectSourceParameter("outline"),
+            };
+            using var factory = compositor.CreateEffectFactory(blur);
+            var mask = Keep(factory.CreateBrush());
+            mask.SetSourceParameter("outline", Keep(compositor.CreateSurfaceBrush(_surface)));
+            _gradient = Keep(compositor.CreateLinearGradientBrush());
+            foreach (var stop in _strokeStops)
+            {
+                _gradient.ColorStops.Add(Keep(compositor.CreateColorGradientStop((float)stop.Offset, stop.Color)));
+            }
+
+            var brush = Keep(compositor.CreateMaskBrush());
+            brush.Source = _gradient;
+            brush.Mask = mask;
+            _glow = Keep(compositor.CreateSpriteVisual());
+            _glow.Brush = brush;
+            _glow.Opacity = 0.68f;
+            ResizeGlow();
+            UpdateColors();
+            ElementCompositionPreview.SetElementChildVisual(this, _glow);
+        }
+        catch (Exception ex)
+        {
+            // 不支持效果的设备保留原有渐变描边。
+            ReleaseGlow();
+            Serilog.Log.Debug(ex, "AI marquee glow unavailable");
+        }
+    }
+
+    private void ResizeGlow()
+    {
+        if (_surface is null || _outline is null || _glow is null || ActualWidth <= 0 || ActualHeight <= 0)
+        {
+            return;
+        }
+
+        var size = new Vector2((float)ActualWidth, (float)ActualHeight);
+        _surface.SourceVisual.Size = size;
+        _surface.SourceSize = size;
+        _outline.Size = size;
+        _outline.CornerRadius = new Vector2((float)Radius.TopLeft);
+        _glow.Size = size;
+    }
+
+    private void ReleaseGlow()
+    {
+        if (_glow is not null)
+        {
+            ElementCompositionPreview.SetElementChildVisual(this, null);
+        }
+
+        _gradient = null;
+        _surface = null;
+        _outline = null;
+        _glow = null;
+        for (var i = _glowResources.Count - 1; i >= 0; i--)
+        {
+            _glowResources[i].Dispose();
+        }
+
+        _glowResources.Clear();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
         => UpdateTimerState();
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
-        => StopTimer();
+    {
+        StopTimer();
+        ReleaseGlow();
+    }
 
     private void UpdateTimerState()
     {
-        if (!IsLoaded || !IsActive || !_systemAnimationsEnabled)
+        if (!IsLoaded || !IsActive)
+        {
+            StopTimer();
+            ReleaseGlow();
+            return;
+        }
+
+        if (_glow is null)
+        {
+            CreateGlow();
+        }
+
+        if (!_systemAnimationsEnabled)
         {
             StopTimer();
             return;
@@ -222,21 +314,22 @@ public sealed partial class AiMarqueeBorder : Grid
         var dy = Math.Sin(angle) * 0.5d;
         var start = new Point(0.5d - dx, 0.5d - dy);
         var end = new Point(0.5d + dx, 0.5d + dy);
-        _glowBrush.StartPoint = start;
-        _glowBrush.EndPoint = end;
         _strokeBrush.StartPoint = start;
         _strokeBrush.EndPoint = end;
-
-        UpdateStops(_strokeStops, 0d);
-        UpdateStops(_glowStops, 0.08d);
-    }
-
-    private void UpdateStops(List<GradientStop> stops, double offset)
-    {
-        for (var index = 0; index < stops.Count; index++)
+        if (_gradient is not null)
         {
-            var position = (_phase * 1.6d) + offset + (index / (double)(stops.Count - 1));
-            stops[index].Color = SamplePalette(position);
+            _gradient.StartPoint = new Vector2((float)start.X, (float)start.Y);
+            _gradient.EndPoint = new Vector2((float)end.X, (float)end.Y);
+        }
+
+        for (var index = 0; index < _strokeStops.Count; index++)
+        {
+            var position = (_phase * 1.6d) + (index / (double)(_strokeStops.Count - 1));
+            _strokeStops[index].Color = SamplePalette(position);
+            if (_gradient is not null)
+            {
+                _gradient.ColorStops[index].Color = SamplePalette(position + 0.08d);
+            }
         }
     }
 

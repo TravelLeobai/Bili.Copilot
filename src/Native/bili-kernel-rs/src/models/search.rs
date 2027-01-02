@@ -60,6 +60,8 @@ pub struct SearchVideo {
     pub author: String,
     /// 分区名。
     pub typename: String,
+    /// 搜索结果中的投稿标签，独立于分区名。
+    pub tag: String,
     /// 分区 id（原版 extension TagId）。
     pub typeid: String,
     /// UP 主头像 URL（原版搜索映射用于 PublisherProfile.User.Avatar）。
@@ -120,6 +122,8 @@ pub struct SearchVideoRaw {
     #[serde(default)]
     pub typename: String,
     #[serde(default, deserialize_with = "deserialize_stringish")]
+    pub tag: String,
+    #[serde(default, deserialize_with = "deserialize_stringish")]
     pub typeid: String,
     #[serde(default, deserialize_with = "deserialize_stringish")]
     pub upic: String,
@@ -143,6 +147,7 @@ impl From<SearchVideoRaw> for SearchVideo {
             mid: raw.mid,
             author: raw.author,
             typename: raw.typename,
+            tag: raw.tag,
             typeid: raw.typeid,
             upic: raw.upic,
         }

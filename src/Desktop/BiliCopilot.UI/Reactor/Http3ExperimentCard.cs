@@ -24,6 +24,7 @@ namespace BiliCopilot.UI.Reactor;
 internal sealed class Http3ExperimentCard : ReactiveComponentBase
 {
     private readonly SettingsPageViewModel _vm;
+    private int _probing;
 
     private static class Http3MetricsStore
     {
@@ -152,47 +153,71 @@ internal sealed class Http3ExperimentCard : ReactiveComponentBase
                 ? new SolidColorBrush(isDark ? Color.FromArgb(0xFF, 0x6E, 0xE7, 0xB7) : Color.FromArgb(0xFF, 0x04, 0x78, 0x57))
                 : new SolidColorBrush(isDark ? Color.FromArgb(0xFF, 0xFC, 0xD3, 0x4D) : Color.FromArgb(0xFF, 0xB4, 0x53, 0x09));
 
-        void StartProbe()
+        async Task ProbeWithProgressAsync(Action<bool> setBusy)
         {
-            if (state.Probing)
+            if (Interlocked.CompareExchange(ref _probing, 1, 0) != 0)
             {
                 return;
             }
 
+            setBusy(true);
             dispatch(new ProbeStarted());
             var dispatcher = DispatcherQueue.GetForCurrentThread();
-            _ = Task.Run(async () =>
+            var enqueuedFinish = false;
+            try
             {
-                try
+                var result = await Task.Run(() => Http3Experiment.ProbeAsync());
+                if (dispatcher is not null && !dispatcher.HasThreadAccess)
                 {
-                    var result = await Http3Experiment.ProbeAsync().ConfigureAwait(false);
-                    if (dispatcher is not null)
+                    enqueuedFinish = dispatcher.TryEnqueue(() =>
                     {
-                        dispatcher.TryEnqueue(() =>
+                        try
                         {
                             Http3MetricsStore.NotifyChanged();
                             dispatch(new ProbeSucceeded(result));
-                        });
-                    }
-                    else
-                    {
-                        Http3MetricsStore.NotifyChanged();
-                        dispatch(new ProbeSucceeded(result));
-                    }
+                        }
+                        finally
+                        {
+                            setBusy(false);
+                            Volatile.Write(ref _probing, 0);
+                        }
+                    });
+                    return;
                 }
-                catch (Exception ex)
+
+                Http3MetricsStore.NotifyChanged();
+                dispatch(new ProbeSucceeded(result));
+            }
+            catch (Exception ex)
+            {
+                var msg = ex.Message.TrimToMax(120);
+                if (dispatcher is not null && !dispatcher.HasThreadAccess)
                 {
-                    var msg = ex.Message.TrimToMax(120);
-                    if (dispatcher is not null)
+                    enqueuedFinish = dispatcher.TryEnqueue(() =>
                     {
-                        dispatcher.TryEnqueue(() => dispatch(new ProbeFailed(msg)));
-                    }
-                    else
-                    {
-                        dispatch(new ProbeFailed(msg));
-                    }
+                        try
+                        {
+                            dispatch(new ProbeFailed(msg));
+                        }
+                        finally
+                        {
+                            setBusy(false);
+                            Volatile.Write(ref _probing, 0);
+                        }
+                    });
+                    return;
                 }
-            });
+
+                dispatch(new ProbeFailed(msg));
+            }
+            finally
+            {
+                if (!enqueuedFinish)
+                {
+                    setBusy(false);
+                    Volatile.Write(ref _probing, 0);
+                }
+            }
         }
 
         void ResetMetrics()
@@ -251,9 +276,12 @@ internal sealed class Http3ExperimentCard : ReactiveComponentBase
 
         var actions = HStack(
             8,
-            Button(state.Probing ? "探测中…" : "探测 HTTP/3", StartProbe)
-                .IsEnabled(!state.Probing)
-                .AutomationName("探测 HTTP/3"),
+            DevWinUIProgressButton.CreateControlled(
+                "btn-probe-http3",
+                "探测 HTTP/3",
+                "探测中…",
+                ProbeWithProgressAsync,
+                automationName: "探测 HTTP/3"),
             Button("重置统计", ResetMetrics)
                 .AutomationName("重置 HTTP 版本统计"),
             Button("刷新统计", Http3MetricsStore.NotifyChanged)

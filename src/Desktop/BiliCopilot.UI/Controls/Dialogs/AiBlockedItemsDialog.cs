@@ -8,7 +8,7 @@ using Windows.UI;
 namespace BiliCopilot.UI.Controls.Dialogs;
 
 /// <summary>
-/// AI 屏蔽与字幕广告分析日志浮窗（复用 <see cref="FloatingLogTableDialog"/>）.
+/// AI 功能日志浮窗：屏蔽记录（视频/动态/文章/评论/字幕广告）与视频推荐记录（复用 <see cref="FloatingLogTableDialog"/>）.
 /// </summary>
 internal static class AiBlockedItemsDialogFactory
 {
@@ -16,6 +16,7 @@ internal static class AiBlockedItemsDialogFactory
     [
         "全部",
         AiBlockedLogService.KindVideo,
+        AiBlockedLogService.KindVideoRecommend,
         AiBlockedLogService.KindMoment,
         AiBlockedLogService.KindArticle,
         AiBlockedLogService.KindComment,
@@ -26,18 +27,18 @@ internal static class AiBlockedItemsDialogFactory
         => new FloatingLogTableDialog(
             xamlRoot,
             new FloatingLogTableOptions(
-                Title: "AI 屏蔽与字幕广告日志",
+                Title: "AI 功能日志",
                 FilterKinds: FilterKinds,
                 ContentHeader: "标题 / 内容",
                 AuthorHeader: "作者",
-                DetailHeader: "屏蔽原因 / 分析结果",
-                SearchPlaceholder: "搜索标题 / 作者 / 原因",
-                EmptyText: "暂无记录\n开启 AI 推荐过滤、评论过滤或 AI 字幕广告跳过后，命中与分析记录会自动保存在这里。",
+                DetailHeader: "屏蔽原因 / 推荐理由 / 置信度",
+                SearchPlaceholder: "搜索标题 / 作者 / 原因 / 关键词",
+                EmptyText: "暂无记录\n开启 AI 视频屏蔽、搜索关键词推荐、评论过滤或 AI 字幕广告跳过后，命中与分析记录会自动保存在这里。",
                 LoadRows: static kind => AiBlockedLogService.GetAll(kind)
                     .Select(static item =>
                     {
-                        var detail = item.Confidence > 0d && item.Confidence < 0.999d
-                            ? $"{item.Reason} ({item.Confidence * 100d:0}%)"
+                        var detail = item.Confidence > 0d
+                            ? $"{item.Reason}（置信度 {item.Confidence * 100d:0}%）"
                             : item.Reason;
                         return new FloatingLogTableRow(
                             BadgeText: item.Kind,
@@ -113,6 +114,7 @@ internal static class AiBlockedItemsDialogFactory
     private static Color GetBadgeColor(string kind) => kind switch
     {
         AiBlockedLogService.KindVideo => Color.FromArgb(255, 0, 120, 212),
+        AiBlockedLogService.KindVideoRecommend => Color.FromArgb(255, 200, 60, 120),
         AiBlockedLogService.KindMoment => Color.FromArgb(255, 16, 137, 118),
         AiBlockedLogService.KindArticle => Color.FromArgb(255, 198, 105, 0),
         AiBlockedLogService.KindComment => Color.FromArgb(255, 135, 100, 184),

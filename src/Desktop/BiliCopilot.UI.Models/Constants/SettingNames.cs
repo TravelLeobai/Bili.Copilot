@@ -20,6 +20,9 @@ public enum SettingNames
     AiAdEnabled,
     AiInterestEnabled,
     AiInterestMaxLength,
+    AiSearchFilterEnabled,
+    AiSearchRecommendEnabled,
+    AiScoringSubtitlesEnabled,
     AiAdEndpoint,
     AiAdKey,
     AiAdModel,
@@ -419,6 +422,9 @@ public enum SettingNames
 
     /// <summary>视频推荐过滤是否同时应用于播放页右侧相关推荐.</summary>
     AiVideoFilterApplyToPlayerRecommend,
+
+    /// <summary>视频推荐过滤是否同时应用于「动态 - 综合」页面.</summary>
+    AiVideoFilterApplyToComprehensiveMoment,
 
     /// <summary>自上次余额增加以来的累计 AI 预估消费.</summary>
     AiEstimatedSpend,

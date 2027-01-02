@@ -69,9 +69,9 @@ public sealed class SettingsShell : ReactiveComponentBase
         var sponsorLeaf = new SettingLeaf("settings-sponsor", "空降助手", "SponsorBlock 赞助、片头片尾跳过", () => SettingsCards.SponsorBlockPage(_viewModel));
         var danmakuJumpLeaf = new SettingLeaf("settings-danmaku-jump", "弹幕空降", "弹幕时间戳识别与跳转", () => SettingsCards.DanmakuJumpPage(_viewModel));
         var aiProviderLeaf = new SettingLeaf("settings-ai-provider", "AI 接口与余额", "提供商余额查询、接口地址、密钥与模型配置", () => SettingsCards.AiProviderPage(_viewModel));
-        var aiAdLeaf = new SettingLeaf("settings-ai-ad", "AI 广告与兴趣", "AI 广告识别、音频转写与观看兴趣分析", () => SettingsCards.AiAdPage(_viewModel));
+        var aiAdLeaf = new SettingLeaf("settings-ai-ad", "AI 广告与兴趣", "AI 广告识别、音频转写、搜索关键词过滤与推荐、AI 评分参考字幕、视频类型与兴趣反馈", () => SettingsCards.AiAdPage(_viewModel));
         var aiCommentFilterLeaf = new SettingLeaf("settings-ai-comment-filter", "AI 评论过滤", "正则与 AI 识别并屏蔽低质量评论", () => SettingsCards.AiCommentFilterPage(_viewModel));
-        var aiVideoFilterLeaf = new SettingLeaf("settings-ai-video-filter", "AI 推荐过滤", "本地规则与 AI 过滤推荐视频", () => SettingsCards.AiVideoFilterPage(_viewModel));
+        var aiVideoFilterLeaf = new SettingLeaf("settings-ai-video-filter", "AI 推荐过滤", "本地规则与 AI 屏蔽推荐视频和综合动态", () => SettingsCards.AiVideoFilterPage(_viewModel));
         var adCloudLeaf = new SettingLeaf("settings-ad-cloud", "云端广告数据", "社区云端广告片段数据库", () => SettingsCards.AdCloudInterestPage(_viewModel));
         var aboutLeaf = new SettingLeaf("settings-about", "关于", "版本与项目信息", () => SettingsCards.AboutPage(_viewModel));
         _categories =

@@ -843,6 +843,7 @@ internal static partial class RustKernelBridge
         info.AddExtensionIfNotNull("MediaType", Richasy.BiliKernel.Models.MediaType.Video);
         info.AddExtensionIfNotNull(Richasy.BiliKernel.Models.Media.VideoExtensionDataId.Description, GetStr(el, "description"));
         info.AddExtensionIfNotNull(Richasy.BiliKernel.Models.Media.VideoExtensionDataId.TagName, GetStr(el, "typename"));
+        info.AddExtensionIfNotNull("SearchTags", StripHighlight(GetStr(el, "tag")));
         info.AddExtensionIfNotNull(Richasy.BiliKernel.Models.Media.VideoExtensionDataId.TagId, GetStr(el, "typeid"));
         return info;
     }

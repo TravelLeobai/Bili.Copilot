@@ -8,6 +8,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI;
+using PagerControl = DevWinUI.PagerControl;
+using PagerControlButtonVisibility = DevWinUI.PagerControlButtonVisibility;
+using PagerControlDisplayMode = DevWinUI.PagerControlDisplayMode;
 
 namespace BiliCopilot.UI.Controls.Dialogs;
 

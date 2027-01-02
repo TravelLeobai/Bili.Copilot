@@ -27,6 +27,7 @@ internal sealed record AiBlockedItem(
 internal static class AiBlockedLogService
 {
     public const string KindVideo = "视频";
+    public const string KindVideoRecommend = "视频推荐";
     public const string KindMoment = "动态";
     public const string KindArticle = "文章";
     public const string KindComment = "评论";

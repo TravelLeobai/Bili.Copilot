@@ -35,6 +35,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
     }
 
     private readonly IBiliCookiesResolver _cookiesResolver;
+    private readonly Dictionary<string, int> _sourceOrder = new(StringComparer.OrdinalIgnoreCase);
 
     /// <inheritdoc/>
     public void Initialize(string keyword, SearchPartition partition)
@@ -72,12 +73,28 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         }
 
         CancelInterestRerank();
-        this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, Items.Clear);
+        _sourceOrder.Clear();
+        var queue = this.Get<DispatcherQueue>();
+        if (queue.HasThreadAccess)
+        {
+            Items.Clear();
+        }
+        else
+        {
+            var generation = _loadToken;
+            queue.TryEnqueue(() =>
+            {
+                if (generation == _loadToken)
+                {
+                    Items.Clear();
+                }
+            });
+        }
     }
 
     internal void SetFirstPageData(IReadOnlyList<VideoInformation> videos, int? initialOffset)
     {
-        _canRequest = true;
+        _canRequest = initialOffset is not null;
         _currentPage = initialOffset;
         var token = _loadToken;
         this.Get<DispatcherQueue>().TryEnqueue(DispatcherQueuePriority.Low, () =>
@@ -88,6 +105,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
             }
 
             Items.Clear();
+            _sourceOrder.Clear();
             _isPreventLoadMore = videos is null || videos.Count == 0;
 
             if (!_isPreventLoadMore)
@@ -98,7 +116,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 ScheduleInterestRerank(token);
             }
 
-            IsEmpty = Items.Count == 0;
+            IsEmpty = Items.Count == 0 && (!_canRequest || _isPreventLoadMore);
         });
     }
 
@@ -108,29 +126,42 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         var filterLocal = AiVideoFilterService.IsEnabled;
         foreach (var item in videos)
         {
-            if (filterLocal && AiVideoFilterService.ShouldHideLocal(item, out _))
+            var id = item.Identifier.Id;
+            if (AiInterestRecommendationService.IsNotInterested(id)
+                || (filterLocal && AiVideoFilterService.ShouldHideLocal(item, out _)))
             {
                 continue;
             }
 
-            if (Items.Any(p => p.Data.Equals(item)))
+            if (string.IsNullOrWhiteSpace(id) || !_sourceOrder.TryAdd(id, _sourceOrder.Count))
             {
                 continue;
             }
 
-            Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search, notInterestedAction: OnNotInterestedVideo));
+            Items.Add(new VideoItemViewModel(item, VideoCardStyle.Search,
+                notInterestedAction: OnNotInterestedVideo, interestedAction: OnInterestedVideo));
             added.Add(item);
         }
 
         return added;
     }
 
+    private void OnInterestedVideo(VideoItemViewModel item)
+    {
+        if (Items.Contains(item) && AiInterestRecommendationService.IsSearchRecommendEnabled)
+        {
+            ScheduleInterestRerank(_loadToken);
+        }
+    }
+
     private void OnNotInterestedVideo(VideoItemViewModel item)
     {
         if (Items.Remove(item))
         {
-            IsEmpty = Items.Count == 0;
+            IsEmpty = Items.Count == 0 && (!_canRequest || _isPreventLoadMore);
             ListUpdated?.Invoke(this, EventArgs.Empty);
+            // 立即依据更新后的「不感兴趣」反馈修正剩余搜索结果的推荐排序与高亮.
+            ScheduleInterestRerank(_loadToken);
         }
     }
 
@@ -156,42 +187,51 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
     }
 
     /// <summary>
-    /// 搜索结果加载后按兴趣日志做一次 AI 重排；不阻塞列表先显示.
+    /// 搜索结果加载后按「关键词优先 + 兴趣倾向辅助」做 AI 过滤低匹配与推荐重排；不阻塞列表先显示.
     /// </summary>
     private void ScheduleInterestRerank(int token)
     {
-        if (!AiInterestRecommendationService.IsEnabled || Items.Count < 2)
+        CancelInterestRerank();
+        if ((!AiInterestRecommendationService.IsSearchFilterEnabled
+                && !AiInterestRecommendationService.IsSearchRecommendEnabled)
+            || Items.Count == 0)
         {
             return;
         }
 
+        var keyword = _keyword;
         var snapshot = Items
+            .OrderBy(p => _sourceOrder.GetValueOrDefault(p.Data.Identifier.Id, int.MaxValue))
             .Select(static p => p.Data)
             .Where(static p => p?.Identifier is not null)
             .ToList();
-        if (snapshot.Count < 2)
+        if (snapshot.Count == 0)
         {
             return;
         }
 
-        CancelInterestRerank();
         var cts = new CancellationTokenSource();
         _interestCts = cts;
-        _ = RerankSearchResultsAsync(snapshot, token, cts.Token);
+        _ = RerankSearchResultsAsync(keyword, snapshot, token, cts.Token);
     }
 
     private async Task RerankSearchResultsAsync(
+        string keyword,
         IReadOnlyList<VideoInformation> snapshot,
         int token,
         CancellationToken cancellationToken)
     {
         try
         {
-            var ordered = await AiInterestRecommendationService.RerankAsync(
+            var version = AiInterestRecommendationService.FeedbackVersion;
+            await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+            var eval = await AiInterestRecommendationService.EvaluateSearchAsync(
+                keyword,
                 snapshot,
-                "search",
                 _logger,
                 cancellationToken).ConfigureAwait(false);
+            var ordered = eval.OrderedVideos;
+            var blockedIds = eval.BlockedIds;
             var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < ordered.Count; i++)
             {
@@ -214,14 +254,25 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                     return;
                 }
 
+                if (version != AiInterestRecommendationService.FeedbackVersion)
+                {
+                    return;
+                }
+
                 var current = Items.ToList();
-                var reordered = current
-                    .Where(p => !AiInterestRecommendationService.IsNotInterested(p.Data?.Identifier.Id))
-                    .OrderBy(p => rank.TryGetValue(p.Data.Identifier.Id ?? string.Empty, out var index) ? index : int.MaxValue)
-                    .ToList();
+                var retained = current
+                    .Where(p =>
+                    {
+                        var id = p.Data?.Identifier.Id;
+                        return !AiInterestRecommendationService.IsNotInterested(id)
+                            && (string.IsNullOrEmpty(id) || !blockedIds.Contains(id));
+                    });
+                var reordered = Sort == ComprehensiveSearchSortType.Default
+                    ? retained.OrderBy(p => rank.GetValueOrDefault(p.Data.Identifier.Id, int.MaxValue)).ToList()
+                    : retained.ToList();
                 foreach (var item in reordered)
                 {
-                    item.RefreshAiRecommendation("search");
+                    item.ApplyAiRecommendation(eval.Promotions?.GetValueOrDefault(item.Data.Identifier.Id));
                 }
 
                 if (reordered.SequenceEqual(current))
@@ -229,14 +280,39 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                     return;
                 }
 
-                Items.Clear();
-                foreach (var item in reordered)
+                // 原地增量移除 + Move，避免 Clear+Add 触发 ItemsRepeater 大规模回收导致封面与标题错位.
+                var keepSet = new HashSet<VideoItemViewModel>(reordered);
+                var removedCount = 0;
+                for (var i = Items.Count - 1; i >= 0; i--)
                 {
-                    Items.Add(item);
+                    if (!keepSet.Contains(Items[i]))
+                    {
+                        Items.RemoveAt(i);
+                        removedCount++;
+                    }
                 }
 
-                IsEmpty = Items.Count == 0;
-                _logger.LogInformation("搜索结果已按兴趣日志重排（{Count} 条）", Items.Count);
+                for (var targetIndex = 0; targetIndex < reordered.Count; targetIndex++)
+                {
+                    var desired = reordered[targetIndex];
+                    var existingIndex = Items.IndexOf(desired);
+                    if (existingIndex < 0)
+                    {
+                        Items.Insert(targetIndex, desired);
+                    }
+                    else if (existingIndex != targetIndex)
+                    {
+                        Items.Move(existingIndex, targetIndex);
+                    }
+                }
+
+                IsEmpty = Items.Count == 0 && (!_canRequest || _isPreventLoadMore);
+                ListUpdated?.Invoke(this, EventArgs.Empty);
+                _logger.LogInformation(
+                    "搜索结果已完成 AI 关键词评估：keyword={Keyword} retained={Retained} removed={Removed}",
+                    keyword,
+                    Items.Count,
+                    removedCount);
             });
         }
         catch (OperationCanceledException)
@@ -244,7 +320,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "搜索结果兴趣重排失败");
+            _logger.LogDebug(ex, "搜索结果 AI 关键词评估失败");
         }
     }
 
@@ -297,7 +373,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
                 if (removed > 0)
                 {
                     _logger.LogInformation("搜索结果 AI 过滤：已隐藏 {Count} 个视频", removed);
-                    IsEmpty = Items.Count == 0;
+                    IsEmpty = Items.Count == 0 && (!_canRequest || _isPreventLoadMore);
                     ListUpdated?.Invoke(this, EventArgs.Empty);
                 }
             });
@@ -318,7 +394,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
     [RelayCommand]
     private async Task LoadItemsAsync()
     {
-        if (!_canRequest || IsEmpty || _isPreventLoadMore || IsLoading || _currentPage == null)
+        if (!_canRequest || _isPreventLoadMore || IsLoading || _currentPage == null)
         {
             return;
         }
@@ -374,7 +450,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
             }
 
             _currentPage = nextOffset;
-            _canRequest = _currentPage != null;
+            _canRequest = _currentPage != null && _currentPage != rustPage && videos.Count > 0;
             var added = AppendFilteredVideos(videos);
             ListUpdated?.Invoke(this, EventArgs.Empty);
             ScheduleAiFilterIfNeeded(added, token);
@@ -400,7 +476,7 @@ public sealed partial class VideoSearchSectionDetailViewModel : ViewModelBase, I
             // 而刷新按钮的 IsEnabled 反绑在 IsEmpty 上，点亮了就再也点不动.
             if (token == _loadToken)
             {
-                IsEmpty = Items.Count == 0;
+                IsEmpty = Items.Count == 0 && (!_canRequest || _isPreventLoadMore);
             }
 
             IsLoading = false;

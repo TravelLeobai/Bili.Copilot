@@ -16,6 +16,8 @@ namespace BiliCopilot.UI.Controls.Components;
 /// </summary>
 public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewModel>
 {
+    private Border? _searchCoverHost;
+    private Uri? _searchCoverUri;
     private ButtonBase _rootCard;
     private Button _userButton;
     private VideoCardStyle? _flyoutStyle;
@@ -34,6 +36,9 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
     /// <inheritdoc/>
     protected override void OnApplyTemplate()
     {
+        _searchCoverHost = GetTemplateChild("SearchCoverHost") as Border;
+        _searchCoverUri = null;
+        UpdateSearchCover(ViewModel);
         _rootCard = GetTemplateChild("RootCard") as ButtonBase;
         _userButton = GetTemplateChild("UserButton") as Button;
         if (ViewModel is not null)
@@ -56,6 +61,8 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         _isLoaded = true;
         ContextRequested += OnContextRequested;
         SubscribeViewModel();
+        UpdateSearchCover(ViewModel);
+        UpdateNotInterestedVisibility();
     }
 
     /// <inheritdoc/>
@@ -69,6 +76,12 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
     /// <inheritdoc/>
     protected override void OnViewModelChanged(VideoItemViewModel? oldValue, VideoItemViewModel? newValue)
     {
+        // 列表重排时不要把一个已展开的反馈菜单改绑给另一条视频。
+        if (!ReferenceEquals(oldValue, newValue))
+        {
+            ContextFlyout?.Hide();
+        }
+
         UnsubscribeViewModel();
         _subscribedViewModel = newValue;
         if (_isLoaded)
@@ -77,6 +90,7 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         }
 
         UpdateNotInterestedVisibility();
+        UpdateSearchCover(newValue);
 
         if (_rootCard is not null)
         {
@@ -99,6 +113,23 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         }
 
         RelocateCommands();
+    }
+
+    // 复用卡片时，旧图片的异步解码只能更新已移除的图片控件。标题、封面和菜单使用同一次绑定。
+    private void UpdateSearchCover(VideoItemViewModel? model)
+    {
+        if (_searchCoverHost is null || Equals(_searchCoverUri, model?.Cover))
+        {
+            return;
+        }
+
+        _searchCoverUri = model?.Cover;
+        _searchCoverHost.Child = _searchCoverUri is null ? null : new BasicCoverImage
+        {
+            CornerRadius = new CornerRadius(4, 4, 0, 0),
+            DecodeWidth = 600,
+            Source = _searchCoverUri,
+        };
     }
 
     private static MenuFlyoutItem CreatePrivatePlayItem()
@@ -218,6 +249,14 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         };
     }
 
+    private static MenuFlyoutItem CreateInterestedItem()
+        => new()
+        {
+            Text = ResourceToolkit.GetLocalizedString(StringNames.Interested),
+            Icon = new FluentIcons.WinUI.SymbolIcon { Symbol = FluentIcons.Common.Symbol.ThumbLike },
+            Tag = nameof(ViewModel.InterestedCommand),
+        };
+
     private static MenuFlyoutItem CreateNotInterestedItem()
     {
         return new MenuFlyoutItem()
@@ -259,6 +298,11 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is null or "" or nameof(VideoItemViewModel.Cover))
+        {
+            UpdateSearchCover(ViewModel);
+        }
+
         if (string.IsNullOrEmpty(e.PropertyName) || string.Equals(e.PropertyName, nameof(VideoItemViewModel.IsNotInterested), StringComparison.Ordinal))
         {
             UpdateNotInterestedVisibility();
@@ -330,15 +374,16 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
         menuFlyout.Items.Add(CreateOpenInBroswerItem());
         menuFlyout.Items.Add(CreateCopyUriItem());
         menuFlyout.Items.Add(CreatePinItem());
-        var hasNotInterested = ViewModel.IsAiRecommended;
+        var hasInterestFeedback = ViewModel.IsAiRecommended || ViewModel.Style == VideoCardStyle.Search;
         var hasRemoveAction = ViewModel.Style is VideoCardStyle.ViewLater or VideoCardStyle.History or VideoCardStyle.Favorite;
-        if (hasNotInterested || hasRemoveAction)
+        if (hasInterestFeedback || hasRemoveAction)
         {
             menuFlyout.Items.Add(new MenuFlyoutSeparator());
         }
 
-        if (hasNotInterested)
+        if (hasInterestFeedback)
         {
+            menuFlyout.Items.Add(CreateInterestedItem());
             menuFlyout.Items.Add(CreateNotInterestedItem());
         }
 
@@ -407,6 +452,9 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
                     break;
                 case nameof(ViewModel.OpenInBiliPlusCommand):
                     item.Command = ViewModel.OpenInBiliPlusCommand;
+                    break;
+                case nameof(ViewModel.InterestedCommand):
+                    item.Command = ViewModel.InterestedCommand;
                     break;
                 case nameof(ViewModel.NotInterestedCommand):
                     item.Command = ViewModel.NotInterestedCommand;

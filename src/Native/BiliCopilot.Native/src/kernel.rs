@@ -335,6 +335,7 @@ pub extern "C" fn bilicopilot_kernel_search_video_cancellable(
                     "mid": v.mid,
                     "author": v.author,
                     "typename": v.typename,
+                    "tag": v.tag,
                 "typeid": v.typeid,
                 "upic": v.upic,
                 })).collect::<Vec<_>>(),

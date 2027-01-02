@@ -7,6 +7,7 @@ using BiliCopilot.UI.Models.Constants;
 using BiliCopilot.UI.Toolkits;
 using BiliCopilot.UI.ViewModels.Components;
 using BiliCopilot.UI.ViewModels.Items;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
@@ -338,9 +339,6 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
 
     private readonly VideoPlayerSeasonSectionDetailViewModel _viewModel;
 
-    /// <summary>上次触发补载时的滚动偏移，用来保证"用户真的又滚了一段"才继续补.</summary>
-    private double _lastTriggerOffset = -1d;
-
     /// <summary>
     /// 分组下拉框：程序化设置 SelectedItem 期间置位，用来压住 SelectionChanged。
     /// 不加这层，updater 里赋值会同步触发一次 SelectionChanged，进而在 Render 期间执行命令.
@@ -352,6 +350,9 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
 
     /// <summary>上次铺进下拉框的 Seasons 快照。逐项按引用比对，原地 Add/Insert/Remove 也要重铺.</summary>
     private VideoSeason[]? _comboSeasons;
+
+    private object? _lastSeasonDepKey;
+    private object[] _seasonEffectDeps = [];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoSeasonPanel"/> class.
@@ -366,8 +367,46 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
         var colorScheme = UseColorScheme();
         var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
 
-        // 滚动句柄交给 reconciler 维护：挂载/卸载时自动更新 Current，不再自己缓存 ScrollView 实例.
-        var scrollRef = this.UseElementRef<ScrollView>();
+        var selectedSeason = viewModel.SelectedSeason;
+        var (readySeason, setReadySeason) = UseState<VideoSeason?>(null);
+        var isLoading = selectedSeason is not null && !ReferenceEquals(readySeason, selectedSeason);
+
+        object seasonDepKey = selectedSeason ?? (object)string.Empty;
+        if (!ReferenceEquals(_lastSeasonDepKey, seasonDepKey))
+        {
+            _lastSeasonDepKey = seasonDepKey;
+            _seasonEffectDeps = [seasonDepKey];
+        }
+
+        // 先让加载动画完成首帧绘制，再在下一拍挂载 VirtualList（且仅 realize 视口内 ~8-15 张卡），
+        // 彻底避免 600+ 集大合集在切换瞬间同步实例化全部 VideoCardControl 导致窗口未响应.
+        UseEffect(
+            () =>
+            {
+                if (selectedSeason is null)
+                {
+                    return () => { };
+                }
+
+                var cancelled = false;
+                var dispatcher = DispatcherQueue.GetForCurrentThread();
+                if (dispatcher is null)
+                {
+                    setReadySeason(selectedSeason);
+                    return () => { };
+                }
+
+                dispatcher.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (!cancelled)
+                    {
+                        setReadySeason(selectedSeason);
+                    }
+                });
+
+                return () => cancelled = true;
+            },
+            _seasonEffectDeps);
 
         // 只有一个分组（绝大多数合集都只有「正片」）时就不摆下拉框，省得占位还误导.
         var showCombo = viewModel.Seasons.Count > 1;
@@ -487,61 +526,71 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
             : VStack(0, headerInner))
             .Padding(12, 12, 12, 14);
 
-        var cards = new List<Element>();
-        foreach (var item in viewModel.VisibleItems)
+        var items = viewModel.VisibleItems;
+        var cardStyle = ResolveStyle("PlayerSeasonVideoCardStyle");
+        var fontKey = (bodyFamily, smallFamily, displayFamily);
+
+        // 用 VirtualList 做真虚拟化：大合集（如 600+ 集）只构建视口内可见的十几张 VideoCardControl，
+        // 滚出屏幕自动回收，避免原来的 VStack 全量铺卡卡死 UI 线程（elements=1265）.
+        // PlayerSeasonVideoCardStyle 固定高 86 + 底部间距 8 = 94.
+        Element body;
+        if (isLoading || items.Count == 0)
         {
-            var itemViewModel = item;
-
-            // 合集分页每补 6 张就重渲染一次：按条目实例做 key，已铺过的卡片直接复用元素，
-            // 新一批只构建新增的那 6 张，不会每次把全部可见卡片重建（XAML 宿主 + 样式解析）.
-            var card = Memo((itemViewModel, colorScheme, bodyFamily, smallFamily, displayFamily), () => new XamlHostElement(
-                    () =>
-                    {
-                        var control = BuildCard(itemViewModel, "PlayerSeasonVideoCardStyle");
-                        control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control);
-                        return control;
-                    },
-                    element =>
-                    {
-                        var control = (VideoCardControl)element;
-                        control.Style = ResolveStyle("PlayerSeasonVideoCardStyle");
-                        control.ViewModel = itemViewModel;
-                        Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
-                    })
-                .Margin(0, 0, 0, 8)
-                .WithKey("season-card-" + itemViewModel.Data.Identifier.Id));
-            cards.Add(card);
+            body = BuildSeasonLoadingView(bodyFamily, isLoading ? "正在加载合集…" : "暂无合集视频", isLoading);
         }
+        else
+        {
+            body = VirtualList(
+                items.Count,
+                index =>
+                {
+                    if (index < 0 || index >= items.Count)
+                    {
+                        return Empty();
+                    }
 
-        // 直接挂到列表自己的 ScrollView 上，只有用户滚到底才补 6 张.
-        // 不能用 EffectiveViewportChanged：列表刚渲染、内容还没撑开时它会连触发，
-        // 会在打开面板的瞬间把整组合集都补完.
-        // 挂/卸成对增减 ViewChanged（同一个方法组），重挂不会重复订阅、卸载也不会留悬空事件.
-        var list = ScrollView(VStack(0, [.. cards]).Padding(12, 0, 12, 12))
-            .Padding(0)
-            .VerticalScrollMode(ScrollingScrollMode.Enabled)
-            .Ref(scrollRef)
-            .OnMountAdd(element =>
-            {
-                if (element is ScrollView scroll)
-                {
-                    _lastTriggerOffset = -1d;
-                    scroll.ViewChanged += OnSeasonViewChanged;
-                }
-            })
-            .OnUnmountAdd(element =>
-            {
-                if (element is ScrollView scroll)
-                {
-                    scroll.ViewChanged -= OnSeasonViewChanged;
-                }
-            });
+                    var itemViewModel = items[index];
+                    var key = "season-card-" + itemViewModel.Data.Identifier.Id;
+                    var bottomMargin = index == items.Count - 1 ? 12 : 8;
+                    return Memo((itemViewModel, colorScheme, bodyFamily, smallFamily, displayFamily, bottomMargin), () => new XamlHostElement(
+                            () =>
+                            {
+                                var control = new VideoCardControl { Style = cardStyle, ViewModel = itemViewModel, Tag = fontKey };
+                                control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
+                                return control;
+                            },
+                            element =>
+                            {
+                                var control = (VideoCardControl)element;
+                                if (!ReferenceEquals(control.Style, cardStyle))
+                                {
+                                    control.Style = cardStyle;
+                                }
+
+                                if (!ReferenceEquals(control.ViewModel, itemViewModel))
+                                {
+                                    control.ViewModel = itemViewModel;
+                                }
+
+                                if (!Equals(control.Tag, fontKey))
+                                {
+                                    control.Tag = fontKey;
+                                    Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
+                                }
+                            })
+                        .Margin(12, 0, 12, bottomMargin)
+                        .WithKey(key));
+                },
+                index => index >= 0 && index < items.Count ? "season-card-" + items[index].Data.Identifier.Id : $"season-out-{index}",
+                estimatedItemHeight: 94,
+                spacing: 0);
+        }
 
         return Grid(
             [GridSize.Star()],
             new[] { GridSize.Auto, GridSize.Star() },
             header.Grid(row: 0),
-            list.Grid(row: 1));
+            body.Grid(row: 1));
     }
 
     private static Brush SecondaryTextBrush()
@@ -571,32 +620,55 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
         return true;
     }
 
+    private static Element BuildSeasonLoadingView(string fontFamily, string text, bool showSpinner)
+    {
+        if (!showSpinner)
+        {
+            return TextBlock(text)
+                .FontFamily(fontFamily)
+                .FontSize(13)
+                .Foreground(SecondaryTextBrush())
+                .HAlign(HorizontalAlignment.Center)
+                .VAlign(VerticalAlignment.Center)
+                .IsHitTestVisible(false);
+        }
+
+        var ring = new XamlHostElement(
+                () => new ProgressRing
+                {
+                    Width = 28,
+                    Height = 28,
+                    IsActive = true,
+                },
+                element =>
+                {
+                    if (element is ProgressRing progressRing && !progressRing.IsActive)
+                    {
+                        progressRing.IsActive = true;
+                    }
+                })
+            .HAlign(HorizontalAlignment.Center)
+            .WithKey("season-loading-ring");
+
+        return VStack(
+                10,
+                ring,
+                TextBlock(text)
+                    .FontFamily(fontFamily)
+                    .FontSize(13)
+                    .Foreground(SecondaryTextBrush())
+                    .HAlign(HorizontalAlignment.Center))
+            .HAlign(HorizontalAlignment.Center)
+            .VAlign(VerticalAlignment.Center)
+            .IsHitTestVisible(false);
+    }
+
     private void OnSubscribeClick(object sender, RoutedEventArgs e)
     {
         if (_viewModel.ToggleSubscriptionCommand.CanExecute(null))
         {
             _viewModel.ToggleSubscriptionCommand.Execute(null);
         }
-    }
-
-    /// <summary>
-    /// 滚到底（离尾部 8px 以内）并且比上次触发又往下滚了，就再要 6 张.
-    /// </summary>
-    private void OnSeasonViewChanged(ScrollView sender, object args)
-    {
-        var remaining = sender.ExtentHeight - sender.ViewportHeight - sender.VerticalOffset;
-        if (remaining > 8)
-        {
-            return;
-        }
-
-        if (Math.Abs(sender.VerticalOffset - _lastTriggerOffset) < 24)
-        {
-            return;
-        }
-
-        _lastTriggerOffset = sender.VerticalOffset;
-        _viewModel.LoadNextBatch();
     }
 
     /// <summary>
@@ -638,9 +710,6 @@ public sealed class VideoSeasonPanel : ReactiveComponentBase
     private static ComboBoxItem CreateSeasonItem(VideoSeason season)
         => new() { Content = season.Title, Tag = season };
 
-    private static VideoCardControl BuildCard(VideoItemViewModel item, string styleKey)
-        => new() { Style = ResolveStyle(styleKey), ViewModel = item };
-
     private static Style ResolveStyle(string key)
         => Application.Current.Resources.TryGetValue(key, out var value) && value is Style style ? style : null!;
 }
@@ -665,35 +734,57 @@ public sealed class VideoPlaylistPanel : ReactiveComponentBase
         UsePropertySubscription(viewModel, nameof(VideoPlayerPlaylistSectionDetailViewModel.Items));
         var colorScheme = UseColorScheme();
         var (bodyFamily, smallFamily, displayFamily) = UseUiFonts();
+        var items = viewModel.Items;
+        var cardStyle = ResolveStyle("PlayerPlaylistVideoCardStyle");
+        var fontKey = (bodyFamily, smallFamily, displayFamily);
 
-        var cards = new List<Element>();
-        foreach (var item in viewModel.Items)
-        {
-            var itemViewModel = item;
+        // 与 VideoSeasonPanel 同步改为 VirtualList 真虚拟化，避免大播放列表一次性构建全部 VideoCardControl 卡死 UI 线程.
+        // PlayerPlaylistVideoCardStyle 固定高 98 + 底部间距 8 = 106.
+        return VirtualList(
+            items.Count,
+            index =>
+            {
+                if (index < 0 || index >= items.Count)
+                {
+                    return Empty();
+                }
 
-            // 列表刷新/追加时按条目实例复用卡片元素：没变的条目不再重建 XAML 宿主.
-            var card = Memo((itemViewModel, colorScheme, bodyFamily, smallFamily, displayFamily), () => new XamlHostElement(
-                    () =>
-                    {
-                        var control = new VideoCardControl { Style = ResolveStyle("PlayerPlaylistVideoCardStyle"), ViewModel = itemViewModel };
-                        control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control);
-                        return control;
-                    },
-                    element =>
-                    {
-                        var control = (VideoCardControl)element;
-                        control.Style = ResolveStyle("PlayerPlaylistVideoCardStyle");
-                        control.ViewModel = itemViewModel;
-                        Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
-                    })
-                .Margin(0, 0, 0, 8)
-                .WithKey("playlist-card-" + itemViewModel.Data.Identifier.Id));
-            cards.Add(card);
-        }
+                var itemViewModel = items[index];
+                var key = "playlist-card-" + itemViewModel.Data.Identifier.Id;
+                var topMargin = index == 0 ? 12 : 0;
+                var bottomMargin = index == items.Count - 1 ? 12 : 8;
+                return Memo((itemViewModel, colorScheme, bodyFamily, smallFamily, displayFamily, topMargin, bottomMargin), () => new XamlHostElement(
+                        () =>
+                        {
+                            var control = new VideoCardControl { Style = cardStyle, ViewModel = itemViewModel, Tag = fontKey };
+                            control.Loaded += (_, _) => Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
+                            return control;
+                        },
+                        element =>
+                        {
+                            var control = (VideoCardControl)element;
+                            if (!ReferenceEquals(control.Style, cardStyle))
+                            {
+                                control.Style = cardStyle;
+                            }
 
-        return ScrollView(VStack(0, [.. cards]).Padding(12))
-            .Padding(0)
-            .VerticalScrollMode(ScrollingScrollMode.Enabled);
+                            if (!ReferenceEquals(control.ViewModel, itemViewModel))
+                            {
+                                control.ViewModel = itemViewModel;
+                            }
+
+                            if (!Equals(control.Tag, fontKey))
+                            {
+                                control.Tag = fontKey;
+                                Services.UiFontService.ApplyFontRecursive(control, bodyFamily, smallFamily, displayFamily);
+                            }
+                        })
+                    .Margin(12, topMargin, 12, bottomMargin)
+                    .WithKey(key));
+            },
+            index => index >= 0 && index < items.Count ? "playlist-card-" + items[index].Data.Identifier.Id : $"playlist-out-{index}",
+            estimatedItemHeight: 106,
+            spacing: 0);
     }
 
     private static Style ResolveStyle(string key)

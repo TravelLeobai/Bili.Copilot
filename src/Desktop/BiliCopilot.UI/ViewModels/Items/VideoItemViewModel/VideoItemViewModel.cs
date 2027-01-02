@@ -42,6 +42,7 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
     /// 标记「不感兴趣」后由列表宿主移除该卡片.
     /// </summary>
     private readonly Action<VideoItemViewModel>? _notInterestedAction;
+    private readonly Action<VideoItemViewModel>? _interestedAction;
 
     private readonly int _favPageNumber;
     private InvalidFavoriteMetadata? _restoredMetadata;
@@ -65,11 +66,13 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         Action<VideoItemViewModel>? selectionToggle = default,
         int favPageNumber = 0,
         bool startAsRestoring = false,
-        Action<VideoItemViewModel>? notInterestedAction = default)
+        Action<VideoItemViewModel>? notInterestedAction = default,
+        Action<VideoItemViewModel>? interestedAction = default)
         : base(info)
     {
         _removeAction = removeAction;
         _notInterestedAction = notInterestedAction;
+        _interestedAction = interestedAction;
         _favFolder = favFolder;
         _playAction = playAction;
         _openedAction = openedAction;
@@ -127,8 +130,13 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
     public void RefreshAiRecommendation(string? scene = null)
     {
         var id = Data?.Identifier.Id;
-        if (!Services.AiInterestRecommendationService.TryGetPresentation(id, out var presentation, scene)
-            || !presentation.IsPromoted)
+        Services.AiInterestRecommendationService.TryGetPresentation(id, out var presentation, scene);
+        ApplyAiRecommendation(presentation);
+    }
+
+    internal void ApplyAiRecommendation(Services.AiInterestRecommendationService.AiRecommendationPresentation? presentation)
+    {
+        if (presentation?.IsPromoted != true)
         {
             IsAiRecommended = false;
             AiRecommendationText = null;
@@ -153,17 +161,23 @@ public sealed partial class VideoItemViewModel : ViewModelBase<VideoInformation>
         };
 
     [RelayCommand]
-    private void NotInterested()
+    private void Interested() => SubmitInterestFeedback(true);
+
+    [RelayCommand]
+    private void NotInterested() => SubmitInterestFeedback(false);
+
+    private void SubmitInterestFeedback(bool interested)
     {
-        if (Data?.Identifier.Id is null)
+        if (string.IsNullOrWhiteSpace(Data?.Identifier.Id))
         {
             return;
         }
 
-        Services.AiInterestRecommendationService.MarkNotInterested(Data);
-        IsNotInterested = true;
-        _notInterestedAction?.Invoke(this);
-        this.Get<AppViewModel>().ShowTipCommand.Execute((ResourceToolkit.GetLocalizedString(StringNames.NotInterestedRecorded), InfoType.Information));
+        _ = Services.AiInterestRecommendationService.SubmitFeedbackAsync(Data, interested);
+        IsNotInterested = !interested;
+        (interested ? _interestedAction : _notInterestedAction)?.Invoke(this);
+        var message = interested ? StringNames.InterestedRecorded : StringNames.NotInterestedRecorded;
+        this.Get<AppViewModel>().ShowTipCommand.Execute((ResourceToolkit.GetLocalizedString(message), InfoType.Information));
     }
 
     /// <summary>

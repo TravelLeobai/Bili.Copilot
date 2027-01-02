@@ -1274,12 +1274,13 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.Key, "阿里云密钥", "DashScope API Key", PasswordBox(vm.DashScopeKey, t => vm.DashScopeKey = t ?? string.Empty).MinWidth(280).AutomationName("阿里云密钥")),
             Card(FluentIcons.Common.Symbol.Chat, "转写模型", "DashScope 转写模型名", TextBox(vm.DashScopeModel, t => vm.DashScopeModel = t ?? string.Empty).MinWidth(220).AutomationName("转写模型")),
             Toggle(FluentIcons.Common.Symbol.Heart, "分析观看兴趣", "在「已看过」、历史、稍后再看和默认推荐里按兴趣排序", vm.AiInterestEnabled, v => vm.AiInterestEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Filter, "搜索结果页 AI 关键词过滤", "依据搜索关键词屏蔽匹配度低的视频，并记入 AI 功能日志（含屏蔽原因与置信度）", vm.AiSearchFilterEnabled, v => vm.AiSearchFilterEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.Sparkle, "搜索结果页 AI 关键词推荐", "按关键词匹配度（75%）和兴趣（25%）评分，用流光边框标记推荐。按播放量、时间或弹幕数排序时保留原顺序。", vm.AiSearchRecommendEnabled, v => vm.AiSearchRecommendEnabled = v),
+            Toggle(FluentIcons.Common.Symbol.TextDescription, "AI 评分参考字幕", "向已配置的 AI 发送部分视频和近期反馈的字幕节选，优先使用投稿字幕，其次使用 B 站 AI 字幕。关闭后仍根据标题、标签和简介分析视频类型。", vm.AiScoringSubtitlesEnabled, v => vm.AiScoringSubtitlesEnabled = v),
             Card(FluentIcons.Common.Symbol.TextDescription, "兴趣分析正文长度上限", "写进提示词并按该上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")),
-            Card(FluentIcons.Common.Symbol.ThumbDislike, "不感兴趣修正",
-                string.IsNullOrWhiteSpace(vm.AiInterestFeedbackSummaryText)
-                    ? "在视频卡片上右键选「不感兴趣」，后续兴趣推荐会降低相似内容权重"
-                    : vm.AiInterestFeedbackSummaryText,
-                Button("清空修正记录", () => vm.ClearAiInterestFeedbackCommand.Execute(null))));
+            Card(FluentIcons.Common.Symbol.ThumbLike, "兴趣反馈",
+                vm.AiInterestFeedbackSummaryText,
+                Button("清空兴趣反馈", () => vm.ClearAiInterestFeedbackCommand.Execute(null))));
 
     public static Element AiCommentFilterPage(SettingsPageViewModel vm)
         => CardStack(
@@ -1322,8 +1323,9 @@ internal static class SettingsCards
     public static Element AiVideoFilterPage(SettingsPageViewModel vm)
         => CardStack(
             Toggle(FluentIcons.Common.Symbol.VideoOff, "启用视频/动态/文章推荐过滤", "开启后在首页推荐、热门、搜索、动态流与文章分区执行本地黑白名单与缓存过滤", vm.AiVideoFilterEnabled, v => vm.AiVideoFilterEnabled = v),
-            Toggle(FluentIcons.Common.Symbol.Sparkle, "自动 AI 监视（默认关闭）", "开启后会将未命中本地规则与缓存的推荐视频标题和 UP 名发送给所配 AI 服务商；不发送 Cookie 或观看历史", vm.AiVideoFilterAutoMonitor, v => vm.AiVideoFilterAutoMonitor = v),
+            Toggle(FluentIcons.Common.Symbol.Sparkle, "自动 AI 监视（默认关闭）", "结合过滤描述、候选内容和近期手动反馈判断是否屏蔽。仅在证据充分且达到置信度阈值时屏蔽相似内容。", vm.AiVideoFilterAutoMonitor, v => vm.AiVideoFilterAutoMonitor = v),
             Toggle(FluentIcons.Common.Symbol.VideoClip, "同时过滤播放页相关推荐", "对播放器右侧「推荐」列表同步应用上述规则", vm.AiVideoFilterApplyToPlayerRecommend, v => vm.AiVideoFilterApplyToPlayerRecommend = v),
+            Toggle(FluentIcons.Common.Symbol.Feed, "允许在「动态 - 综合」页 AI 屏蔽动态", "需开启推荐过滤。综合动态应用本地规则，开启 AI 自动监测后也会分析新动态。刷新后生效。", vm.AiVideoFilterApplyToComprehensiveMoment, v => vm.AiVideoFilterApplyToComprehensiveMoment = v),
             Card(FluentIcons.Common.Symbol.Chat, "过滤偏好描述", "用自然语言描述不想看到的视频类型（如：擦边、标题党、焦虑营销、AI 洗稿等）",
                 TextBox(vm.AiVideoFilterDescription, t => vm.AiVideoFilterDescription = t ?? string.Empty, placeholderText: "例如：标题党、夸张震惊体、擦边低俗内容、无营养 AI 配音营销号")
                     .MinWidth(320)
