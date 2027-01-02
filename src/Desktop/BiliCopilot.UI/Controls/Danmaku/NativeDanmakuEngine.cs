@@ -59,6 +59,7 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
 
     private static int _jumpTimeNativeUsable = 1;
     private static int _layoutReaderNativeUsable = 1;
+    private static int _frameReaderNativeUsable = 1;
 
     /// <summary>
     /// 原生解析「跳转时间」弹幕文本（t151：把 <c>DanmakuJumpDetector</c> 的三条正则下沉到 Rust）.
@@ -194,6 +195,154 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
             try
             {
                 NativeLayoutReaderDestroy(handle);
+            }
+            catch (Exception ex) when (IsNativeLoadException(ex))
+            {
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 在 Rust 独占槽位中生成 <paramref name="currentMs"/> 的完整渲染帧并原子发布到三缓冲邮箱。
+    /// 三个槽位各自复用内部 <c>Vec</c> 容量，稳态零堆分配。
+    /// </summary>
+    internal int PublishRenderFrame(uint currentMs)
+    {
+        if (Volatile.Read(ref _frameReaderNativeUsable) == 0 || !IsNativeActive)
+        {
+            return -1;
+        }
+
+        try
+        {
+            return (int)NativePublishRenderFrame(_handle, currentMs);
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or BadImageFormatException)
+        {
+            Volatile.Write(ref _frameReaderNativeUsable, 0);
+            return -1;
+        }
+        catch (ObjectDisposedException)
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>
+    /// 从原生引擎取走唯一的完整渲染帧三缓冲消费端（底层通过 <c>Arc</c> 与引擎生命周期解耦，释放顺序无关）。
+    /// 旧版 DLL 未导出该符号、句柄无效或已被取走时返回 <see langword="null"/>。
+    /// </summary>
+    internal DanmakuFrameReader? TakeFrameReader()
+    {
+        if (Volatile.Read(ref _frameReaderNativeUsable) == 0 || !IsNativeActive)
+        {
+            return null;
+        }
+
+        try
+        {
+            var raw = NativeTakeFrameReader(_handle);
+            return raw == IntPtr.Zero ? null : new DanmakuFrameReader(raw);
+        }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or BadImageFormatException)
+        {
+            Volatile.Write(ref _frameReaderNativeUsable, 0);
+            return null;
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 三缓冲完整渲染帧的独立单消费者句柄（承载每帧 <see cref="DanmakuRenderCommand"/> 列表，与引擎生命周期解耦）。
+    /// </summary>
+    internal sealed class DanmakuFrameReader : IDisposable
+    {
+        private readonly FrameReaderHandle _readerHandle;
+
+        internal DanmakuFrameReader(nint handle)
+        {
+            _readerHandle = new FrameReaderHandle(handle);
+        }
+
+        /// <summary>
+        /// 无锁获取最新完整渲染帧。返回 <c>1</c> 表示成功获取新帧，返回 <c>0</c> 表示暂无新帧，
+        /// 返回 <see cref="QueryErrorCapacity"/> 表示新帧已持有且 <paramref name="meta"/>.VisibleCount 为所需容量（调用方扩容后应调用 <see cref="CopyCurrent"/>）。
+        /// </summary>
+        internal unsafe int TryAcquire(out DanmakuFrameMeta meta, Span<DanmakuRenderCommand> output)
+        {
+            meta = default;
+            if (_readerHandle.IsInvalid || _readerHandle.IsClosed)
+            {
+                return -1;
+            }
+
+            try
+            {
+                fixed (DanmakuFrameMeta* metaPtr = &meta)
+                fixed (DanmakuRenderCommand* cmdPtr = output)
+                {
+                    return NativeFrameReaderTryAcquire(_readerHandle, metaPtr, cmdPtr, (nuint)output.Length);
+                }
+            }
+            catch (Exception ex) when (IsNativeLoadException(ex))
+            {
+                return -1;
+            }
+        }
+
+        /// <summary>
+        /// 将当前已持有槽位中的完整渲染帧重新拷入更大的缓冲（用于 <see cref="QueryErrorCapacity"/> 扩容重试，不丢帧）。
+        /// </summary>
+        internal unsafe int CopyCurrent(out DanmakuFrameMeta meta, Span<DanmakuRenderCommand> output)
+        {
+            meta = default;
+            if (_readerHandle.IsInvalid || _readerHandle.IsClosed)
+            {
+                return -1;
+            }
+
+            try
+            {
+                fixed (DanmakuFrameMeta* metaPtr = &meta)
+                fixed (DanmakuRenderCommand* cmdPtr = output)
+                {
+                    return NativeFrameReaderCopyCurrent(_readerHandle, metaPtr, cmdPtr, (nuint)output.Length);
+                }
+            }
+            catch (Exception ex) when (IsNativeLoadException(ex))
+            {
+                return -1;
+            }
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            _readerHandle.Dispose();
+            GC.SuppressFinalize(this);
+        }
+    }
+
+    private sealed class FrameReaderHandle : SafeHandle
+    {
+        public FrameReaderHandle(nint handle)
+            : base(IntPtr.Zero, ownsHandle: true)
+        {
+            SetHandle(handle);
+        }
+
+        public override bool IsInvalid => handle == IntPtr.Zero;
+
+        protected override bool ReleaseHandle()
+        {
+            try
+            {
+                NativeFrameReaderDestroy(handle);
             }
             catch (Exception ex) when (IsNativeLoadException(ex))
             {
@@ -926,6 +1075,29 @@ internal sealed partial class NativeDanmakuEngine : IDisposable
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_layout_reader_destroy")]
     private static partial void NativeLayoutReaderDestroy(nint reader);
 
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_publish_render_frame")]
+    private static partial long NativePublishRenderFrame(EngineHandle engine, uint currentMs);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_engine_take_frame_reader")]
+    private static partial nint NativeTakeFrameReader(EngineHandle engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_frame_reader_try_acquire")]
+    private static unsafe partial int NativeFrameReaderTryAcquire(
+        FrameReaderHandle reader,
+        DanmakuFrameMeta* outMeta,
+        DanmakuRenderCommand* outCmds,
+        nuint outCap);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_frame_reader_copy_current")]
+    private static unsafe partial int NativeFrameReaderCopyCurrent(
+        FrameReaderHandle reader,
+        DanmakuFrameMeta* outMeta,
+        DanmakuRenderCommand* outCmds,
+        nuint outCap);
+
+    [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_frame_reader_destroy")]
+    private static partial void NativeFrameReaderDestroy(nint reader);
+
     [LibraryImport(LibraryName, EntryPoint = "bili_danmaku_merge_similar_sorted")]
     private static unsafe partial long NativeMergeSimilarSorted(
         DanmakuNativeInput* items,
@@ -1077,6 +1249,18 @@ internal struct DanmakuRenderCommand
     public byte Visible;
     private byte _pad0;
     private byte _pad1;
+}
+
+/// <summary>
+/// 不可撕裂的弹幕完整渲染帧头，与 Rust 侧 <c>DanmakuFrameMetaC</c> 对齐（24 字节）。
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct DanmakuFrameMeta
+{
+    public ulong FrameSeq;
+    public ulong LayoutEpoch;
+    public uint PlayMs;
+    public uint VisibleCount;
 }
 
 /// <summary>

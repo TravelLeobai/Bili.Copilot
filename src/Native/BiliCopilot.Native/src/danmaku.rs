@@ -366,6 +366,16 @@ pub struct DanmakuLayoutSnapshot {
     pub text_opacity: f32,
 }
 
+/// 不可撕裂的完整渲染帧：通过三缓冲复用 3 块 `Vec<DanmakuRenderCommand>` 槽位，
+/// 稳态 240FPS 零堆分配把每帧弹幕坐标、轨道、透明度、尺寸与模式跨线程/跨 FFI 交给渲染端。
+#[derive(Clone, Debug, Default)]
+pub struct DanmakuRenderFrame {
+    pub frame_seq: u64,
+    pub play_ms: u32,
+    pub layout_epoch: u64,
+    pub commands: Vec<DanmakuRenderCommand>,
+}
+
 /// 持久化原生弹幕计算引擎（不透明 FFI 句柄）。
 pub struct BiliDanmakuEngine {
     store: DanmakuStore,
@@ -387,6 +397,12 @@ pub struct BiliDanmakuEngine {
     layout_writer: TripleBufferWriter<DanmakuLayoutSnapshot>,
     /// 消费侧三缓冲读取端：可由独立消费线程通过 [`take_layout_reader`](Self::take_layout_reader) 取走。
     layout_reader: Option<TripleBufferReader<DanmakuLayoutSnapshot>>,
+    /// 单调递增渲染帧序号。
+    frame_seq: u64,
+    /// 完整渲染帧三缓冲写入端（3 个可复用 `Vec<DanmakuRenderCommand>` 槽位，稳态零分配）。
+    frame_writer: TripleBufferWriter<DanmakuRenderFrame>,
+    /// 完整渲染帧三缓冲读取端（供 C# Win2D 渲染线程经 FFI 唯一取走）。
+    frame_reader: Option<TripleBufferReader<DanmakuRenderFrame>>,
 }
 
 impl Default for BiliDanmakuEngine {
@@ -398,6 +414,7 @@ impl Default for BiliDanmakuEngine {
 impl BiliDanmakuEngine {
     pub fn new() -> Self {
         let (layout_writer, layout_reader) = triple_buffer(DanmakuLayoutSnapshot::default());
+        let (frame_writer, frame_reader) = triple_buffer(DanmakuRenderFrame::default());
         Self {
             store: DanmakuStore::default(),
             config: DanmakuEngineConfig::default(),
@@ -411,6 +428,9 @@ impl BiliDanmakuEngine {
             layout_epoch: 0,
             layout_writer,
             layout_reader: Some(layout_reader),
+            frame_seq: 0,
+            frame_writer,
+            frame_reader: Some(frame_reader),
         }
     }
 
@@ -428,6 +448,114 @@ impl BiliDanmakuEngine {
     /// 返回 `None` 表示消费端已被其他所有者取走。
     pub fn take_layout_reader(&mut self) -> Option<TripleBufferReader<DanmakuLayoutSnapshot>> {
         self.layout_reader.take()
+    }
+
+    /// 取出唯一的三缓冲完整渲染帧消费端（含每帧 `DanmakuRenderCommand` 列表）。
+    /// 返回 `None` 表示消费端已被其他所有者取走。
+    pub fn take_frame_reader(&mut self) -> Option<TripleBufferReader<DanmakuRenderFrame>> {
+        self.frame_reader.take()
+    }
+
+    /// 在生产侧独占槽位中直接生成 `current_ms` 的完整渲染帧并原子发布到三缓冲邮箱。
+    /// 三个槽位各自复用内部 `Vec<DanmakuRenderCommand>` 容量，稳态零堆分配。
+    pub fn publish_render_frame(&mut self, current_ms: u32) -> usize {
+        self.frame_seq = self.frame_seq.wrapping_add(1);
+        let seq = self.frame_seq;
+        let epoch = self.layout_epoch;
+
+        let n = self.store.len();
+        let hi = if n == 0 {
+            0
+        } else {
+            self.store.start_ms.partition_point(|&s| s <= current_ms)
+        };
+        let min_start = current_ms.saturating_sub(self.max_duration_ms);
+        let lo = if hi == 0 {
+            0
+        } else {
+            self.store.start_ms[..hi].partition_point(|&s| s < min_start)
+        };
+        let viewport_w = self.config.viewport_width.max(1.0);
+        let viewport_h = self.config.viewport_height.max(1.0);
+        let lane_h = self.effective_lane_height();
+        let opacity = self.config.text_opacity.clamp(0.0, 1.0);
+
+        let mut commands = std::mem::take(&mut self.frame_writer.slot_mut().commands);
+        commands.clear();
+
+        for i in lo..hi {
+            if self.store.filter_flags[i] != 0 || current_ms >= self.store.end_ms[i] {
+                continue;
+            }
+            let track = self.store.track_index[i];
+            if track < 0 {
+                continue;
+            }
+
+            let start_ms = self.store.start_ms[i];
+            let dur_ms = self.store.effective_duration_ms[i].max(1);
+            let elapsed_ms = (current_ms - start_ms) as f32;
+            let progress = (elapsed_ms / dur_ms as f32).clamp(0.0, 1.0);
+            let w = self.effective_width(i);
+            let h = self.effective_height(i);
+            let mode = if self.store.display_mode.get(i).copied().unwrap_or(0) != 0 {
+                self.store.display_mode[i]
+            } else {
+                self.store.mode[i]
+            };
+
+            let (x, y, alpha, visible) = match mode {
+                MODE_ROLLING => (viewport_w - (viewport_w + w) * progress, track as f32 * lane_h, opacity, 1u8),
+                MODE_REVERSE_ROLLING => (-w + (viewport_w + w) * progress, track as f32 * lane_h, opacity, 1u8),
+                MODE_TOP => {
+                    let on_bottom = self.store.fixed_bottom.get(i).copied().unwrap_or(0) != 0;
+                    let y = if on_bottom {
+                        (viewport_h - (track + 1) as f32 * lane_h).max(0.0)
+                    } else {
+                        track as f32 * lane_h
+                    };
+                    ((viewport_w - w) * 0.5, y, opacity, 1u8)
+                }
+                MODE_BOTTOM => ((viewport_w - w) * 0.5, (viewport_h - (track + 1) as f32 * lane_h).max(0.0), opacity, 1u8),
+                MODE_ADVANCED => {
+                    if let Some(adv) = self.store.advanced_params.get(&(i as u32)) {
+                        let st = eval_advanced_inner(adv, elapsed_ms as f64);
+                        let px = if adv.start_x <= 1.0 && adv.end_x <= 1.0 { st.x * viewport_w } else { st.x };
+                        let py = if adv.start_y <= 1.0 && adv.end_y <= 1.0 { st.y * viewport_h } else { st.y };
+                        (px, py, (st.alpha * opacity).clamp(0.0, 1.0), st.visible)
+                    } else {
+                        (0.0, 0.0, opacity, 1u8)
+                    }
+                }
+                _ => continue,
+            };
+
+            if visible == 0 {
+                continue;
+            }
+
+            commands.push(DanmakuRenderCommand {
+                source_index: self.store.source_index[i],
+                track_index: track,
+                x,
+                y,
+                alpha,
+                width: w,
+                height: h,
+                mode,
+                visible,
+                _pad: [0; 2],
+            });
+        }
+
+        let count = commands.len();
+        let slot = self.frame_writer.slot_mut();
+        slot.frame_seq = seq;
+        slot.play_ms = current_ms;
+        slot.layout_epoch = epoch;
+        slot.commands = commands;
+        self.frame_writer.publish();
+        count
     }
 
     /// 获取最新发布的布局快照。
@@ -1944,6 +2072,152 @@ pub unsafe extern "C" fn bili_danmaku_layout_reader_destroy(
     }
 }
 
+/// 与 C# `DanmakuFrameMeta` 逐字段对齐的渲染帧头（24 字节，`#[repr(C)]`）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DanmakuFrameMetaC {
+    pub frame_seq: u64,
+    pub layout_epoch: u64,
+    pub play_ms: u32,
+    pub visible_count: u32,
+}
+
+/// 跨 FFI 独立持有完整渲染帧三缓冲消费端的不透明句柄（底层经 `Arc` 与引擎解耦，释放顺序无关）。
+pub struct BiliDanmakuFrameReader {
+    inner: TripleBufferReader<DanmakuRenderFrame>,
+}
+
+/// 在 Rust 侧独占槽位中生成 `current_ms` 的完整渲染帧并原子发布到三缓冲邮箱。
+///
+/// # Safety
+/// `engine` 必须指向由 `bili_danmaku_engine_create` 创建且尚未销毁的有效实例。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_publish_render_frame(
+    engine: *mut BiliDanmakuEngine,
+    current_ms: u32,
+) -> i64 {
+    if engine.is_null() {
+        return ERR_NULL;
+    }
+    guard(|| {
+        let eng = &mut *engine;
+        eng.publish_render_frame(current_ms) as i64
+    })
+}
+
+/// 从引擎取走唯一的完整渲染帧三缓冲消费端。
+/// 若 `engine` 为空或消费端已被取走，返回空指针。
+///
+/// # Safety
+/// `engine` 为空或必须指向由 `bili_danmaku_engine_create` 创建且尚未销毁的有效实例。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_engine_take_frame_reader(
+    engine: *mut BiliDanmakuEngine,
+) -> *mut BiliDanmakuFrameReader {
+    if engine.is_null() {
+        return std::ptr::null_mut();
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let eng = &mut *engine;
+        match eng.take_frame_reader() {
+            Some(inner) => Box::into_raw(Box::new(BiliDanmakuFrameReader { inner })),
+            None => std::ptr::null_mut(),
+        }
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+/// 无锁获取最新完整渲染帧并拷入调用方提供的 `out_cmds` 缓冲。
+/// - 返回 `1`：获取到新帧并已完整写入 `out_meta` 与 `out_cmds[..visible_count]`。
+/// - 返回 `0`：暂无新帧发布。
+/// - 返回 `ERR_CAPACITY`：新帧已原子取得并写入 `out_meta.visible_count`（不丢帧），
+///   调用方扩容后应调用 `bili_danmaku_frame_reader_copy_current` 完成拷贝。
+///
+/// # Safety
+/// `reader` 与 `out_meta` 非空；当 `out_cap > 0` 时 `out_cmds` 必须至少可写 `out_cap` 个元素。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_frame_reader_try_acquire(
+    reader: *mut BiliDanmakuFrameReader,
+    out_meta: *mut DanmakuFrameMetaC,
+    out_cmds: *mut DanmakuRenderCommand,
+    out_cap: usize,
+) -> i32 {
+    if reader.is_null() || out_meta.is_null() || (out_cap > 0 && out_cmds.is_null()) {
+        return ERR_NULL as i32;
+    }
+    guard(|| {
+        let reader_ref = &mut *reader;
+        if !reader_ref.inner.try_acquire_latest() {
+            return 0;
+        }
+        let frame = reader_ref.inner.current();
+        let count = frame.commands.len();
+        *out_meta = DanmakuFrameMetaC {
+            frame_seq: frame.frame_seq,
+            layout_epoch: frame.layout_epoch,
+            play_ms: frame.play_ms,
+            visible_count: count.min(u32::MAX as usize) as u32,
+        };
+        if count > out_cap {
+            return ERR_CAPACITY;
+        }
+        if count > 0 {
+            let out = slice::from_raw_parts_mut(out_cmds, count);
+            out.copy_from_slice(&frame.commands);
+        }
+        1
+    }) as i32
+}
+
+/// 将消费端当前已持有槽位中的渲染帧重新拷入更大的 `out_cmds` 缓冲（用于 `ERR_CAPACITY` 扩容重试）。
+///
+/// # Safety
+/// `reader` 与 `out_meta` 非空；当 `out_cap > 0` 时 `out_cmds` 必须至少可写 `out_cap` 个元素。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_frame_reader_copy_current(
+    reader: *const BiliDanmakuFrameReader,
+    out_meta: *mut DanmakuFrameMetaC,
+    out_cmds: *mut DanmakuRenderCommand,
+    out_cap: usize,
+) -> i32 {
+    if reader.is_null() || out_meta.is_null() || (out_cap > 0 && out_cmds.is_null()) {
+        return ERR_NULL as i32;
+    }
+    guard(|| {
+        let frame = (*reader).inner.current();
+        let count = frame.commands.len();
+        *out_meta = DanmakuFrameMetaC {
+            frame_seq: frame.frame_seq,
+            layout_epoch: frame.layout_epoch,
+            play_ms: frame.play_ms,
+            visible_count: count.min(u32::MAX as usize) as u32,
+        };
+        if count > out_cap {
+            return ERR_CAPACITY;
+        }
+        if count > 0 {
+            let out = slice::from_raw_parts_mut(out_cmds, count);
+            out.copy_from_slice(&frame.commands);
+        }
+        1
+    }) as i32
+}
+
+/// 销毁由 `bili_danmaku_engine_take_frame_reader` 返回的消费端句柄（空指针安全）。
+///
+/// # Safety
+/// `reader` 必须为空指针，或由 `bili_danmaku_engine_take_frame_reader` 返回且尚未销毁。
+#[no_mangle]
+pub unsafe extern "C" fn bili_danmaku_frame_reader_destroy(
+    reader: *mut BiliDanmakuFrameReader,
+) {
+    if !reader.is_null() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(Box::from_raw(reader));
+        }));
+    }
+}
+
 /// 无状态批量排序 + 20,000ms 滑动窗口去重合并。
 ///
 /// # Safety
@@ -2993,5 +3267,94 @@ mod tests {
 
         unsafe { bili_danmaku_layout_reader_destroy(reader) };
         unsafe { bili_danmaku_layout_reader_destroy(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn frame_reader_ffi_transfers_full_commands_and_handles_capacity_retry_and_early_engine_drop() {
+        let engine = bili_danmaku_engine_create();
+        assert!(!engine.is_null());
+
+        let reader = unsafe { bili_danmaku_engine_take_frame_reader(engine) };
+        assert!(!reader.is_null());
+        assert!(unsafe { bili_danmaku_engine_take_frame_reader(engine) }.is_null());
+
+        let cfg = DanmakuEngineConfig {
+            viewport_width: 1280.0,
+            viewport_height: 720.0,
+            lane_height: 36.0,
+            text_opacity: 0.9,
+            enable_rolling: 1,
+            rolling_area_ratio: 1.0,
+            rolling_duration_ms: 5000,
+            ..DanmakuEngineConfig::default()
+        };
+        assert_eq!(
+            unsafe { bili_danmaku_engine_set_config(engine, &cfg, std::ptr::null(), 0, std::ptr::null(), 0) },
+            0
+        );
+
+        let items: Vec<DanmakuNativeInput> = (0..6u32)
+            .map(|i| DanmakuNativeInput {
+                id: 100 + i as u64,
+                source_index: i,
+                start_ms: 100,
+                duration_ms: 5000,
+                text_hash: i as u64,
+                font_size: 24.0,
+                measured_width: 80.0,
+                measured_height: 28.0,
+                color: 0xFFFFFF,
+                mode: MODE_ROLLING,
+                flags: 0,
+                _pad: [0; 2],
+            })
+            .collect();
+        assert_eq!(unsafe { bili_danmaku_engine_load_batch(engine, items.as_ptr(), items.len(), 0) }, 6);
+        assert!(unsafe { bili_danmaku_engine_rebuild_tracks(engine, 100) } > 0);
+
+        let published = unsafe { bili_danmaku_engine_publish_render_frame(engine, 500) };
+        assert_eq!(published, 6);
+
+        // Deliberately under-allocate out_cap=2 to verify ERR_CAPACITY keeps frame intact for retry.
+        let mut meta = DanmakuFrameMetaC::default();
+        let mut small = [DanmakuRenderCommand::default(); 2];
+        let rc = unsafe {
+            bili_danmaku_frame_reader_try_acquire(reader, &mut meta, small.as_mut_ptr(), small.len())
+        };
+        assert_eq!(rc, ERR_CAPACITY as i32);
+        assert_eq!(meta.visible_count, 6);
+        assert_eq!(meta.play_ms, 500);
+
+        let mut full = [DanmakuRenderCommand::default(); 16];
+        let retry_rc = unsafe {
+            bili_danmaku_frame_reader_copy_current(reader, &mut meta, full.as_mut_ptr(), full.len())
+        };
+        assert_eq!(retry_rc, 1);
+        assert_eq!(meta.visible_count, 6);
+        for cmd in &full[..6] {
+            assert_eq!(cmd.mode, MODE_ROLLING);
+            assert_eq!(cmd.visible, 1);
+            assert!((cmd.alpha - 0.9).abs() < 0.001);
+        }
+
+        // Publish one more frame, destroy engine FIRST, then verify reader still acquires safely.
+        assert_eq!(unsafe { bili_danmaku_engine_publish_render_frame(engine, 900) }, 6);
+        let prev_seq = meta.frame_seq;
+        unsafe { bili_danmaku_engine_destroy(engine) };
+
+        let post_rc = unsafe {
+            bili_danmaku_frame_reader_try_acquire(reader, &mut meta, full.as_mut_ptr(), full.len())
+        };
+        assert_eq!(post_rc, 1);
+        assert!(meta.frame_seq > prev_seq);
+        assert_eq!(meta.play_ms, 900);
+        assert_eq!(meta.visible_count, 6);
+        assert_eq!(
+            unsafe { bili_danmaku_frame_reader_try_acquire(reader, &mut meta, full.as_mut_ptr(), full.len()) },
+            0
+        );
+
+        unsafe { bili_danmaku_frame_reader_destroy(reader) };
+        unsafe { bili_danmaku_frame_reader_destroy(std::ptr::null_mut()) };
     }
 }

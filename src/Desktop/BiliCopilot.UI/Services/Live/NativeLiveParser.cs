@@ -253,7 +253,7 @@ internal static partial class NativeLiveParser
                 return false;
             }
 
-            if (rc == 0 || msg.Kind is < KindDanmaku or > KindEnter)
+            if (rc == 0 || msg.Kind is < KindDanmaku or > KindSystem)
             {
                 item = null;
                 return true;

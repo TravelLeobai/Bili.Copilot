@@ -1494,7 +1494,7 @@ public sealed partial class PlayerViewModel
         try
         {
             await pump.DrainAsync(
-                onCritical: evt => DispatchMpvPropertyChangedAsync(evt.Detail, generation),
+                onCritical: evt => DispatchMpvPropertyChangedAsync(evt.Detail, generation, evt.Snapshot, serializeAsync: true),
                 onTelemetry: evt => DispatchMpvPropertyChangedAsync(
                     evt.Kind switch
                     {
@@ -1502,7 +1502,9 @@ public sealed partial class PlayerViewModel
                         MpvTelemetryEventKind.CacheState => nameof(PlayerSurface.CacheSpeed),
                         _ => null,
                     },
-                    generation),
+                    generation,
+                    snapshot: null,
+                    serializeAsync: false),
                 token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -1519,7 +1521,11 @@ public sealed partial class PlayerViewModel
         }
     }
 
-    private ValueTask DispatchMpvPropertyChangedAsync(string? propertyName, long generation)
+    private ValueTask DispatchMpvPropertyChangedAsync(
+        string? propertyName,
+        long generation,
+        MpvPlayerSnapshot? snapshot,
+        bool serializeAsync)
     {
         if (string.IsNullOrEmpty(propertyName) || _disposed || generation != _mediaGeneration)
         {
@@ -1545,22 +1551,42 @@ public sealed partial class PlayerViewModel
                     return;
                 }
 
-                // Kick off on UI thread in strict FIFO order; release pump at first await so slow I/O
-                // (for example, VerifyChaptersAsync) cannot stall subsequent PlaybackState/Position events.
-                var task = HandlePlayerPropertyChangedAsync(currentPlayer, args);
-                tcs.TrySetResult();
-                _ = task.ContinueWith(
-                    (faulted, state) =>
-                    {
-                        if (faulted.Exception is { } agg)
+                // 关键状态事件严格串行等待完成（不让后续 Paused 穿插到前一个 Playing 的 await 期间），
+                // 高频遥测事件则在首次 await 即释放泵，避免慢 I/O 拖住播放进度刷新.
+                var task = HandlePlayerPropertyChangedAsync(currentPlayer, args, snapshot);
+                if (!serializeAsync)
+                {
+                    tcs.TrySetResult();
+                    _ = task.ContinueWith(
+                        (faulted, state) =>
                         {
-                            var name = (string?)state ?? string.Empty;
+                            if (faulted.Exception is { } agg)
+                            {
+                                var name = (string?)state ?? string.Empty;
+                                logger.LogWarning(agg.GetBaseException(), "处理播放器属性变更时出错：{Property}", name);
+                            }
+                        },
+                        propertyName,
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                    return;
+                }
+
+                _ = task.ContinueWith(
+                    (completed, state) =>
+                    {
+                        var (completion, name) = ((TaskCompletionSource, string))state!;
+                        if (completed.Exception is { } agg)
+                        {
                             logger.LogWarning(agg.GetBaseException(), "处理播放器属性变更时出错：{Property}", name);
                         }
+
+                        completion.TrySetResult();
                     },
-                    propertyName,
+                    (tcs, propertyName),
                     CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default);
             }
             catch (Exception ex)
@@ -1612,10 +1638,23 @@ public sealed partial class PlayerViewModel
                 return;
             }
 
+            // 在事件发生瞬间捕获不可变状态快照，避免队列消费时读取到已被后续状态覆盖的值.
+            var snapshot = new MpvPlayerSnapshot(
+                PlaybackStateCode: (int)currentPlayer.PlaybackState,
+                Position: currentPlayer.Position,
+                Duration: currentPlayer.Duration,
+                PlaybackRate: currentPlayer.PlaybackRate,
+                Volume: currentPlayer.Volume,
+                CacheSpeed: currentPlayer.CacheSpeed,
+                IsPlaybackInitialized: currentPlayer.IsPlaybackInitialized,
+                IsFullScreen: currentPlayer.IsFullScreen,
+                IsCompactOverlay: currentPlayer.IsCompactOverlay,
+                Title: currentPlayer.Title);
+
             var kind = propName == nameof(currentPlayer.PlaybackState)
                 ? MpvCriticalEventKind.PlaybackStateChanged
                 : MpvCriticalEventKind.Control;
-            var criticalEvent = new MpvCriticalEvent(kind, seq, generation, propName);
+            var criticalEvent = new MpvCriticalEvent(kind, seq, generation, propName, snapshot);
             if (!pump.TryEnqueueCriticalStrict(criticalEvent))
             {
                 await pump.EnqueueCriticalAsync(criticalEvent);
@@ -1627,7 +1666,7 @@ public sealed partial class PlayerViewModel
         }
     }
 
-    private async Task HandlePlayerPropertyChangedAsync(object? sender, PropertyChangedEventArgs e)
+    private async Task HandlePlayerPropertyChangedAsync(object? sender, PropertyChangedEventArgs e, MpvPlayerSnapshot? snapshot = null)
     {
         // 这个方法里的每条分支都作用于 Player，而 Player 确实会是 null：
         //   ① 重建窗口期——InitializeCoreAsync 先 Dispose 旧 surface 再把 Player 置空，之后才建新的；
@@ -1640,6 +1679,15 @@ public sealed partial class PlayerViewModel
             // 旧代次 surface 的迟到回调：不能改当前代次的 UI/状态.
             return;
         }
+
+        // 若携带事件发生瞬间的快照，优先使用快照值恢复中间状态（例如快速 Playing -> Buffering -> Paused）.
+        var eventState = snapshot.HasValue ? (MpvPlayerState)snapshot.Value.PlaybackStateCode : Player.PlaybackState;
+        var eventPosition = snapshot?.Position ?? Player.Position;
+        var eventDuration = snapshot?.Duration ?? Player.Duration;
+        var eventRate = snapshot?.PlaybackRate ?? Player.PlaybackRate;
+        var eventVolume = snapshot?.Volume ?? Player.Volume;
+        var eventInitialized = snapshot?.IsPlaybackInitialized ?? Player.IsPlaybackInitialized;
+        var eventTitle = snapshot?.Title ?? Player.Title;
 
         // 诊断（Debug）：只消费既有通知，不做任何新的 mpv 查询.
 #if DEBUG
@@ -1662,8 +1710,8 @@ public sealed partial class PlayerViewModel
         if (e.PropertyName == nameof(Player.PlaybackState)
             && IsConnecting
             && Player is not null
-            && Player.Duration > 1
-            && Player.PlaybackState is MpvPlayerState.Playing or MpvPlayerState.Paused)
+            && eventDuration > 1
+            && eventState is MpvPlayerState.Playing or MpvPlayerState.Paused)
         {
             var dispatcher = this.Get<Microsoft.UI.Dispatching.DispatcherQueue>();
             if (dispatcher.HasThreadAccess)
@@ -1820,16 +1868,16 @@ public sealed partial class PlayerViewModel
             // Playing，那条规则会把刚出现的结束页立刻清掉（上一版结束页不出现的原因）。
             // 退出结束状态只走位置判断（往回拖超过 2 秒）或重新加载.
             if (!IsLive
-                && Player.Duration > 5
-                && Math.Abs(Player.Position - Player.Duration) < 1
-                && Player.PlaybackState is MpvPlayerState.Paused or MpvPlayerState.Idle)
+                && eventDuration > 5
+                && Math.Abs(eventPosition - eventDuration) < 1
+                && eventState is MpvPlayerState.Paused or MpvPlayerState.Idle)
             {
                 MarkPlaybackEnded();
             }
 
             if (IsDanmakuControlVisible && Danmaku.IsShowDanmaku)
             {
-                if (Player.PlaybackState == MpvPlayerState.Playing)
+                if (eventState == MpvPlayerState.Playing)
                 {
                     Danmaku.Resume();
                 }
@@ -1839,13 +1887,13 @@ public sealed partial class PlayerViewModel
                 }
             }
 
-            if (Player.PlaybackState is MpvPlayerState.Buffering or MpvPlayerState.Seeking && !string.IsNullOrEmpty(ErrorMessage))
+            if (eventState is MpvPlayerState.Buffering or MpvPlayerState.Seeking && !string.IsNullOrEmpty(ErrorMessage))
             {
                 ErrorMessage = default;
                 CheckBlackBackgroundVisible();
             }
 
-            _smtc?.PlaybackStatus = Player.PlaybackState switch
+            _smtc?.PlaybackStatus = eventState switch
             {
                 MpvPlayerState.Playing => MediaPlaybackStatus.Playing,
                 MpvPlayerState.Paused => MediaPlaybackStatus.Paused,
@@ -1855,7 +1903,7 @@ public sealed partial class PlayerViewModel
         }
         else if (e.PropertyName == nameof(Player.Duration))
         {
-            DurationText = TimeSpan.FromSeconds(Player.Duration).ToString(@"hh\:mm\:ss");
+            DurationText = TimeSpan.FromSeconds(eventDuration).ToString(@"hh\:mm\:ss");
             ChapterInitialized?.Invoke(this, EventArgs.Empty);
         }
         else if (e.PropertyName == nameof(Player.IsFullScreen))
@@ -1868,9 +1916,9 @@ public sealed partial class PlayerViewModel
         }
         else if (e.PropertyName == nameof(Player.Title))
         {
-            Window!.GetWindow().Title = Player.Title;
+            Window!.GetWindow().Title = eventTitle;
         }
-        else if (e.PropertyName == nameof(Player.Volume) && Player.IsPlaybackInitialized)
+        else if (e.PropertyName == nameof(Player.Volume) && eventInitialized)
         {
             if (IsVolumeChanging)
             {
@@ -1882,13 +1930,13 @@ public sealed partial class PlayerViewModel
                 IsVolumeChanging = false;
             }
 
-            CurrentVolume = Player.Volume;
-            SettingsToolkit.WriteLocalSetting(SettingNames.PlayerVolume, Player.Volume);
+            CurrentVolume = eventVolume;
+            SettingsToolkit.WriteLocalSetting(SettingNames.PlayerVolume, eventVolume);
         }
-        else if (e.PropertyName == nameof(Player.PlaybackRate) && Player.IsPlaybackInitialized)
+        else if (e.PropertyName == nameof(Player.PlaybackRate) && eventInitialized)
         {
             // 入口/写回都拒绝非有限或非正倍速；异常回到 1.0，保留合法用户倍速（0.25/1.5/3 等）.
-            var rawRate = Player.PlaybackRate;
+            var rawRate = eventRate;
             var safeRate = NormalizePlaybackRate(rawRate);
             if (!double.IsFinite(rawRate) || rawRate <= 0)
             {
@@ -1902,7 +1950,7 @@ public sealed partial class PlayerViewModel
                 SettingsToolkit.WriteLocalSetting(SettingNames.PlayerSpeed, safeRate);
             }
         }
-        else if (e.PropertyName == nameof(Player.IsPlaybackInitialized) && Player.IsPlaybackInitialized && !(Window?.IsClosed ?? true))
+        else if (e.PropertyName == nameof(Player.IsPlaybackInitialized) && eventInitialized && !(Window?.IsClosed ?? true))
         {
             if (_firstFrameLoggedGeneration != _mediaGeneration)
             {

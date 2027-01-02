@@ -30,11 +30,16 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
     private DanmakuFrostMaster? _danmakuMaster;
     private NativeDanmakuEngine? _nativeEngine;
     private NativeDanmakuEngine.DanmakuLayoutReader? _nativeLayoutReader;
+    private NativeDanmakuEngine.DanmakuFrameReader? _nativeFrameReader;
     private DanmakuLayoutSnapshot _lastLayoutSnapshot;
+    private DanmakuFrameMeta _lastFrameMeta;
     private ulong _lastLoggedLayoutEpoch;
 
     /// <summary>Gets 渲染线程经由 Rust 三缓冲无锁读取到的最新不可撕裂布局快照.</summary>
     internal DanmakuLayoutSnapshot LastLayoutSnapshot => _lastLayoutSnapshot;
+
+    /// <summary>Gets 渲染线程经由 Rust 三缓冲无锁获取到的最新完整渲染帧头.</summary>
+    internal DanmakuFrameMeta LastFrameMeta => _lastFrameMeta;
 
     /// <summary>上次成功下发给 Rust 的配置（重复下发去重；引擎换了要重下）.</summary>
     private DanmakuEngineConfig _lastNativeConfig;
@@ -162,6 +167,7 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         _nativeEngine ??= NativeDanmakuEngine.Create();
         _nativeLayoutReader ??= _nativeEngine?.TakeLayoutReader();
+        _nativeFrameReader ??= _nativeEngine?.TakeFrameReader();
         AttachHostObservers();
         ReloadRenderer();
         ResetDanmakuStyle();
@@ -260,6 +266,8 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
             _gameLoopViewModel = null;
             _nativeCanvas?.Dispose();
             _nativeCanvas = null;
+            _nativeFrameReader?.Dispose();
+            _nativeFrameReader = null;
             _nativeLayoutReader?.Dispose();
             _nativeLayoutReader = null;
             _nativeEngine?.Dispose();
@@ -1677,13 +1685,43 @@ public sealed partial class VideoDanmakuPanel : DanmakuControlBase
         }
 
         _lastNativeProgressMs = posMs;
-        var code = engine.QueryVisible(posMs, _nativeVisibleBuffer, out var visibleCount);
-        while (code == NativeDanmakuEngine.QueryErrorCapacity && _nativeVisibleBuffer.Length < MaxNativeVisibleBuffer)
+        long code;
+        int visibleCount;
+        if (_nativeFrameReader is { } frameReader && engine.PublishRenderFrame(posMs) >= 0)
         {
-            // 容量不够：同一帧按需扩容重查. 原来只扩一次（256→512），超过 512 条同时可见时
-            // 查询一路失败，out 把计数写成 0 → SetFrame(0) = 空帧，弹幕整屏消失.
-            _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(_nativeVisibleBuffer.Length * 2, MaxNativeVisibleBuffer)];
+            code = frameReader.TryAcquire(out var frameMeta, _nativeVisibleBuffer);
+            while (code == NativeDanmakuEngine.QueryErrorCapacity && _nativeVisibleBuffer.Length < MaxNativeVisibleBuffer)
+            {
+                _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(Math.Max((int)frameMeta.VisibleCount, _nativeVisibleBuffer.Length * 2), MaxNativeVisibleBuffer)];
+                code = frameReader.CopyCurrent(out frameMeta, _nativeVisibleBuffer);
+            }
+
+            if (code == 1)
+            {
+                _lastFrameMeta = frameMeta;
+                visibleCount = (int)frameMeta.VisibleCount;
+                code = 0;
+            }
+            else if (code == 0)
+            {
+                // 暂无新帧：保持上一有效帧不动.
+                visibleCount = _lastNativeVisibleCount;
+                code = 1;
+            }
+            else
+            {
+                visibleCount = 0;
+            }
+        }
+        else
+        {
+            // 旧版 DLL 无渲染帧三缓冲导出：回退原有 QueryVisible 路径.
             code = engine.QueryVisible(posMs, _nativeVisibleBuffer, out visibleCount);
+            while (code == NativeDanmakuEngine.QueryErrorCapacity && _nativeVisibleBuffer.Length < MaxNativeVisibleBuffer)
+            {
+                _nativeVisibleBuffer = new DanmakuRenderCommand[Math.Min(_nativeVisibleBuffer.Length * 2, MaxNativeVisibleBuffer)];
+                code = engine.QueryVisible(posMs, _nativeVisibleBuffer, out visibleCount);
+            }
         }
 
         if (code == 0)

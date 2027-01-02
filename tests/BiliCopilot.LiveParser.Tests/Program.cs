@@ -33,6 +33,7 @@ internal static class Program
         RunTest("3. 大批量（>100条）触发初始 Arena/数组扩容重试依然 100% 一致", () => TestLargeBatchOverflowResize(fallbackOnly));
         RunTest("4. LiveDanmakuClient.BatchParsed 与 legacy MessageReceived 双路径端到端测试", TestLiveDanmakuClientPaths);
         RunTest("5. 畸形 JSON / 截断包头 / 未知命令安全处理与单条 ParseUtf8 对拍", () => TestEdgeCasesAndSingleJson(fallbackOnly));
+        RunTest("6. 直播间状态消息（LIVE/PREPARING/ROOM_CHANGE/ROOM_REAL_TIME_MESSAGE_UPDATE）Rust 与 C# 回退 100% 一致", () => TestRoomStateParity(fallbackOnly));
 
         Console.WriteLine();
         if (_failures > 0)
@@ -41,7 +42,7 @@ internal static class Program
             return 1;
         }
 
-        Console.WriteLine("全部 5 组对拍/集成测试 PASS！");
+        Console.WriteLine("全部 6 组对拍/集成测试 PASS！");
         Console.WriteLine();
 
         var runBench = !fallbackOnly && (args.Length == 0 || !args.Contains("--no-bench", StringComparer.OrdinalIgnoreCase));
@@ -520,5 +521,50 @@ internal static class Program
         }
 
         return res;
+    }
+
+    private static void TestRoomStateParity(bool fallbackOnly)
+    {
+        var cases = new (string Json, string ExpectedCmd, string ExpectedText)[]
+        {
+            ("""{"cmd":"LIVE","roomid":123}""", "LIVE", string.Empty),
+            ("""{"cmd":"PREPARING","roomid":123}""", "PREPARING", string.Empty),
+            ("""{"cmd":"ROOM_CHANGE","data":{"title":"测试新标题"}}""", "ROOM_CHANGE", "测试新标题"),
+            ("""{"cmd":"ROOM_REAL_TIME_MESSAGE_UPDATE","data":{"fans":987654}}""", "ROOM_REAL_TIME_MESSAGE_UPDATE", "987654"),
+            ("""{"cmd":"ROOM_REAL_TIME_MESSAGE_UPDATE","data":{"fans":"12345"}}""", "ROOM_REAL_TIME_MESSAGE_UPDATE", "12345"),
+        };
+
+        foreach (var (json, expectedCmd, expectedText) in cases)
+        {
+            var utf8 = Encoding.UTF8.GetBytes(json);
+
+            // 1. Managed Utf8JsonReader fallback path
+            var managed = LiveMessageParser.ParseUtf8Managed(utf8);
+            if (managed is null || managed.Kind != LiveInteractionKind.System || managed.Command != expectedCmd || managed.Text != expectedText)
+            {
+                throw new InvalidOperationException($"ParseUtf8Managed 不一致: json={json}, actual={managed?.Kind}/{managed?.Command}/{managed?.Text}");
+            }
+
+            // 2. Managed JsonDocument path
+            using var doc = JsonDocument.Parse(utf8);
+            var dom = LiveMessageParser.Parse(expectedCmd, doc.RootElement);
+            if (dom is null || dom.Kind != LiveInteractionKind.System || dom.Command != expectedCmd || dom.Text != expectedText)
+            {
+                throw new InvalidOperationException($"Parse(DOM) 不一致: json={json}, actual={dom?.Kind}/{dom?.Command}/{dom?.Text}");
+            }
+
+            // 3. Rust native path (when available)
+            if (!fallbackOnly)
+            {
+                if (!NativeLiveParser.TryParseSingleJson(utf8, out var native)
+                    || native is null
+                    || native.Kind != LiveInteractionKind.System
+                    || native.Command != expectedCmd
+                    || native.Text != expectedText)
+                {
+                    throw new InvalidOperationException($"Rust TryParseSingleJson 不一致: json={json}");
+                }
+            }
+        }
     }
 }

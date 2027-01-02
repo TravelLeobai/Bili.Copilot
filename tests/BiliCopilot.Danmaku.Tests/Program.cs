@@ -353,6 +353,73 @@ RunTest("三缓冲布局快照 FFI：单消费者唯一取走 / 逐字段无撕�
     AssertTrue(!reader.TryRead(out _), "读完后 TryRead 应再次返回 false");
 });
 
+RunTest("完整渲染帧三缓冲 FFI：指令级跨语言传递 / 容量不足扩容不丢帧 / 先释放引擎后读取安全", () =>
+{
+    var engine = NativeDanmakuEngine.Create();
+    AssertTrue(engine is { IsNativeActive: true }, "NativeDanmakuEngine.Create 失败");
+
+    using var frameReader = engine!.TakeFrameReader();
+    AssertTrue(frameReader is not null, "TakeFrameReader 应返回有效消费端");
+    AssertTrue(engine.TakeFrameReader() is null, "二次 TakeFrameReader 必须返回 null");
+
+    var cfg = new DanmakuEngineConfig
+    {
+        ViewportWidth = 1280f,
+        ViewportHeight = 720f,
+        LaneHeight = 36f,
+        TextOpacity = 0.9f,
+        EnableRolling = 1,
+        RollingAreaRatio = 1.0f,
+        RollingDurationMs = 5000,
+    };
+    engine.SetConfig(cfg, [], []);
+    var inputs = new DanmakuNativeInput[6];
+    for (uint i = 0; i < 6; i++)
+    {
+        inputs[i] = new DanmakuNativeInput
+        {
+            Id = 100 + i,
+            SourceIndex = i,
+            StartMs = 100,
+            DurationMs = 5000,
+            TextHash = i,
+            FontSize = 24f,
+            MeasuredWidth = 80f,
+            MeasuredHeight = 28f,
+            Color = 0xFFFFFF,
+            Mode = NativeDanmakuEngine.ModeRolling,
+        };
+    }
+
+    AssertTrue(engine.LoadBatch(inputs, false) == 6, "LoadBatch 应返回 6");
+    AssertTrue(engine.RebuildTracks(100) > 0, "RebuildTracks 应分配轨道");
+    AssertTrue(engine.PublishRenderFrame(500) == 6, "PublishRenderFrame(500) 应发布 6 条可见指令");
+
+    var small = new DanmakuRenderCommand[2];
+    var rc = frameReader!.TryAcquire(out var meta, small);
+    AssertTrue(rc == NativeDanmakuEngine.QueryErrorCapacity, $"缓冲过小应返回 QueryErrorCapacity，实际 {rc}");
+    AssertTrue(meta.VisibleCount == 6 && meta.PlayMs == 500, "容量不足时 meta 应准确返回所需数量");
+
+    var full = new DanmakuRenderCommand[16];
+    var retryRc = frameReader.CopyCurrent(out meta, full);
+    AssertTrue(retryRc == 1 && meta.VisibleCount == 6, "CopyCurrent 扩容重试应完整取回 6 条渲染指令");
+    for (var i = 0; i < 6; i++)
+    {
+        AssertTrue(full[i].Mode == NativeDanmakuEngine.ModeRolling && full[i].Visible == 1, "渲染指令模式与可见位应一致");
+        AssertTrue(Math.Abs(full[i].Alpha - 0.9f) < 0.001f, "渲染指令透明度应一致");
+    }
+
+    // 再发布一帧并先释放引擎，证明 Arc 解耦生命周期
+    AssertTrue(engine.PublishRenderFrame(900) == 6, "PublishRenderFrame(900) 应发布 6 条");
+    var prevSeq = meta.FrameSeq;
+    engine.Dispose();
+
+    var postRc = frameReader.TryAcquire(out meta, full);
+    AssertTrue(postRc == 1 && meta.FrameSeq > prevSeq && meta.PlayMs == 900 && meta.VisibleCount == 6,
+        "引擎先释放后 frameReader 仍应无撕裂读出最新渲染帧");
+    AssertTrue(frameReader.TryAcquire(out _, full) == 0, "读完后应返回 0");
+});
+
 if (failed > 0)
 {
     Console.Error.WriteLine($"FAIL: {failed} 个新增测试失败");

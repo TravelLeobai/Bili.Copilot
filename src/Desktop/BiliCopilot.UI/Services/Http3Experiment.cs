@@ -36,9 +36,6 @@ internal sealed record Http3ProbeResult(
 /// </summary>
 internal static class Http3Experiment
 {
-    private static readonly Lock RegistryLock = new();
-    private static readonly List<WeakReference<HttpClient>> RegisteredClients = [];
-
     private static readonly Lazy<bool> Supported = new(() =>
     {
         try
@@ -133,7 +130,7 @@ internal static class Http3Experiment
     }
 
     /// <summary>
-    /// 运行期切换 HTTP/3 实验开关：立即持久化、刷新全部已注册 <see cref="HttpClient"/> 默认版本并记录日志.
+    /// 运行期切换 HTTP/3 实验开关：立即持久化并由请求级 <c>DelegatingHandler</c> 实时生效（不再修改已投入使用的 <see cref="HttpClient"/> 默认属性）.
     /// </summary>
     public static void SetEnabled(bool enabled)
     {
@@ -146,8 +143,6 @@ internal static class Http3Experiment
         {
             Serilog.Log.Debug(ex, "写入 HTTP/3 实验开关失败");
         }
-
-        ApplyToAllRegisteredClients();
 
         if (enabled)
         {
@@ -163,13 +158,12 @@ internal static class Http3Experiment
     }
 
     /// <summary>
-    /// 给 HttpClient 注册并应用当前默认版本策略；运行期切换开关时会自动同步更新.
+    /// 仅在 <see cref="HttpClient"/> 首次发包前设置初始默认协议版本；
+    /// 运行期开关切换统一在 <see cref="WrapHandler"/> 返回的 <see cref="HttpVersionMetricsHandler"/> 内逐请求生效，
+    /// 避免修改已发送请求的 <c>DefaultRequestVersion</c>/<c>DefaultVersionPolicy</c> 触发 <see cref="InvalidOperationException"/>.
     /// </summary>
     public static void ApplyClientDefaults(HttpClient client, Version? fallbackVersion = null)
-    {
-        RegisterClient(client);
-        ApplyClientDefaultsCore(client, IsEnabled && IsSupported, fallbackVersion);
-    }
+        => ApplyClientDefaultsCore(client, IsEnabled && IsSupported, fallbackVersion);
 
     /// <summary>
     /// 包装 handler：在请求级应用 HTTP/3 策略并记录实际协商版本与 Alt-Svc h3 宣称情况.
@@ -261,46 +255,6 @@ internal static class Http3Experiment
         return new Http3ProbeResult(IsSupported, IsEnabled, results, Http3Metrics.GetSummary());
     }
 
-    private static void RegisterClient(HttpClient client)
-    {
-        lock (RegistryLock)
-        {
-            for (var i = RegisteredClients.Count - 1; i >= 0; i--)
-            {
-                if (!RegisteredClients[i].TryGetTarget(out var existing))
-                {
-                    RegisteredClients.RemoveAt(i);
-                    continue;
-                }
-
-                if (ReferenceEquals(existing, client))
-                {
-                    return;
-                }
-            }
-
-            RegisteredClients.Add(new WeakReference<HttpClient>(client));
-        }
-    }
-
-    private static void ApplyToAllRegisteredClients()
-    {
-        var want3 = IsEnabled && IsSupported;
-        lock (RegistryLock)
-        {
-            for (var i = RegisteredClients.Count - 1; i >= 0; i--)
-            {
-                if (!RegisteredClients[i].TryGetTarget(out var client))
-                {
-                    RegisteredClients.RemoveAt(i);
-                    continue;
-                }
-
-                ApplyClientDefaultsCore(client, want3, fallbackVersion: null);
-            }
-        }
-    }
-
     private static void ApplyClientDefaultsCore(HttpClient client, bool want3, Version? fallbackVersion)
     {
         if (want3)
@@ -319,17 +273,10 @@ internal static class Http3Experiment
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            // 逐请求动态决定协议版本：HttpClient 启动发包后修改 DefaultRequestVersion/DefaultVersionPolicy 会抛 InvalidOperationException.
             var want3 = IsEnabled && IsSupported;
-            if (want3)
-            {
-                request.Version = HttpVersion.Version30;
-                request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
-            }
-            else if (fallbackVersion is not null)
-            {
-                request.Version = fallbackVersion;
-                request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
-            }
+            request.Version = want3 ? HttpVersion.Version30 : (fallbackVersion ?? HttpVersion.Version11);
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
 
             try
             {

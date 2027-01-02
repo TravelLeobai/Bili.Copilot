@@ -47,17 +47,46 @@ public enum MpvTelemetryEventKind
 }
 
 /// <summary>
+/// Point-in-time immutable snapshot of player state captured when an MPV property event fires.
+/// Keeps the pump free of WinRT/UI types while preventing rapid transitions (for example,
+/// <c>Playing → Buffering → Paused</c>) from collapsing to the latest state at consume time.
+/// </summary>
+/// <param name="PlaybackStateCode">Integer value of <c>MpvPlayerState</c> at enqueue time.</param>
+/// <param name="Position">Playback position in seconds at enqueue time.</param>
+/// <param name="Duration">Media duration in seconds at enqueue time.</param>
+/// <param name="PlaybackRate">Playback rate at enqueue time.</param>
+/// <param name="Volume">Volume level at enqueue time.</param>
+/// <param name="CacheSpeed">Cache speed in bytes/sec at enqueue time.</param>
+/// <param name="IsPlaybackInitialized">Whether playback was initialized at enqueue time.</param>
+/// <param name="IsFullScreen">Whether fullscreen mode was active at enqueue time.</param>
+/// <param name="IsCompactOverlay">Whether compact overlay mode was active at enqueue time.</param>
+/// <param name="Title">Media title at enqueue time.</param>
+public readonly record struct MpvPlayerSnapshot(
+    int PlaybackStateCode,
+    double Position,
+    double Duration,
+    double PlaybackRate,
+    double Volume,
+    double CacheSpeed,
+    bool IsPlaybackInitialized,
+    bool IsFullScreen,
+    bool IsCompactOverlay,
+    string? Title);
+
+/// <summary>
 /// Critical MPV event payload routed through the never-drop lane.
 /// </summary>
 /// <param name="Kind">Critical event kind.</param>
 /// <param name="Sequence">Producer-assigned monotonic sequence number for ordering verification.</param>
 /// <param name="Generation">Player instance generation to discard stale surface callbacks safely.</param>
 /// <param name="Detail">Optional human-readable detail or error message.</param>
+/// <param name="Snapshot">Optional point-in-time player state captured when the event fired.</param>
 public readonly record struct MpvCriticalEvent(
     MpvCriticalEventKind Kind,
     long Sequence,
     long Generation,
-    string? Detail = null);
+    string? Detail = null,
+    MpvPlayerSnapshot? Snapshot = null);
 
 /// <summary>
 /// Lossy MPV telemetry tick routed through the bounded <c>DropOldest</c> lane.

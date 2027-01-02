@@ -221,7 +221,7 @@ public static class LiveMessageParser
             var remaining = packetBytes[offset..];
             if (!ContainsTopLevelBrotli(remaining))
             {
-                if (NativeLiveParser.TryParseBatch(remaining, sink, out var batchAuth, out var batchPopularity, out _))
+                if (NativeLiveParser.TryParseBatch(remaining, sink, out var batchAuth, out var batchPopularity, out _, includeSystem: true))
                 {
                     sawAuthReply |= batchAuth;
                     if (batchPopularity > 0)
@@ -244,7 +244,7 @@ public static class LiveMessageParser
 
             // 当前帧非 Brotli 但后面还有 Brotli：只把当前单帧送进原生层，再继续迭代。
             var singleFrame = packetBytes.Slice(offset, packetLength);
-            if (NativeLiveParser.TryParseBatch(singleFrame, sink, out var frameAuth, out var framePopularity, out _))
+            if (NativeLiveParser.TryParseBatch(singleFrame, sink, out var frameAuth, out var framePopularity, out _, includeSystem: true))
             {
                 usedNative = true;
                 sawAuthReply |= frameAuth;
@@ -691,7 +691,77 @@ public static class LiveMessageParser
             return dataOffset >= 0 ? ParseInteractReader(utf8Json[dataOffset..]) : null;
         }
 
+        if (head.SequenceEqual("LIVE"))
+        {
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "LIVE" };
+        }
+
+        if (head.SequenceEqual("PREPARING"))
+        {
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "PREPARING" };
+        }
+
+        if (head.SequenceEqual("ROOM_CHANGE"))
+        {
+            var title = dataOffset >= 0 ? ReadDataScalarReader(utf8Json[dataOffset..], "title"u8) : string.Empty;
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "ROOM_CHANGE", Text = title };
+        }
+
+        if (head.SequenceEqual("ROOM_REAL_TIME_MESSAGE_UPDATE"))
+        {
+            var fans = dataOffset >= 0 ? ReadDataScalarReader(utf8Json[dataOffset..], "fans"u8) : string.Empty;
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "ROOM_REAL_TIME_MESSAGE_UPDATE", Text = fans };
+        }
+
         return null;
+    }
+
+    private static string ReadDataScalarReader(ReadOnlySpan<byte> dataObjectJson, ReadOnlySpan<byte> propertyName)
+    {
+        var reader = new Utf8JsonReader(dataObjectJson, new JsonReaderOptions
+        {
+            CommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        });
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        {
+            return string.Empty;
+        }
+
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                break;
+            }
+
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                continue;
+            }
+
+            var match = reader.ValueTextEquals(propertyName);
+            if (!reader.Read())
+            {
+                return string.Empty;
+            }
+
+            if (match)
+            {
+                return reader.TokenType switch
+                {
+                    JsonTokenType.String => reader.GetString() ?? string.Empty,
+                    JsonTokenType.Number => System.Text.Encoding.UTF8.GetString(reader.ValueSpan),
+                    JsonTokenType.True => "true",
+                    JsonTokenType.False => "false",
+                    _ => string.Empty,
+                };
+            }
+
+            reader.Skip();
+        }
+
+        return string.Empty;
     }
 
     private static bool ContainsTopLevelBrotli(ReadOnlySpan<byte> data)
@@ -768,7 +838,48 @@ public static class LiveMessageParser
             return ParseInteract(root);
         }
 
+        if (head.SequenceEqual("LIVE"))
+        {
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "LIVE" };
+        }
+
+        if (head.SequenceEqual("PREPARING"))
+        {
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "PREPARING" };
+        }
+
+        if (head.SequenceEqual("ROOM_CHANGE"))
+        {
+            var title = ReadDataScalar(root, "title");
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "ROOM_CHANGE", Text = title };
+        }
+
+        if (head.SequenceEqual("ROOM_REAL_TIME_MESSAGE_UPDATE"))
+        {
+            var fans = ReadDataScalar(root, "fans");
+            return new LiveInteractionItem { Kind = LiveInteractionKind.System, Command = "ROOM_REAL_TIME_MESSAGE_UPDATE", Text = fans };
+        }
+
         return null;
+    }
+
+    private static string ReadDataScalar(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Object
+            || !data.TryGetProperty(name, out var val))
+        {
+            return string.Empty;
+        }
+
+        return val.ValueKind switch
+        {
+            JsonValueKind.String => val.GetString() ?? string.Empty,
+            JsonValueKind.Number => val.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => string.Empty,
+        };
     }
 
     private static LiveInteractionItem? ParseDanmaku(JsonElement root)
