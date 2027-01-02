@@ -25,7 +25,9 @@ public sealed class MomentWaterfall : ReactiveComponentBase
     private const double CardGap = 12d;
 
     private readonly MomentUperSectionViewModel _viewModel;
-    private readonly StackPanel?[] _columnPanels = new StackPanel?[3];
+    private readonly List<StackPanel> _columnPanels = [];
+    private readonly Dictionary<string, double> _itemHeights = new(StringComparer.OrdinalIgnoreCase);
+    private Microsoft.UI.Xaml.Controls.Grid? _columnsGrid;
     private ScrollView? _scrollView;
     private DevWinUI.BackToTop? _backToTop;
 
@@ -92,20 +94,10 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         // 有数据时 hook 数量会变化，Reactor 会抛异常或把上一次的 hook 槽位错位复用。
         var buckets = UseMemo(() => PartitionColumns(items, columnCount), columnCount, version, items);
 
-        // XamlHostElement 的 apply 回调在部分复用路径下不会随每次重绘重跑；这里在提交后按当前桶
-        // 主动同步三列，AI 过滤删卡片后不会留下某一列的空面板直到刷新.
+        // 所有列面板由一个 XAML Grid 宿主持有，提交后按当前桶同步。这样不再依赖多个
+        // 带 key 的 XamlHostElement 各自 apply 回调，AI 过滤删卡后任何一列都不会停空.
         UseEffect(
-            () =>
-            {
-                for (var i = 0; i < columnCount && i < _columnPanels.Length; i++)
-                {
-                    var panel = _columnPanels[i];
-                    if (panel is not null && i < buckets.Length)
-                    {
-                        SyncColumn(panel, buckets[i]);
-                    }
-                }
-            },
+            () => SyncColumns(_columnsGrid, buckets, columnCount),
             columnCount, version, items);
 
         if (items.Count == 0)
@@ -122,43 +114,33 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                     .Grid(row: 0, column: 0));
         }
 
-        var columnElements = new List<Element>(columnCount);
-        for (var i = 0; i < columnCount; i++)
-        {
-            var columnIndex = i;
-            var bucket = buckets[i];
-            Element column = new XamlHostElement(
-                () => new StackPanel { VerticalAlignment = VerticalAlignment.Top },
+        var columnsElement = new XamlHostElement(
+                () => new Microsoft.UI.Xaml.Controls.Grid
+                {
+                    VerticalAlignment = VerticalAlignment.Top,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                },
                 element =>
                 {
-                    var panel = (StackPanel)element;
-                    _columnPanels[columnIndex] = panel;
-                    SyncColumn(panel, bucket);
+                    _columnsGrid = (Microsoft.UI.Xaml.Controls.Grid)element;
+                    SyncColumns(_columnsGrid, buckets, columnCount);
                 })
-                .WithKey("column-" + i)
-                .OnUnmountAdd(element =>
-                {
-                    if (element is StackPanel panel && ReferenceEquals(_columnPanels[columnIndex], panel))
-                    {
-                        _columnPanels[columnIndex] = null;
-                    }
-                })
-                .VAlign(VerticalAlignment.Top)
-                .Margin(0, 0, i < columnCount - 1 ? CardGap : 0, 0)
-                .Grid(row: 0, column: i);
-            columnElements.Add(column);
-        }
-
-        var columnsElement = Grid(
-            columns: Enumerable.Repeat(GridSize.Star(), columnCount).ToArray(),
-            rows: new[] { GridSize.Auto },
-            columnElements.ToArray())
+            .WithKey("moment-waterfall-columns")
+            .HAlign(HorizontalAlignment.Stretch)
+            .VAlign(VerticalAlignment.Top)
             .OnSizeChanged((_, e) =>
             {
                 var count = GetColumnCount(e.NewSize.Width);
                 if (count != columnCount)
                 {
                     setColumnCount(count);
+                }
+            })
+            .OnUnmountAdd(element =>
+            {
+                if (ReferenceEquals(_columnsGrid, element))
+                {
+                    _columnsGrid = null;
                 }
             });
 
@@ -276,7 +258,69 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         }
     }
 
-    private static void SyncColumn(StackPanel panel, IReadOnlyList<MomentItemViewModel> items)
+    private void SyncColumns(
+        Microsoft.UI.Xaml.Controls.Grid? root,
+        List<MomentItemViewModel>[] buckets,
+        int columnCount)
+    {
+        if (root is null)
+        {
+            return;
+        }
+
+        while (root.ColumnDefinitions.Count < columnCount)
+        {
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+
+        while (root.ColumnDefinitions.Count > columnCount)
+        {
+            root.ColumnDefinitions.RemoveAt(root.ColumnDefinitions.Count - 1);
+        }
+
+        if (root.RowDefinitions.Count == 0)
+        {
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        while (_columnPanels.Count < columnCount)
+        {
+            var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+            _columnPanels.Add(panel);
+            root.Children.Add(panel);
+            Microsoft.UI.Xaml.Controls.Grid.SetColumn(panel, _columnPanels.Count - 1);
+        }
+
+        while (_columnPanels.Count > columnCount)
+        {
+            var last = _columnPanels[_columnPanels.Count - 1];
+            _columnPanels.RemoveAt(_columnPanels.Count - 1);
+            ClearColumn(last);
+            root.Children.Remove(last);
+        }
+
+        for (var i = 0; i < columnCount && i < buckets.Length; i++)
+        {
+            var panel = _columnPanels[i];
+            panel.Margin = new Thickness(0, 0, i < columnCount - 1 ? CardGap : 0, 0);
+            SyncColumn(panel, buckets[i]);
+        }
+    }
+
+    private static void ClearColumn(StackPanel panel)
+    {
+        for (var i = panel.Children.Count - 1; i >= 0; i--)
+        {
+            if (panel.Children[i] is MomentCardControl card)
+            {
+                card.ViewModel = null;
+            }
+
+            panel.Children.RemoveAt(i);
+        }
+    }
+
+    private void SyncColumn(StackPanel panel, IReadOnlyList<MomentItemViewModel> items)
     {
         // 回收多余卡片时先解绑：让卡片里的图片控件把旧请求取消、旧源清掉，
         // 否则这些卡片被复用给新数据时，会先闪一下上一个内容的图.
@@ -285,6 +329,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
             var last = panel.Children.Count - 1;
             if (panel.Children[last] is MomentCardControl stale)
             {
+                RecordHeight(stale);
                 stale.ViewModel = null;
             }
 
@@ -324,16 +369,28 @@ public sealed class MomentWaterfall : ReactiveComponentBase
             {
                 if (card.Tag is not null && !ReferenceEquals(card.ViewModel, items[i]) && !items[i].IsRefreshing)
                 {
+                    RecordHeight(card);
                     card.ViewModel = null;
                 }
 
                 card.Tag = items[i];
                 card.ViewModel = items[i];
             }
+
+            RecordHeight(card);
         }
 
         // 集合删卡后 StackPanel 高度会变，主动失效测量，避免父 Grid 仍按旧列高留出空列.
         panel.InvalidateMeasure();
+    }
+
+    private void RecordHeight(MomentCardControl card)
+    {
+        var id = card.ViewModel?.Data?.Id ?? (card.Tag as MomentItemViewModel)?.Data?.Id;
+        if (!string.IsNullOrEmpty(id) && card.ActualHeight > 0)
+        {
+            _itemHeights[id] = card.ActualHeight;
+        }
     }
 
     private static Style? ResolveCardStyle()
@@ -348,16 +405,19 @@ public sealed class MomentWaterfall : ReactiveComponentBase
     }
 
     /// <summary>
-    /// 把 items 按 i % columnCount 分到各列（瀑布流分列的纯函数，供 UseMemo 缓存）.
+    /// 把 items 分到各列：首轮每列先放一条，之后每次放入当前估算高度最低的列。
+    /// 不再用 i % columnCount，删掉/屏蔽中间某条动态后不会因为固定取模把某列整列抽空，
+    /// 同时按卡片真实高度（未知时按内容估算）做瀑布流均衡.
     /// </summary>
     /// <param name="items">动态条目.</param>
     /// <param name="columnCount">列数.</param>
     /// <returns>每列一个列表.</returns>
-    private static List<MomentItemViewModel>[] PartitionColumns(
+    private List<MomentItemViewModel>[] PartitionColumns(
         IReadOnlyList<MomentItemViewModel> items,
         int columnCount)
     {
         var buckets = new List<MomentItemViewModel>[columnCount];
+        var heights = new double[columnCount];
         for (var i = 0; i < columnCount; i++)
         {
             buckets[i] = new List<MomentItemViewModel>();
@@ -365,10 +425,48 @@ public sealed class MomentWaterfall : ReactiveComponentBase
 
         for (var i = 0; i < items.Count; i++)
         {
-            buckets[i % columnCount].Add(items[i]);
+            int target;
+            if (i < columnCount)
+            {
+                // 先给每列一条，保证 items.Count >= columnCount 时没有空列.
+                target = i;
+            }
+            else
+            {
+                target = 0;
+                for (var c = 1; c < columnCount; c++)
+                {
+                    if (heights[c] < heights[target])
+                    {
+                        target = c;
+                    }
+                }
+            }
+
+            buckets[target].Add(items[i]);
+            heights[target] += EstimateHeight(items[i]);
         }
 
         return buckets;
+    }
+
+    private double EstimateHeight(MomentItemViewModel item)
+    {
+        var id = item.Data?.Id;
+        if (!string.IsNullOrEmpty(id) && _itemHeights.TryGetValue(id, out var measured) && measured > 0)
+        {
+            return measured;
+        }
+
+        // 尚未实测过的新卡片：按正文长度和视频/图片内容给一个保守估值，用于首次分列.
+        var textLength = item.Description?.Text?.Length ?? 0;
+        var estimate = 150d + Math.Min(220d, textLength * 0.45d);
+        if (!string.IsNullOrWhiteSpace(item.VideoTitle))
+        {
+            estimate += 44d;
+        }
+
+        return estimate;
     }
 }
 
