@@ -1,6 +1,8 @@
 ﻿// Copyright (c) Bili Copilot. All rights reserved.
 
+using System.ComponentModel;
 using BiliCopilot.UI.ViewModels.Components;
+using Microsoft.UI.Xaml;
 using Richasy.BiliKernel.Models;
 using Richasy.WinUIKernel.Share.Base;
 
@@ -12,13 +14,32 @@ namespace BiliCopilot.UI.Controls.Comment;
 public sealed partial class CommentMainPanel : CommentMainPanelBase
 {
     /// <summary>
+    /// 是否隐藏内部顶栏（标题「评论列表」与排序下拉框，由宿主放到 SelectorBar 同行）.
+    /// </summary>
+    public static readonly DependencyProperty HideHeaderProperty = DependencyProperty.Register(
+        nameof(HideHeader),
+        typeof(bool),
+        typeof(CommentMainPanel),
+        new PropertyMetadata(false, OnHideHeaderChanged));
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="CommentMainPanel"/> class.
     /// </summary>
     public CommentMainPanel() => InitializeComponent();
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the internal header row is hidden.
+    /// </summary>
+    public bool HideHeader
+    {
+        get => (bool)GetValue(HideHeaderProperty);
+        set => SetValue(HideHeaderProperty, value);
+    }
+
     /// <inheritdoc/>
     protected override void OnControlLoaded()
     {
+        UpdateHeaderVisibility();
         if (ViewModel is null)
         {
             return;
@@ -34,6 +55,7 @@ public sealed partial class CommentMainPanel : CommentMainPanelBase
         {
             ViewModel.ListUpdated -= OnCommentListUpdatedAsync;
             ViewModel.Initialized -= OnInitialized;
+            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
     }
 
@@ -44,15 +66,51 @@ public sealed partial class CommentMainPanel : CommentMainPanelBase
         {
             oldValue.ListUpdated -= OnCommentListUpdatedAsync;
             oldValue.Initialized -= OnInitialized;
+            oldValue.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
-        if (newValue is null)
+        if (newValue is not null)
+        {
+            newValue.Initialized += OnInitialized;
+            newValue.ListUpdated += OnCommentListUpdatedAsync;
+            newValue.PropertyChanged += OnViewModelPropertyChanged;
+        }
+
+        UpdateHeaderVisibility();
+    }
+
+    private static void OnHideHeaderChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        => (d as CommentMainPanel)?.UpdateHeaderVisibility();
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || string.Equals(e.PropertyName, nameof(CommentMainViewModel.SelectedItem), StringComparison.Ordinal))
+        {
+            UpdateHeaderVisibility();
+        }
+    }
+
+    private void UpdateHeaderVisibility()
+    {
+        if (HeaderGrid is null || RootGrid is null)
         {
             return;
         }
 
-        newValue.Initialized += OnInitialized;
-        newValue.ListUpdated += OnCommentListUpdatedAsync;
+        var hasSelectedReply = ViewModel?.SelectedItem is not null;
+        if (HideHeader)
+        {
+            HeaderGrid.Visibility = Visibility.Collapsed;
+            RootGrid.RowSpacing = hasSelectedReply ? 12 : 0;
+            HeaderRow.Height = hasSelectedReply ? GridLength.Auto : new GridLength(0);
+        }
+        else
+        {
+            HeaderGrid.Visibility = hasSelectedReply ? Visibility.Collapsed : Visibility.Visible;
+            RootGrid.RowSpacing = 12;
+            HeaderRow.Height = GridLength.Auto;
+        }
     }
 
     private async void OnCommentListUpdatedAsync(object? sender, EventArgs e)

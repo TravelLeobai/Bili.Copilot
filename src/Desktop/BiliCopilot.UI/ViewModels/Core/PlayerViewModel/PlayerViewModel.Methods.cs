@@ -1360,14 +1360,28 @@ public sealed partial class PlayerViewModel
                 return;
             }
 
+            if (Connector is VideoConnectorViewModel videoConnector
+                && videoConnector._view?.Information is { Identifier.Id: { } loadedId } loadedVideo
+                && string.Equals(loadedId, video.Identifier.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                // 从链接/BV 启动时 _snapshot.Video 往往只有裸 ID，标题/作者/简介都在详情对象上.
+                video = loadedVideo;
+            }
+
             var watched = _watchTracker.WatchedSeconds;
+            var contentWatched = _watchTracker.WatchedContentSeconds;
             var duration = Player?.Duration > 0 ? Player.Duration : video.Duration ?? 0;
             if (watched <= 0 || duration <= 0)
             {
                 return;
             }
 
-            BiliCopilot.UI.Services.AiWatchFeedbackService.Evaluate(video, watched, duration, reason);
+            var watchedDelta = Math.Max(0d, watched - _upAffinityRecordedSeconds);
+            _upAffinityRecordedSeconds += watchedDelta;
+            var contentWatchedDelta = Math.Max(0d, contentWatched - _upAffinityRecordedContentSeconds);
+            _upAffinityRecordedContentSeconds += contentWatchedDelta;
+            BiliCopilot.UI.Services.AiUpAffinityService.RecordWatch(video, watchedDelta, duration, _watchOpenedAt, contentWatchedDelta);
+            BiliCopilot.UI.Services.AiWatchFeedbackService.Evaluate(video, watched, duration, reason, contentWatched);
         }
         catch (Exception ex)
         {

@@ -1296,7 +1296,12 @@ internal static class SettingsCards
             Card(FluentIcons.Common.Symbol.TextDescription, "兴趣分析正文长度上限", "写进提示词并按该上限硬裁（20~200 字）", NumberBox(vm.AiInterestMaxLength, v => vm.AiInterestMaxLength = (int)Math.Round(v)).MinWidth(120).AutomationName("分析正文长度上限")),
             Card(FluentIcons.Common.Symbol.ThumbLike, "兴趣反馈",
                 vm.AiInterestFeedbackSummaryText,
-                Button("清空兴趣反馈", () => vm.ClearAiInterestFeedbackCommand.Execute(null))));
+                HStack(8,
+                    Button("查看日志", () => vm.ShowAiInterestFeedbackLogCommand.Execute(null)),
+                    Button("清空兴趣反馈", () => vm.ClearAiInterestFeedbackCommand.Execute(null)))),
+            Card(FluentIcons.Common.Symbol.PersonNote, "AI 用户画像",
+                vm.AiUserProfileSummaryText,
+                Button("查看画像", () => vm.ShowAiUserProfileCommand.Execute(null))));
 
     public static Element AiCommentFilterPage(SettingsPageViewModel vm)
         => CardStack(

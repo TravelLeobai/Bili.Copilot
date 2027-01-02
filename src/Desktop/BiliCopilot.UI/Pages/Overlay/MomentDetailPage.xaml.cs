@@ -1,6 +1,7 @@
 // Copyright (c) Bili Copilot. All rights reserved.
 
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using BiliCopilot.UI.Controls.Components;
 using BiliCopilot.UI.Extensions;
@@ -91,6 +92,10 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         InitializeComponent();
         _commentModule = this.Get<CommentMainViewModel>();
         CommentPanel.ViewModel = _commentModule;
+        CommentSortComboBox.ItemsSource = _commentModule.Sorts;
+        _commentModule.Initialized += OnCommentModuleInitialized;
+        _commentModule.PropertyChanged += OnCommentModulePropertyChanged;
+        SyncCommentSortControl();
         LikesListView.ItemsSource = _likes;
         ForwardsListView.ItemsSource = _forwards;
         ActualThemeChanged += OnActualThemeChanged;
@@ -170,6 +175,11 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         _analysisCts?.Cancel();
         _analysisCts?.Dispose();
         _analysisCts = null;
+        if (_commentModule is not null)
+        {
+            _commentModule.Initialized -= OnCommentModuleInitialized;
+            _commentModule.PropertyChanged -= OnCommentModulePropertyChanged;
+        }
         ImageStoriesViewer.ItemsSource = null;
     }
 
@@ -1338,11 +1348,59 @@ public sealed partial class MomentDetailPage : Page, IParameterPage
         SwitchPane(tag);
     }
 
+    private void OnCommentModuleInitialized(object? sender, EventArgs e)
+        => SyncCommentSortControl();
+
+    private void OnCommentModulePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(CommentMainViewModel.SortType)
+                or nameof(CommentMainViewModel.IsLoading)
+                or nameof(CommentMainViewModel.SelectedItem))
+        {
+            SyncCommentSortControl();
+        }
+    }
+
+    private void SyncCommentSortControl()
+    {
+        if (_commentModule is null || CommentSortComboBox is null)
+        {
+            return;
+        }
+
+        var tag = (DetailTabBar.SelectedItem as SelectorBarItem)?.Tag as string ?? "comments";
+        CommentSortComboBox.Visibility = tag == "comments" && _commentModule.SelectedItem is null
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CommentSortComboBox.IsEnabled = !_commentModule.IsLoading;
+        var selectedIndex = (int)_commentModule.SortType;
+        if (selectedIndex >= 0 && selectedIndex < _commentModule.Sorts.Count
+            && CommentSortComboBox.SelectedIndex != selectedIndex)
+        {
+            CommentSortComboBox.SelectedIndex = selectedIndex;
+        }
+    }
+
+    private void OnCommentSortChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _commentModule is null || CommentSortComboBox.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        if (CommentSortComboBox.SelectedItem is CommentSortType sortType && sortType != _commentModule.SortType)
+        {
+            _commentModule.ChangeSortTypeCommand.Execute(sortType);
+        }
+    }
+
     private void SwitchPane(string tag)
     {
         CommentsPane.Visibility = tag == "comments" ? Visibility.Visible : Visibility.Collapsed;
         LikesPane.Visibility = tag == "likes" ? Visibility.Visible : Visibility.Collapsed;
         ForwardsPane.Visibility = tag == "forwards" ? Visibility.Visible : Visibility.Collapsed;
+        SyncCommentSortControl();
     }
 
     private async void OnLikeClick(object sender, RoutedEventArgs e)

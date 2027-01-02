@@ -11,11 +11,17 @@ public sealed class PlaybackWatchTracker
     private TimeSpan _timestamp;
     private bool _wasPlaying;
     private double _watchedSeconds;
+    private double _watchedContentSeconds;
 
     /// <summary>
-    /// 当前媒体累计实际观看秒数（忽略暂停、缓冲、跳转带来的进度变化）.
+    /// 当前媒体累计实际观看墙钟秒数（忽略暂停、缓冲、跳转带来的进度变化）.
     /// </summary>
     public double WatchedSeconds => _watchedSeconds;
+
+    /// <summary>
+    /// 当前媒体累计播放过的内容时长（按视频时间轴推进量累计，倍速观看时仍可正确算出完成度）.
+    /// </summary>
+    public double WatchedContentSeconds => _watchedContentSeconds;
 
     /// <summary>
     /// 记录一次播放状态，返回是否已实际观看超过一分钟.
@@ -27,7 +33,9 @@ public sealed class PlaybackWatchTracker
         if (_wasPlaying && isPlaying && elapsed > 0 && elapsed < 5 && rate > 0
             && delta > 0 && delta <= Math.Max(2, elapsed * rate * 1.5))
         {
-            _watchedSeconds += Math.Min(elapsed, delta / rate);
+            var wallPlayed = Math.Min(elapsed, delta / rate);
+            _watchedSeconds += wallPlayed;
+            _watchedContentSeconds += Math.Min(delta, elapsed * rate);
         }
 
         _position = position;

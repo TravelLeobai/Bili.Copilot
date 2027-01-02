@@ -24,6 +24,9 @@ public sealed partial class PlayerViewModel
 {
     private MediaSnapshot _snapshot;
     private PlaybackWatchTracker _watchTracker = new();
+    private DateTimeOffset _watchOpenedAt = DateTimeOffset.UtcNow;
+    private double _upAffinityRecordedSeconds;
+    private double _upAffinityRecordedContentSeconds;
     private bool _watchRecorded;
     private MediaSourceResolverBase? _sourceResolver;
     private IMpvMediaHistoryResolver? _historyResolver;

@@ -41,7 +41,17 @@ internal static class AiWatchFeedbackService
     /// <summary>
     /// 在播放结束、切换媒体或关闭播放器时调用；内部异步回传，不阻塞播放器收尾.
     /// </summary>
-    public static void Evaluate(VideoInformation? video, double watchedSeconds, double durationSeconds, string reason)
+    /// <param name="video">视频信息（优先使用已加载完整标题/作者/简介的详情对象）.</param>
+    /// <param name="watchedSeconds">实际观看的墙钟秒数（用于最少观看秒数门槛）.</param>
+    /// <param name="durationSeconds">视频总时长（秒）.</param>
+    /// <param name="reason">触发时机.</param>
+    /// <param name="contentWatchedSeconds">按视频时间轴累计的内容秒数（用于倍速下的完成度比例；小于 0 时退回 watchedSeconds）.</param>
+    public static void Evaluate(
+        VideoInformation? video,
+        double watchedSeconds,
+        double durationSeconds,
+        string reason,
+        double contentWatchedSeconds = -1)
     {
         if (!IsEnabled || video?.Identifier is null || string.IsNullOrWhiteSpace(video.Identifier.Id)
             || watchedSeconds <= 0 || durationSeconds <= 0)
@@ -55,7 +65,8 @@ internal static class AiWatchFeedbackService
             return;
         }
 
-        var ratio = Math.Clamp(watchedSeconds / durationSeconds, 0d, 1d);
+        var effectiveContentSeconds = contentWatchedSeconds >= 0 ? contentWatchedSeconds : watchedSeconds;
+        var ratio = Math.Clamp(effectiveContentSeconds / durationSeconds, 0d, 1d);
         var high = HighRatio;
         var low = LowRatio;
         bool interested;
@@ -94,15 +105,18 @@ internal static class AiWatchFeedbackService
             }
         }
 
+        var reportedWatched = Math.Min(effectiveContentSeconds, durationSeconds);
         Serilog.Log.Information(
-            "观看完成度反馈：{Kind} id={Id} watched={Watched:F0}s duration={Duration:F0}s ratio={Ratio:P0} trigger={Reason}",
+            "观看完成度反馈：{Kind} id={Id} title={Title} wall={Wall:F0}s content={Content:F0}s duration={Duration:F0}s ratio={Ratio:P0} trigger={Reason}",
             interested ? "正面" : "负面",
             id,
+            video.Identifier.Title,
             watchedSeconds,
+            reportedWatched,
             durationSeconds,
             ratio,
             reason);
 
-        _ = AiInterestRecommendationService.SubmitWatchFeedbackAsync(video, watchedSeconds, durationSeconds, interested);
+        _ = AiInterestRecommendationService.SubmitWatchFeedbackAsync(video, reportedWatched, durationSeconds, interested);
     }
 }

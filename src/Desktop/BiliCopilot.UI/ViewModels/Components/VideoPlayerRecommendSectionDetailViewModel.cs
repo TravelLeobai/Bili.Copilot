@@ -31,7 +31,7 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
         var filtered = Services.AiVideoFilterService.IsEnabled && Services.AiVideoFilterService.ApplyToPlayerRecommend
             ? items.Where(p => !Services.AiVideoFilterService.ShouldHideLocal(p, out _)).ToList()
             : items;
-        Items = [.. filtered.Select(p => new VideoItemViewModel(p, VideoCardStyle.PlayerRecommend, playAction: Play, notInterestedAction: OnNotInterestedVideo))];
+        Items = [.. filtered.Select(p => new VideoItemViewModel(p, VideoCardStyle.PlayerRecommend, playAction: Play, notInterestedAction: OnNotInterestedVideo, interestedAction: OnInterestedVideo))];
 
         var shouldFilter = Services.AiVideoFilterService.IsEnabled
             && Services.AiVideoFilterService.ApplyToPlayerRecommend
@@ -118,11 +118,21 @@ public sealed partial class VideoPlayerRecommendSectionDetailViewModel : ViewMod
     private static Task TryFirstLoadAsync()
         => Task.CompletedTask;
 
+    private void OnInterestedVideo(VideoItemViewModel item)
+    {
+        if (Services.AiInterestRecommendationService.IsEnabled && Items.Count > 1)
+        {
+            var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            _ = RefreshRecommendationsAsync(Items.Select(static i => i.Data).ToList(), false, dispatcher);
+        }
+    }
+
     private void OnNotInterestedVideo(VideoItemViewModel item)
     {
-        if (Items.Contains(item))
+        var next = Items.ToList();
+        if (next.Remove(item))
         {
-            Items.Remove(item);
+            Items = next;
         }
     }
 

@@ -15,6 +15,7 @@ namespace Richasy.BiliKernel.Models.Media
         internal VideoInformation User => this;
         internal string Name => "创作者" + Id;
         internal long? Duration => 510;
+        internal DateTimeOffset? PublishTime => null;
         internal T? GetExtensionIfNotNull<T>(string key) =>
             (T?)(object?)(key switch { "SearchTags" => Tags, "Description" => Description, "TagName" => "科技", _ => null });
     }
@@ -136,7 +137,7 @@ namespace BiliCopilot.UI.Services
     {
         public static readonly List<string> Prompts = [];
         public static readonly ConcurrentBag<string> SubtitleRequests = [];
-        public static bool BadJson, Leaked;
+        public static bool BadJson, Leaked, UseReasoningOnly;
         public static Action? DuringRequest;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -161,11 +162,16 @@ namespace BiliCopilot.UI.Services
                       {"id":"v5","relevance":1,"score":1,"confidence":1}
                     ]}
                     """;
-                if (Prompts.Last().StartsWith("明确"))
+                if (Prompts.Last().StartsWith("明确") || Prompts.Last().StartsWith("观看完成度反馈"))
                     content = """{"type":"田野调查","topic":"地质学","features":"现场采集岩石样本"}""";
+                else if (Prompts.Last().StartsWith("【"))
+                    content = """{"summary":"偏好科普与实地探索内容","traits":[{"dimension":"核心题材偏好","judgment":"喜爱地质与科普记录","confidence":0.84,"evidence":"完播率高且常看新视频 UP"}]}""";
                 else if (Prompts.Last().StartsWith("{"))
                     content = """{"results":[{"id":"i1","match":true,"confidence":0.97,"reason":"相似内容"},{"id":"i2","match":true,"confidence":0.2}]}""";
-                return Reply(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content } } } }));
+                object messageObj = UseReasoningOnly
+                    ? new { content = "", reasoning_content = content }
+                    : new { content };
+                return Reply(JsonSerializer.Serialize(new { choices = new[] { new { message = messageObj } } }));
             }
 
             SubtitleRequests.Add(uri.PathAndQuery);

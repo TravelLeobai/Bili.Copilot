@@ -113,7 +113,8 @@ public sealed partial class VideoCardControl : LayoutControlBase<VideoItemViewMo
                 || _flyoutStyle != newValue.Style
                 || _flyoutIsInvalidFavorite != newValue.IsInvalidFavorite
                 || _flyoutIsUserValid != newValue.IsUserValid
-                || _flyoutIsInvalidFavoriteRestored != newValue.IsInvalidFavoriteRestored))
+                || _flyoutIsInvalidFavoriteRestored != newValue.IsInvalidFavoriteRestored
+                || _flyoutIsAiRecommended != newValue.IsAiRecommended))
         {
             ContextFlyout = null;
         }

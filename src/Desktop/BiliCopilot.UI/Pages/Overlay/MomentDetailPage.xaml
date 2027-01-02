@@ -11,6 +11,7 @@
     xmlns:dev="using:DevWinUI"
     xmlns:ic="using:FluentIcons.WinUI"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:models="using:Richasy.BiliKernel.Models"
     xmlns:services="using:BiliCopilot.UI.Services"
     Background="Transparent"
     KeyDown="OnPageKeyDown"
@@ -375,31 +376,54 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <SelectorBar
-                            x:Name="DetailTabBar"
-                            Grid.Row="0"
-                            Padding="10,8,10,6"
-                            SelectionChanged="OnDetailTabChanged">
-                            <SelectorBarItem
-                                x:Name="CommentsTab"
-                                IsSelected="True"
-                                Tag="comments"
-                                Text="评论" />
-                            <SelectorBarItem
-                                x:Name="LikesTab"
-                                Tag="likes"
-                                Text="点赞" />
-                            <SelectorBarItem
-                                x:Name="ForwardsTab"
-                                Tag="forwards"
-                                Text="转发" />
-                        </SelectorBar>
+                        <Grid Grid.Row="0" MinHeight="44">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <SelectorBar
+                                x:Name="DetailTabBar"
+                                Grid.Column="0"
+                                Padding="10,6,4,4"
+                                VerticalAlignment="Center"
+                                SelectionChanged="OnDetailTabChanged">
+                                <SelectorBarItem
+                                    x:Name="CommentsTab"
+                                    IsSelected="True"
+                                    Tag="comments"
+                                    Text="评论" />
+                                <SelectorBarItem
+                                    x:Name="LikesTab"
+                                    Tag="likes"
+                                    Text="点赞" />
+                                <SelectorBarItem
+                                    x:Name="ForwardsTab"
+                                    Tag="forwards"
+                                    Text="转发" />
+                            </SelectorBar>
+
+                            <ComboBox
+                                x:Name="CommentSortComboBox"
+                                Grid.Column="1"
+                                MinWidth="96"
+                                Margin="4,0,12,0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                SelectionChanged="OnCommentSortChanged">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="models:CommentSortType">
+                                        <TextBlock Text="{x:Bind Converter={StaticResource SortTypeTextConverter}}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid>
 
                         <Rectangle Grid.Row="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                         <!--  评论区（自带底部评论输入框）  -->
                         <Grid x:Name="CommentsPane" Grid.Row="2">
-                            <comment:CommentMainPanel x:Name="CommentPanel" />
+                            <comment:CommentMainPanel x:Name="CommentPanel" HideHeader="True" />
                         </Grid>
 
                         <!--  点赞的人列表  -->

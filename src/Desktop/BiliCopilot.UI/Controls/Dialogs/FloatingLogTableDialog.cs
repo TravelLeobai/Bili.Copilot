@@ -15,7 +15,19 @@ using PagerControlDisplayMode = DevWinUI.PagerControlDisplayMode;
 namespace BiliCopilot.UI.Controls.Dialogs;
 
 /// <summary>
-/// 浮窗日志表格的一行通用展示数据（供 AI 屏蔽记录 / 字幕广告日志与画质解锁历史日志共用）.
+/// 日志表格行的右侧操作按钮（如兴趣反馈里的「洗白」/「删除」），点击后弹出二次确认浮层.
+/// </summary>
+internal sealed record FloatingLogRowAction(
+    string Label,
+    Color BackgroundColor,
+    string ConfirmTitle,
+    string ConfirmMessage,
+    string ConfirmButtonText,
+    Action OnConfirmed,
+    Symbol Icon = Symbol.Delete);
+
+/// <summary>
+/// 浮窗日志表格的一行通用展示数据（供 AI 屏蔽记录 / 字幕广告日志、画质解锁历史日志、兴趣反馈日志共用）.
 /// </summary>
 internal sealed record FloatingLogTableRow(
     string BadgeText,
@@ -28,7 +40,8 @@ internal sealed record FloatingLogTableRow(
     string? DetailTooltip,
     long TimestampUnix,
     string Url,
-    string SearchBlob);
+    string SearchBlob,
+    FloatingLogRowAction? RowAction = null);
 
 /// <summary>
 /// <see cref="FloatingLogTableDialog"/> 配置项.
@@ -44,7 +57,8 @@ internal sealed record FloatingLogTableOptions(
     Func<string, List<FloatingLogTableRow>> LoadRows,
     Action ClearRows,
     Func<Task<string?>>? ExportAsync = null,
-    Func<Task<bool>>? BackfillAsync = null);
+    Func<Task<bool>>? BackfillAsync = null,
+    bool ShowActionColumn = false);
 
 /// <summary>
 /// 通用宽幅浮窗日志表格弹窗：分类筛选胶囊 + 搜索 + 刷新 + 清空 + 可选导出 + ComboBox 分页器 + 可选封面缩略图 + 右侧网页链接.
@@ -63,6 +77,12 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
     private readonly ScrollViewer _tableScroll;
     private readonly Microsoft.UI.Xaml.Controls.TextBox _searchBox;
     private readonly Button? _exportBtn;
+    private readonly Grid _confirmOverlay;
+    private readonly TextBlock _confirmTitleText;
+    private readonly TextBlock _confirmMessageText;
+    private readonly Button _confirmAcceptBtn;
+    private readonly Button _confirmCancelBtn;
+    private Action? _pendingConfirmAction;
     private readonly Dictionary<string, Button> _filterButtons = new(StringComparer.Ordinal);
     private string _activeKind;
     private List<FloatingLogTableRow> _filteredItems = [];
@@ -207,13 +227,17 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
             BorderBrush = GetBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
         };
-        var headerGrid = CreateRowGrid();
+        var headerGrid = CreateRowGrid(options.ShowActionColumn);
         AddHeaderCell(headerGrid, 0, "类型");
         AddHeaderCell(headerGrid, 1, options.ContentHeader);
         AddHeaderCell(headerGrid, 2, options.AuthorHeader);
         AddHeaderCell(headerGrid, 3, options.DetailHeader);
         AddHeaderCell(headerGrid, 4, "时间");
         AddHeaderCell(headerGrid, 5, "链接", HorizontalAlignment.Right);
+        if (options.ShowActionColumn)
+        {
+            AddHeaderCell(headerGrid, 6, "操作", HorizontalAlignment.Right);
+        }
         headerBorder.Child = headerGrid;
         Grid.SetRow(headerBorder, 1);
         root.Children.Add(headerBorder);
@@ -303,6 +327,75 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         Grid.SetRow(_footerBar, 3);
         root.Children.Add(_footerBar);
 
+        // 内嵌二次确认浮层（WinUI 3 不允许在已打开的 ContentDialog 上再 ShowAsync 第二个 ContentDialog）
+        _confirmTitleText = new TextBlock
+        {
+            FontSize = 18,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        _confirmMessageText = new TextBlock
+        {
+            FontSize = 13,
+            Opacity = 0.85,
+            LineHeight = 20,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        _confirmCancelBtn = new Button
+        {
+            Content = "取消",
+            MinWidth = 88,
+        };
+        _confirmCancelBtn.Click += (_, _) => ResolveConfirm(false);
+        _confirmAcceptBtn = new Button
+        {
+            Content = "确认",
+            MinWidth = 96,
+            Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)),
+        };
+        _confirmAcceptBtn.Click += (_, _) => ResolveConfirm(true);
+
+        var confirmButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        confirmButtons.Children.Add(_confirmCancelBtn);
+        confirmButtons.Children.Add(_confirmAcceptBtn);
+
+        var confirmCard = new Border
+        {
+            Width = 420,
+            MaxWidth = Math.Max(320, dialogWidth - 48),
+            Padding = new Thickness(24),
+            CornerRadius = new CornerRadius(10),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = CreateOpaqueRowBrush(alternate: false),
+            BorderBrush = GetBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            Child = new StackPanel
+            {
+                Spacing = 10,
+                Children = { _confirmTitleText, _confirmMessageText, confirmButtons },
+            },
+        };
+        var confirmBackdrop = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
+        };
+        confirmBackdrop.Tapped += (_, _) => ResolveConfirm(false);
+
+        _confirmOverlay = new Grid
+        {
+            Visibility = Visibility.Collapsed,
+            Children = { confirmBackdrop, confirmCard },
+        };
+        Grid.SetRowSpan(_confirmOverlay, 4);
+        root.Children.Add(_confirmOverlay);
+
         Content = root;
         UpdateFilterStyles();
         RefreshRows();
@@ -326,7 +419,7 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         }
     }
 
-    private static Grid CreateRowGrid()
+    private static Grid CreateRowGrid(bool showActionColumn)
     {
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
@@ -334,7 +427,12 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(104) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(showActionColumn ? 72 : 84) });
+        if (showActionColumn)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(82) });
+        }
+
         return grid;
     }
 
@@ -421,12 +519,14 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
 
         var dividerBrush = GetBrush("DividerStrokeColorDefaultBrush");
         var altBrush = GetBrush("SubtleFillColorTertiaryBrush");
+        var opaqueEvenBrush = CreateOpaqueRowBrush(alternate: false);
+        var opaqueOddBrush = CreateOpaqueRowBrush(alternate: true);
 
         for (var idx = 0; idx < count; idx++)
         {
             var item = items[start + idx];
             var i = idx;
-            var rowGrid = CreateRowGrid();
+            var rowGrid = CreateRowGrid(_options.ShowActionColumn);
 
             // 类型/状态徽章
             var badge = new Border
@@ -601,16 +701,99 @@ internal sealed partial class FloatingLogTableDialog : ContentDialog
                 rowGrid.Children.Add(noneText);
             }
 
+            if (_options.ShowActionColumn && item.RowAction is { } rowAction)
+            {
+                var solidBg = new SolidColorBrush(Color.FromArgb(255, rowAction.BackgroundColor.R, rowAction.BackgroundColor.G, rowAction.BackgroundColor.B));
+                var solidFg = new SolidColorBrush(Color.FromArgb(255, 255, 255, 255));
+                var actionBtn = new Button
+                {
+                    Content = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 4,
+                        Children =
+                        {
+                            new Viewbox
+                            {
+                                Width = 12,
+                                Height = 12,
+                                VerticalAlignment = VerticalAlignment.Center,
+                                Child = new SymbolIcon(rowAction.Icon) { Foreground = solidFg },
+                            },
+                            new TextBlock { Text = rowAction.Label, FontSize = 12, Foreground = solidFg, VerticalAlignment = VerticalAlignment.Center },
+                        },
+                    },
+                    Background = solidBg,
+                    Foreground = solidFg,
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(10, 4, 10, 4),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                actionBtn.Click += (_, _) => ShowConfirm(
+                    rowAction.ConfirmTitle,
+                    rowAction.ConfirmMessage,
+                    rowAction.ConfirmButtonText,
+                    rowAction.BackgroundColor,
+                    () =>
+                    {
+                        rowAction.OnConfirmed();
+                        RefreshRows();
+                    });
+                Grid.SetColumn(actionBtn, 6);
+                rowGrid.Children.Add(actionBtn);
+            }
+
             var rowBorder = new Border
             {
                 Padding = new Thickness(12, 10, 12, 10),
                 BorderBrush = dividerBrush,
                 BorderThickness = new Thickness(0, 0, 0, i == count - 1 ? 0 : 1),
-                Background = i % 2 == 1 ? altBrush : null,
+                Background = _options.ShowActionColumn
+                    ? (i % 2 == 1 ? opaqueOddBrush : opaqueEvenBrush)
+                    : (i % 2 == 1 ? altBrush : null),
                 Child = rowGrid,
             };
             _rowsPanel.Children.Add(rowBorder);
         }
+    }
+
+    private void ShowConfirm(string title, string message, string confirmText, Color confirmColor, Action onConfirmed)
+    {
+        _confirmTitleText.Text = title;
+        _confirmMessageText.Text = message;
+        _confirmAcceptBtn.Content = confirmText;
+        _confirmAcceptBtn.Background = new SolidColorBrush(Color.FromArgb(255, confirmColor.R, confirmColor.G, confirmColor.B));
+        _pendingConfirmAction = onConfirmed;
+        _confirmOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void ResolveConfirm(bool accepted)
+    {
+        _confirmOverlay.Visibility = Visibility.Collapsed;
+        var pending = _pendingConfirmAction;
+        _pendingConfirmAction = null;
+        if (accepted)
+        {
+            pending?.Invoke();
+        }
+    }
+
+    private SolidColorBrush CreateOpaqueRowBrush(bool alternate)
+    {
+        var isDark = ActualTheme == ElementTheme.Dark
+            || (ActualTheme == ElementTheme.Default && Application.Current?.RequestedTheme == ApplicationTheme.Dark);
+        if (isDark)
+        {
+            return new SolidColorBrush(alternate
+                ? Color.FromArgb(255, 42, 42, 42)
+                : Color.FromArgb(255, 34, 34, 34));
+        }
+
+        return new SolidColorBrush(alternate
+            ? Color.FromArgb(255, 245, 245, 245)
+            : Color.FromArgb(255, 255, 255, 255));
     }
 
     private static Brush? GetBrush(string key)

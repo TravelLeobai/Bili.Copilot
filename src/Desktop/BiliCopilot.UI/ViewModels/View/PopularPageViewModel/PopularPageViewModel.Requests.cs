@@ -249,7 +249,7 @@ public sealed partial class PopularPageViewModel
             style = VideoCardStyle.Rank;
         }
 
-        return videos?.Select(item => new VideoItemViewModel(item, style, openedAction: MarkVideoOpened, notInterestedAction: RemoveNotInterestedVideo)
+        return videos?.Select(item => new VideoItemViewModel(item, style, openedAction: MarkVideoOpened, notInterestedAction: RemoveNotInterestedVideo, interestedAction: OnInterestedVideo)
         {
             IsLastOpened = item.Identifier.Id == _lastOpenedVideoId,
             OpenedMarkStyle = _openedMarkStyle,
@@ -262,7 +262,7 @@ public sealed partial class PopularPageViewModel
         {
             foreach (var item in videos)
             {
-                Videos.Add(new VideoItemViewModel(item, style, openedAction: MarkVideoOpened, notInterestedAction: RemoveNotInterestedVideo)
+                Videos.Add(new VideoItemViewModel(item, style, openedAction: MarkVideoOpened, notInterestedAction: RemoveNotInterestedVideo, interestedAction: OnInterestedVideo)
                 {
                     IsLastOpened = item.Identifier.Id == _lastOpenedVideoId,
                     OpenedMarkStyle = _openedMarkStyle,
@@ -271,8 +271,12 @@ public sealed partial class PopularPageViewModel
         }
     }
 
+    private void OnInterestedVideo(VideoItemViewModel item)
+        => ScheduleInterestRerank();
+
     private void RemoveNotInterestedVideo(VideoItemViewModel item)
     {
         Videos.Remove(item);
+        ScheduleInterestRerank();
     }
 }

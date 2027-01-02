@@ -116,6 +116,57 @@ try
     MockHandler.BadJson = true;
     await SubmitFeedbackAsync(feedback, false);
     Check(IsNotInterested("99") && !GetFilterFeedback().Text.Contains("田野调查"), "local vote survives model failure");
+
+    // 观看完成度反馈：不作为硬偏好、不覆盖显式偏好、过滤标签区分显式与观看、支持 reasoning_content 兜底.
+    ClearFeedback();
+    MockHandler.BadJson = false;
+    MockHandler.UseReasoningOnly = true;
+    var watchVideo = new VideoInformation("777", "低完播样本", "科普", "测试描述");
+    await SubmitWatchFeedbackAsync(watchVideo, 15, 300, false);
+    Check(!IsNotInterested("777") && FindPreference("777") is null, "watch negative is soft signal only");
+    var watchFilterText = GetFilterFeedback();
+    Check(watchFilterText.HasNegative && watchFilterText.Text.Contains("观看完成度低：") && !watchFilterText.Text.Contains("不感兴趣："), "watch feedback labeled separately in filter prompt");
+    Check(watchFilterText.Text.Contains("现场采集岩石样本"), "watch feedback parses reasoning_content");
+    RecordFeedback(watchVideo, true);
+    await SubmitWatchFeedbackAsync(watchVideo, 15, 300, false);
+    Check(FindPreference("777") == true, "watch feedback does not overwrite explicit vote");
+    MockHandler.UseReasoningOnly = false;
+
+    // 兴趣反馈日志筛选与单条洗白/删除.
+    ClearFeedback();
+    RecordFeedback(new VideoInformation("101", "手动感兴趣"), true);
+    RecordFeedback(new VideoInformation("102", "手动不感兴趣"), false);
+    await SubmitWatchFeedbackAsync(new VideoInformation("103", "完播率高"), 280, 300, true);
+    Check(GetFeedback(FeedbackFilterAll).Count == 3, "feedback filter all");
+    Check(GetFeedback(FeedbackFilterInterested).Count == 2, "feedback filter interested");
+    Check(GetFeedback(FeedbackFilterNotInterested).Single().Id == "102", "feedback filter not interested");
+    Check(GetFeedback(FeedbackFilterManual).Count == 2, "feedback filter manual");
+    Check(GetFeedback(FeedbackFilterWatchRatio).Single().Id == "103", "feedback filter watch ratio");
+    Check(GetFeedback(FeedbackFilterOther).Count == 0, "feedback filter other empty");
+    Check(RemoveFeedback("102") && !IsNotInterested("102") && GetFeedback(FeedbackFilterAll).Count == 2, "remove single negative feedback whitelists video");
+    Check(RemoveFeedback("101") && GetFeedback(FeedbackFilterAll).Count == 1, "remove single positive feedback");
+
+    // UP 主综合亲和度：平均完播比（替代小时数）+ 平均时长展示 + 不同视频数 + 24~48h 速点频次.
+    AiUpAffinityService.Clear();
+    var now = DateTimeOffset.UtcNow;
+    AiUpAffinityService.RecordWatchCore("u_long", "单条超长UP", "vl1", 3600, 3600 * 6, now.AddDays(-30), now);
+    AiUpAffinityService.RecordWatchCore("u_multi", "常看新视频UP", "vm1", 160, 180, now.AddHours(-6), now);
+    AiUpAffinityService.RecordWatchCore("u_multi", "常看新视频UP", "vm2", 165, 180, now.AddHours(-30), now);
+    AiUpAffinityService.RecordWatchCore("u_multi", "常看新视频UP", "vm3", 170, 180, now.AddHours(-12), now);
+    var longOnlyScore = AiUpAffinityService.GetAffinityScore("u_long", "单条超长UP");
+    var multiFreshScore = AiUpAffinityService.GetAffinityScore("u_multi", "常看新视频UP");
+    Check(multiFreshScore > longOnlyScore && longOnlyScore < 0.25, "UP affinity favors avg completion ratio + breadth + fresh clicks over raw hours");
+    Check(AiUpAffinityService.GetGeneralBoost("u_multi", "常看新视频UP") > 0 && AiUpAffinityService.GetGeneralBoost("u_multi", "常看新视频UP") <= 0.18, "UP affinity general boost capped");
+    Check(AiUpAffinityService.GetSearchInterestBoost("u_multi", "常看新视频UP") <= 0.08, "UP affinity search boost capped");
+    var upPrompt = AiUpAffinityService.BuildPromptSummary();
+    Check(upPrompt.Contains("常看新视频UP") && upPrompt.Contains("平均时长") && upPrompt.Contains("平均完播") && upPrompt.Contains("24h内速点 2 次"), "UP affinity prompt summary includes avg duration, completion ratio, and fresh clicks");
+
+    // AI 用户画像生成与修正记录.
+    AiUserProfileService.Clear();
+    RecordFeedback(new VideoInformation("201", "地质记录"), true);
+    var (profileOk, _, profileSnap) = await AiUserProfileService.GenerateAsync();
+    Check(profileOk && profileSnap.Traits.Count == 1 && profileSnap.Traits[0].Confidence >= 0.8, "user profile generation parses traits and confidence");
+    Check(profileSnap.Corrections.Any(static c => c.Source == "手动反馈") && profileSnap.Corrections.Any(static c => c.Source == "画像更新"), "user profile records manual and regenerate corrections");
 }
 finally
 {

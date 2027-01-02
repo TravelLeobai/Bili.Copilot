@@ -59,12 +59,23 @@ public sealed partial class AiMarqueeBorder : Grid
         Color.FromArgb(255, 124, 215, 255),  // cyan
     ];
 
+    private static readonly (double Thickness, double Opacity)[] InnerGlowProfile =
+    [
+        (2d, 0.24d),
+        (4d, 0.17d),
+        (6d, 0.12d),
+        (9d, 0.075d),
+        (12d, 0.045d),
+        (16d, 0.022d),
+        (20d, 0.010d),
+    ];
+
     private readonly LinearGradientBrush _strokeBrush;
     private readonly LinearGradientBrush _glowBrush;
     private readonly List<GradientStop> _strokeStops;
     private readonly List<GradientStop> _glowStops;
     private readonly Border _strokeBorder;
-    private readonly Border _glowBorder;
+    private readonly Border[] _glowLayers;
     private DispatcherQueueTimer? _timer;
     private double _phase;
 
@@ -88,17 +99,28 @@ public sealed partial class AiMarqueeBorder : Grid
         BorderBrush = _strokeBrush;
         BorderThickness = StrokeThickness;
         CornerRadius = Radius;
-        _glowBorder = new Border
+
+        // 用多层同心半透明渐变描边模拟高斯内发光，避免创建额外 Win2D/Composition 离屏表面，
+        // 同时消除单层 6px 实心边框产生的生硬彩虹硬条.
+        _glowLayers = new Border[InnerGlowProfile.Length];
+        for (var i = InnerGlowProfile.Length - 1; i >= 0; i--)
         {
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderBrush = _glowBrush,
-            BorderThickness = new Thickness(6d),
-            Opacity = 0.45d,
-            CornerRadius = Radius,
-            IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-        };
+            var (thickness, opacity) = InnerGlowProfile[i];
+            var layer = new Border
+            {
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderBrush = _glowBrush,
+                BorderThickness = new Thickness(thickness),
+                Opacity = opacity,
+                CornerRadius = Radius,
+                IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+            };
+            _glowLayers[i] = layer;
+            Children.Add(layer);
+        }
+
         _strokeBorder = new Border
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -110,7 +132,6 @@ public sealed partial class AiMarqueeBorder : Grid
             VerticalAlignment = VerticalAlignment.Stretch,
         };
 
-        Children.Add(_glowBorder);
         Children.Add(_strokeBorder);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -180,7 +201,10 @@ public sealed partial class AiMarqueeBorder : Grid
         var radius = (CornerRadius)e.NewValue;
         border.CornerRadius = radius;
         border._strokeBorder.CornerRadius = radius;
-        border._glowBorder.CornerRadius = radius;
+        foreach (var layer in border._glowLayers)
+        {
+            layer.CornerRadius = radius;
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

@@ -368,7 +368,9 @@ public sealed partial class PlayerViewModel
 
             foreach (var video in videos.Take(10))
             {
-                EndRecommendations.Add(new VideoItemViewModel(video, VideoCardStyle.PlayerRecommend, playAction: PlayFromEnd, notInterestedAction: item => EndRecommendations.Remove(item)));
+                var item = new VideoItemViewModel(video, VideoCardStyle.PlayerRecommend, playAction: PlayFromEnd, notInterestedAction: vm => EndRecommendations.Remove(vm));
+                item.RefreshAiRecommendation("player_end");
+                EndRecommendations.Add(item);
             }
         }
         catch (Exception ex)

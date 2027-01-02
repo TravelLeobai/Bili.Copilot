@@ -97,6 +97,9 @@ public sealed partial class SettingsPageViewModel
     [ObservableProperty]
     public partial string AiInterestFeedbackSummaryText { get; set; } = string.Empty;
 
+    [ObservableProperty]
+    public partial string AiUserProfileSummaryText { get; set; } = string.Empty;
+
     private void LoadAiFilterSettings()
     {
         AiCommentFilterEnabled = SettingsToolkit.ReadLocalSetting(SettingNames.AiCommentFilterEnabled, false);
@@ -129,12 +132,27 @@ public sealed partial class SettingsPageViewModel
         AiVideoFilterStatusText = $"当前本地缓存 {AiVideoFilterService.CacheCount} 条视频判定";
         AiBlockedLogSummaryText = $"已记录 {AiBlockedLogService.Count} 条 AI 屏蔽与视频推荐日志，可点击查看表格与网页链接";
         RefreshAiInterestFeedbackSummary();
+        RefreshAiUserProfileSummary();
+    }
+
+    private void RefreshAiUserProfileSummary()
+    {
+        var snap = AiUserProfileService.GetSnapshot();
+        if (snap.GeneratedAtUnix > 0)
+        {
+            var dt = DateTimeOffset.FromUnixTimeSeconds(snap.GeneratedAtUnix).ToLocalTime();
+            AiUserProfileSummaryText = $"已生成 {snap.Traits.Count} 项画像判断 · {snap.Corrections.Count} 条修正记录（上次更新 {dt:MM-dd HH:mm}）";
+        }
+        else
+        {
+            AiUserProfileSummaryText = $"尚未生成画像 · 已有 {snap.Corrections.Count} 条偏好修正记录，点击查看并生成";
+        }
     }
 
     private void RefreshAiInterestFeedbackSummary()
     {
         var (positive, negative) = AiInterestRecommendationService.FeedbackCounts;
-        AiInterestFeedbackSummaryText = $"感兴趣 {positive} 条 · 不感兴趣 {negative} 条。右键反馈后，右键反馈会将标题、作者、标签、简介、时长和可选字幕节选发给已配置的 AI，分析内容类型，调整推荐和自动屏蔽倾向。";
+        AiInterestFeedbackSummaryText = $"感兴趣 {positive} 条 · 不感兴趣 {negative} 条。右键反馈会将标题、作者、标签、简介、时长和可选字幕节选发给已配置的 AI，分析内容类型，调整推荐和自动屏蔽倾向。";
     }
 
     partial void OnAiCommentFilterEnabledChanged(bool value)
@@ -197,8 +215,13 @@ public sealed partial class SettingsPageViewModel
 
     partial void OnAiWatchFeedbackLowRatioChanged(double value)
     {
-        var clamped = Math.Clamp(double.IsFinite(value) ? value : 0.2d, 0.05d, 0.5d);
+        var maxAllowed = Math.Max(0.05d, Math.Min(0.5d, AiWatchFeedbackHighRatio - 0.05d));
+        var clamped = Math.Clamp(double.IsFinite(value) ? value : 0.2d, 0.05d, maxAllowed);
         SettingsToolkit.WriteLocalSetting(SettingNames.AiWatchFeedbackLowRatio, clamped);
+        if (Math.Abs(clamped - value) > 0.0001d)
+        {
+            AiWatchFeedbackLowRatio = clamped;
+        }
     }
 
     partial void OnAiWatchFeedbackMinSecondsChanged(int value)
@@ -254,6 +277,37 @@ public sealed partial class SettingsPageViewModel
     {
         AiInterestRecommendationService.ClearFeedback();
         RefreshAiInterestFeedbackSummary();
+    }
+
+    [RelayCommand]
+    private async Task ShowAiInterestFeedbackLogAsync()
+    {
+        var xamlRoot = this.Get<Richasy.WinUIKernel.Share.IXamlRootProvider>()?.XamlRoot
+            ?? this.Get<Core.AppViewModel>().ActivatedWindow?.Content?.XamlRoot;
+        if (xamlRoot is null)
+        {
+            return;
+        }
+
+        var dialog = Controls.Dialogs.AiBlockedItemsDialogFactory.CreateInterestFeedback(xamlRoot);
+        await dialog.ShowAsync();
+        RefreshAiInterestFeedbackSummary();
+        RefreshAiUserProfileSummary();
+    }
+
+    [RelayCommand]
+    private async Task ShowAiUserProfileAsync()
+    {
+        var xamlRoot = this.Get<Richasy.WinUIKernel.Share.IXamlRootProvider>()?.XamlRoot
+            ?? this.Get<Core.AppViewModel>().ActivatedWindow?.Content?.XamlRoot;
+        if (xamlRoot is null)
+        {
+            return;
+        }
+
+        var dialog = new Controls.Dialogs.AiUserProfileDialog(xamlRoot);
+        await dialog.ShowAsync();
+        RefreshAiUserProfileSummary();
     }
 
     [RelayCommand]

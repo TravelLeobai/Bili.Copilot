@@ -111,6 +111,85 @@ internal static class AiBlockedItemsDialogFactory
                 ExportAsync: QualityUnlockHistoryService.ExportReportAsync,
                 BackfillAsync: static () => QualityUnlockHistoryService.BackfillMissingEntriesAsync()));
 
+    private static readonly string[] InterestFeedbackFilterKinds =
+    [
+        AiInterestRecommendationService.FeedbackFilterAll,
+        AiInterestRecommendationService.FeedbackFilterInterested,
+        AiInterestRecommendationService.FeedbackFilterNotInterested,
+        AiInterestRecommendationService.FeedbackFilterWatchRatio,
+        AiInterestRecommendationService.FeedbackFilterManual,
+        AiInterestRecommendationService.FeedbackFilterOther,
+    ];
+
+    public static ContentDialog CreateInterestFeedback(XamlRoot xamlRoot)
+        => new FloatingLogTableDialog(
+            xamlRoot,
+            new FloatingLogTableOptions(
+                Title: "兴趣反馈日志",
+                FilterKinds: InterestFeedbackFilterKinds,
+                ContentHeader: "视频 / 判定方式",
+                AuthorHeader: "UP 主",
+                DetailHeader: "判断原因 / 内容特征",
+                SearchPlaceholder: "搜索标题 / UP 主 / 原因 / ID / 来源",
+                EmptyText: "暂无兴趣反馈记录\n右键点击视频选择「感兴趣 / 不感兴趣」，或开启按实际观看时长反馈后，判定结果与原因会显示在这里。",
+                LoadRows: static kind => AiInterestRecommendationService.GetFeedback(kind)
+                    .Select(static item =>
+                    {
+                        var originLabel = AiInterestRecommendationService.GetFeedbackOriginLabel(item.Origin);
+                        var displayTitle = string.IsNullOrWhiteSpace(item.Title) ? $"视频 {item.Id}" : item.Title;
+                        var detail = !string.IsNullOrWhiteSpace(item.Analysis)
+                            ? item.Analysis
+                            : (string.IsNullOrWhiteSpace(item.Context) ? originLabel : item.Context);
+                        var tooltipParts = new List<string> { $"判定来源：{originLabel}" };
+                        if (!string.IsNullOrWhiteSpace(item.Analysis))
+                        {
+                            tooltipParts.Add($"内容特征：{item.Analysis}");
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(item.Context))
+                        {
+                            tooltipParts.Add($"判断依据：{item.Context}");
+                        }
+
+                        var id = item.Id;
+                        var action = item.Interested
+                            ? new FloatingLogRowAction(
+                                Label: "删除",
+                                BackgroundColor: Color.FromArgb(255, 196, 43, 28),
+                                ConfirmTitle: "确认删除该兴趣反馈？",
+                                ConfirmMessage: $"将删除「{displayTitle}」的感兴趣判定（{originLabel}），该视频不再作为正面偏好样本。",
+                                ConfirmButtonText: "确认删除",
+                                OnConfirmed: () => AiInterestRecommendationService.RemoveFeedback(id),
+                                Icon: Symbol.Delete)
+                            : new FloatingLogRowAction(
+                                Label: "洗白",
+                                BackgroundColor: Color.FromArgb(255, 16, 124, 65),
+                                ConfirmTitle: "确认洗白该视频？",
+                                ConfirmMessage: $"将移除「{displayTitle}」的不感兴趣判定（{originLabel}），该视频将被洗白并恢复正常推荐与过滤判断。",
+                                ConfirmButtonText: "确认洗白",
+                                OnConfirmed: () => AiInterestRecommendationService.RemoveFeedback(id),
+                                Icon: Symbol.Undo);
+
+                        return new FloatingLogTableRow(
+                            BadgeText: item.Interested ? "感兴趣" : "不感兴趣",
+                            BadgeColor: item.Interested
+                                ? Color.FromArgb(255, 16, 124, 65)
+                                : Color.FromArgb(255, 196, 43, 28),
+                            Title: displayTitle,
+                            Subtitle: $"ID: {item.Id} · {originLabel}",
+                            CoverUrl: null,
+                            Author: item.Author,
+                            Detail: detail,
+                            DetailTooltip: string.Join("\n", tooltipParts),
+                            TimestampUnix: item.RecordedAtUnix,
+                            Url: AiBlockedLogService.BuildVideoUrl(item.Id),
+                            SearchBlob: $"{displayTitle} {item.Author} {item.Id} {originLabel} {item.Analysis} {item.Context}",
+                            RowAction: action);
+                    })
+                    .ToList(),
+                ClearRows: AiInterestRecommendationService.ClearFeedback,
+                ShowActionColumn: true));
+
     private static Color GetBadgeColor(string kind) => kind switch
     {
         AiBlockedLogService.KindVideo => Color.FromArgb(255, 0, 120, 212),

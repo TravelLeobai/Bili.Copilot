@@ -122,7 +122,13 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                 },
                 element =>
                 {
-                    _columnsGrid = (Microsoft.UI.Xaml.Controls.Grid)element;
+                    var grid = (Microsoft.UI.Xaml.Controls.Grid)element;
+                    if (!ReferenceEquals(_columnsGrid, grid))
+                    {
+                        ResetColumnPanels();
+                        _columnsGrid = grid;
+                    }
+
                     SyncColumns(_columnsGrid, buckets, columnCount);
                 })
             .WithKey("moment-waterfall-columns")
@@ -140,6 +146,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
             {
                 if (ReferenceEquals(_columnsGrid, element))
                 {
+                    ResetColumnPanels();
                     _columnsGrid = null;
                 }
             });
@@ -258,6 +265,20 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         }
     }
 
+    private void ResetColumnPanels()
+    {
+        foreach (var panel in _columnPanels)
+        {
+            ClearColumn(panel);
+            if (panel.Parent is Microsoft.UI.Xaml.Controls.Panel parent)
+            {
+                parent.Children.Remove(panel);
+            }
+        }
+
+        _columnPanels.Clear();
+    }
+
     private void SyncColumns(
         Microsoft.UI.Xaml.Controls.Grid? root,
         List<MomentItemViewModel>[] buckets,
@@ -266,6 +287,13 @@ public sealed class MomentWaterfall : ReactiveComponentBase
         if (root is null)
         {
             return;
+        }
+
+        // 若 _columnPanels 中残留的面板不属于当前 root（例如从空态恢复、或宿注重建），
+        // 先清空并重建，避免出现 _columnPanels.Count >= columnCount 但新 Grid 没有任何子面板的整屏空白.
+        if (_columnPanels.Count > 0 && !ReferenceEquals(_columnPanels[0].Parent, root))
+        {
+            ResetColumnPanels();
         }
 
         while (root.ColumnDefinitions.Count < columnCount)
@@ -351,6 +379,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                     VerticalAlignment = VerticalAlignment.Top,
                     Style = ResolveCardStyle(),
                 };
+                card.SizeChanged += OnCardSizeChanged;
 
                 if (i < panel.Children.Count)
                 {
@@ -363,8 +392,8 @@ public sealed class MomentWaterfall : ReactiveComponentBase
             }
 
             // 身份比对：索引相同不等于同一条数据（插入/重排后索引会整体错位）。
-            // 换数据时先解绑再绑，避免旧图在新卡片上残留一瞬；内容没变就不动，
-            // 免得每次重排都重新请求一遍图片.
+            // 换数据时先记录旧卡片高度并解绑再绑，避免旧图在新卡片上残留一瞬、或把旧高度记给新 ID；
+            // 内容没变就不动，免得每次重排都重新请求一遍图片.
             if (!ReferenceEquals(card.Tag, items[i]))
             {
                 if (card.Tag is not null && !ReferenceEquals(card.ViewModel, items[i]) && !items[i].IsRefreshing)
@@ -376,12 +405,22 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                 card.Tag = items[i];
                 card.ViewModel = items[i];
             }
-
-            RecordHeight(card);
         }
 
         // 集合删卡后 StackPanel 高度会变，主动失效测量，避免父 Grid 仍按旧列高留出空列.
         panel.InvalidateMeasure();
+    }
+
+    private void OnCardSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is MomentCardControl card && e.NewSize.Height > 0)
+        {
+            var id = card.ViewModel?.Data?.Id;
+            if (!string.IsNullOrEmpty(id))
+            {
+                _itemHeights[id] = e.NewSize.Height;
+            }
+        }
     }
 
     private void RecordHeight(MomentCardControl card)

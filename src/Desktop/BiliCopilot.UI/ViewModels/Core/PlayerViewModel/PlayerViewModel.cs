@@ -752,6 +752,9 @@ public sealed partial class PlayerViewModel(DispatcherQueue queue, ILogger<Playe
         // 音频识别会直接以"没有播放源"跳过（AI 声音跳过永远跑不起来）。
         // 挪到下面解析器创建完之后再启动.
         _watchTracker = new PlaybackWatchTracker();
+        _watchOpenedAt = DateTimeOffset.UtcNow;
+        _upAffinityRecordedSeconds = 0;
+        _upAffinityRecordedContentSeconds = 0;
         _watchRecorded = false;
         ErrorMessage = default;
         CacheSpeedText = default;
