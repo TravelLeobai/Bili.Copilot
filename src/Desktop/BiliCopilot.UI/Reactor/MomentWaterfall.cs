@@ -25,6 +25,7 @@ public sealed class MomentWaterfall : ReactiveComponentBase
     private const double CardGap = 12d;
 
     private readonly MomentUperSectionViewModel _viewModel;
+    private readonly StackPanel?[] _columnPanels = new StackPanel?[3];
     private ScrollView? _scrollView;
     private DevWinUI.BackToTop? _backToTop;
 
@@ -84,6 +85,29 @@ public sealed class MomentWaterfall : ReactiveComponentBase
             Array.Empty<object>());
 
         var items = viewModel.Items;
+
+        // UseMemo：分列是 items 的纯函数 —— 只有列数或集合版本（items 变化会 +1）变了才重算；
+        // IsLoading 之类无关状态触发的重渲染直接复用上次的分桶结果.
+        // 注意：所有 hook 都必须在下面的空列表提前 return 之前调用；否则 items 从 0 条变成
+        // 有数据时 hook 数量会变化，Reactor 会抛异常或把上一次的 hook 槽位错位复用。
+        var buckets = UseMemo(() => PartitionColumns(items, columnCount), columnCount, version, items);
+
+        // XamlHostElement 的 apply 回调在部分复用路径下不会随每次重绘重跑；这里在提交后按当前桶
+        // 主动同步三列，AI 过滤删卡片后不会留下某一列的空面板直到刷新.
+        UseEffect(
+            () =>
+            {
+                for (var i = 0; i < columnCount && i < _columnPanels.Length; i++)
+                {
+                    var panel = _columnPanels[i];
+                    if (panel is not null && i < buckets.Length)
+                    {
+                        SyncColumn(panel, buckets[i]);
+                    }
+                }
+            },
+            columnCount, version, items);
+
         if (items.Count == 0)
         {
             if (viewModel.IsLoading)
@@ -98,18 +122,27 @@ public sealed class MomentWaterfall : ReactiveComponentBase
                     .Grid(row: 0, column: 0));
         }
 
-        // UseMemo：分列是 items 的纯函数 —— 只有列数或集合版本（items 变化会 +1）变了才重算；
-        // IsLoading 之类无关状态触发的重渲染直接复用上次的分桶结果.
-        var buckets = UseMemo(() => PartitionColumns(items, columnCount), columnCount, version, items);
-
         var columnElements = new List<Element>(columnCount);
         for (var i = 0; i < columnCount; i++)
         {
+            var columnIndex = i;
             var bucket = buckets[i];
             Element column = new XamlHostElement(
                 () => new StackPanel { VerticalAlignment = VerticalAlignment.Top },
-                element => SyncColumn((StackPanel)element, bucket))
+                element =>
+                {
+                    var panel = (StackPanel)element;
+                    _columnPanels[columnIndex] = panel;
+                    SyncColumn(panel, bucket);
+                })
                 .WithKey("column-" + i)
+                .OnUnmountAdd(element =>
+                {
+                    if (element is StackPanel panel && ReferenceEquals(_columnPanels[columnIndex], panel))
+                    {
+                        _columnPanels[columnIndex] = null;
+                    }
+                })
                 .VAlign(VerticalAlignment.Top)
                 .Margin(0, 0, i < columnCount - 1 ? CardGap : 0, 0)
                 .Grid(row: 0, column: i);

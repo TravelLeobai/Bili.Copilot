@@ -376,6 +376,8 @@ public sealed partial class VideoMomentSectionDetailViewModel : ViewModelBase, I
 
                 SynchronizeWatchedItems();
                 IsEmpty = _allItems.Count == 0;
+                // 过滤删除后通知界面重新检查布局/补批次，避免 ItemsRepeater 留下空列或缺口.
+                ListUpdated?.Invoke(this, EventArgs.Empty);
             });
         }
         catch (OperationCanceledException)

@@ -171,14 +171,14 @@ internal static class AiInterestRecommendationService
                 }
 
                 var useSubtitles = UseSubtitles;
-                var snippets = await SampleAsync([video], false, useSubtitles, null, ct).ConfigureAwait(false);
+                var snippets = await SampleAsync(new[] { video }, false, useSubtitles, null, ct).ConfigureAwait(false);
                 if (!IsCurrent(entry) || useSubtitles != UseSubtitles)
                 {
                     return;
                 }
 
                 var evidence = new StringBuilder(interested ? "明确感兴趣\n" : "明确不感兴趣\n");
-                AppendCandidates(evidence, [video], new Dictionary<string, string>(), snippets);
+                AppendCandidates(evidence, new[] { video }, new Dictionary<string, string>(), snippets);
                 var endpoint = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdEndpoint, string.Empty);
                 var key = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdKey, string.Empty);
                 var model = SettingsToolkit.ReadLocalSetting(SettingNames.AiAdModel, string.Empty);
