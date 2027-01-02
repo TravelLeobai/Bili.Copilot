@@ -20,10 +20,10 @@ namespace BiliCopilot.UI.Controls.Core;
 /// </summary>
 public sealed partial class PlayerInteractivePanel
 {
-    private readonly MenuFlyoutSecondaryItems _secondaryMenu = new();
-    private bool _secondaryMenuAttached;
+    private bool _secondaryIconsInitialized;
     private FrameworkElement? _lastMenuAnchor;
     private Point? _lastMenuPosition;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _menuStyleTimer;
 
     private void OnFlyoutOpened(object sender, object e)
     {
@@ -33,15 +33,103 @@ public sealed partial class PlayerInteractivePanel
         }
 
         ViewModel.IsPopupVisible = true;
-        EnsureSecondaryMenuAttached();
+        EnsureSecondaryMenuIconsAndPresenter();
         BuildContextMenu();
+        StartMenuPopupStyleSync();
     }
 
     private void OnFlyoutClosed(object sender, object e)
     {
+        StopMenuPopupStyleSync();
         if (ViewModel is not null)
         {
             ViewModel.IsPopupVisible = false;
+        }
+    }
+
+    private void StartMenuPopupStyleSync()
+    {
+        // MenuFlyoutAttach.OnFlyoutOpened 会在 LayoutUpdated 后往 RootStack 插入 new MenuFlyoutSeparator()；
+        // 级联的 MenuFlyoutSubItem 弹层也位于 PopupRoot 下（不在本控件资源作用域内）。
+        // 这里按低频短周期同步当前已打开的 MenuFlyoutPresenter 样式，统一亚克力背景与紧凑分隔线.
+        ApplyStylesToOpenMenuPopups();
+        if (_menuStyleTimer is null)
+        {
+            _menuStyleTimer = DispatcherQueue.CreateTimer();
+            _menuStyleTimer.Interval = TimeSpan.FromMilliseconds(50);
+            _menuStyleTimer.IsRepeating = true;
+            _menuStyleTimer.Tick += (_, _) => ApplyStylesToOpenMenuPopups();
+        }
+
+        _menuStyleTimer.Start();
+    }
+
+    private void StopMenuPopupStyleSync()
+    {
+        _menuStyleTimer?.Stop();
+    }
+
+    private void ApplyStylesToOpenMenuPopups()
+    {
+        if (!IsLoaded || XamlRoot is null)
+        {
+            StopMenuPopupStyleSync();
+            return;
+        }
+
+        var acrylicBrush = Resources.TryGetValue("PlayerContextMenuAcrylicBrush", out var ab) && ab is Brush b ? b : null;
+        var borderBrush = ResolveBrush("SurfaceStrokeColorFlyoutBrush");
+        var separatorStyle = Resources.TryGetValue("PlayerContextMenuSeparatorStyle", out var ss) && ss is Style s ? s : null;
+
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot))
+        {
+            if (popup.Child is not MenuFlyoutPresenter presenter)
+            {
+                continue;
+            }
+
+            if (acrylicBrush is not null && !ReferenceEquals(presenter.Background, acrylicBrush))
+            {
+                presenter.Background = acrylicBrush;
+            }
+
+            presenter.BorderBrush = borderBrush;
+            presenter.BorderThickness = new Thickness(1);
+            presenter.CornerRadius = new CornerRadius(8);
+            presenter.Padding = new Thickness(4);
+
+            if (separatorStyle is not null)
+            {
+                ApplySeparatorStyleRecursive(presenter, separatorStyle, depth: 0);
+            }
+        }
+    }
+
+    private static void ApplySeparatorStyleRecursive(DependencyObject node, Style separatorStyle, int depth)
+    {
+        if (depth > 8)
+        {
+            return;
+        }
+
+        var count = VisualTreeHelper.GetChildrenCount(node);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            if (child is MenuFlyoutSeparator sep)
+            {
+                if (!ReferenceEquals(sep.Style, separatorStyle))
+                {
+                    sep.Style = separatorStyle;
+                    sep.Margin = new Thickness(4, 2, 4, 2);
+                    sep.Padding = new Thickness(0);
+                    sep.MinHeight = 1;
+                }
+            }
+            else
+            {
+                ApplySeparatorStyleRecursive(child, separatorStyle, depth + 1);
+            }
         }
     }
 
@@ -96,44 +184,77 @@ public sealed partial class PlayerInteractivePanel
         }
     }
 
-    private void EnsureSecondaryMenuAttached()
+    private void EnsureSecondaryMenuIconsAndPresenter()
     {
-        if (_secondaryMenuAttached)
+        // MenuFlyoutAttach.OnSecondaryMenuChanged 在 XAML 绑定时已应用默认 MenuFlyoutWithSecondaryMenuPresenterStyle；
+        // 这里固定使用派生后的亚克力样式（保留 RootStack / SecondaryItemsHost / MainItemsPresenter 三个模板部件）.
+        var presenterStyle = (Style)Resources["PlayerContextMenuPresenterStyle"];
+        if (!ReferenceEquals(ContextMenuFlyout.MenuFlyoutPresenterStyle, presenterStyle))
+        {
+            ContextMenuFlyout.MenuFlyoutPresenterStyle = presenterStyle;
+        }
+
+        if (_secondaryIconsInitialized)
         {
             return;
         }
 
-        _secondaryMenuAttached = true;
-        PopulateSecondaryMenu();
-        MenuFlyoutAttach.SetSecondaryMenuPlacement(ContextMenuFlyout, MenuFlyoutSecondaryMenuPlacement.Top);
-        MenuFlyoutAttach.SetAutoCloseByClickOnSecondaryMenuItems(ContextMenuFlyout, true);
-        MenuFlyoutAttach.SetSecondaryMenu(ContextMenuFlyout, _secondaryMenu);
+        _secondaryIconsInitialized = true;
+        var secondary = MenuFlyoutAttach.GetSecondaryMenu(ContextMenuFlyout);
+        var specs = new (string Label, PlayerMenuIcon Icon)[]
+        {
+            ("重载", PlayerMenuIcons.Reload),
+            (ResourceToolkit.GetLocalizedString(StringNames.Screenshot), PlayerMenuIcons.Screenshot),
+            (ResourceToolkit.GetLocalizedString(StringNames.SendDanmaku), PlayerMenuIcons.Send),
+            ("属性", PlayerMenuIcons.Info),
+        };
 
-        // MenuFlyoutAttach.OnSecondaryMenuChanged 会覆盖 MenuFlyoutPresenterStyle 为内置样式；
-        // 这里立即切回基于 MenuFlyoutWithSecondaryMenuPresenterStyle 派生的亚克力样式（保留相同模板部件）.
-        ContextMenuFlyout.MenuFlyoutPresenterStyle = (Style)Resources["PlayerContextMenuPresenterStyle"];
+        var buttons = secondary.Items.OfType<AppBarButton>().ToList();
+        for (var i = 0; i < buttons.Count && i < specs.Length; i++)
+        {
+            buttons[i].Label = specs[i].Label;
+            buttons[i].Tag = CreateThemedIcon(specs[i].Icon, active: false, size: 18);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(buttons[i], specs[i].Label);
+        }
     }
 
-    private void PopulateSecondaryMenu()
-    {
-        _secondaryMenu.Items.Clear();
+    private void OnQuickReloadClick(object sender, RoutedEventArgs e)
+        => ReloadFromMenu();
 
-        AddQuickAction(
-            text: "重载",
-            iconData: PlayerMenuIcons.Reload,
-            action: ReloadFromMenu);
-        AddQuickAction(
-            text: ResourceToolkit.GetLocalizedString(StringNames.Screenshot),
-            iconData: PlayerMenuIcons.Screenshot,
-            action: () => ViewModel?.TakeScreenshotCommand.Execute(default));
-        AddQuickAction(
-            text: ResourceToolkit.GetLocalizedString(StringNames.SendDanmaku),
-            iconData: PlayerMenuIcons.Send,
-            action: () => ViewModel?.SendDanmakuCommand.Execute(default));
-        AddQuickAction(
-            text: "属性",
-            iconData: PlayerMenuIcons.Info,
-            action: () => ViewModel?.ToggleStatisticsCommand.Execute(default));
+    private void OnQuickScreenshotClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ViewModel?.TakeScreenshotCommand.Execute(default);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "播放器右键菜单截图失败");
+        }
+    }
+
+    private void OnQuickSendDanmakuClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ViewModel?.SendDanmakuCommand.Execute(default);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "播放器右键菜单发送弹幕失败");
+        }
+    }
+
+    private void OnQuickInfoClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ViewModel?.ToggleStatisticsCommand.Execute(default);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "播放器右键菜单属性切换失败");
+        }
     }
 
     private async void ReloadFromMenu()
@@ -196,55 +317,6 @@ public sealed partial class PlayerInteractivePanel
         BuildFrameInterpolationSubmenu();
         BuildShadersSubmenu();
         BuildNvidiaSubmenu();
-    }
-
-    private void AddQuickAction(
-        string text,
-        PlayerMenuIcon iconData,
-        Action action,
-        bool enabled = true)
-    {
-        var stack = new StackPanel
-        {
-            Orientation = Orientation.Vertical,
-            Spacing = 4,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        stack.Children.Add(CreateThemedIcon(iconData, active: false, size: 18));
-        stack.Children.Add(new TextBlock
-        {
-            Text = text,
-            FontSize = 12,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 66,
-        });
-
-        var button = new Button
-        {
-            Content = stack,
-            Style = (Style)Resources["PlayerContextMenuQuickActionStyle"],
-            IsEnabled = enabled,
-            Width = 66,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, text);
-        button.Click += (_, _) =>
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception ex)
-            {
-                Serilog.Log.Warning(ex, "播放器右键菜单顶部动作失败：{Text}", text);
-            }
-        };
-        _secondaryMenu.Items.Add(button);
     }
 
     // ---- 菜单行构建（MenuFlyoutItem / MenuFlyoutSubItem + SecondaryMenu） ----
@@ -391,7 +463,7 @@ public sealed partial class PlayerInteractivePanel
     }
 
     private static void AddSeparator(IList<MenuFlyoutItemBase> items)
-        => items.Add(new MenuFlyoutSeparator());
+        => items.Add(new MenuFlyoutSeparator { Padding = new Thickness(0), Margin = new Thickness(4, 2, 4, 2), MinHeight = 1 });
 
     private void AddSeparator() => AddSeparator(ContextMenuFlyout.Items);
 
